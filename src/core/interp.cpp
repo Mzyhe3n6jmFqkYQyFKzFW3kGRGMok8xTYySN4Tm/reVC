@@ -40,6 +40,14 @@ BlendEntityMatrix(const CMatrix &from, const CMatrix &to, float t, CMatrix &out)
 	CVector fwd = from.GetForward() + (to.GetForward() - from.GetForward()) * t;
 	CVector right = from.GetRight() + (to.GetRight() - from.GetRight()) * t;
 
+	// a reversed pair of ticks makes the blended vectors collapse; snap to the
+	// new pose instead of normalising something close to zero
+	if (fwd.MagnitudeSqr() < 1.0e-6f || right.MagnitudeSqr() < 1.0e-6f) {
+		out.CopyOnlyMatrix(to);
+		out.GetPosition() = pos;
+		return;
+	}
+
 	fwd.Normalise();
 	right.Normalise();
 
