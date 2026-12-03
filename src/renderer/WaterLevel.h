@@ -6,12 +6,11 @@
 #define WATER_Z_OFFSET (0.5f)
 
 #define NO_WATER -128
-#define WATER_UNKNOWN -2	// not classified yet
 
-#define MAX_SMALL_SECTORS      2048
-#define MAX_LARGE_SECTORS      1024
-#define MAX_HUGE_SECTORS       512
-#define MAX_EXTRAHUGE_SECTORS  256
+#define MAX_SMALL_SECTORS      384
+#define MAX_LARGE_SECTORS      192
+#define MAX_HUGE_SECTORS       96
+#define MAX_EXTRAHUGE_SECTORS  48
 
 #define SMALL_SECTOR_SIZE      32
 #define LARGE_SECTOR_SIZE      64
@@ -19,10 +18,10 @@
 #define EXTRAHUGE_SECTOR_SIZE  256
 
 #define WATER_START_X -2048.0f
-#define WATER_END_X    63488.0f
+#define WATER_END_X    10240.0f
 
 #define WATER_START_Y -2048.0f
-#define WATER_END_Y    63488.0f
+#define WATER_END_Y    10240.0f
 
 #define WATER_WIDTH		((WATER_END_X - WATER_START_X))
 #define WATER_HEIGHT	((WATER_END_Y - WATER_START_Y))
@@ -130,9 +129,6 @@ public:
 	static void    AddWaterLevel(float fXLeft, float fYBottom, float fXRight, float fYTop, float fLevel);
 	static bool    WaterLevelAccordingToRectangles(float fX, float fY, float *pfOutLevel = nil);
 	static bool    TestVisibilityForFineWaterBlocks(const CVector &worldPos);
-	// Lazy block classification: computes a cell the first time it is asked for
-	static int8    GetBlock(int x, int y);
-	static int8    GetCoarseBlock(int x, int y);
 	static void    RemoveIsolatedWater();
 
 	static bool    GetWaterLevel(float fX, float fY, float fZ, float *pfOutLevel, bool bDontCheckZ);
