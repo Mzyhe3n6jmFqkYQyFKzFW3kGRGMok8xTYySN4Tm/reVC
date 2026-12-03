@@ -1,4 +1,6 @@
 #include "common.h"
+#include <unordered_map>
+#include <vector>
 #include "Camera.h"
 #include "CarCtrl.h"
 #include "CopPed.h"
@@ -30,8 +32,81 @@ CColPoint gaTempSphereColPoints[MAX_COLLISION_POINTS];
 
 CPtrList CWorld::ms_bigBuildingsList[NUM_LEVELS];
 CPtrList CWorld::ms_listMovingEntityPtrs;
-CSector CWorld::ms_aSectors[NUMSECTORS_Y][NUMSECTORS_X];
+void *CWorld::ms_pSectorMap;
+void *CWorld::ms_pSectorVec;
 uint16 CWorld::ms_nCurrentScanCode;
+
+typedef std::unordered_map<uint64, CSector*> SectorMap;
+typedef std::vector<CSector*> SectorVec;
+
+static inline SectorMap &Sectors(void) { return *(SectorMap*)CWorld::ms_pSectorMap; }
+static inline SectorVec &SectorList(void) { return *(SectorVec*)CWorld::ms_pSectorVec; }
+static inline uint64 SectorKey(int x, int y) { return ((uint64)(uint32)x << 32) | (uint32)y; }
+
+static void
+CreateSectorStorage(void)
+{
+	if(CWorld::ms_pSectorMap == nil){
+		CWorld::ms_pSectorMap = new SectorMap();
+		CWorld::ms_pSectorVec = new SectorVec();
+	}
+}
+
+CSector *
+CWorld::GetSector(int x, int y)
+{
+	CreateSectorStorage();
+
+	SectorMap &map = Sectors();
+	uint64 key = SectorKey(x, y);
+	SectorMap::iterator it = map.find(key);
+	if(it != map.end())
+		return it->second;
+
+	// Empty sectors are only materialised when something is put in them,
+	// so an unbounded world costs nothing where nothing exists.
+	CSector *sector = new CSector();
+	map[key] = sector;
+	SectorList().push_back(sector);
+	return sector;
+}
+
+CSector *
+CWorld::FindSector(int x, int y)
+{
+	if(ms_pSectorMap == nil) return nil;
+
+	SectorMap &map = Sectors();
+	SectorMap::iterator it = map.find(SectorKey(x, y));
+	return it != map.end() ? it->second : nil;
+}
+
+int
+CWorld::GetSectorCount(void)
+{
+	return ms_pSectorVec ? (int)SectorList().size() : 0;
+}
+
+CSector *
+CWorld::GetSectorByIndex(int index)
+{
+	return SectorList()[index];
+}
+
+void
+CWorld::DestroySectors(void)
+{
+	if(ms_pSectorMap == nil) return;
+
+	for(CSector *sector : SectorList())
+		delete sector;
+	SectorList().clear();
+	Sectors().clear();
+	delete (SectorMap*)ms_pSectorMap;
+	delete (SectorVec*)ms_pSectorVec;
+	ms_pSectorMap = nil;
+	ms_pSectorVec = nil;
+}
 
 uint8 CWorld::PlayerInFocus;
 CPlayerInfo CWorld::Players[NUMPLAYERS];
@@ -51,6 +126,7 @@ CColPoint CWorld::m_aTempColPts[MAX_COLLISION_POINTS];
 void
 CWorld::Initialise()
 {
+	CreateSectorStorage();
 	pIgnoreEntity = nil;
 	bDoingCarCollisions = false;
 	bSecondShift = false;
@@ -96,9 +172,8 @@ void
 CWorld::ClearScanCodes(void)
 {
 	CPtrNode *node;
-	for(int i = 0; i < NUMSECTORS_Y; i++)
-		for(int j = 0; j < NUMSECTORS_X; j++) {
-			CSector *s = &ms_aSectors[i][j];
+	for(int i = 0; i < GetSectorCount(); i++) {
+			CSector *s = GetSectorByIndex(i);
 			for(node = s->m_lists[ENTITYLIST_BUILDINGS].first; node; node = node->next)
 				((CEntity *)node->item)->m_scanCode = 0;
 			for(node = s->m_lists[ENTITYLIST_VEHICLES].first; node; node = node->next)
@@ -1661,8 +1736,8 @@ CWorld::AddParticles(void)
 void
 CWorld::ShutDown(void)
 {
-	for(int i = 0; i < NUMSECTORS_X * NUMSECTORS_Y; i++) {
-		CSector *pSector = GetSector(i % NUMSECTORS_X, i / NUMSECTORS_Y);
+	for(int i = 0; i < GetSectorCount(); i++) {
+		CSector *pSector = GetSectorByIndex(i);
 		for(CPtrNode *pNode = pSector->m_lists[ENTITYLIST_BUILDINGS].first; pNode; pNode = pNode->next) {
 			CEntity *pEntity = (CEntity *)pNode->item;
 			Remove(pEntity);
@@ -1703,8 +1778,8 @@ CWorld::ShutDown(void)
 		}
 		ms_bigBuildingsList[i].Flush();
 	}
-	for(int i = 0; i < NUMSECTORS_X * NUMSECTORS_Y; i++) {
-		CSector *pSector = GetSector(i % NUMSECTORS_X, i / NUMSECTORS_Y);
+	for(int i = 0; i < GetSectorCount(); i++) {
+		CSector *pSector = GetSectorByIndex(i);
 #ifdef FIX_BUGS
 		pSector->m_lists[ENTITYLIST_BUILDINGS].Flush();
 		pSector->m_lists[ENTITYLIST_BUILDINGS_OVERLAP].Flush();
@@ -1741,6 +1816,7 @@ CWorld::ShutDown(void)
 		}
 	}
 	ms_listMovingEntityPtrs.Flush();
+	DestroySectors();
 }
 
 void
@@ -1751,8 +1827,8 @@ CWorld::ClearForRestart(void)
 	CObject::DeleteAllTempObjects();
 	CObject::DeleteAllMissionObjects();
 	CPopulation::ConvertAllObjectsToDummyObjects();
-	for(int i = 0; i < NUMSECTORS_X * NUMSECTORS_Y; i++) {
-		CSector *pSector = GetSector(i % NUMSECTORS_X, i / NUMSECTORS_Y);
+	for(int i = 0; i < GetSectorCount(); i++) {
+		CSector *pSector = GetSectorByIndex(i);
 		for(CPtrNode *pNode = pSector->m_lists[ENTITYLIST_PEDS].first; pNode; pNode = pNode->next) {
 			CEntity *pEntity = (CEntity *)pNode->item;
 			Remove(pEntity);
@@ -1894,8 +1970,8 @@ CWorld::SetPedsOnFire(float x, float y, float z, float radius, CEntity *reason)
 void
 CWorld::RemoveStaticObjects()
 {
-	for(int i = 0; i < NUMSECTORS_X * NUMSECTORS_Y; i++) {
-		CSector *pSector = GetSector(i % NUMSECTORS_X, i / NUMSECTORS_Y);
+	for(int i = 0; i < GetSectorCount(); i++) {
+		CSector *pSector = GetSectorByIndex(i);
 		for(CPtrNode *pNode = pSector->m_lists[ENTITYLIST_BUILDINGS].first; pNode; pNode = pNode->next) {
 			CEntity *pEntity = (CEntity *)pNode->item;
 			Remove(pEntity);

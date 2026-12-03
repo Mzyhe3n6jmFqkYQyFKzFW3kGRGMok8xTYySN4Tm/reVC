@@ -54,10 +54,16 @@ class CWorld
 {
 	static CPtrList ms_bigBuildingsList[NUM_LEVELS];
 	static CPtrList ms_listMovingEntityPtrs;
-	static CSector ms_aSectors[NUMSECTORS_Y][NUMSECTORS_X];
 	static uint16 ms_nCurrentScanCode;
 
 public:
+	// Sparse sector storage: only sectors that are actually used exist.
+	// ms_pSectorMap is a std::unordered_map<uint64, CSector*>*, ms_pSectorVec
+	// is a std::vector<CSector*>*, both kept opaque so the STL stays out of
+	// this header. The world is no longer limited to a fixed grid.
+	static void *ms_pSectorMap;
+	static void *ms_pSectorVec;
+
 	static uint8 PlayerInFocus;
 	static CPlayerInfo Players[NUMPLAYERS];
 	static CEntity *pIgnoreEntity;
@@ -74,7 +80,11 @@ public:
 	static void Remove(CEntity *entity);
 	static void Add(CEntity *entity);
 
-	static CSector *GetSector(int x, int y) { if (x > NUMSECTORS_X - 1 || y > NUMSECTORS_Y - 1) return &ms_aSectors[0][0]; return &ms_aSectors[y][x]; }
+	static CSector *GetSector(int x, int y);
+	static CSector *FindSector(int x, int y);
+	static int GetSectorCount(void);
+	static CSector *GetSectorByIndex(int index);
+	static void DestroySectors(void);
 	static CPtrList &GetBigBuildingList(eLevelName i) { return ms_bigBuildingsList[i]; }
 	static CPtrList &GetMovingEntityList(void) { return ms_listMovingEntityPtrs; }
 	static uint16 GetCurrentScanCode(void) { return ms_nCurrentScanCode; }
@@ -128,8 +138,9 @@ public:
 
 	static float GetSectorX(float f) { return ((f - WORLD_MIN_X)/SECTOR_SIZE_X); }
 	static float GetSectorY(float f) { return ((f - WORLD_MIN_Y)/SECTOR_SIZE_Y); }
-	static int GetSectorIndexX(float f) { return (int)GetSectorX(f); }
-	static int GetSectorIndexY(float f) { return (int)GetSectorY(f); }
+	// floor semantics: (int) truncates towards zero, which would map -0.5 to 0
+	static int GetSectorIndexX(float f) { float s = GetSectorX(f); int i = (int)s; return (s < 0.0f && (float)i != s) ? i - 1 : i; }
+	static int GetSectorIndexY(float f) { float s = GetSectorY(f); int i = (int)s; return (s < 0.0f && (float)i != s) ? i - 1 : i; }
 	static float GetWorldX(int x) { return x*SECTOR_SIZE_X + WORLD_MIN_X; }
 	static float GetWorldY(int y) { return y*SECTOR_SIZE_Y + WORLD_MIN_Y; }
 
