@@ -21,12 +21,14 @@ class CTimer
 	// every frame.
 	static bool  m_bLogicTick;
 	static float m_fFrameDelta;	// real seconds elapsed since the last frame
+	static float m_fLogicFraction;	// 0..1, how far we are into the next tick
 public:
 	static bool  m_UserPause;
 	static bool  m_CodePause;
 
 	static bool GetLogicTick(void) { return m_bLogicTick; }
 	static float GetFrameDelta(void) { return m_fFrameDelta; }
+	static float GetLogicFraction(void) { return m_fLogicFraction; }
 
 	static const float &GetTimeStep(void) { return ms_fTimeStep; }
 	static void SetTimeStep(float ts) { ms_fTimeStep = ts; }

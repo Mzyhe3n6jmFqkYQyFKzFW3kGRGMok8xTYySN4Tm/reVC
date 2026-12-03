@@ -53,6 +53,10 @@ public:
 	void Detach(void);
 	void Update(void);
 	void UpdateRW(void);
+	// writes another matrix into this matrix' attached RwMatrix without
+	// touching this one, used to show an interpolated transform while the
+	// simulation keeps its own state
+	void UpdateRWFrom(const CMatrix &src);
 	CMatrix &operator=(CMatrix const &rhs);
 	CMatrix &operator+=(CMatrix const &rhs);
 	CMatrix &operator*=(CMatrix const &rhs);
