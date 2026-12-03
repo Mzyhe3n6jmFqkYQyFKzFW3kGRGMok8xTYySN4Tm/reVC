@@ -842,9 +842,9 @@ TeleportToMapCopy(void)
 	CVector vNewPos(6970.0f, 7473.0f, 0.0f);
 	CStreaming::LoadScene(vNewPos);
 	CStreaming::LoadSceneCollision(vNewPos);
-	// finish the streaming synchronously, otherwise the LOD stand-ins are
-	// still visible for a moment and look like doubled geometry
-	CStreaming::LoadAllRequestedModels(false);
+	// no synchronous LoadAllRequestedModels here: this runs inside the debug
+	// menu callback while streaming is being processed, and re-entering it
+	// crashes. Let the LOD stand-ins fade out on their own instead.
 
 	// look for a spot that is actually above the water, so a teleport next to
 	// an area that is mostly sea does not drop the player into it
