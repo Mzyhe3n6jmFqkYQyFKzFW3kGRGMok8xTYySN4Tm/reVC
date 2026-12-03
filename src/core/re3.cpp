@@ -767,12 +767,6 @@ SpawnCar(int id)
 	CStreaming::LoadAllRequestedModels(false);
 	if(CStreaming::HasModelLoaded(id)){
 		playerpos = FindPlayerCoors();
-		int node = -1;
-		if(!CModelInfo::IsBoatModel(id)){
-			node = ThePaths.FindNodeClosestToCoors(playerpos, 0, 100.0f, false, false);
-			// outside the original map there may be no car path node at all,
-			// spawn next to the player instead of refusing
-		}
 
 		CVehicle *v;
 		if(CModelInfo::IsBoatModel(id))
@@ -788,15 +782,17 @@ SpawnCar(int id)
 		if(carCol2)
 			DebugMenuEntrySetAddress(carCol2, &v->m_currentColour2);
 
-		if(CModelInfo::IsBoatModel(id))
-			v->SetPosition(TheCamera.GetPosition() + TheCamera.GetForward()*15.0f);
-		else if(node >= 0)
-			v->SetPosition(ThePaths.m_pathNodes[node].GetPosition());
-		else
-			v->SetPosition(playerpos + TheCamera.GetForward()*5.0f);
+		// always in front of the player: spawning at the nearest path node put
+		// the car somewhere else entirely, which made this menu useless
+		CVector forward = TheCamera.GetForward();
+		forward.z = 0.0f;
+		if(forward.MagnitudeSqr() < 0.001f)
+			forward = CVector(0.0f, 1.0f, 0.0f);
+		forward.Normalise();
 
-		v->GetMatrix().GetPosition().z += 4.0f;
-		v->SetOrientation(0.0f, 0.0f, 3.49f);
+		v->SetPosition(playerpos + forward * (CModelInfo::IsBoatModel(id) ? 12.0f : 6.0f));
+		v->GetMatrix().GetPosition().z += 3.0f;
+		v->SetOrientation(0.0f, 0.0f, TheCamera.GetForward().Heading());
 		v->SetStatus(STATUS_ABANDONED);
 		v->m_nDoorLock = CARLOCK_UNLOCKED;
 		CWorld::Add(v);
