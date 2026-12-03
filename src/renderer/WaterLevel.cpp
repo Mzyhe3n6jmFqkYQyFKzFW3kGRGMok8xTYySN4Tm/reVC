@@ -586,14 +586,17 @@ CWaterLevel::TestVisibilityForFineWaterBlocks(const CVector &worldPos)
 {
 	static RwV2d tab[] =
 	{
-		{ 50.0f, 50.0f },
-		{ -50.0f, 50.0f },
-		{ -50.0f, -50.0f },
-		{ 50.0f, -50.0f },
-		{ 50.0f, 0.0f },
-		{ -50.0f, 0.0f },
-		{ 0.0f, -50.0f },
-		{ 0.0f, 50.0f },
+		// The block is 32 units wide. Sampling a radius as wide as the block's
+		// neighbours made water vanish along coastlines, because samples landed
+		// on land that belongs to the next block.
+		{ 8.0f, 8.0f },
+		{ -8.0f, 8.0f },
+		{ -8.0f, -8.0f },
+		{ 8.0f, -8.0f },
+		{ 8.0f, 0.0f },
+		{ -8.0f, 0.0f },
+		{ 0.0f, -8.0f },
+		{ 0.0f, 8.0f },
 	};
 
 	CEntity *entity;
