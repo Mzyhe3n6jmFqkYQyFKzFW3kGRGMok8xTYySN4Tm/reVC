@@ -1038,18 +1038,10 @@ CStreaming::InstanceLoadedModels(const CVector &pos)
 void
 CStreaming::RequestIslands(eLevelName level)
 {
-	ISLAND_LOADING_ISNT(HIGH)
-	switch(level){
-	case LEVEL_MAINLAND:
-		if(islandLODbeach != -1)
-			RequestModel(islandLODbeach, BIGBUILDINGFLAGS);
-		break;
-	case LEVEL_BEACH:
-		if(islandLODmainland != -1)
-			RequestModel(islandLODmainland, BIGBUILDINGFLAGS);
-		break;
-	default: break;
-	}
+	// IslandLOD models are no longer used: the big-map silhouette shells were
+	// removed because they cannot be managed across a world bigger than the
+	// original one. Draw distance takes over their job instead.
+	(void)level;
 }
 
 static char *IGnames[] = {

@@ -477,7 +477,7 @@ bool CGame::Initialise(const char* datFile)
 	CWaterLevel::Initialise("DATA\\WATER.DAT");
 	TheConsole.Init();
 	CDraw::SetFOV(120.0f);
-	CDraw::ms_fLODDistance = 500.0f;
+	CDraw::ms_fLODDistance = 1000.0f;
 
 	LoadingScreen("Loading the Game", "Setup streaming", nil);
 	CStreaming::LoadInitialVehicles();
@@ -671,7 +671,7 @@ void CGame::ReInitGameObjectVariables(void)
 	CCarCtrl::ReInit();
 	CTimeCycle::Initialise();
 	CDraw::SetFOV(120.0f);
-	CDraw::ms_fLODDistance = 500.0f;
+	CDraw::ms_fLODDistance = 1000.0f;
 	CStreaming::RequestBigBuildings(LEVEL_GENERIC);
 	CStreaming::RemoveIslandsNotUsed(LEVEL_BEACH);
 	CStreaming::RemoveIslandsNotUsed(LEVEL_MAINLAND);
