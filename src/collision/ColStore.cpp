@@ -155,14 +155,35 @@ CColStore::RemoveAllCollision(void)
 				CStreaming::RemoveCol(i);
 }
 
-static bool bLoadAtSecondPosition;
-static CVector2D secondPosition;
+static CVector2D ms_aExtraCollisionPos[8];
+static int32 ms_nExtraCollisionPos;
 
 void
 CColStore::AddCollisionNeededAtPosn(const CVector2D &pos)
 {
-	bLoadAtSecondPosition = true;
-	secondPosition = pos;
+	if (ms_nExtraCollisionPos < ARRAY_SIZE(ms_aExtraCollisionPos))
+		ms_aExtraCollisionPos[ms_nExtraCollisionPos++] = pos;
+}
+
+void
+CColStore::ClearCollisionNeededAtPosn(void)
+{
+	ms_nExtraCollisionPos = 0;
+}
+
+// A copy of the map sits at a translation of the original, so its collision
+// lives at the original coordinates. Ask for the boxes around every position
+// the caller registered, not only around the player.
+static bool
+ColSlotNeededAtExtraPositions(CRect &box, float margin)
+{
+	int32 i;
+
+	for (i = 0; i < ms_nExtraCollisionPos; i++)
+		if (box.IsPointInside(ms_aExtraCollisionPos[i], margin))
+			return true;
+
+	return false;
 }
 
 void
@@ -180,7 +201,7 @@ CColStore::LoadCollision(const CVector2D &pos)
 		bool wantThisOne = false;
 
 		if(GetBoundingBox(i).IsPointInside(pos) ||
-		   bLoadAtSecondPosition && GetBoundingBox(i).IsPointInside(secondPosition, -119.0f) ||
+		   ColSlotNeededAtExtraPositions(GetBoundingBox(i), -119.0f) ||
 		   strcmp(GetColName(i), "yacht") == 0){
 			wantThisOne = true;
 		}else{
@@ -209,7 +230,6 @@ CColStore::LoadCollision(const CVector2D &pos)
 		else
 			CStreaming::RemoveCol(i);
 	}
-	bLoadAtSecondPosition = false;
 }
 
 void
@@ -231,7 +251,9 @@ CColStore::EnsureCollisionIsInMemory(const CVector2D &pos)
 		return;
 
 	for(i = 1; i < COLSTORESIZE; i++)
-		if(GetSlot(i) && GetBoundingBox(i).IsPointInside(pos, -110.0f) &&
+		if(GetSlot(i) &&
+		   (GetBoundingBox(i).IsPointInside(pos, -110.0f) ||
+		    ColSlotNeededAtExtraPositions(GetBoundingBox(i), -110.0f)) &&
 		   !CStreaming::HasColLoaded(i)){
 			CStreaming::RequestCol(i, 0);
 			if(TheCamera.GetScreenFadeStatus() == FADE_0)

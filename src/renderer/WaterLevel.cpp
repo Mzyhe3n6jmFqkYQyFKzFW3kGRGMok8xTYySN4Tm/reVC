@@ -51,19 +51,6 @@ bool CWaterLevel::ms_bWaterPageLoaded;
 int32 CWaterLevel::ms_nOpenSeaLevel;
 bool CWaterLevel::WavesCalculatedThisFrame;
 
-// Where each copy of the map lives. A copy is a pure translation of the
-// original map, so every instance samples the same water page. data/watermaps.dat
-// overrides this list (one "dx dy" pair per line).
-#define MAX_WATER_INSTANCES 64
-static const int32 ms_nDefaultWaterInstances = 2;
-static struct { float x, y; } ms_aWaterInstances[MAX_WATER_INSTANCES] = {
-	{ 0.0f,    0.0f    },	// the original map
-	{ 8000.0f, 8000.0f },	// duplicate, see utils/iploffset.py
-};
-static int32 ms_nWaterInstances = ms_nDefaultWaterInstances;
-
-static void LoadWaterInstances(void);
-
 // Sparse exceptions on top of the page, keyed by absolute world cell.
 static std::unordered_map<uint64, int8> *ms_pWaterFixes;
 
@@ -370,7 +357,7 @@ CWaterLevel::Initialise(Const char *pWaterDat)
 	if (!LoadWaterPageFromWaterPro())
 		BuildWaterPageFromWaterDat(pWaterDat);
 
-	LoadWaterInstances();
+	CWorld::LoadMapInstances();
 
 	// open sea uses the level the original sea does (6.0 in the shipped
 	// waterpro.dat), so the horizon matches the coastline
@@ -762,9 +749,9 @@ CWaterLevel::GetBlock(int x, int y)
 	float wx = WaterCellWorldX(x) + SMALL_SECTOR_SIZE * 0.5f;
 	float wy = WaterCellWorldY(y) + SMALL_SECTOR_SIZE * 0.5f;
 
-	for (int i = 0; i < ms_nWaterInstances; i++) {
-		int32 px = WaterCellX(wx - ms_aWaterInstances[i].x);
-		int32 py = WaterCellY(wy - ms_aWaterInstances[i].y);
+	for (int i = 0; i < CWorld::ms_nMapInstances; i++) {
+		int32 px = WaterCellX(wx - CWorld::ms_aMapInstances[i].x);
+		int32 py = WaterCellY(wy - CWorld::ms_aMapInstances[i].y);
 
 		if (px >= 0 && px < WATER_PAGE_SIZE && py >= 0 && py < WATER_PAGE_SIZE)
 			return ms_aWaterPage[px][py];
@@ -786,36 +773,6 @@ CWaterLevel::GetCoarseBlock(int x, int y)
 	return NO_WATER;
 }
 
-static void
-LoadWaterInstances(void)
-{
-	int32 hFile;
-	char *line;
-	int32 n = 0;
-
-	hFile = CFileMgr::OpenFile("data\\watermaps.dat", "r");
-	if (hFile <= 0)
-		return;
-
-	while ((line = CFileLoader::LoadLine(hFile)) && n < MAX_WATER_INSTANCES) {
-		float x, y;
-
-		if (*line == '\0' || *line == ';' || *line == '#')
-			continue;
-
-		if (sscanf(line, "%f %f", &x, &y) != 2)
-			continue;
-
-		ms_aWaterInstances[n].x = x;
-		ms_aWaterInstances[n].y = y;
-		n++;
-	}
-
-	CFileMgr::CloseFile(hFile);
-
-	if (n > 0)
-		ms_nWaterInstances = n;
-}
 void
 CWaterLevel::LoadWaterFixes(void)
 {
@@ -923,13 +880,13 @@ CWaterLevel::DumpWaterAtPlayer(void)
 		printf(" z=%.1f", ms_aWaterZs[v]);
 	printf("\n");
 
-	for (int i = 0; i < ms_nWaterInstances; i++) {
-		int32 px = WaterCellX(pos.x - ms_aWaterInstances[i].x);
-		int32 py = WaterCellY(pos.y - ms_aWaterInstances[i].y);
+	for (int i = 0; i < CWorld::ms_nMapInstances; i++) {
+		int32 px = WaterCellX(pos.x - CWorld::ms_aMapInstances[i].x);
+		int32 py = WaterCellY(pos.y - CWorld::ms_aMapInstances[i].y);
 		bool inside = px >= 0 && px < WATER_PAGE_SIZE && py >= 0 && py < WATER_PAGE_SIZE;
 
 		printf("  instance %d offset (%.0f,%.0f): page cell (%d,%d)",
-			i, ms_aWaterInstances[i].x, ms_aWaterInstances[i].y, px, py);
+			i, CWorld::ms_aMapInstances[i].x, CWorld::ms_aMapInstances[i].y, px, py);
 		if (inside)
 			printf(" value %d", ms_aWaterPage[px][py]);
 		else

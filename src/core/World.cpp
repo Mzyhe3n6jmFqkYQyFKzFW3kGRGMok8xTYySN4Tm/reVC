@@ -25,8 +25,52 @@
 #include "TempColModels.h"
 #include "WaterLevel.h"
 #include "World.h"
+#include "FileMgr.h"
+#include "FileLoader.h"
 
 #define OBJECT_REPOSITION_OFFSET_Z 2.0f
+
+int32 CWorld::ms_nMapInstances = 2;
+CVector2D CWorld::ms_aMapInstances[MAX_MAP_INSTANCES] = {
+	CVector2D(0.0f, 0.0f),
+	CVector2D(8000.0f, 8000.0f),
+};
+static bool ms_bMapInstancesLoaded;
+
+void
+CWorld::LoadMapInstances(void)
+{
+	if (ms_bMapInstancesLoaded)
+		return;
+
+	ms_bMapInstancesLoaded = true;
+
+	int32 hFile = CFileMgr::OpenFile("data\\watermaps.dat", "r");
+	if (hFile <= 0)
+		return;
+
+	int32 n = 0;
+	char *line;
+
+	while ((line = CFileLoader::LoadLine(hFile)) && n < MAX_MAP_INSTANCES) {
+		float x, y;
+
+		if (*line == '\0' || *line == ';' || *line == '#')
+			continue;
+		if (sscanf(line, "%f %f", &x, &y) != 2)
+			continue;
+
+		ms_aMapInstances[n] = CVector2D(x, y);
+		n++;
+	}
+
+	CFileMgr::CloseFile(hFile);
+
+	if (n > 0)
+		ms_nMapInstances = n;
+
+	printf("map instances: %d\n", ms_nMapInstances);
+}
 
 CColPoint gaTempSphereColPoints[MAX_COLLISION_POINTS];
 
@@ -139,6 +183,7 @@ void
 CWorld::Initialise()
 {
 	CreateSectorStorage();
+	LoadMapInstances();
 	pIgnoreEntity = nil;
 	bDoingCarCollisions = false;
 	bSecondShift = false;
