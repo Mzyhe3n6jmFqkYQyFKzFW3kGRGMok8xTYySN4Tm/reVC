@@ -924,9 +924,9 @@ CWaterLevel::RenderWater()
 	float fHugeSectorMaxRenderDistSqr = SQR(fHugeSectorMaxRenderDist);
 	
 	float windAddUV = CWeather::WindClipped * 0.0005f + 0.0006f;
-	// the scroll is per frame, so scale it to keep the same speed at any frame
-	// rate; 1.0 at the 30 fps the game was tuned for
-	float frameScale = CTimer::GetTimeStep() * 0.6f;
+	// the scroll is per frame, so scale it by the real frame delta to keep the
+	// same speed at any frame rate (1.0 at the 30 fps the game was tuned for)
+	float frameScale = CTimer::GetFrameDelta() * 30.0f;
 	windAddUV *= frameScale;
 	
 	float fAngle = (CTimer::GetTimeInMilliseconds() & 4095) * (TWOPI / 4096.0f);
