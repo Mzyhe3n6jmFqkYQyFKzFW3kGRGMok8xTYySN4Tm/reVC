@@ -845,6 +845,27 @@ TeleportToMapCopy(void)
 	// finish the streaming synchronously, otherwise the LOD stand-ins are
 	// still visible for a moment and look like doubled geometry
 	CStreaming::LoadAllRequestedModels(false);
+
+	// look for a spot that is actually above the water, so a teleport next to
+	// an area that is mostly sea does not drop the player into it
+	float waterZ;
+	bool found = false;
+	for (int32 ring = 0; ring < 12 && !found; ring++) {
+		float radius = ring * 40.0f;
+		for (int32 step = 0; step < (ring == 0 ? 1 : 8); step++) {
+			float angle = step * (TWOPI / 8.0f);
+			CVector p(vNewPos.x + Sin(angle) * radius, vNewPos.y + Cos(angle) * radius, 0.0f);
+			float ground = CWorld::FindGroundZForCoord(p.x, p.y);
+			if (CWaterLevel::GetWaterLevel(p.x, p.y, ground, &waterZ, true) && ground < waterZ + 1.0f)
+				continue;
+			if (ground < -50.0f)
+				continue;
+			vNewPos = p;
+			found = true;
+			break;
+		}
+	}
+
 	vNewPos.z = CWorld::FindGroundZForCoord(vNewPos.x, vNewPos.y) + pEntityToTeleport->GetDistanceFromCentreOfMassToBaseOfModel();
 	pEntityToTeleport->Teleport(vNewPos);
 }

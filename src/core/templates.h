@@ -30,6 +30,11 @@ public:
 	}
 };
 
+// Pool storage helpers, implemented in Pools.cpp (keeps windows.h out of headers)
+void *PoolReserve(size_t bytes);
+void  PoolCommit(void *base, size_t offset, size_t bytes);
+void  PoolRelease(void *base, bool reserved);
+
 #define POOLFLAG_ID     0x7f
 #define POOLFLAG_ISFREE 0x80
 
@@ -39,19 +44,65 @@ class CPool
 	U     *m_entries;
 	uint8 *m_flags;
 	int32  m_size;
+	int32  m_capacity;
 	int32  m_allocPtr;
+	bool   m_reserved;
+
+	// Commit [from, to) so the extra slots can be used. Memory is reserved up
+	// front and only becomes real when the pool actually grows into it.
+	void CommitRange(int32 from, int32 to){
+#ifdef _WIN32
+		if(!m_reserved) return;
+		PoolCommit(m_entries, (size_t)from*sizeof(U), (size_t)(to-from)*sizeof(U));
+		PoolCommit(m_flags, (size_t)from, (size_t)(to-from));
+#else
+		(void)from; (void)to;
+#endif
+	}
+
+	static const int32 GROW_CHUNK = 2048;
 
 public:
-	CPool(int32 size, const char *name){
-		m_entries = (U*)new uint8[sizeof(U)*size];
-		m_flags = new uint8[size];
+	CPool(int32 size, const char *name, int32 capacity = 0){
+		if(capacity < size) capacity = size;
+		m_capacity = capacity;
 		m_size = size;
 		m_allocPtr = -1;
-		for(int i = 0; i < size; i++){
+		m_reserved = capacity > size;
+#ifdef _WIN32
+		if(m_reserved){
+			m_entries = (U*)PoolReserve((size_t)capacity*sizeof(U));
+			m_flags = (uint8*)PoolReserve((size_t)capacity);
+			CommitRange(0, size);
+		}else{
+			m_entries = (U*)new uint8[sizeof(U)*size];
+			m_flags = new uint8[size];
+		}
+#else
+		m_entries = (U*)new uint8[sizeof(U)*capacity];
+		m_flags = new uint8[capacity];
+#endif
+		for(int i = 0; i < m_size; i++){
 			SetId(i, 0);
 			SetIsFree(i, true);
 		}
 	}
+
+	// Grow the usable part of the pool. Returns false when the reserve is used up.
+	bool Grow(void){
+		if(m_size >= m_capacity) return false;
+		int32 next = m_size + GROW_CHUNK;
+		if(next > m_capacity) next = m_capacity;
+		CommitRange(m_size, next);
+		for(int32 i = m_size; i < next; i++){
+			SetId(i, 0);
+			SetIsFree(i, true);
+		}
+		m_size = next;
+		return true;
+	}
+
+	int32 GetCapacity(void) const { return m_capacity; }
 
 	int GetId(int i) const
 	{
@@ -80,34 +131,45 @@ public:
 	}
 	void Flush() {
 		if (m_size > 0) {
+#ifdef _WIN32
+			if(m_reserved){
+				PoolRelease(m_entries, true);
+				PoolRelease(m_flags, true);
+			}else{
+				delete[] (uint8*)m_entries;
+				delete[] m_flags;
+			}
+#else
 			delete[] (uint8*)m_entries;
 			delete[] m_flags;
+#endif
 			m_entries = nil;
 			m_flags = nil;
 			m_size = 0;
+			m_capacity = 0;
+			m_reserved = false;
 			m_allocPtr = 0;
 		}
 	}
 	int32 GetSize(void) const { return m_size; }
+
+	int32 FindFreeSlot(void){
+		for(int32 i = 0; i < m_size; i++)
+			if(GetIsFree(i))
+				return i;
+		return -1;
+	}
+
 	T *New(void){
-		bool wrapped = false;
-		do
-#ifdef FIX_BUGS
-			if (++m_allocPtr >= m_size) {
-				m_allocPtr = 0;
-				if (wrapped)
-					return nil;
-				wrapped = true;
-			}
-#else
-			if(++m_allocPtr == m_size){
-				if(wrapped)
-					return nil;
-				wrapped = true;
-				m_allocPtr = 0;
-			}
-#endif
-		while(!GetIsFree(m_allocPtr));
+		int32 i = FindFreeSlot();
+		if(i < 0){
+			if(!Grow())
+				return nil;
+			i = FindFreeSlot();
+			if(i < 0)
+				return nil;
+		}
+		m_allocPtr = i;
 		SetIsFree(m_allocPtr, false);
 		SetId(m_allocPtr, GetId(m_allocPtr)+1);
 		return (T*)&m_entries[m_allocPtr];

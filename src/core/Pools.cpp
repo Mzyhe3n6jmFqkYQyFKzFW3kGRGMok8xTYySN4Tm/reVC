@@ -17,6 +17,8 @@
 #include "MemoryHeap.h"
 #include "SaveBuf.h"
 
+
+
 CCPtrNodePool *CPools::ms_pPtrNodePool;
 CEntryInfoNodePool *CPools::ms_pEntryInfoNodePool;
 CPedPool *CPools::ms_pPedPool;
@@ -40,25 +42,25 @@ CPools::Initialise(void)
 {
 	PUSH_MEMID(MEMID_POOLS);
 	CHECKMEM("before pools");
-	ms_pPtrNodePool = new CCPtrNodePool(NUMPTRNODES, "PtrNode");
+	ms_pPtrNodePool = new CCPtrNodePool(NUMPTRNODES, "PtrNode", NUMPTRNODES*8);
 	CHECKMEM("after CPtrNodePool");
-	ms_pEntryInfoNodePool = new CEntryInfoNodePool(NUMENTRYINFOS, "EntryInfoNode");
+	ms_pEntryInfoNodePool = new CEntryInfoNodePool(NUMENTRYINFOS, "EntryInfoNode", NUMENTRYINFOS*8);
 	CHECKMEM("after CEntryInfoNodePool");
-	ms_pPedPool = new CPedPool(NUMPEDS, "Peds");
+	ms_pPedPool = new CPedPool(NUMPEDS, "Peds", NUMPEDS*4);
 	CHECKMEM("after CPedPool");
-	ms_pVehiclePool = new CVehiclePool(NUMVEHICLES, "Vehicles");
+	ms_pVehiclePool = new CVehiclePool(NUMVEHICLES, "Vehicles", NUMVEHICLES*4);
 	CHECKMEM("after CVehiclePool");
-	ms_pBuildingPool = new CBuildingPool(NUMBUILDINGS, "Buildings");
+	ms_pBuildingPool = new CBuildingPool(NUMBUILDINGS, "Buildings", NUMBUILDINGS*8);
 	CHECKMEM("after CBuildingPool");
-	ms_pTreadablePool = new CTreadablePool(NUMTREADABLES, "Treadables");
+	ms_pTreadablePool = new CTreadablePool(NUMTREADABLES, "Treadables", 64);
 	CHECKMEM("after CTreadablePool");
-	ms_pObjectPool = new CObjectPool(NUMOBJECTS, "Objects");
+	ms_pObjectPool = new CObjectPool(NUMOBJECTS, "Objects", NUMOBJECTS*8);
 	CHECKMEM("after CObjectPool");
-	ms_pDummyPool = new CDummyPool(NUMDUMMIES, "Dummys");
+	ms_pDummyPool = new CDummyPool(NUMDUMMIES, "Dummys", NUMDUMMIES*8);
 	CHECKMEM("after CDummyPool");
-	ms_pAudioScriptObjectPool = new CAudioScriptObjectPool(NUMAUDIOSCRIPTOBJECTS, "AudioScriptObj");
+	ms_pAudioScriptObjectPool = new CAudioScriptObjectPool(NUMAUDIOSCRIPTOBJECTS, "AudioScriptObj", NUMAUDIOSCRIPTOBJECTS*4);
 	CHECKMEM("after cAudioScriptObjectPool");
-	ms_pColModelPool = new CColModelPool(NUMCOLMODELS, "ColModel");
+	ms_pColModelPool = new CColModelPool(NUMCOLMODELS, "ColModel", NUMCOLMODELS*4);
 	CHECKMEM("after pools");
 	POP_MEMID();
 }
