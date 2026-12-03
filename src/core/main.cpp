@@ -10,6 +10,7 @@
 #endif
 
 #include "main.h"
+#include "interp.h"
 #include "CdStream.h"
 #include "General.h"
 #include "RwHelper.h"
@@ -1550,8 +1551,10 @@ Idle(void *arg)
 	CPointLights::InitPerFrame();
 
 	tbStartTimer(0, "CGame::Process");
-	if(CTimer::GetLogicTick())
+	if(CTimer::GetLogicTick()){
+		InterpSnapshotPrev();
 		CGame::Process();
+	}
 	tbEndTimer("CGame::Process");
 	POP_MEMID();
 
@@ -1597,6 +1600,7 @@ Idle(void *arg)
 			CRenderer::ClearForFrame();
 		}
 #endif
+		InterpApplyRender();
 		CRenderer::ConstructRenderList();
 		tbEndTimer("CnstrRenderList");
 

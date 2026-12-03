@@ -23,6 +23,7 @@ uint32 CTimer::m_LogicalFrameCounter;
 uint32 CTimer::m_LogicalFramesPassed;
 bool  CTimer::m_bLogicTick;
 float CTimer::m_fFrameDelta;
+float CTimer::m_fLogicFraction;
 #endif
 
 uint32 _nCyclesPerMS = 1;
@@ -141,6 +142,9 @@ void CTimer::Update(void)
 	// one logic tick per 1/30 s of real time, independently of the frame rate
 	m_fFrameDelta = (float)(dblUpdInMs / 1000.0);
 	m_bLogicTick = m_LogicalFramesPassed > 0;
+	m_fLogicFraction = (float)(frameTimeLogical / (1000.0 / 30.0));
+	if(m_fLogicFraction < 0.0f) m_fLogicFraction = 0.0f;
+	if(m_fLogicFraction > 1.0f) m_fLogicFraction = 1.0f;
 
 	frameTimeFraction += dblUpdInMs;
 	frameTimeFractionScaled += frameTime;

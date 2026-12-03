@@ -78,6 +78,18 @@ CMatrix::UpdateRW(void)
 	}
 }
 
+void
+CMatrix::UpdateRWFrom(const CMatrix &src)
+{
+	if (m_attachment) {
+		m_attachment->right = src.GetRight();
+		m_attachment->up = src.GetForward();
+		m_attachment->at = src.GetUp();
+		m_attachment->pos = src.GetPosition();
+		RwMatrixUpdate(m_attachment);
+	}
+}
+
 CMatrix&
 CMatrix::operator=(CMatrix const &rhs)
 {
