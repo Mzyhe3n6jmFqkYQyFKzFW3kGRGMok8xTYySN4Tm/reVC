@@ -1,0 +1,17 @@
+; Water exceptions applied on top of the water page.
+;
+; The page is the original waterpro.dat mask: 128x128 cells of 32 units, which
+; covers the whole original world. Every copy of the map (see the instance
+; table in WaterLevel.cpp) samples that same page, and any point that no page
+; covers is open sea, so the water has no finite extent and no grid limit.
+;
+; This file adds exceptions on top of that, in world coordinates:
+;
+;   hole  x1 y1              no water in the cell that contains x1 y1
+;   hole  x1 y1 x2 y2        no water in that rectangle
+;   water x1 y1 [x2 y2] [z]  water there, with the optional level z
+;
+; Later lines win over earlier ones. In game, the debug menu (Ctrl+M) has a
+; "Water" page: "Toggle hole/water here" appends a line for the cell under the
+; player, "Dump cell at player" prints what the page says, and "Reload
+; waterfix.dat" re-reads this file.

@@ -30,6 +30,7 @@
 #include "WaterLevel.h"
 #include "SurfaceTable.h"
 #include "WaterCreatures.h"
+#include <unordered_map>
 
 #define RwIm3DVertexSet_RGBA(vert, rgba) RwIm3DVertexSetRGBA(vert, rgba.red, rgba.green, rgba.blue, rgba.alpha) // (RwRGBAAssign(&(_dst)->color, &_src))
 
@@ -45,9 +46,122 @@ float _TEXTURE_WAKE_ADDV;
 int32 CWaterLevel::ms_nNoOfWaterLevels;
 float CWaterLevel::ms_aWaterZs[48];
 CRect CWaterLevel::ms_aWaterRects[48];
-int8 CWaterLevel::aWaterBlockList[MAX_LARGE_SECTORS][MAX_LARGE_SECTORS];
-int8 CWaterLevel::aWaterFineBlockList[MAX_SMALL_SECTORS][MAX_SMALL_SECTORS];
+int8 CWaterLevel::ms_aWaterPage[WATER_PAGE_SIZE][WATER_PAGE_SIZE];
+bool CWaterLevel::ms_bWaterPageLoaded;
+int32 CWaterLevel::ms_nOpenSeaLevel;
 bool CWaterLevel::WavesCalculatedThisFrame;
+
+// Where each copy of the map lives. A copy is a pure translation of the
+// original map, so every instance samples the same water page. data/watermaps.dat
+// overrides this list (one "dx dy" pair per line).
+#define MAX_WATER_INSTANCES 64
+static const int32 ms_nDefaultWaterInstances = 2;
+static struct { float x, y; } ms_aWaterInstances[MAX_WATER_INSTANCES] = {
+	{ 0.0f,    0.0f    },	// the original map
+	{ 8000.0f, 8000.0f },	// duplicate, see utils/iploffset.py
+};
+static int32 ms_nWaterInstances = ms_nDefaultWaterInstances;
+
+static void LoadWaterInstances(void);
+
+// Sparse exceptions on top of the page, keyed by absolute world cell.
+static std::unordered_map<uint64, int8> *ms_pWaterFixes;
+
+static inline int32
+WaterCellX(float worldX)
+{
+	return (int32)Floor((worldX + WATER_X_OFFSET - WATER_START_X) / SMALL_SECTOR_SIZE);
+}
+
+static inline int32
+WaterCellY(float worldY)
+{
+	return (int32)Floor((worldY - WATER_START_Y) / SMALL_SECTOR_SIZE);
+}
+
+static inline float
+WaterCellWorldX(int32 x)
+{
+	return WATER_START_X + x * SMALL_SECTOR_SIZE - WATER_X_OFFSET;
+}
+
+static inline float
+WaterCellWorldY(int32 y)
+{
+	return WATER_START_Y + y * SMALL_SECTOR_SIZE;
+}
+
+static inline uint64
+WaterCellKey(int32 x, int32 y)
+{
+	return ((uint64)(uint32)x << 32) | (uint32)y;
+}
+
+static int32
+WaterLevelIndex(float z)
+{
+	int32 i;
+
+	for (i = 0; i < CWaterLevel::ms_nNoOfWaterLevels; i++)
+		if (Abs(CWaterLevel::ms_aWaterZs[i] - z) < 0.01f)
+			return i;
+
+	if (CWaterLevel::ms_nNoOfWaterLevels < ARRAY_SIZE(CWaterLevel::ms_aWaterZs)) {
+		i = CWaterLevel::ms_nNoOfWaterLevels++;
+		CWaterLevel::ms_aWaterZs[i] = z;
+		return i;
+	}
+
+	return CWaterLevel::ms_nOpenSeaLevel;
+}
+
+static void
+AddWaterFixRect(int8 value, float x1, float y1, float x2, float y2)
+{
+	int32 cx1, cx2, cy1, cy2, cx, cy;
+
+	if (!ms_pWaterFixes)
+		return;
+
+	if (x1 > x2) { float t = x1; x1 = x2; x2 = t; }
+	if (y1 > y2) { float t = y1; y1 = y2; y2 = t; }
+
+	cx1 = WaterCellX(x1);
+	cx2 = WaterCellX(x2);
+	cy1 = WaterCellY(y1);
+	cy2 = WaterCellY(y2);
+
+	// a typo in the file must not turn into a million entries
+	if ((int64)(cx2 - cx1 + 1) * (cy2 - cy1 + 1) > 1 << 20) {
+		printf("waterfix: rect (%.0f,%.0f)-(%.0f,%.0f) is too big, ignored\n", x1, y1, x2, y2);
+		return;
+	}
+
+	for (cx = cx1; cx <= cx2; cx++)
+		for (cy = cy1; cy <= cy2; cy++)
+			(*ms_pWaterFixes)[WaterCellKey(cx, cy)] = value;
+}
+
+static void
+AppendWaterFixLine(int32 cellX, int32 cellY, int8 value)
+{
+	int32 fd;
+	char buf[128];
+	float x = WaterCellWorldX(cellX) + SMALL_SECTOR_SIZE * 0.5f;
+	float y = WaterCellWorldY(cellY) + SMALL_SECTOR_SIZE * 0.5f;
+
+	fd = CFileMgr::OpenFile("data\\waterfix.dat", "a");
+	if (fd <= 0)
+		return;
+
+	if (value == NO_WATER)
+		sprintf(buf, "hole %.1f %.1f\n", x, y);
+	else
+		sprintf(buf, "water %.1f %.1f %.1f\n", x, y, CWaterLevel::ms_aWaterZs[value]);
+
+	CFileMgr::Write(fd, buf, strlen(buf));
+	CFileMgr::CloseFile(fd);
+}
 
 
 bool CWaterLevel::RequireWavySector;
@@ -112,191 +226,152 @@ float fStartBlendDistanceAdd  = 64.0f;
 float fMinWaterAlphaMult      = -30.0f;
 
 
+// Size of the classic waterpro.dat: levels, zs, rects, 64x64 coarse grid and
+// the 128x128 fine grid that is the water page.
+#define WATERPRO_SIZE (4 + 48*4 + 48*16 + 64*64 + 128*128)
+
+static bool
+LoadWaterPageFromWaterPro(void)
+{
+	int32 hFile;
+	bool loaded = false;
+
+	hFile = CFileMgr::OpenFile("DATA\\waterpro.dat", "rb");
+	if (hFile <= 0)
+		return false;
+
+	if (CFileMgr::GetFileLength(hFile) == WATERPRO_SIZE) {
+		CFileMgr::Read(hFile, (char *)&CWaterLevel::ms_nNoOfWaterLevels, sizeof(CWaterLevel::ms_nNoOfWaterLevels));
+		CFileMgr::Read(hFile, (char *)CWaterLevel::ms_aWaterZs, sizeof(CWaterLevel::ms_aWaterZs));
+		CFileMgr::Read(hFile, (char *)CWaterLevel::ms_aWaterRects, sizeof(CWaterLevel::ms_aWaterRects));
+
+		if (CWaterLevel::ms_nNoOfWaterLevels > 0 && CWaterLevel::ms_nNoOfWaterLevels <= 48 &&
+		    CFileMgr::Seek(hFile, 64 * 64, SEEK_CUR) &&
+		    CFileMgr::Read(hFile, (char *)CWaterLevel::ms_aWaterPage, sizeof(CWaterLevel::ms_aWaterPage)) == sizeof(CWaterLevel::ms_aWaterPage))
+			loaded = true;
+		else
+			CWaterLevel::ms_nNoOfWaterLevels = 0;
+	}
+
+	CFileMgr::CloseFile(hFile);
+
+	if (loaded) {
+		CWaterLevel::ms_bWaterPageLoaded = true;
+		printf("Water page loaded from waterpro.dat\n");
+	}
+
+	return loaded;
+}
+
+// Fallback for installs without waterpro.dat: classify the page from water.dat
+// the way this code always did. Everything outside the page is open sea, so
+// this only has to cover the original world.
+static void
+BuildWaterPageFromWaterDat(Const char *pWaterDat)
+{
+	int32 hFile;
+	char *line;
+	int32 x, y, i;
+
+	printf("Init waterlevels from %s\n", pWaterDat);
+
+	memset(CWaterLevel::ms_aWaterPage, NO_WATER, sizeof(CWaterLevel::ms_aWaterPage));
+
+	// collision is streamed in VC, and the classification below needs all of it
+	CColStore::LoadAllCollision();
+
+	CFileMgr::SetDir("");
+	hFile = CFileMgr::OpenFile(pWaterDat, "r");
+
+	if (hFile > 0) {
+		while ((line = CFileLoader::LoadLine(hFile))) {
+			if (*line && *line != ';' && !strstr(line, "* ;end of file")) {
+				float z, l, b, r, t;
+				sscanf(line, "%f %f %f %f %f", &z, &l, &b, &r, &t);
+				CWaterLevel::AddWaterLevel(l, b, r, t, z);
+			}
+		}
+
+		CFileMgr::CloseFile(hFile);
+	}
+
+	for (i = 0; i < CWaterLevel::ms_nNoOfWaterLevels; i++) {
+		int32 l = WaterCellX(CWaterLevel::ms_aWaterRects[i].left);
+		int32 r = WaterCellX(CWaterLevel::ms_aWaterRects[i].right) + 1;
+		int32 t = WaterCellY(CWaterLevel::ms_aWaterRects[i].top);
+		int32 b = WaterCellY(CWaterLevel::ms_aWaterRects[i].bottom) + 1;
+
+		l = Clamp(l, 0, WATER_PAGE_SIZE - 1);
+		r = Clamp(r, 0, WATER_PAGE_SIZE - 1);
+		t = Clamp(t, 0, WATER_PAGE_SIZE - 1);
+		b = Clamp(b, 0, WATER_PAGE_SIZE - 1);
+
+		for (x = l; x <= r; x++)
+			for (y = t; y <= b; y++)
+				CWaterLevel::ms_aWaterPage[x][y] = i;
+	}
+
+	// remove tiles obscured by land, same test the original startup pass used
+	for (x = 0; x < WATER_PAGE_SIZE; x++) {
+		float worldX = WaterCellWorldX(x);
+
+		for (y = 0; y < WATER_PAGE_SIZE; y++) {
+			int32 i2;
+
+			if (CWaterLevel::ms_aWaterPage[x][y] < 0)
+				continue;
+
+			float worldY = WaterCellWorldY(y);
+
+			for (i2 = 0; i2 <= 8; i2 += 4) {
+				for (int32 j = 0; j <= 8; j += 4) {
+					CVector worldPos(worldX + i2 * (SMALL_SECTOR_SIZE / 8),
+					                 worldY + j * (SMALL_SECTOR_SIZE / 8),
+					                 CWaterLevel::ms_aWaterZs[CWaterLevel::ms_aWaterPage[x][y]]);
+
+					if (!CWaterLevel::WaterLevelAccordingToRectangles(worldPos.x, worldPos.y) ||
+					    CWaterLevel::TestVisibilityForFineWaterBlocks(worldPos))
+						continue;
+
+					i2 = 1000;
+					break;
+				}
+			}
+
+			if (i2 < 1000)
+				CWaterLevel::ms_aWaterPage[x][y] = NO_WATER;
+		}
+	}
+
+	CColStore::RemoveAllCollision();
+}
+
 void
 CWaterLevel::Initialise(Const char *pWaterDat)
 {
 	ms_nNoOfWaterLevels = 0;
-	
-#ifdef MASTER
-	int32 hFile = -1;
+	ms_nOpenSeaLevel = -1;
+	ms_bWaterPageLoaded = false;
 
-	do
-	{
-		hFile = CFileMgr::OpenFile("DATA\\waterpro.dat", "rb");
+	// The page is the original waterpro.dat mask. Everything outside it is
+	// open sea, so the water no longer depends on the size of a grid.
+	if (!LoadWaterPageFromWaterPro())
+		BuildWaterPageFromWaterDat(pWaterDat);
+
+	LoadWaterInstances();
+
+	// open sea uses the level the original sea does (6.0 in the shipped
+	// waterpro.dat), so the horizon matches the coastline
+	if (ms_nNoOfWaterLevels > 0)
+		ms_nOpenSeaLevel = 0;
+	else {
+		ms_nOpenSeaLevel = 0;
+		ms_nNoOfWaterLevels = 1;
+		ms_aWaterZs[0] = 6.0f;
 	}
-	while ( hFile < 0 );
-#else
-	// waterpro.dat is a precomputed copy of water.dat: the water levels, the
-	// rectangles and the fully classified 128x128 block grid. It goes stale as
-	// soon as the grid size or the map changes, so only use it with the
-	// original grid and fall back to parsing water.dat otherwise.
-	int32 hFile = -1;
-	if (MAX_SMALL_SECTORS == 128)
-		hFile = CFileMgr::OpenFile("DATA\\waterpro.dat", "rb");
-#endif
-	
-	if (hFile > 0)
-	{
-		CFileMgr::Read(hFile, (char *)&ms_nNoOfWaterLevels, sizeof(ms_nNoOfWaterLevels));
-		CFileMgr::Read(hFile, (char *)ms_aWaterZs,	sizeof(ms_aWaterZs));
-		CFileMgr::Read(hFile, (char *)ms_aWaterRects, sizeof(ms_aWaterRects));
-		CFileMgr::Read(hFile, (char *)aWaterBlockList, sizeof(aWaterBlockList));
-		CFileMgr::Read(hFile, (char *)aWaterFineBlockList, sizeof(aWaterFineBlockList));
-		CFileMgr::CloseFile(hFile);
-	}
-#ifndef MASTER
-	else
-	{
-		printf("Init waterlevels\n");
 
-		// collision is streamed in VC
-		CColStore::LoadAllCollision();
+	LoadWaterFixes();
 
-		CFileMgr::SetDir("");
-		hFile = CFileMgr::OpenFile(pWaterDat, "r");
-
-		char *line;
-
-		while ((line = CFileLoader::LoadLine(hFile)))
-		{
-			if (*line && *line != ';' && !strstr(line, "* ;end of file"))
-			{
-				float z, l, b, r, t;
-				sscanf(line, "%f %f %f %f %f", &z, &l, &b, &r, &t);
-				AddWaterLevel(l, b, r, t, z);
-			}
-		}
-
-		CFileMgr::CloseFile(hFile);
-
-		for (int32 x = 0; x < MAX_SMALL_SECTORS; x++)
-		{
-			for (int32 y = 0; y < MAX_SMALL_SECTORS; y++)
-			{
-				aWaterFineBlockList[x][y] = NO_WATER;
-			}
-		}
-
-		// rasterize water rects read from file
-		for (int32 i = 0; i < ms_nNoOfWaterLevels; i++)
-		{
-			// WATER_HUGE_X only produced fine block indices by coincidence
-			// when the grid was 128x128; use the fine block conversion so the
-			// rects rasterize correctly at any grid size
-			int32 l = WATER_TO_SMALL_SECTOR_X(ms_aWaterRects[i].left + WATER_X_OFFSET);
-			int32 r = WATER_TO_SMALL_SECTOR_X(ms_aWaterRects[i].right + WATER_X_OFFSET) + 1.0f;
-			int32 t = WATER_TO_SMALL_SECTOR_Y(ms_aWaterRects[i].top);
-			int32 b = WATER_TO_SMALL_SECTOR_Y(ms_aWaterRects[i].bottom) + 1.0f;
-
-			l = Clamp(l, 0, MAX_SMALL_SECTORS - 1);
-			r = Clamp(r, 0, MAX_SMALL_SECTORS - 1);
-			t = Clamp(t, 0, MAX_SMALL_SECTORS - 1);
-			b = Clamp(b, 0, MAX_SMALL_SECTORS - 1);
-
-			for (int32 x = l; x <= r; x++)
-			{
-				for (int32 y = t; y <= b; y++)
-				{
-					aWaterFineBlockList[x][y] = i;
-				}
-			}
-		}
-
-		// remove tiles that are obscured by land
-		for (int32 x = 0; x < MAX_SMALL_SECTORS; x++)
-		{
-			float worldX = WATER_START_X + x * SMALL_SECTOR_SIZE - WATER_X_OFFSET;
-
-			for (int32 y = 0; y < MAX_SMALL_SECTORS; y++)
-			{
-				if (CWaterLevel::aWaterFineBlockList[x][y] >= 0)
-				{
-					float worldY = WATER_START_Y + y * SMALL_SECTOR_SIZE;
-
-					// Outside the original map there is nothing to obscure the
-					// water, and the sampling radius reaches into the coast, so
-					// the whole outer sea was being removed. Keep it.
-					bool insideOldMap =
-						worldX + SMALL_SECTOR_SIZE > WORLD_MIN_X && worldX < WORLD_MAX_X &&
-						worldY + SMALL_SECTOR_SIZE > WORLD_MIN_Y && worldY < WORLD_MAX_Y;
-					if (!insideOldMap)
-						continue;
-
-					int32 i;
-					for (i = 0; i <= 8; i += 4)
-					{
-						for (int32 j = 0; j <= 8; j += 4)
-						{
-							CVector worldPos = CVector(worldX + i * (SMALL_SECTOR_SIZE / 8), worldY + j * (SMALL_SECTOR_SIZE / 8), ms_aWaterZs[aWaterFineBlockList[x][y]]);
-
-							if ((!WaterLevelAccordingToRectangles(worldPos.x, worldPos.y) || TestVisibilityForFineWaterBlocks(worldPos)))
-								continue;
-
-							// at least one point in the tile wasn't blocked, so don't remove water
-							i = 1000;
-							break;
-						}
-					}
-
-					if (i < 1000)
-						aWaterFineBlockList[x][y] = NO_WATER;
-				}
-			}
-		}
-
-		// The isolated water pass floods from the grid corner and drops every
-		// water cell it cannot reach. With a map that is bigger than the
-		// original one the coastline cuts the outer sea into pieces, so large
-		// areas of open water were being deleted. Keep the water instead;
-		// stray patches look better than a missing ocean.
-		//RemoveIsolatedWater();
-
-		// calculate coarse tiles from fine tiles
-		for (int32 x = 0; x < MAX_LARGE_SECTORS; x++)
-		{
-			for (int32 y = 0; y < MAX_LARGE_SECTORS; y++)
-			{
-				if (aWaterFineBlockList[x * 2][y * 2] >= 0)
-				{
-					aWaterBlockList[x][y] = aWaterFineBlockList[x * 2][y * 2];
-				}
-				else if (aWaterFineBlockList[x * 2 + 1][y * 2] >= 0)
-				{
-					aWaterBlockList[x][y] = aWaterFineBlockList[x * 2 + 1][y * 2];
-				}
-				else if (aWaterFineBlockList[x * 2][y * 2 + 1] >= 0)
-				{
-					aWaterBlockList[x][y] = aWaterFineBlockList[x * 2][y * 2 + 1];
-				}
-				else if (aWaterFineBlockList[x * 2 + 1][y * 2 + 1] >= 0)
-				{
-					aWaterBlockList[x][y] = aWaterFineBlockList[x * 2 + 1][y * 2 + 1];
-				}
-				else
-				{
-					aWaterBlockList[x][y] = NO_WATER;
-				}
-			}
-		}
-
-		hFile = CFileMgr::OpenFileForWriting("data\\waterpro.dat");
-
-		if (hFile > 0)
-		{
-			CFileMgr::Write(hFile, (char *)&ms_nNoOfWaterLevels, sizeof(ms_nNoOfWaterLevels));
-			CFileMgr::Write(hFile, (char *)ms_aWaterZs, sizeof(ms_aWaterZs));
-			CFileMgr::Write(hFile, (char *)ms_aWaterRects, sizeof(ms_aWaterRects));
-			CFileMgr::Write(hFile, (char *)aWaterBlockList, sizeof(aWaterBlockList));
-			CFileMgr::Write(hFile, (char *)aWaterFineBlockList, sizeof(aWaterFineBlockList));
-
-			CFileMgr::CloseFile(hFile);
-		}
-
-		// collision is streamed in VC
-		CColStore::RemoveAllCollision();
-	}
-#endif
-	
 	CTxdStore::PushCurrentTxd();
 
 	int32 slot = CTxdStore::FindTxdSlot("particle");
@@ -566,6 +641,9 @@ CWaterLevel::DestroyWavyAtomic()
 void
 CWaterLevel::AddWaterLevel(float fXLeft, float fYBottom, float fXRight, float fYTop, float fLevel)
 {
+	if (ms_nNoOfWaterLevels >= ARRAY_SIZE(ms_aWaterZs))
+		return;
+
 	ms_aWaterRects[ms_nNoOfWaterLevels] = CRect(fXLeft, fYBottom, fXRight, fYTop);
 	ms_aWaterZs[ms_nNoOfWaterLevels] = fLevel;
 	ms_nNoOfWaterLevels++;
@@ -654,93 +732,208 @@ CWaterLevel::TestVisibilityForFineWaterBlocks(const CVector &worldPos)
 	return true;
 }
 
-void
-CWaterLevel::RemoveIsolatedWater()
-{
-	bool (*isConnected)[MAX_SMALL_SECTORS] = new bool[MAX_SMALL_SECTORS][MAX_SMALL_SECTORS];
-
-	for (int32 x = 0; x < MAX_SMALL_SECTORS; x++)
-	{
-		for (int32 y = 0; y < MAX_SMALL_SECTORS; y++)
-		{
-			isConnected[x][y] = false;
-		}
-	}
-
-	isConnected[0][0] = true;
-	bool keepGoing;
-
-	do
-	{
-		keepGoing = false;
-
-		for (int32 x = 0; x < MAX_SMALL_SECTORS; x++)
-		{
-			for (int32 y = 0; y < MAX_SMALL_SECTORS; y++)
-			{
-				if (aWaterFineBlockList[x][y] < 0 || isConnected[x][y])
-					continue;
-
-				if (x > 0 && isConnected[x - 1][y])
-				{
-					isConnected[x][y] = true;
-					keepGoing = true;
-				}
-
-				if (y > 0 && isConnected[x][y - 1])
-				{
-					isConnected[x][y] = true;
-					keepGoing = true;
-				}
-
-				if (x + 1 < MAX_SMALL_SECTORS && isConnected[x + 1][y])
-				{
-					isConnected[x][y] = true;
-					keepGoing = true;
-				}
-
-				if (y + 1 < MAX_SMALL_SECTORS && isConnected[x][y + 1])
-				{
-					isConnected[x][y] = true;
-					keepGoing = true;
-				}
-			}
-		}
-	}
-	while (keepGoing);
-
-	int32 numRemoved = 0;
-
-	for (int32 x = 0; x < MAX_SMALL_SECTORS; x++)
-	{
-		for (int32 y = 0; y < MAX_SMALL_SECTORS; y++)
-		{
-			if (aWaterFineBlockList[x][y] >= 0 && !isConnected[x][y] && ms_aWaterZs[aWaterFineBlockList[x][y]] == 6.0f)
-			{
-				numRemoved++;
-				aWaterFineBlockList[x][y] = NO_WATER;
-			}
-		}
-	}
-
-	printf("Removed %d isolated patches of water\n", numRemoved);
-
-	delete[] isConnected;
-}
 #endif
+
+// One page is the original map's water mask. A world position is translated
+// into the page frame of every map instance; whatever no instance covers is
+// open sea, which is what lets the water be everywhere without a bigger grid.
+int8
+CWaterLevel::GetBlock(int x, int y)
+{
+	if (ms_pWaterFixes && !ms_pWaterFixes->empty()) {
+		auto it = ms_pWaterFixes->find(WaterCellKey(x, y));
+
+		if (it != ms_pWaterFixes->end())
+			return it->second;
+	}
+
+	float wx = WaterCellWorldX(x) + SMALL_SECTOR_SIZE * 0.5f;
+	float wy = WaterCellWorldY(y) + SMALL_SECTOR_SIZE * 0.5f;
+
+	for (int i = 0; i < ms_nWaterInstances; i++) {
+		int32 px = WaterCellX(wx - ms_aWaterInstances[i].x);
+		int32 py = WaterCellY(wy - ms_aWaterInstances[i].y);
+
+		if (px >= 0 && px < WATER_PAGE_SIZE && py >= 0 && py < WATER_PAGE_SIZE)
+			return ms_aWaterPage[px][py];
+	}
+
+	return ms_nOpenSeaLevel;
+}
+
+int8
+CWaterLevel::GetCoarseBlock(int x, int y)
+{
+	int8 b;
+
+	if ((b = GetBlock(2*x + 0, 2*y + 0)) >= 0) return b;
+	if ((b = GetBlock(2*x + 1, 2*y + 0)) >= 0) return b;
+	if ((b = GetBlock(2*x + 0, 2*y + 1)) >= 0) return b;
+	if ((b = GetBlock(2*x + 1, 2*y + 1)) >= 0) return b;
+
+	return NO_WATER;
+}
+
+static void
+LoadWaterInstances(void)
+{
+	int32 hFile;
+	char *line;
+	int32 n = 0;
+
+	hFile = CFileMgr::OpenFile("data\\watermaps.dat", "r");
+	if (hFile <= 0)
+		return;
+
+	while ((line = CFileLoader::LoadLine(hFile)) && n < MAX_WATER_INSTANCES) {
+		float x, y;
+
+		if (*line == '\0' || *line == ';' || *line == '#')
+			continue;
+
+		if (sscanf(line, "%f %f", &x, &y) != 2)
+			continue;
+
+		ms_aWaterInstances[n].x = x;
+		ms_aWaterInstances[n].y = y;
+		n++;
+	}
+
+	CFileMgr::CloseFile(hFile);
+
+	if (n > 0)
+		ms_nWaterInstances = n;
+}
+void
+CWaterLevel::LoadWaterFixes(void)
+{
+	int32 hFile;
+	char *line;
+
+	if (!ms_pWaterFixes)
+		ms_pWaterFixes = new std::unordered_map<uint64, int8>;
+	else
+		ms_pWaterFixes->clear();
+
+	hFile = CFileMgr::OpenFile("data\\waterfix.dat", "r");
+	if (hFile <= 0)
+		return;
+
+	while ((line = CFileLoader::LoadLine(hFile))) {
+		float x1, y1, x2, y2, z;
+		int n;
+
+		if (*line == '\0' || *line == ';' || *line == '#')
+			continue;
+
+		if (strncmp(line, "hole", 4) == 0) {
+			n = sscanf(line + 4, "%f %f %f %f", &x1, &y1, &x2, &y2);
+
+			if (n == 2)
+				x2 = x1, y2 = y1;
+			else if (n != 4)
+				continue;
+
+			AddWaterFixRect(NO_WATER, x1, y1, x2, y2);
+		}
+		else if (strncmp(line, "water", 5) == 0) {
+			int8 level = ms_nOpenSeaLevel;
+
+			n = sscanf(line + 5, "%f %f %f %f %f", &x1, &y1, &x2, &y2, &z);
+
+			if (n == 3) {
+				x2 = x1, y2 = y1;
+				level = WaterLevelIndex(z);
+			}
+			else if (n == 5)
+				level = WaterLevelIndex(z);
+			else if (n == 2)
+				x2 = x1, y2 = y1;
+			else if (n != 4)
+				continue;
+
+			AddWaterFixRect(level, x1, y1, x2, y2);
+		}
+	}
+
+	CFileMgr::CloseFile(hFile);
+	printf("waterfix: %d cells\n", (int)ms_pWaterFixes->size());
+}
+
+void
+CWaterLevel::ToggleWaterFixAtPlayer(void)
+{
+	CEntity *player = FindPlayerEntity();
+
+	if (!player)
+		return;
+
+	CVector pos = player->GetPosition();
+	int32 cx = WaterCellX(pos.x);
+	int32 cy = WaterCellY(pos.y);
+	int8 value = GetBlock(cx, cy) >= 0 ? NO_WATER : ms_nOpenSeaLevel;
+
+	(*ms_pWaterFixes)[WaterCellKey(cx, cy)] = value;
+	AppendWaterFixLine(cx, cy, value);
+
+	printf("waterfix: cell (%d,%d) world (%.0f,%.0f) -> %s", cx, cy,
+		WaterCellWorldX(cx) + SMALL_SECTOR_SIZE * 0.5f,
+		WaterCellWorldY(cy) + SMALL_SECTOR_SIZE * 0.5f,
+		value == NO_WATER ? "hole" : "water");
+	if (value != NO_WATER)
+		printf(" z=%.1f", ms_aWaterZs[value]);
+	printf("\n");
+}
+
+void
+CWaterLevel::DumpWaterAtPlayer(void)
+{
+	CEntity *player = FindPlayerEntity();
+
+	if (!player)
+		return;
+
+	CVector pos = player->GetPosition();
+	int32 cx = WaterCellX(pos.x);
+	int32 cy = WaterCellY(pos.y);
+	int8 v = GetBlock(cx, cy);
+	bool edited = ms_pWaterFixes && ms_pWaterFixes->count(WaterCellKey(cx, cy)) != 0;
+
+	printf("water dump: player (%.1f, %.1f, %.1f)\n", pos.x, pos.y, pos.z);
+	printf("  page: %s, open sea z %.1f\n",
+		ms_bWaterPageLoaded ? "waterpro.dat" : "water.dat",
+		ms_aWaterZs[ms_nOpenSeaLevel]);
+	printf("  cell (%d,%d) centre (%.1f,%.1f) value %d%s", cx, cy,
+		WaterCellWorldX(cx) + SMALL_SECTOR_SIZE * 0.5f,
+		WaterCellWorldY(cy) + SMALL_SECTOR_SIZE * 0.5f,
+		v, edited ? " (edited)" : "");
+	if (v >= 0)
+		printf(" z=%.1f", ms_aWaterZs[v]);
+	printf("\n");
+
+	for (int i = 0; i < ms_nWaterInstances; i++) {
+		int32 px = WaterCellX(pos.x - ms_aWaterInstances[i].x);
+		int32 py = WaterCellY(pos.y - ms_aWaterInstances[i].y);
+		bool inside = px >= 0 && px < WATER_PAGE_SIZE && py >= 0 && py < WATER_PAGE_SIZE;
+
+		printf("  instance %d offset (%.0f,%.0f): page cell (%d,%d)",
+			i, ms_aWaterInstances[i].x, ms_aWaterInstances[i].y, px, py);
+		if (inside)
+			printf(" value %d", ms_aWaterPage[px][py]);
+		else
+			printf(" outside page");
+		printf("\n");
+	}
+}
+
 
 bool
 CWaterLevel::GetWaterLevel(float fX, float fY, float fZ, float *pfOutLevel, bool bDontCheckZ)
 {
-	int32 x = WATER_TO_SMALL_SECTOR_X(fX + WATER_X_OFFSET);
-	int32 y = WATER_TO_SMALL_SECTOR_Y(fY);
-		
-#ifdef FIX_BUGS
-	if ( x < 0 || x >= MAX_SMALL_SECTORS ) return false;
-	if ( y < 0 || y >= MAX_SMALL_SECTORS ) return false;
-#endif
+	int32 x = WaterCellX(fX);
+	int32 y = WaterCellY(fY);
 
-	int8 nBlock = aWaterFineBlockList[x][y];
+	int8 nBlock = GetBlock(x, y);
 
 	if ( nBlock == NO_WATER )
 		return false;
@@ -774,15 +967,10 @@ CWaterLevel::GetWaterLevel(float fX, float fY, float fZ, float *pfOutLevel, bool
 bool
 CWaterLevel::GetWaterLevelNoWaves(float fX, float fY, float fZ, float *pfOutLevel)
 {
-	int32 x = WATER_TO_SMALL_SECTOR_X(fX + WATER_X_OFFSET);
-	int32 y = WATER_TO_SMALL_SECTOR_Y(fY);
-		
-#ifdef FIX_BUGS
-	if ( x < 0 || x >= MAX_SMALL_SECTORS ) return false;
-	if ( y < 0 || y >= MAX_SMALL_SECTORS ) return false;
-#endif
-	
-	int8 nBlock = aWaterFineBlockList[x][y];
+	int32 x = WaterCellX(fX);
+	int32 y = WaterCellY(fY);
+
+	int8 nBlock = GetBlock(x, y);
 		
 	if ( nBlock == NO_WATER )
 		return false;
@@ -873,40 +1061,13 @@ _GetCamBounds(bool *bUseCamStartY, bool *bUseCamEndY, bool *bUseCamStartX, bool 
 inline bool 
 _IsColideWithBlock(int32 x, int32 y, int32 &block)
 {
-	block = CWaterLevel::aWaterFineBlockList[x + 0][y + 0];
-	if (block >= 0)
-		return true;
+	for (int32 i = 0; i < 3; i++) {
+		for (int32 j = 0; j < 3; j++) {
+			block = CWaterLevel::GetBlock(x + i, y + j);
 
-	block = CWaterLevel::aWaterFineBlockList[x + 0][y + 1];
-	if (block >= 0)
-	{
-		block = CWaterLevel::aWaterFineBlockList[x + 0][y + 2];
-		if (block >= 0)
-			return true;
-	}
-
-	block = CWaterLevel::aWaterFineBlockList[x + 1][y + 0];
-	if (block >= 0)
-		return true;
-
-	block = CWaterLevel::aWaterFineBlockList[x + 1][y + 1];
-	if (block >= 0)
-	{
-		block = CWaterLevel::aWaterFineBlockList[x + 1][y + 2];
-		if (block >= 0)
-			return true;
-	}
-
-	block = CWaterLevel::aWaterFineBlockList[x + 2][y + 0];
-	if (block >= 0)
-		return true;
-
-	block = CWaterLevel::aWaterFineBlockList[x + 2][y + 1];
-	if (block >= 0)
-	{
-		block = CWaterLevel::aWaterFineBlockList[x + 2][y + 2];
-		if (block >= 0)
-			return true;
+			if (block >= 0)
+				return true;
+		}
 	}
 
 	return false;
@@ -1006,33 +1167,32 @@ CWaterLevel::RenderWater()
 	
 	CVector2D camPos(TheCamera.GetPosition().x, TheCamera.GetPosition().y);
 
-	int32 nStartX = WATER_TO_HUGE_SECTOR_X(camPos.x - fHugeSectorMaxRenderDist + WATER_X_OFFSET);
-	int32 nEndX   = WATER_TO_HUGE_SECTOR_X(camPos.x + fHugeSectorMaxRenderDist + WATER_X_OFFSET) + 1;
-	int32 nStartY = WATER_TO_HUGE_SECTOR_Y(camPos.y - fHugeSectorMaxRenderDist);
-	int32 nEndY   = WATER_TO_HUGE_SECTOR_Y(camPos.y + fHugeSectorMaxRenderDist) + 1;
+	int32 nStartX = WaterCellX(camPos.x - fHugeSectorMaxRenderDist);
+	int32 nEndX   = WaterCellX(camPos.x + fHugeSectorMaxRenderDist) + 1;
+	int32 nStartY = WaterCellY(camPos.y - fHugeSectorMaxRenderDist);
+	int32 nEndY   = WaterCellY(camPos.y + fHugeSectorMaxRenderDist) + 1;
 	
 	if ( bUseCamStartX )
-		nStartX = WATER_TO_HUGE_SECTOR_X(camPos.x + WATER_X_OFFSET);
+		nStartX = WaterCellX(camPos.x);
 	if ( bUseCamEndX )
-		nEndX   = WATER_TO_HUGE_SECTOR_X(camPos.x + WATER_X_OFFSET);
+		nEndX   = WaterCellX(camPos.x);
 	if ( bUseCamStartY )
-		nStartY = WATER_TO_HUGE_SECTOR_Y(camPos.y);
+		nStartY = WaterCellY(camPos.y);
 	if ( bUseCamEndY )                             
-		nEndY   = WATER_TO_HUGE_SECTOR_Y(camPos.y);
+		nEndY   = WaterCellY(camPos.y);
 
-	nStartX = Clamp(nStartX, 0, MAX_HUGE_SECTORS - 1);
-	nEndX   = Clamp(nEndX,   0, MAX_HUGE_SECTORS - 1);
-	nStartY = Clamp(nStartY, 0, MAX_HUGE_SECTORS - 1);
-	nEndY   = Clamp(nEndY,   0, MAX_HUGE_SECTORS - 1);
+	// no clamp to a grid size: the page lookups answer for any coordinate
 	
 	for ( int32 x = nStartX; x <= nEndX; x++ )
 	{
 		for ( int32 y = nStartY; y <= nEndY; y++ )
 		{
-			if (   aWaterBlockList[2*x+0][2*y+0] >= 0
-				|| aWaterBlockList[2*x+1][2*y+0] >= 0
-				|| aWaterBlockList[2*x+0][2*y+1] >= 0
-				|| aWaterBlockList[2*x+1][2*y+1] >= 0 )
+			int8 b00 = GetCoarseBlock(2*x+0, 2*y+0);
+			int8 b10 = GetCoarseBlock(2*x+1, 2*y+0);
+			int8 b01 = GetCoarseBlock(2*x+0, 2*y+1);
+			int8 b11 = GetCoarseBlock(2*x+1, 2*y+1);
+
+			if ( b00 >= 0 || b10 >= 0 || b01 >= 0 || b11 >= 0 )
 			{
 				float fX = WATER_FROM_HUGE_SECTOR_X(x) - WATER_X_OFFSET;
 				float fY = WATER_FROM_HUGE_SECTOR_Y(y);
@@ -1050,19 +1210,12 @@ CWaterLevel::RenderWater()
 #endif
 
 
-						float fZ;
+						float fZ = 0.0f;
 
-						if ( aWaterBlockList[2*x+0][2*y+0] >= 0 )
-							fZ = ms_aWaterZs[ aWaterBlockList[2*x+0][2*y+0] ];
-
-						if ( aWaterBlockList[2*x+1][2*y+0] >= 0 )
-							fZ = ms_aWaterZs[ aWaterBlockList[2*x+1][2*y+0] ];
-
-						if ( aWaterBlockList[2*x+0][2*y+1] >= 0 )
-							fZ = ms_aWaterZs[ aWaterBlockList[2*x+0][2*y+1] ];
-
-						if ( aWaterBlockList[2*x+1][2*y+1] >= 0 )
-							fZ = ms_aWaterZs[ aWaterBlockList[2*x+1][2*y+1] ];
+						if ( b00 >= 0 ) fZ = ms_aWaterZs[b00];
+						if ( b10 >= 0 ) fZ = ms_aWaterZs[b10];
+						if ( b01 >= 0 ) fZ = ms_aWaterZs[b01];
+						if ( b11 >= 0 ) fZ = ms_aWaterZs[b11];
 						
 						if ( fHugeSectorDistToCamSqr >= SQR(500.0f) )
 						{
@@ -1102,101 +1255,37 @@ CWaterLevel::RenderWater()
 	bottom -> top && left -> right
 	*/
 
-	for ( int32 x = 0; x < 26; x++ )
+	// Far sea plate. The near water only reaches the draw distance, so a ring
+	// of 256 unit quads follows the camera and fills the horizon instead of
+	// sitting at fixed coordinates around the original map. It is drawn at
+	// z=0, below every piece of land, so it cannot cover the map.
 	{
-		for ( int32 y = 0; y < 5; y++ )
+		const float fRingStep = EXTRAHUGE_SECTOR_SIZE;
+		const int32 nRingInner = 8;
+		const int32 nRingOuter = 20;
+		float fRingX = Floor(camPos.x / fRingStep) * fRingStep;
+		float fRingY = Floor(camPos.y / fRingStep) * fRingStep;
+
+		for ( int32 x = -nRingOuter; x <= nRingOuter; x++ )
 		{
-			float fX = WATER_SIGN_X(float(x) * EXTRAHUGE_SECTOR_SIZE) - 1280.0f - WATER_X_OFFSET;
-			float fY = WATER_SIGN_Y(float(y) * EXTRAHUGE_SECTOR_SIZE) - 1280.0f;
-			
-			if ( !bUseCamStartY )
+			for ( int32 y = -nRingOuter; y <= nRingOuter; y++ )
 			{
-				CVector2D vecExtraHugeSectorCentre(fX + EXTRAHUGE_SECTOR_SIZE/2, fY + EXTRAHUGE_SECTOR_SIZE/2);
-				
-				float fCamDistToSector = (vecExtraHugeSectorCentre - camPos).Magnitude();
-				
-				if ( fCamDistToSector < fHugeSectorMaxRenderDistSqr )
-				{
-					if ( TheCamera.IsSphereVisible(CVector(vecExtraHugeSectorCentre.x, vecExtraHugeSectorCentre.y, 0.0f), SectorRadius(EXTRAHUGE_SECTOR_SIZE)) )
-					{
-						RenderOneFlatExtraHugeWaterPoly(
-							vecExtraHugeSectorCentre.x - EXTRAHUGE_SECTOR_SIZE/2,
-							vecExtraHugeSectorCentre.y - EXTRAHUGE_SECTOR_SIZE/2,
-							0.0f,
-							color);
-					}
-				}
-			}
-			
-			if ( !bUseCamEndY )
-			{
-				CVector2D vecExtraHugeSectorCentre(fX + EXTRAHUGE_SECTOR_SIZE/2, -(fY + EXTRAHUGE_SECTOR_SIZE/2));
-				
-				float fCamDistToSector = (vecExtraHugeSectorCentre - camPos).Magnitude();
-				
-				if ( fCamDistToSector < fHugeSectorMaxRenderDistSqr )
-				{
-					if ( TheCamera.IsSphereVisible(CVector(vecExtraHugeSectorCentre.x, vecExtraHugeSectorCentre.y, 0.0f), SectorRadius(EXTRAHUGE_SECTOR_SIZE)) )
-					{
-						RenderOneFlatExtraHugeWaterPoly(
-							vecExtraHugeSectorCentre.x - EXTRAHUGE_SECTOR_SIZE/2,
-							vecExtraHugeSectorCentre.y - EXTRAHUGE_SECTOR_SIZE/2,
-							0.0f,
-							color);
-					}
-				}
+				if ( Abs(x) <= nRingInner && Abs(y) <= nRingInner )
+					continue;
+
+				float fX = fRingX + x * fRingStep;
+				float fY = fRingY + y * fRingStep;
+
+				CVector2D vecCentre(fX + fRingStep/2, fY + fRingStep/2);
+
+				if ( (vecCentre - camPos).MagnitudeSqr() > SQR(nRingOuter * fRingStep) )
+					continue;
+
+				if ( TheCamera.IsSphereVisible(CVector(vecCentre.x, vecCentre.y, 0.0f), SectorRadius(fRingStep)) )
+					RenderOneFlatExtraHugeWaterPoly(fX, fY, 0.0f, color);
 			}
 		}
 	}
-	
-	for ( int32 y = 5; y < 21; y++ )
-	{
-		for ( int32 x = 0; x < 5; x++ )
-		{
-			float fX = WATER_SIGN_X(float(x) * EXTRAHUGE_SECTOR_SIZE)  - 1280.0f - WATER_X_OFFSET;
-			float fX2 = WATER_SIGN_X(float(x) * EXTRAHUGE_SECTOR_SIZE) - 1280.0f + WATER_X_OFFSET;
-			float fY = WATER_SIGN_Y(float(y) * EXTRAHUGE_SECTOR_SIZE)  - 1280.0f;
-			
-			if ( !bUseCamStartX )
-			{
-				CVector2D vecExtraHugeSectorCentre(fX + EXTRAHUGE_SECTOR_SIZE/2, fY + EXTRAHUGE_SECTOR_SIZE/2);
-				
-				float fCamDistToSector = (vecExtraHugeSectorCentre - camPos).Magnitude();
-				
-				if ( fCamDistToSector < fHugeSectorMaxRenderDistSqr )
-				{
-					if ( TheCamera.IsSphereVisible(CVector(vecExtraHugeSectorCentre.x, vecExtraHugeSectorCentre.y, 0.0f), SectorRadius(EXTRAHUGE_SECTOR_SIZE)) )
-					{
-						RenderOneFlatExtraHugeWaterPoly(
-							vecExtraHugeSectorCentre.x - EXTRAHUGE_SECTOR_SIZE/2,
-							vecExtraHugeSectorCentre.y - EXTRAHUGE_SECTOR_SIZE/2,
-							0.0f,
-							color);
-					}
-				}
-			}
-			
-			if ( !bUseCamEndX )
-			{
-				CVector2D vecExtraHugeSectorCentre(-(fX2 + EXTRAHUGE_SECTOR_SIZE/2), fY + EXTRAHUGE_SECTOR_SIZE/2);
-				
-				float fCamDistToSector = (vecExtraHugeSectorCentre - camPos).Magnitude();
-				
-				if ( fCamDistToSector < fHugeSectorMaxRenderDistSqr )
-				{
-					if ( TheCamera.IsSphereVisible(CVector(vecExtraHugeSectorCentre.x, vecExtraHugeSectorCentre.x, 0.0f), SectorRadius(EXTRAHUGE_SECTOR_SIZE)) )
-					{
-						RenderOneFlatExtraHugeWaterPoly(
-							vecExtraHugeSectorCentre.x - EXTRAHUGE_SECTOR_SIZE/2,
-							vecExtraHugeSectorCentre.y - EXTRAHUGE_SECTOR_SIZE/2,
-							0.0f,
-							color);
-					}
-				}
-			}
-		}
-	}
-	
 	RenderAndEmptyRenderBuffer();
 
 	RwRenderStateSet(rwRENDERSTATESRCBLEND, (void *)rwBLENDSRCALPHA);
@@ -1274,34 +1363,33 @@ CWaterLevel::RenderTransparentWater(void)
 	
 	CVector2D camPos(TheCamera.GetPosition().x, TheCamera.GetPosition().y);
 
-	int32 nStartX = WATER_TO_HUGE_SECTOR_X(camPos.x - fHugeSectorMaxRenderDist + WATER_X_OFFSET);
-	int32 nEndX   = WATER_TO_HUGE_SECTOR_X(camPos.x + fHugeSectorMaxRenderDist + WATER_X_OFFSET) + 1;
-	int32 nStartY = WATER_TO_HUGE_SECTOR_Y(camPos.y - fHugeSectorMaxRenderDist         );
-	int32 nEndY   = WATER_TO_HUGE_SECTOR_Y(camPos.y + fHugeSectorMaxRenderDist         ) + 1;
+	int32 nStartX = WaterCellX(camPos.x - fHugeSectorMaxRenderDist);
+	int32 nEndX   = WaterCellX(camPos.x + fHugeSectorMaxRenderDist) + 1;
+	int32 nStartY = WaterCellY(camPos.y - fHugeSectorMaxRenderDist);
+	int32 nEndY   = WaterCellY(camPos.y + fHugeSectorMaxRenderDist) + 1;
 
 	if ( bUseCamStartX )
-		nStartX = WATER_TO_HUGE_SECTOR_X(camPos.x + WATER_X_OFFSET);
+		nStartX = WaterCellX(camPos.x);
 	if ( bUseCamEndX )
-		nEndX   = WATER_TO_HUGE_SECTOR_X(camPos.x + WATER_X_OFFSET);
+		nEndX   = WaterCellX(camPos.x);
 	if ( bUseCamStartY )
-		nStartY = WATER_TO_HUGE_SECTOR_Y(camPos.y         );
+		nStartY = WaterCellY(camPos.y);
 	if ( bUseCamEndY )                                      
-		nEndY   = WATER_TO_HUGE_SECTOR_Y(camPos.y         );
+		nEndY   = WaterCellY(camPos.y);
 	
-	nStartX = Clamp(nStartX, 0, MAX_HUGE_SECTORS - 1);
-	nEndX   = Clamp(nEndX,   0, MAX_HUGE_SECTORS - 1);
-	nStartY = Clamp(nStartY, 0, MAX_HUGE_SECTORS - 1);
-	nEndY   = Clamp(nEndY,   0, MAX_HUGE_SECTORS - 1);
+	// no clamp to a grid size: the page lookups answer for any coordinate
 	
 	
 	for ( int32 x = nStartX; x <= nEndX; x++ )
 	{
 		for ( int32 y = nStartY; y <= nEndY; y++ )
 		{
-			if (   aWaterBlockList[2*x+0][2*y+0] >= 0
-				|| aWaterBlockList[2*x+1][2*y+0] >= 0
-				|| aWaterBlockList[2*x+0][2*y+1] >= 0
-				|| aWaterBlockList[2*x+1][2*y+1] >= 0 )
+			int8 b00 = GetCoarseBlock(2*x+0, 2*y+0);
+			int8 b10 = GetCoarseBlock(2*x+1, 2*y+0);
+			int8 b01 = GetCoarseBlock(2*x+0, 2*y+1);
+			int8 b11 = GetCoarseBlock(2*x+1, 2*y+1);
+
+			if ( b00 >= 0 || b10 >= 0 || b01 >= 0 || b11 >= 0 )
 			{
 				float fX = WATER_FROM_HUGE_SECTOR_X(x) - WATER_X_OFFSET;
 				float fY = WATER_FROM_HUGE_SECTOR_Y(y);
@@ -1329,7 +1417,9 @@ CWaterLevel::RenderTransparentWater(void)
 							{
 								for ( int32 y2 = 2*y; y2 <= 2*y+1; y2++ )
 								{
-									if ( aWaterBlockList[x2][y2] >= 0 )
+									int8 nLargeBlock = GetCoarseBlock(x2, y2);
+
+									if ( nLargeBlock >= 0 )
 									{
 										float fLargeX = WATER_FROM_LARGE_SECTOR_X(x2) - WATER_X_OFFSET;
 										float fLargeY = WATER_FROM_LARGE_SECTOR_Y(y2);
@@ -1363,7 +1453,9 @@ CWaterLevel::RenderTransparentWater(void)
 													float fZ;
 													
 													// WS
-													if ( aWaterFineBlockList[2*x2+0][2*y2+0] >= 0 )
+													int8 nWS = GetBlock(2*x2+0, 2*y2+0);
+
+													if ( nWS >= 0 )
 													{
 														float fSmallX = fLargeX;
 														float fSmallY = fLargeY;
@@ -1371,7 +1463,7 @@ CWaterLevel::RenderTransparentWater(void)
 														CVector2D vecSmallSectorCentre(fSmallX + SMALL_SECTOR_SIZE/2, fSmallY + SMALL_SECTOR_SIZE/2);
 														
 														float fSmallSectorDistToCamSqr = (camPos - vecSmallSectorCentre).MagnitudeSqr();
-														fZ = ms_aWaterZs[ aWaterFineBlockList[2*x2+0][2*y2+0] ];
+														fZ = ms_aWaterZs[nWS];
 														
 														if ( fSmallSectorDistToCamSqr < fWavySectorMaxRenderDistSqr )
 															RenderOneWavySector(fSmallX, fSmallY, fZ, colorTrans);
@@ -1380,7 +1472,9 @@ CWaterLevel::RenderTransparentWater(void)
 													}
 													
 													// SE
-													if ( aWaterFineBlockList[2*x2+1][2*y2+0] >= 0 )
+													int8 nSE = GetBlock(2*x2+1, 2*y2+0);
+
+													if ( nSE >= 0 )
 													{
 														float fSmallX = fLargeX + (LARGE_SECTOR_SIZE/2);
 														float fSmallY = fLargeY;
@@ -1388,7 +1482,7 @@ CWaterLevel::RenderTransparentWater(void)
 														CVector2D vecSmallSectorCentre(fSmallX + SMALL_SECTOR_SIZE/2, fSmallY + SMALL_SECTOR_SIZE/2);
 														
 														float fSmallSectorDistToCamSqr = (camPos - vecSmallSectorCentre).MagnitudeSqr();
-														fZ = ms_aWaterZs[ aWaterFineBlockList[2*x2+1][2*y2+0] ];
+														fZ = ms_aWaterZs[nSE];
 														
 														if ( fSmallSectorDistToCamSqr < fWavySectorMaxRenderDistSqr )
 															RenderOneWavySector(fSmallX, fSmallY, fZ, colorTrans);
@@ -1397,7 +1491,9 @@ CWaterLevel::RenderTransparentWater(void)
 													}
 													
 													// WN
-													if ( aWaterFineBlockList[2*x2+0][2*y2+1] >= 0 )
+													int8 nWN = GetBlock(2*x2+0, 2*y2+1);
+
+													if ( nWN >= 0 )
 													{
 														float fSmallX = fLargeX;
 														float fSmallY = fLargeY + (LARGE_SECTOR_SIZE/2);
@@ -1405,7 +1501,7 @@ CWaterLevel::RenderTransparentWater(void)
 														CVector2D vecSmallSectorCentre(fSmallX + SMALL_SECTOR_SIZE/2,fSmallY + SMALL_SECTOR_SIZE/2);
 														
 														float fSmallSectorDistToCamSqr = (camPos - vecSmallSectorCentre).MagnitudeSqr();
-														fZ = ms_aWaterZs[ aWaterFineBlockList[2*x2+0][2*y2+1] ];
+														fZ = ms_aWaterZs[nWN];
 														
 														if ( fSmallSectorDistToCamSqr < fWavySectorMaxRenderDistSqr )
 															RenderOneWavySector(fSmallX, fSmallY, fZ, colorTrans);
@@ -1414,7 +1510,9 @@ CWaterLevel::RenderTransparentWater(void)
 													}
 													
 													//NE
-													if ( aWaterFineBlockList[2*x2+1][2*y2+1] >= 0 )
+													int8 nNE = GetBlock(2*x2+1, 2*y2+1);
+
+													if ( nNE >= 0 )
 													{
 														float fSmallX = fLargeX + (LARGE_SECTOR_SIZE/2);
 														float fSmallY = fLargeY + (LARGE_SECTOR_SIZE/2);
@@ -1422,7 +1520,7 @@ CWaterLevel::RenderTransparentWater(void)
 														CVector2D vecSmallSectorCentre(fSmallX + SMALL_SECTOR_SIZE/2, fSmallY + SMALL_SECTOR_SIZE/2);
 														
 														float fSmallSectorDistToCamSqr = (camPos - vecSmallSectorCentre).MagnitudeSqr();
-														fZ = ms_aWaterZs[ aWaterFineBlockList[2*x2+1][2*y2+1] ];
+														fZ = ms_aWaterZs[nNE];
 														
 														if ( fSmallSectorDistToCamSqr < fWavySectorMaxRenderDistSqr )
 															RenderOneWavySector(fSmallX, fSmallY, fZ, colorTrans);
@@ -1434,7 +1532,7 @@ CWaterLevel::RenderTransparentWater(void)
 												{
 													float fZ;
                                                 
-													fZ = ms_aWaterZs[ aWaterBlockList[x2][y2] ];
+													fZ = ms_aWaterZs[nLargeBlock];
                                                 
 													RenderOneFlatLargeWaterPoly(fLargeX, fLargeY, fZ, color);
 												}
@@ -1494,8 +1592,8 @@ CWaterLevel::RenderTransparentWater(void)
 
 		int32 nBlock;
 
-		int32 BlockX = WATER_TO_SMALL_SECTOR_X(fCamX + WATER_X_OFFSET) + 1;
-		int32 BlockY = WATER_TO_SMALL_SECTOR_Y(fCamY) + 1;
+		int32 BlockX = WaterCellX(fCamX) + 1;
+		int32 BlockY = WaterCellY(fCamY) + 1;
 
 		if (_IsColideWithBlock(BlockX, BlockY, nBlock))
 		{
@@ -2198,11 +2296,8 @@ CWaterLevel::PreCalcWaterGeometry(void)
 	
 	int32 nBlock;
 	
-	int32 BlockX = WATER_TO_SMALL_SECTOR_X(fCamX + WATER_X_OFFSET) + 1;
-	int32 BlockY = WATER_TO_SMALL_SECTOR_Y(fCamY                 ) + 1;
-	
-	ASSERT( BlockX >= 0 && BlockX < MAX_SMALL_SECTORS );
-	ASSERT( BlockY >= 0 && BlockY < MAX_SMALL_SECTORS );
+	int32 BlockX = WaterCellX(fCamX) + 1;
+	int32 BlockY = WaterCellY(fCamY) + 1;
 	
 	if ( _IsColideWithBlock(BlockX, BlockY, nBlock) )
 	{
@@ -2912,15 +3007,10 @@ CWaterLevel::CalcDistanceToWater(float fX, float fY)
 {
 	const float fSectorMaxRenderDist = 250.0f;
 	
-	int32 nStartX = WATER_TO_SMALL_SECTOR_X(fX - fSectorMaxRenderDist + WATER_X_OFFSET) - 1;
-	int32 nEndX   = WATER_TO_SMALL_SECTOR_X(fX + fSectorMaxRenderDist + WATER_X_OFFSET) + 1;
-	int32 nStartY = WATER_TO_SMALL_SECTOR_Y(fY - fSectorMaxRenderDist) - 1;
-	int32 nEndY   = WATER_TO_SMALL_SECTOR_Y(fY + fSectorMaxRenderDist) + 1;
-	
-	nStartX = Clamp(nStartX, 0, MAX_SMALL_SECTORS - 1);
-	nEndX   = Clamp(nEndX,   0, MAX_SMALL_SECTORS - 1);
-	nStartY = Clamp(nStartY, 0, MAX_SMALL_SECTORS - 1);
-	nEndY   = Clamp(nEndY,   0, MAX_SMALL_SECTORS - 1);
+	int32 nStartX = WaterCellX(fX - fSectorMaxRenderDist) - 1;
+	int32 nEndX   = WaterCellX(fX + fSectorMaxRenderDist) + 1;
+	int32 nStartY = WaterCellY(fY - fSectorMaxRenderDist) - 1;
+	int32 nEndY   = WaterCellY(fY + fSectorMaxRenderDist) + 1;
 	
 	float fDistSqr = 1.0e10f;
 	
@@ -2928,7 +3018,7 @@ CWaterLevel::CalcDistanceToWater(float fX, float fY)
 	{
 		for ( int32 y = nStartY; y <= nEndY; y++ )
 		{
-			if ( aWaterFineBlockList[x][y] >= 0 )
+			if ( GetBlock(x, y) >= 0 )
 			{				
 				float fSectorX = WATER_FROM_SMALL_SECTOR_X(x) - WATER_X_OFFSET;
 				float fSectorY = WATER_FROM_SMALL_SECTOR_Y(y);

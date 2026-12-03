@@ -7,6 +7,12 @@
 
 #define NO_WATER -128
 
+// One water page is the original waterpro.dat mask: 128x128 cells of 32 units,
+// covering the whole original world. The world is made of map instances that
+// all share that page, and anything no page covers is open sea, so the water
+// has no extent of its own.
+#define WATER_PAGE_SIZE       128
+
 #define MAX_SMALL_SECTORS      384
 #define MAX_LARGE_SECTORS      192
 #define MAX_HUGE_SECTORS       96
@@ -107,8 +113,9 @@ public:
 	static int32       ms_nNoOfWaterLevels;
 	static float       ms_aWaterZs[48];
 	static CRect       ms_aWaterRects[48];
-	static int8        aWaterBlockList[MAX_LARGE_SECTORS][MAX_LARGE_SECTORS];				// 64x64 Large blocks 64x64 each
-	static int8        aWaterFineBlockList[MAX_SMALL_SECTORS][MAX_SMALL_SECTORS];			// 128x128 Small blocks 32x32 each
+	static int8        ms_aWaterPage[WATER_PAGE_SIZE][WATER_PAGE_SIZE];	// [x][y], as stored in waterpro.dat
+	static bool        ms_bWaterPageLoaded;
+	static int32       ms_nOpenSeaLevel;	// index into ms_aWaterZs for water outside every page
 	static bool        WavesCalculatedThisFrame;
 
 	static bool        RequireWavySector;
@@ -129,7 +136,16 @@ public:
 	static void    AddWaterLevel(float fXLeft, float fYBottom, float fXRight, float fYTop, float fLevel);
 	static bool    WaterLevelAccordingToRectangles(float fX, float fY, float *pfOutLevel = nil);
 	static bool    TestVisibilityForFineWaterBlocks(const CVector &worldPos);
-	static void    RemoveIsolatedWater();
+
+	// Water page lookups. GetBlock is the 32 unit cell grid used by every
+	// query, GetCoarseBlock the 64 unit one used when drawing huge sectors.
+	static int8    GetBlock(int x, int y);
+	static int8    GetCoarseBlock(int x, int y);
+
+	// Editable exceptions on top of the page, stored in data/waterfix.dat.
+	static void    LoadWaterFixes(void);
+	static void    ToggleWaterFixAtPlayer(void);
+	static void    DumpWaterAtPlayer(void);
 
 	static bool    GetWaterLevel(float fX, float fY, float fZ, float *pfOutLevel, bool bDontCheckZ);
 	static bool    GetWaterLevel(CVector coors, float *pfOutLevel, bool bDontCheckZ) { return GetWaterLevel(coors.x, coors.y, coors.z, pfOutLevel, bDontCheckZ); }

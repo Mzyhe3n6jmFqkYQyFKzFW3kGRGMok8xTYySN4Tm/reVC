@@ -525,7 +525,18 @@ CFileMgr::Write(int fd, const char *buf, ssize_t len)
 bool
 CFileMgr::Seek(int fd, int offset, int whence)
 {
-	return !!myfseek(fd, offset, whence);
+	return myfseek(fd, offset, whence) == 0;
+}
+
+int
+CFileMgr::GetFileLength(int fd)
+{
+	long pos = ftell(myfiles[fd].file);
+	myfseek(fd, 0, SEEK_END);
+	long len = ftell(myfiles[fd].file);
+	myfseek(fd, pos, SEEK_SET);
+
+	return (int)len;
 }
 
 bool
