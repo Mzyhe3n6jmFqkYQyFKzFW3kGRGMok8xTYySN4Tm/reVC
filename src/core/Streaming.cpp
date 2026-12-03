@@ -1,3 +1,9 @@
+#include <unordered_map>
+#include <string>
+#ifdef _WIN32
+#define NOMINMAX
+#include <windows.h>
+#endif
 #include "common.h"
 
 #include "General.h"
@@ -477,6 +483,112 @@ CStreaming::LoadCdDirectory(const char *dirname, int n)
 	}
 
 	CFileMgr::CloseFile(fd);
+}
+
+// Loose files: models, textures, collisions and animations that are read
+// straight from a directory instead of an IMG archive. Registered by the
+// DIR command in gta_vc.dat.
+static std::unordered_map<int32, std::string> s_looseFiles;
+
+static bool
+IsLooseFile(int32 streamId)
+{
+	return s_looseFiles.find(streamId) != s_looseFiles.end();
+}
+
+static bool
+ReadLooseFile(int32 streamId, uint8 *dst, uint32 sizeInSectors)
+{
+	std::unordered_map<int32, std::string>::iterator it = s_looseFiles.find(streamId);
+	if(it == s_looseFiles.end())
+		return false;
+	int fd = CFileMgr::OpenFile(it->second.c_str(), "rb");
+	if(fd <= 0){
+		debug("loose file missing: %s\n", it->second.c_str());
+		return false;
+	}
+	size_t got = CFileMgr::Read(fd, (char*)dst, (ssize_t)sizeInSectors*CDSTREAM_SECTOR_SIZE);
+	CFileMgr::CloseFile(fd);
+	return got > 0;
+}
+
+void
+CStreaming::LoadLooseDirectory(const char *dirname)
+{
+#ifndef _WIN32
+	debug("DIR is only implemented on Windows: %s\n", dirname);
+	(void)dirname;
+#else
+	char pattern[260];
+	WIN32_FIND_DATAA found;
+	sprintf(pattern, "%s\\*.*", dirname);
+	HANDLE h = FindFirstFileA(pattern, &found);
+	if(h == INVALID_HANDLE_VALUE){
+		debug("DIR %s: not found\n", dirname);
+		return;
+	}
+
+	uint32 posnCounter = 0xFF000000;	// outside any image, only an ordering hint
+	int32 registered = 0;
+	do {
+		if(found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+			continue;
+		const char *name = found.cFileName;
+		const char *dot = strrchr(name, '.');
+		if(dot == nil)
+			continue;
+
+		char base[64];
+		size_t len = dot - name;
+		if(len >= sizeof(base)) len = sizeof(base) - 1;
+		memcpy(base, name, len);
+		base[len] = '\0';
+
+		int32 streamId = -1;
+		if(strncasecmp(dot+1, "DFF", 3) == 0){
+			int32 id;
+			if(!CModelInfo::GetModelInfo(base, &id)){
+				debug("DIR %s: %s has no IDE entry\n", dirname, name);
+				continue;
+			}
+			streamId = id;
+		}else if(strncasecmp(dot+1, "TXD", 3) == 0){
+			streamId = CTxdStore::FindTxdSlot(base);
+			if(streamId == -1) streamId = CTxdStore::AddTxdSlot(base);
+			streamId += STREAM_OFFSET_TXD;
+		}else if(strncasecmp(dot+1, "COL", 3) == 0){
+			streamId = CColStore::FindColSlot(base);
+			if(streamId == -1) streamId = CColStore::AddColSlot(base);
+			streamId += STREAM_OFFSET_COL;
+		}else if(strncasecmp(dot+1, "IFP", 3) == 0){
+			streamId = CAnimManager::RegisterAnimBlock(base);
+			streamId += STREAM_OFFSET_ANIM;
+		}else
+			continue;
+
+		if(streamId < 0 || streamId >= NUMSTREAMINFO)
+			continue;
+
+		if(ms_aInfoForModel[streamId].GetCdSize()){
+			debug("DIR %s: %s is already registered somewhere else\n", dirname, name);
+			continue;
+		}
+
+		uint32 size = ((uint32)found.nFileSizeLow + CDSTREAM_SECTOR_SIZE - 1) / CDSTREAM_SECTOR_SIZE;
+		if(size == 0)
+			continue;
+
+		ms_aInfoForModel[streamId].SetCdPosnAndSize(posnCounter, size);
+		posnCounter++;
+		char fullpath[260];
+		sprintf(fullpath, "%s\\%s", dirname, name);
+		s_looseFiles[streamId] = fullpath;
+		registered++;
+	} while(FindNextFileA(h, &found));
+	FindClose(h);
+
+	debug("DIR %s: registered %d loose files\n", dirname, registered);
+#endif
 }
 
 static char*
@@ -2111,6 +2223,26 @@ CStreaming::RequestModelStream(int32 ch)
 		return;
 
 	ms_aInfoForModel[streamId].GetCdPosnAndSize(posn, size);
+
+	if(IsLooseFile(streamId)){
+		// a loose file is read on its own; it is not part of an image
+		ms_channel[ch].streamIds[0] = streamId;
+		ms_channel[ch].offsets[0] = 0;
+		for(i = 1; i < 4; i++)
+			ms_channel[ch].streamIds[i] = -1;
+		ms_aInfoForModel[streamId].m_loadState = STREAMSTATE_READING;
+		ms_aInfoForModel[streamId].RemoveFromList();
+		DecrementRef(streamId);
+		if(!ReadLooseFile(streamId, (uint8*)ms_pStreamingBuffer[ch], size))
+			debug("loose read failed: %s\n", GetObjectName(streamId));
+		ms_channel[ch].state = CHANNELSTATE_READING;
+		ms_channel[ch].field24 = 0;
+		ms_channel[ch].size = size;
+		ms_channel[ch].position = 0;
+		ms_channel[ch].numTries = 0;
+		return;
+	}
+
 	if(size > (uint32)ms_streamingBufferSize){
 		// Can only load big models on channel 0, and 1 has to be idle
 		if(ch == 1 || ms_channel[1].state != CHANNELSTATE_IDLE)
@@ -2125,6 +2257,10 @@ CStreaming::RequestModelStream(int32 ch)
 	for(i = 0; i < 4; i++){
 		// no more files we can read
 		if(streamId == -1 || ms_aInfoForModel[streamId].m_loadState != STREAMSTATE_INQUEUE)
+			break;
+
+		// loose files are read one at a time, never batched with image data
+		if(IsLooseFile(streamId))
 			break;
 
 		// also stop at non-priority files

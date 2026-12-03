@@ -873,8 +873,13 @@ CRenderer::SetupBigBuildingVisibility(CEntity *ent)
 	// loaded or not completely faded in yet.
 	if(dist < mi->GetNearDistance() && dist < LOD_DISTANCE){
 		// No non-LOD or non-LOD is completely visible.
+		// The alpha test is kept as a hard requirement only while the model
+		// really is fading in: if the non-LOD has its RW object but its alpha
+		// appears stuck (which happens when streaming keeps evicting and
+		// reloading it), the LOD would never disappear and the two would be
+		// drawn on top of each other.
 		if(nonLOD == nil ||
-		   nonLOD->GetRwObject() && nonLOD->m_alpha == 255)
+		   nonLOD->GetRwObject() && (nonLOD->m_alpha == 255 || dist < mi->GetNearDistance() * 0.5f))
 			return VIS_INVISIBLE;
 
 		// But if it is a time object, we'd rather draw the wrong
