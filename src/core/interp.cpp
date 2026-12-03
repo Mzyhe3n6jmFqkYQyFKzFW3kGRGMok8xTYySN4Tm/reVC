@@ -106,13 +106,23 @@ InterpApplyRender(void)
 	if (!s_hasPrevCamera)
 		return;
 
+	// No "t near the ends, skip" shortcut: rendering the raw matrix at t=0 and
+	// then the blend one frame later made every entity jump one whole tick
+	// backwards at the tick boundary, which reads as ghosting. At t=0 the
+	// blended pose is the previous tick, and that is what keeps the motion
+	// continuous.
 	float t = CTimer::GetLogicFraction();
-	if (t <= 0.001f || t >= 0.999f)
-		return;
 
 	if (TheCamera.m_pRwCamera) {
 		CMatrix m;
-		BlendCameraMatrix(s_prevCamera, TheCamera.GetMatrix(), t, m);
+
+		if ((TheCamera.GetMatrix().GetPosition() - s_prevCamera.GetPosition()).MagnitudeSqr() > SQR(200.0f)) {
+			// teleported: do not fly the camera across the map
+			m.CopyOnlyMatrix(TheCamera.GetMatrix());
+		} else {
+			BlendCameraMatrix(s_prevCamera, TheCamera.GetMatrix(), t, m);
+		}
+
 		RwFrame *frame = RwCameraGetFrame(TheCamera.m_pRwCamera);
 		RwMatrix *rwm = RwFrameGetMatrix(frame);
 		rwm->right = m.GetRight();
@@ -134,6 +144,8 @@ InterpApplyRender(void)
 			continue;
 		if (!phys->m_prevMatrixValid || !phys->m_hasCurMatrix)
 			continue;
+		if ((phys->m_curMatrix.GetPosition() - phys->m_prevMatrix.GetPosition()).MagnitudeSqr() > SQR(200.0f))
+			continue;	// teleported
 
 		CMatrix m;
 
