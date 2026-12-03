@@ -842,6 +842,9 @@ TeleportToMapCopy(void)
 	CVector vNewPos(6970.0f, 7473.0f, 0.0f);
 	CStreaming::LoadScene(vNewPos);
 	CStreaming::LoadSceneCollision(vNewPos);
+	// finish the streaming synchronously, otherwise the LOD stand-ins are
+	// still visible for a moment and look like doubled geometry
+	CStreaming::LoadAllRequestedModels(false);
 	vNewPos.z = CWorld::FindGroundZForCoord(vNewPos.x, vNewPos.y) + pEntityToTeleport->GetDistanceFromCentreOfMassToBaseOfModel();
 	pEntityToTeleport->Teleport(vNewPos);
 }
