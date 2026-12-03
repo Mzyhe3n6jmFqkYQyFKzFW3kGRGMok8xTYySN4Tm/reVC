@@ -6,6 +6,10 @@
 #define VANILLA_DEFINES
 #endif
 
+// How much further than the timecycle value the camera draws, and where the fog
+// starts. The vanilla map does not need this; a map several times bigger does.
+#define FARCLIP_SCALE 4.0f
+
 enum Config {
 	NUMPLAYERS = 1,
 
