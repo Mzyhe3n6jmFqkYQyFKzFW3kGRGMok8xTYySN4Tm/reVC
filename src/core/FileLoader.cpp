@@ -29,8 +29,39 @@
 #include "Streaming.h"
 #include "ColStore.h"
 #include "Occlusion.h"
+#include "ModLoader.h"
+#include <string>
+#include <unordered_set>
 
 char CFileLoader::ms_line[256];
+
+// Lowercases a level line and reports whether it is new. Used to merge the
+// gta_vc.dat of a mod without loading the lines the game already has.
+static bool
+NormalizeLevelLine(const char *line, std::unordered_set<std::string> &seen)
+{
+	std::string key;
+	bool space = false;
+
+	while(*line){
+		char c = *line++;
+		if(c == '\t' || c == ' '){
+			space = true;
+			continue;
+		}
+		if(c == '\r' || c == '\n')
+			break;
+		if(space && !key.empty())
+			key += ' ';
+		space = false;
+		key += (char)tolower((unsigned char)c);
+	}
+
+	if(key.empty())
+		return false;
+
+	return seen.insert(key).second;
+}
 
 const char*
 GetFilename(const char *filename)
@@ -64,12 +95,14 @@ CFileLoader::LoadLevel(const char *filename)
 	fd = CFileMgr::OpenFile(filename, "r");
 	assert(fd > 0);
 
-	for(line = LoadLine(fd); line; line = LoadLine(fd)){
+	std::unordered_set<std::string> seenLines;
+
+	auto processLine = [&](char *line){
 		if(*line == '#')
-			continue;
+			return;
 
 		if(strncmp(line, "EXIT", 4) == 0)
-			break;
+			return;
 
 		if(strncmp(line, "IMAGEPATH", 9) == 0){
 			RwImageSetPath(line + 10);
@@ -124,9 +157,36 @@ CFileLoader::LoadLevel(const char *filename)
 			// load dff/txd/col/ifp straight from a directory instead of an IMG
 			CStreaming::LoadLooseDirectory(line + 4);
 		}
+	};
+
+	for(line = LoadLine(fd); line; line = LoadLine(fd)){
+		if(strncmp(line, "EXIT", 4) == 0)
+			break;
+		if(!NormalizeLevelLine(line, seenLines))
+			continue;
+		processLine(line);
+	}
+	CFileMgr::CloseFile(fd);
+
+	// mods can add IDE/IPL/COLFILE lines on top of the game's own list
+	for(int32 i = 0; i < CModLoader::GetLevelFileCount(); i++){
+		const char *modFile = CModLoader::GetLevelFile(i);
+		int32 mfd = CFileMgr::OpenFile(modFile, "r");
+		if(mfd <= 0)
+			continue;
+		debug("modloader: merging %s\n", modFile);
+		for(line = LoadLine(mfd); line; line = LoadLine(mfd)){
+			if(strncmp(line, "EXIT", 4) == 0)
+				break;
+			if(!NormalizeLevelLine(line, seenLines))
+				continue;
+			processLine(line);
+		}
+		CFileMgr::CloseFile(mfd);
 	}
 
-	CFileMgr::CloseFile(fd);
+	CModLoader::RegisterLooseFiles();
+
 	RwTexDictionarySetCurrent(savedTxd);
 
 	int i;

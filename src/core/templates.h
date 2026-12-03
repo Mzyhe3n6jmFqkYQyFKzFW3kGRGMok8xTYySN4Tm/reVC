@@ -12,6 +12,8 @@ public:
 		if(allocPtr >= n){
 			printf("Size of this thing:%d needs increasing\n", n);
 			assert(0);
+			// never hand out a slot past the end: the caller writes through it
+			return &store[n-1];
 		}
 		return &store[allocPtr++];
 	}
