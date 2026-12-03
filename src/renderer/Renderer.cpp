@@ -1634,10 +1634,10 @@ void
 CRenderer::SortBIGBuildings(void)
 {
 	int x, y;
-	for(y = 0; y < NUMSECTORS_Y; y++)
-		for(x = 0; x < NUMSECTORS_X; x++){
-			SortBIGBuildingsForSectorList(&CWorld::GetSector(x, y)->m_lists[ENTITYLIST_BUILDINGS]);
-			SortBIGBuildingsForSectorList(&CWorld::GetSector(x, y)->m_lists[ENTITYLIST_BUILDINGS_OVERLAP]);
+	for(int s = 0; s < CWorld::GetSectorCount(); s++){
+		CSector *sector = CWorld::GetSectorByIndex(s);
+			SortBIGBuildingsForSectorList(&sector->m_lists[ENTITYLIST_BUILDINGS]);
+			SortBIGBuildingsForSectorList(&sector->m_lists[ENTITYLIST_BUILDINGS_OVERLAP]);
 		}
 }
 

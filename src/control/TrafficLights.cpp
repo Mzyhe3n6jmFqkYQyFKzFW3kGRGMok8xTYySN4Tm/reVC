@@ -314,9 +314,8 @@ CTrafficLights::ScanForLightsOnMap(void)
 	int i, j, k, l;
 	CPtrNode *node;
 
-	for(x = 0; x < NUMSECTORS_X; x++)
-	for(y = 0; y < NUMSECTORS_Y; y++){
-		CPtrList &list = CWorld::GetSector(x, y)->m_lists[ENTITYLIST_DUMMIES];
+	for(int s = 0; s < CWorld::GetSectorCount(); s++){
+		CPtrList &list = CWorld::GetSectorByIndex(s)->m_lists[ENTITYLIST_DUMMIES];
 		for(node = list.first; node; node = node->next){
 			CEntity *light = (CEntity*)node->item;
 			if (!IsTrafficLight(light->GetModelIndex()))

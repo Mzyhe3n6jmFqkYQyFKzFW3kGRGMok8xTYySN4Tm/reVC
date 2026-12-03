@@ -408,9 +408,9 @@ void CMovingThings::Init()
 		aMovingThings[i].m_farAway = 0;
 	}
 
-	for (int i = 0; i < NUMSECTORS_X; i++) {
-		for (int j = 0; j < NUMSECTORS_Y; j++) {
-			for (CPtrNode *pNode = CWorld::GetSector(i, j)->m_lists[ENTITYLIST_BUILDINGS].first; pNode; pNode = pNode->next) {
+	for (int i = 0; i < CWorld::GetSectorCount(); i++) {
+		{
+			for (CPtrNode *pNode = CWorld::GetSectorByIndex(i)->m_lists[ENTITYLIST_BUILDINGS].first; pNode; pNode = pNode->next) {
 				CEntity *pEntity = (CEntity *)pNode->item;
 				PossiblyAddThisEntity(pEntity);
 			}

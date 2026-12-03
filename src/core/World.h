@@ -89,6 +89,8 @@ public:
 	static CSector *FindSector(int x, int y);
 	static int GetSectorCount(void);
 	static CSector *GetSectorByIndex(int index);
+	static int GetSectorCoordX(int index);
+	static int GetSectorCoordY(int index);
 	static void DestroySectors(void);
 	static int ClampSectorX(int x) { return x < -WORLD_SECTOR_LIMIT ? -WORLD_SECTOR_LIMIT : (x > WORLD_SECTOR_LIMIT ? WORLD_SECTOR_LIMIT : x); }
 	static int ClampSectorY(int y) { return y < -WORLD_SECTOR_LIMIT ? -WORLD_SECTOR_LIMIT : (y > WORLD_SECTOR_LIMIT ? WORLD_SECTOR_LIMIT : y); }
