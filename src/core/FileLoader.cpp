@@ -1214,9 +1214,20 @@ CFileLoader::LoadObjectInstance(const char *line)
 	if(mi->GetObjectID() == -1){
 		if(ThePaths.IsPathObject(id)){
 			entity = new CTreadable;
+			if(entity == nil){
+				debug("Out of treadable pool at %s\n", mi->GetModelName());
+				RwMatrixDestroy(xform);
+				return;
+			}
 			ThePaths.RegisterMapObject((CTreadable*)entity);
 		}else
 			entity = new CBuilding;
+		if(entity == nil){
+			// building pool exhausted, skip this instance instead of crashing
+			debug("Out of building pool at %s (%.1f %.1f %.1f)\n", mi->GetModelName(), trans.x, trans.y, trans.z);
+			RwMatrixDestroy(xform);
+			return;
+		}
 		entity->SetModelIndexNoCreate(id);
 		entity->GetMatrix() = CMatrix(xform);
 		entity->m_level = CTheZones::GetLevelFromPosition(&entity->GetPosition());
@@ -1242,6 +1253,12 @@ CFileLoader::LoadObjectInstance(const char *line)
 			entity->bUnderwater = true;
 	}else{
 		entity = new CDummyObject;
+		if(entity == nil){
+			// dummy pool exhausted, skip this instance instead of crashing
+			debug("Out of dummy pool at %s (%.1f %.1f %.1f)\n", mi->GetModelName(), trans.x, trans.y, trans.z);
+			RwMatrixDestroy(xform);
+			return;
+		}
 		entity->SetModelIndexNoCreate(id);
 		entity->GetMatrix() = CMatrix(xform);
 		CWorld::Add(entity);

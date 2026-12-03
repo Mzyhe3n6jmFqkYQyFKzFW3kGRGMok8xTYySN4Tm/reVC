@@ -295,6 +295,10 @@ CPathFind::AllocatePathFindInfoMem(int16 numPathGroups)
 void
 CPathFind::RegisterMapObject(CTreadable *mapObject)
 {
+	if(m_numMapObjects >= NUM_MAPOBJECTS){
+		debug("Out of map object slots (%d)\n", m_numMapObjects);
+		return;
+	}
 	m_mapObjects[m_numMapObjects++] = mapObject;
 }
 

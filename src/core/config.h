@@ -34,14 +34,16 @@ enum Config {
 	NUMOBJECTINFO = 210,
 
 	// Pool sizes
-	NUMPTRNODES = 50000,
-	NUMENTRYINFOS = 3200,
+	// Raised for a map that holds more than one copy of Vice City. The dummy
+	// pool is the one that runs out first, because most map objects are dummies.
+	NUMPTRNODES = 120000,
+	NUMENTRYINFOS = 8000,
 	NUMPEDS = 140,
 	NUMVEHICLES = 110,
-	NUMBUILDINGS = 7000,
+	NUMBUILDINGS = 16000,
 	NUMTREADABLES = 1,
 	NUMOBJECTS = 460,
-	NUMDUMMIES = 2340,
+	NUMDUMMIES = 6000,
 	NUMAUDIOSCRIPTOBJECTS = 192,
 	NUMCOLMODELS = 4400,
 	NUMCUTSCENEOBJECTS = 50,	// not a pool in VC
@@ -54,7 +56,7 @@ enum Config {
 	// Path data
 	NUM_PATHNODES = 9650,
 	NUM_CARPATHLINKS = 3500,
-	NUM_MAPOBJECTS = 1250,
+	NUM_MAPOBJECTS = 2600,
 	NUM_PATHCONNECTIONS = 20400,
 
 	// Link list lengths
@@ -63,7 +65,7 @@ enum Config {
 	NUMALPHAENTITYLIST = 200,
 	NUMALPHAUNTERWATERENTITYLIST = 30,
 	NUMCOLCACHELINKS = 50,
-	NUMREFERENCES = 800,
+	NUMREFERENCES = 1600,
 
 	// Zones
 	NUMAUDIOZONES = 14,
