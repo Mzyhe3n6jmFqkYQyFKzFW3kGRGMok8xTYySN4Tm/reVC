@@ -29,6 +29,7 @@ bool gGravityCheat;
 CPhysical::CPhysical(void)
 {
 	int i;
+	m_prevMatrixValid = false;
 
 #ifdef FIX_BUGS
 	m_nLastTimeCollided = 0;

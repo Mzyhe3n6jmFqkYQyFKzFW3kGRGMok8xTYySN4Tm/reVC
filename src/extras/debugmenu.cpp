@@ -1070,10 +1070,14 @@ DebugMenuRender(void)
 	toplevel.r.h = screenHeight - 10 - toplevel.r.y;
 	toplevel.update();
 	toplevel.draw();
-	processInput();
-	RtCharsetBufferFlush();
-
-	drawMouse();
+	// input is only consumed on a simulation tick: the "just down" pad states
+	// stay set for every render frame in between, which made one click run the
+	// action several times
+	if(CTimer::GetLogicTick()){
+		processInput();
+		RtCharsetBufferFlush();
+		drawMouse();
+	}
 }
 
 
