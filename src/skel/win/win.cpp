@@ -41,6 +41,7 @@
 #define WITHD3D
 #define WITHDINPUT
 #include "common.h"
+#include "crashdump.h"
 #if (defined(_MSC_VER))
 #include <tchar.h>
 #endif /* (defined(_MSC_VER)) */
@@ -2018,6 +2019,11 @@ WinMain(HINSTANCE instance,
 	RwInt32 argc, i;
 	RwChar **argv;
 	SystemParametersInfo(SPI_SETFOREGROUNDLOCKTIMEOUT, 0, nil, SPIF_SENDCHANGE);
+
+	InstallCrashHandler();
+
+	if (getenv("REVC_TEST_CRASH"))
+		WriteCrashDumpNow("startup test requested by REVC_TEST_CRASH");
 
 #ifndef MASTER
 	if (strstr(cmdLine, "-console"))

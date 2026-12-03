@@ -1,6 +1,7 @@
 #include <csignal>
 #define WITHWINDOWS
 #include "common.h"
+#include "win/crashdump.h"
 #if defined DETECT_JOYSTICK_MENU && defined XINPUT
 #include <xinput.h>
 #if !defined(PSAPI_VERSION) || (PSAPI_VERSION > 1)
@@ -1296,6 +1297,9 @@ void re3_assert(const char *expr, const char *filename, unsigned int lineno, con
 	strcat_s(re3_buff, re3_buffsize, "\n" );
 	strcat_s(re3_buff, re3_buffsize, "(Press Retry to debug the application)");
 
+	// leave a dump behind even if the message box is dismissed or the process
+	// is killed from the outside
+	WriteCrashDumpNow(re3_buff);
 
 	nCode = ::MessageBoxA(nil, re3_buff, "reVC Assertion Failed!",
 		MB_ABORTRETRYIGNORE|MB_ICONHAND|MB_SETFOREGROUND|MB_TASKMODAL);

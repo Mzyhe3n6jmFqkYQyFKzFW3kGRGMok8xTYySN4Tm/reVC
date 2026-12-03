@@ -636,7 +636,7 @@ project "reVC"
 
 	filter "platforms:*d3d9*"
 		defines { "USE_D3D9" }
-		links { "d3d9" }
+		links { "d3d9", "dbghelp" }
 
 	filter "platforms:*x86*d3d*"
 		includedirs { "sdk/dx8sdk/include" }
