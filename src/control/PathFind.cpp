@@ -251,6 +251,10 @@ CPathFind::Init(void)
 
 	m_numPathNodes = 0;
 	m_numMapObjects = 0;
+	if(m_mapObjects == nil){
+		m_mapObjectsSize = NUM_MAPOBJECTS;
+		m_mapObjects = new CTreadable*[m_mapObjectsSize];
+	}
 	m_numConnections = 0;
 	m_numCarPathLinks = 0;
 	unk = 0;
@@ -295,9 +299,14 @@ CPathFind::AllocatePathFindInfoMem(int16 numPathGroups)
 void
 CPathFind::RegisterMapObject(CTreadable *mapObject)
 {
-	if(m_numMapObjects >= NUM_MAPOBJECTS){
-		debug("Out of map object slots (%d)\n", m_numMapObjects);
-		return;
+	if(m_numMapObjects >= m_mapObjectsSize){
+		// double the array, the objects themselves do not move
+		int32 newSize = m_mapObjectsSize * 2;
+		CTreadable **grown = new CTreadable*[newSize];
+		memcpy(grown, m_mapObjects, sizeof(CTreadable*)*m_mapObjectsSize);
+		delete[] m_mapObjects;
+		m_mapObjects = grown;
+		m_mapObjectsSize = newSize;
 	}
 	m_mapObjects[m_numMapObjects++] = mapObject;
 }
