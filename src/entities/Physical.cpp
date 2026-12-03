@@ -30,6 +30,8 @@ CPhysical::CPhysical(void)
 {
 	int i;
 	m_prevMatrixValid = false;
+	m_hasCurMatrix = false;
+	m_renderBlended = false;
 
 #ifdef FIX_BUGS
 	m_nLastTimeCollided = 0;
