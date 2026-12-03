@@ -174,10 +174,13 @@ CWaterLevel::Initialise(Const char *pWaterDat)
 		// rasterize water rects read from file
 		for (int32 i = 0; i < ms_nNoOfWaterLevels; i++)
 		{
-			int32 l = WATER_HUGE_X(ms_aWaterRects[i].left + WATER_X_OFFSET);
-			int32 r = WATER_HUGE_X(ms_aWaterRects[i].right + WATER_X_OFFSET) + 1.0f;
-			int32 t = WATER_HUGE_Y(ms_aWaterRects[i].top);
-			int32 b = WATER_HUGE_Y(ms_aWaterRects[i].bottom) + 1.0f;
+			// WATER_HUGE_X only produced fine block indices by coincidence
+			// when the grid was 128x128; use the fine block conversion so the
+			// rects rasterize correctly at any grid size
+			int32 l = WATER_TO_SMALL_SECTOR_X(ms_aWaterRects[i].left + WATER_X_OFFSET);
+			int32 r = WATER_TO_SMALL_SECTOR_X(ms_aWaterRects[i].right + WATER_X_OFFSET) + 1.0f;
+			int32 t = WATER_TO_SMALL_SECTOR_Y(ms_aWaterRects[i].top);
+			int32 b = WATER_TO_SMALL_SECTOR_Y(ms_aWaterRects[i].bottom) + 1.0f;
 
 			l = Clamp(l, 0, MAX_SMALL_SECTORS - 1);
 			r = Clamp(r, 0, MAX_SMALL_SECTORS - 1);
