@@ -179,6 +179,8 @@ CPopulation::LoadPedGroups()
 	CFileMgr::ChangeDir("\\");
 	while (CFileMgr::ReadLine(fd, line, sizeof(line))) {
 		int end;
+		if (nextPedGroup >= NUMPEDGROUPS)
+			break;
 		// find end of line
 		for (end = 0; ; end++) {
 			if (line[end] == '\n')

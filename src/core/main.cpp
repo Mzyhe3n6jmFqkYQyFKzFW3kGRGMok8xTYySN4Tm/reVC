@@ -579,16 +579,25 @@ LoadSplash(const char *name)
 	if(tex == nil){
 		CFileMgr::SetDir("TXD\\");
 		sprintf(filename, "%s.txd", name);
-		if(splash.m_pTexture)
-			splash.Delete();
+
+		// Drop the sprite reference instead of destroying the texture. It
+		// lives in the dictionary removed below, and a failed load can leave
+		// a texture that belongs somewhere else; destroying that one is what
+		// crashed on the splash sequence of some custom main.scm files.
+		splash.m_pTexture = nil;
 		if(txd)
 			CTxdStore::RemoveTxd(splashTxdId);
-		CTxdStore::LoadTxd(splashTxdId, filename);
-		CTxdStore::AddRef(splashTxdId);
-		CTxdStore::PushCurrentTxd();
-		CTxdStore::SetCurrentTxd(splashTxdId);
-		splash.SetTexture(name);
-		CTxdStore::PopCurrentTxd();
+
+		if(CTxdStore::LoadTxd(splashTxdId, filename)){
+			CTxdStore::AddRef(splashTxdId);
+			CTxdStore::PushCurrentTxd();
+			CTxdStore::SetCurrentTxd(splashTxdId);
+			splash.SetTexture(name);
+			CTxdStore::PopCurrentTxd();
+		} else {
+			debug("splash: no %s\n", filename);
+		}
+
 		CFileMgr::SetDir("");
 	}
 

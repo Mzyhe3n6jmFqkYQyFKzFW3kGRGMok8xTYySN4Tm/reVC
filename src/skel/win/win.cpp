@@ -2046,6 +2046,8 @@ WinMain(HINSTANCE instance,
 	RwChar **argv;
 	SystemParametersInfo(SPI_SETFOREGROUNDLOCKTIMEOUT, 0, nil, SPIF_SENDCHANGE);
 
+	setvbuf(stdout, nil, _IONBF, 0);
+
 	InstallCrashHandler();
 
 	if (getenv("REVC_TEST_CRASH"))
