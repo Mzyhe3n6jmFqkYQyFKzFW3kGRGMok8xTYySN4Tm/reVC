@@ -9,6 +9,7 @@
 #endif
 #include "common.h"
 #include "crossplatform.h"
+#include "ModLoader.h"
 
 #include "FileMgr.h"
 
@@ -382,6 +383,8 @@ CFileMgr::Initialise(void)
 	_getcwd(ms_rootDirName, sizeof(ms_rootDirName));
 	strcat(ms_rootDirName, "\\");
 #endif
+
+	CModLoader::Initialise();
 }
 
 bool
@@ -499,6 +502,12 @@ CFileMgr::LoadFile(const char *file, uint8 *buf, int maxlen, const char *mode)
 int
 CFileMgr::OpenFile(const char *file, const char *mode)
 {
+	char modPath[260];
+
+	// a mod provides this file instead of the game
+	if(mode[0] == 'r' && CModLoader::Resolve(file, modPath, sizeof(modPath)))
+		file = modPath;
+
 	debug("CFileMgr::OpenFile: %s", file);
 	return myfopen(file, mode);
 }
