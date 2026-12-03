@@ -837,7 +837,7 @@ TeleportToMapCopy(void)
 	CEntity* pEntityToTeleport = FindPlayerEntity();
 	if (pEntityToTeleport == nil)
 		return;
-	CVector vNewPos(6970.0f, 473.0f, 0.0f);
+	CVector vNewPos(6970.0f, 7473.0f, 0.0f);
 	CStreaming::LoadScene(vNewPos);
 	CStreaming::LoadSceneCollision(vNewPos);
 	vNewPos.z = CWorld::FindGroundZForCoord(vNewPos.x, vNewPos.y) + pEntityToTeleport->GetDistanceFromCentreOfMassToBaseOfModel();
