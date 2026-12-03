@@ -7,10 +7,10 @@
 
 #define NO_WATER -128
 
-#define MAX_SMALL_SECTORS      128
-#define MAX_LARGE_SECTORS      64
-#define MAX_HUGE_SECTORS       32
-#define MAX_EXTRAHUGE_SECTORS  16
+#define MAX_SMALL_SECTORS      384
+#define MAX_LARGE_SECTORS      192
+#define MAX_HUGE_SECTORS       96
+#define MAX_EXTRAHUGE_SECTORS  48
 
 #define SMALL_SECTOR_SIZE      32
 #define LARGE_SECTOR_SIZE      64
@@ -18,10 +18,10 @@
 #define EXTRAHUGE_SECTOR_SIZE  256
 
 #define WATER_START_X -2048.0f
-#define WATER_END_X    2048.0f
+#define WATER_END_X    10240.0f
 
 #define WATER_START_Y -2048.0f
-#define WATER_END_Y    2048.0f
+#define WATER_END_Y    10240.0f
 
 #define WATER_WIDTH		((WATER_END_X - WATER_START_X))
 #define WATER_HEIGHT	((WATER_END_Y - WATER_START_Y))

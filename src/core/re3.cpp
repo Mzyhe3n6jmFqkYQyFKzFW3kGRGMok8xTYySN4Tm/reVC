@@ -829,6 +829,20 @@ TeleportToWaypoint(void)
 #endif
 
 static void
+TeleportToMapCopy(void)
+{
+	// a duplicate of Vice City sits at +8000/+8000 (see utils/iploffset.py)
+	CEntity* pEntityToTeleport = FindPlayerEntity();
+	if (pEntityToTeleport == nil)
+		return;
+	CVector vNewPos(6970.0f, 473.0f, 0.0f);
+	CStreaming::LoadScene(vNewPos);
+	CStreaming::LoadSceneCollision(vNewPos);
+	vNewPos.z = CWorld::FindGroundZForCoord(vNewPos.x, vNewPos.y) + pEntityToTeleport->GetDistanceFromCentreOfMassToBaseOfModel();
+	pEntityToTeleport->Teleport(vNewPos);
+}
+
+static void
 SwitchCarCollision(void)
 {
 	if (FindPlayerVehicle() && FindPlayerVehicle()->IsCar())
@@ -1166,6 +1180,7 @@ extern bool gbRenderWorld2;
 //		DebugMenuAddCmd("Reload", "HUD.TXD", CHud::ReloadTXD);
 #endif
 
+		DebugMenuAddCmd("Game", "Teleport to map copy", TeleportToMapCopy);
 #ifdef MAP_ENHANCEMENTS
 		DebugMenuAddCmd("Game", "Teleport to map waypoint", TeleportToWaypoint);
 #endif

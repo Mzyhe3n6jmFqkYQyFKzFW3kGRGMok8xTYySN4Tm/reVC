@@ -4,6 +4,7 @@
 #include "Pad.h"
 #include "ControllerConfig.h"
 #include "Timer.h"
+#include "World.h"
 #include "rtcharse.h"
 #include "re3_inttypes.h"
 #include "debugmenu.h"
@@ -1052,7 +1053,13 @@ DebugMenuRender(void)
 		fontscale = 1;
 
 	Pt sz;
-	sz = fontPrint("Debug Menu", firstBorder*fontscale+30, topBorder, 0);
+	{
+		// show where the player is, the world can be bigger than Vice City now
+		CVector pos = CWorld::Players[CWorld::PlayerInFocus].GetPos();
+		char title[96];
+		sprintf(title, "Debug Menu   x %.1f  y %.1f  z %.1f", pos.x, pos.y, pos.z);
+		sz = fontPrint(title, firstBorder*fontscale+30, topBorder, 0);
+	}
 
 	toplevel.r.x = firstBorder*fontscale;
 	toplevel.r.y = topBorder + sz.y + 10;
