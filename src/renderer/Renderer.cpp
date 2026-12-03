@@ -868,6 +868,39 @@ CRenderer::SetupBigBuildingVisibility(CEntity *ent)
 	float dist = (ms_vecCameraPosition-ent->GetPosition()).Magnitude();
 	CSimpleModelInfo *nonLOD = mi->GetRelatedModel();
 
+	// temporary diagnostic: why is a LOD still drawn while its non-LOD exists?
+	if(dist < mi->GetNearDistance() && nonLOD && nonLOD->GetRwObject() && nonLOD->m_alpha != 255){
+		static int frames = 0;
+		static int seen = 0;
+		static int lastAlpha[8] = {0};
+		static const char *names[8] = {0};
+		seen++;
+		// remember per model whether the alpha is still moving
+		for(int i = 0; i < 8; i++){
+			if(names[i] == mi->GetModelName()){
+				lastAlpha[i] = (int)nonLOD->m_alpha;
+				break;
+			}
+			if(names[i] == nil){
+				names[i] = mi->GetModelName();
+				lastAlpha[i] = (int)nonLOD->m_alpha;
+				break;
+			}
+		}
+		if(++frames >= 60){
+			frames = 0;
+			FILE *f = fopen("lod.log", "a");
+			if(f){
+				fprintf(f, "1s: drawn-below-near=%d models=", seen);
+				for(int i = 0; i < 8 && names[i]; i++)
+					fprintf(f, " %s:%d", names[i], lastAlpha[i]);
+				fprintf(f, "\n");
+				fclose(f);
+			}
+			seen = 0;
+		}
+	}
+
 	// Find out whether to draw below near distance.
 	// This is only the case if there is a non-LOD which is either not
 	// loaded or not completely faded in yet.
@@ -879,7 +912,7 @@ CRenderer::SetupBigBuildingVisibility(CEntity *ent)
 		// reloading it), the LOD would never disappear and the two would be
 		// drawn on top of each other.
 		if(nonLOD == nil ||
-		   nonLOD->GetRwObject() && (nonLOD->m_alpha == 255 || dist < mi->GetNearDistance() * 0.5f))
+		   nonLOD->GetRwObject())
 			return VIS_INVISIBLE;
 
 		// But if it is a time object, we'd rather draw the wrong

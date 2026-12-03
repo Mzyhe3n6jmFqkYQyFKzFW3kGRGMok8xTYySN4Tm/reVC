@@ -509,6 +509,13 @@ ReadLooseFile(int32 streamId, uint8 *dst, uint32 sizeInSectors)
 	}
 	size_t got = CFileMgr::Read(fd, (char*)dst, (ssize_t)sizeInSectors*CDSTREAM_SECTOR_SIZE);
 	CFileMgr::CloseFile(fd);
+	{
+		FILE *f = fopen("loose.log", "a");
+		if(f){
+			fprintf(f, "read %s id=%d size=%u sectors got=%u\n", it->second.c_str(), streamId, sizeInSectors, (unsigned)got);
+			fclose(f);
+		}
+	}
 	return got > 0;
 }
 
@@ -519,11 +526,22 @@ CStreaming::LoadLooseDirectory(const char *dirname)
 	debug("DIR is only implemented on Windows: %s\n", dirname);
 	(void)dirname;
 #else
+	char dirnamebuf[256];
+	strncpy(dirnamebuf, dirname, sizeof(dirnamebuf)-1);
+	dirnamebuf[sizeof(dirnamebuf)-1] = '\0';
+	// the .dat parser does not trim, and a trailing space breaks the lookup
+	size_t dlen = strlen(dirnamebuf);
+	while(dlen > 0 && (dirnamebuf[dlen-1] == ' ' || dirnamebuf[dlen-1] == '\t' || dirnamebuf[dlen-1] == '\r'))
+		dirnamebuf[--dlen] = '\0';
+	dirname = dirnamebuf;
+
 	char pattern[260];
 	WIN32_FIND_DATAA found;
 	sprintf(pattern, "%s\\*.*", dirname);
 	HANDLE h = FindFirstFileA(pattern, &found);
 	if(h == INVALID_HANDLE_VALUE){
+		FILE *f = fopen("dir.log", "a");
+		if(f){ fprintf(f, "DIR %s: NOT FOUND (pattern %s)\n", dirname, pattern); fclose(f); }
 		debug("DIR %s: not found\n", dirname);
 		return;
 	}
@@ -588,6 +606,13 @@ CStreaming::LoadLooseDirectory(const char *dirname)
 	FindClose(h);
 
 	debug("DIR %s: registered %d loose files\n", dirname, registered);
+	{
+		FILE *f = fopen("dir.log", "a");
+		if(f){
+			fprintf(f, "DIR %s: registered %d\n", dirname, registered);
+			fclose(f);
+		}
+	}
 #endif
 }
 
