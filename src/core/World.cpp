@@ -37,7 +37,7 @@ void *CWorld::ms_pSectorVec;
 uint16 CWorld::ms_nCurrentScanCode;
 
 typedef std::unordered_map<uint64, CSector*> SectorMap;
-typedef std::vector<CSector*> SectorVec;
+typedef std::vector<std::pair<uint64, CSector*> > SectorVec;
 
 static inline SectorMap &Sectors(void) { return *(SectorMap*)CWorld::ms_pSectorMap; }
 static inline SectorVec &SectorList(void) { return *(SectorVec*)CWorld::ms_pSectorVec; }
@@ -67,7 +67,7 @@ CWorld::GetSector(int x, int y)
 	// so an unbounded world costs nothing where nothing exists.
 	CSector *sector = new CSector();
 	map[key] = sector;
-	SectorList().push_back(sector);
+	SectorList().push_back(std::make_pair(key, sector));
 	return sector;
 }
 
@@ -90,7 +90,19 @@ CWorld::GetSectorCount(void)
 CSector *
 CWorld::GetSectorByIndex(int index)
 {
-	return SectorList()[index];
+	return SectorList()[index].second;
+}
+
+int
+CWorld::GetSectorCoordX(int index)
+{
+	return (int)(int32)(SectorList()[index].first >> 32);
+}
+
+int
+CWorld::GetSectorCoordY(int index)
+{
+	return (int)(int32)(SectorList()[index].first & 0xFFFFFFFF);
 }
 
 void
@@ -98,8 +110,8 @@ CWorld::DestroySectors(void)
 {
 	if(ms_pSectorMap == nil) return;
 
-	for(CSector *sector : SectorList())
-		delete sector;
+	for(SectorVec::iterator it = SectorList().begin(); it != SectorList().end(); ++it)
+		delete it->second;
 	SectorList().clear();
 	Sectors().clear();
 	delete (SectorMap*)ms_pSectorMap;
@@ -1724,9 +1736,9 @@ AddSteamsFromGround(CPtrList& list)
 void
 CWorld::AddParticles(void)
 {
-	for(int32 y = 0; y < NUMSECTORS_Y; y++) {
-		for(int32 x = 0; x < NUMSECTORS_X; x++) {
-			CSector *pSector = GetSector(x, y);
+	for(int i = 0; i < GetSectorCount(); i++) {
+		{
+			CSector *pSector = GetSectorByIndex(i);
 			AddSteamsFromGround(pSector->m_lists[ENTITYLIST_BUILDINGS]);
 			AddSteamsFromGround(pSector->m_lists[ENTITYLIST_DUMMIES]);
 		}
@@ -1787,31 +1799,31 @@ CWorld::ShutDown(void)
 		pSector->m_lists[ENTITYLIST_DUMMIES_OVERLAP].Flush();
 #endif
 		if(pSector->m_lists[ENTITYLIST_BUILDINGS].first) {
-			sprintf(gString, "Building list %d,%d not empty\n", i % NUMSECTORS_X, i / NUMSECTORS_Y);
+			sprintf(gString, "Building list %d,%d not empty\n", GetSectorCoordX(i), GetSectorCoordY(i));
 			pSector->m_lists[ENTITYLIST_BUILDINGS].Flush();
 		}
 		if(pSector->m_lists[ENTITYLIST_DUMMIES].first) {
-			sprintf(gString, "Dummy list %d,%d not empty\n", i % NUMSECTORS_X, i / NUMSECTORS_Y);
+			sprintf(gString, "Dummy list %d,%d not empty\n", GetSectorCoordX(i), GetSectorCoordY(i));
 			pSector->m_lists[ENTITYLIST_DUMMIES].Flush();
 		}
 		if(pSector->m_lists[ENTITYLIST_BUILDINGS_OVERLAP].first) {
-			sprintf(gString, "Building overlap list %d,%d not empty\n", i % NUMSECTORS_X, i / NUMSECTORS_Y);
+			sprintf(gString, "Building overlap list %d,%d not empty\n", GetSectorCoordX(i), GetSectorCoordY(i));
 			pSector->m_lists[ENTITYLIST_BUILDINGS_OVERLAP].Flush();
 		}
 		if(pSector->m_lists[ENTITYLIST_VEHICLES_OVERLAP].first) {
-			sprintf(gString, "Vehicle overlap list %d,%d not empty\n", i % NUMSECTORS_X, i / NUMSECTORS_Y);
+			sprintf(gString, "Vehicle overlap list %d,%d not empty\n", GetSectorCoordX(i), GetSectorCoordY(i));
 			pSector->m_lists[ENTITYLIST_VEHICLES_OVERLAP].Flush();
 		}
 		if(pSector->m_lists[ENTITYLIST_PEDS_OVERLAP].first) {
-			sprintf(gString, "Ped overlap list %d,%d not empty\n", i % NUMSECTORS_X, i / NUMSECTORS_Y);
+			sprintf(gString, "Ped overlap list %d,%d not empty\n", GetSectorCoordX(i), GetSectorCoordY(i));
 			pSector->m_lists[ENTITYLIST_PEDS_OVERLAP].Flush();
 		}
 		if(pSector->m_lists[ENTITYLIST_OBJECTS_OVERLAP].first) {
-			sprintf(gString, "Object overlap list %d,%d not empty\n", i % NUMSECTORS_X, i / NUMSECTORS_Y);
+			sprintf(gString, "Object overlap list %d,%d not empty\n", GetSectorCoordX(i), GetSectorCoordY(i));
 			pSector->m_lists[ENTITYLIST_OBJECTS_OVERLAP].Flush();
 		}
 		if(pSector->m_lists[ENTITYLIST_DUMMIES_OVERLAP].first) {
-			sprintf(gString, "Dummy overlap list %d,%d not empty\n", i % NUMSECTORS_X, i / NUMSECTORS_Y);
+			sprintf(gString, "Dummy overlap list %d,%d not empty\n", GetSectorCoordX(i), GetSectorCoordY(i));
 			pSector->m_lists[ENTITYLIST_DUMMIES_OVERLAP].Flush();
 		}
 	}

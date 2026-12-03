@@ -2719,12 +2719,7 @@ CStreaming::DeleteFarAwayRwObjects(const CVector &pos)
 		}else{
 			for(r = 2; r <= 10; r++){
 				x = ms_oldSectorX - r;
-				if(x < 0)
-					break;
-				if(x >= NUMSECTORS_X)
-					continue;
-
-				for(i = -r; i <= r; i++){
+								for(i = -r; i <= r; i++){
 					y = ms_oldSectorY + i;
 
 					sect = CWorld::GetSector(x, y);
@@ -2757,12 +2752,7 @@ CStreaming::DeleteFarAwayRwObjects(const CVector &pos)
 		}else{
 			for(r = 2; r <= 10; r++){
 				y = ms_oldSectorY - r;
-				if(y < 0)
-					break;
-				if(y >= NUMSECTORS_Y)
-					continue;
-
-				for(i = -r; i <= r; i++){
+								for(i = -r; i <= r; i++){
 					x = ms_oldSectorX + i;
 
 					sect = CWorld::GetSector(x, y);
@@ -2783,9 +2773,8 @@ CStreaming::DeleteAllRwObjects(void)
 	int x, y;
 	CSector *sect;
 
-	for(x = 0; x < NUMSECTORS_X; x++)
-		for(y = 0; y < NUMSECTORS_Y; y++){
-			sect = CWorld::GetSector(x, y);
+	for(int s = 0; s < CWorld::GetSectorCount(); s++){
+			sect = CWorld::GetSectorByIndex(s);
 			DeleteRwObjectsInSectorList(sect->m_lists[ENTITYLIST_BUILDINGS]);
 			DeleteRwObjectsInSectorList(sect->m_lists[ENTITYLIST_BUILDINGS_OVERLAP]);
 			DeleteRwObjectsInSectorList(sect->m_lists[ENTITYLIST_OBJECTS]);
@@ -2805,11 +2794,12 @@ CStreaming::DeleteRwObjectsAfterDeath(const CVector &pos)
 	ix = CWorld::GetSectorIndexX(pos.x);
 	iy = CWorld::GetSectorIndexY(pos.y);
 
-	for(x = 0; x < NUMSECTORS_X; x++)
-		for(y = 0; y < NUMSECTORS_Y; y++)
-			if(Abs(ix - x) > 3.0f &&
-			   Abs(iy - y) > 3.0f){
-				sect = CWorld::GetSector(x, y);
+	for(int s = 0; s < CWorld::GetSectorCount(); s++){
+		x = CWorld::GetSectorCoordX(s);
+		y = CWorld::GetSectorCoordY(s);
+		if(Abs(ix - x) > 3.0f &&
+		   Abs(iy - y) > 3.0f){
+				sect = CWorld::GetSectorByIndex(s);
 				DeleteRwObjectsInSectorList(sect->m_lists[ENTITYLIST_BUILDINGS]);
 				DeleteRwObjectsInSectorList(sect->m_lists[ENTITYLIST_BUILDINGS_OVERLAP]);
 				DeleteRwObjectsInSectorList(sect->m_lists[ENTITYLIST_OBJECTS]);
@@ -2817,6 +2807,7 @@ CStreaming::DeleteRwObjectsAfterDeath(const CVector &pos)
 				DeleteRwObjectsInSectorList(sect->m_lists[ENTITYLIST_DUMMIES]);
 				DeleteRwObjectsInSectorList(sect->m_lists[ENTITYLIST_DUMMIES_OVERLAP]);
 			}
+	}
 }
 
 void
