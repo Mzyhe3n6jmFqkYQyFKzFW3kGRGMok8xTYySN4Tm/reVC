@@ -206,7 +206,9 @@ class CPathFind
 public:
 	CPathNode m_pathNodes[NUM_PATHNODES];
 	CCarPathLink m_carPathLinks[NUM_CARPATHLINKS];
-	CTreadable *m_mapObjects[NUM_MAPOBJECTS];
+	CTreadable **m_mapObjects = nil;
+	int32 m_mapObjectsSize = 0;
+	// grown on demand, the path data no longer limits how many map objects exist
 	uint16 m_connections[NUM_PATHCONNECTIONS];	// and flags
 	uint8 m_distances[NUM_PATHCONNECTIONS];
 	int16 m_carPathConnections[NUM_PATHCONNECTIONS];
