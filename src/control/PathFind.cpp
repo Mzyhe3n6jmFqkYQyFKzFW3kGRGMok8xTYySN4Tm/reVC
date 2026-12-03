@@ -524,6 +524,9 @@ CPathFind::PreparePathData(void)
 		CountFloodFillGroups(PATH_CAR);
 		CountFloodFillGroups(PATH_PED);
 
+		printf("Path data: %d nodes (car %d, ped %d), %d connections, %d car links\n",
+			m_numPathNodes, m_numCarPathNodes, m_numPedPathNodes, m_numConnections, m_numCarPathLinks);
+
 		delete[] InfoForTileCars;
 		InfoForTileCars = nil;
 		delete[] InfoForTilePeds;

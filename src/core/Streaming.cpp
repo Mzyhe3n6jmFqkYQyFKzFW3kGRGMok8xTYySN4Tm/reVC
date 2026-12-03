@@ -129,6 +129,54 @@ CStreamingInfo::RemoveFromList(void)
 	m_prev = nil;
 }
 
+// Loose models, textures and collisions are read from a DIR directory into a
+// single channel buffer, so the buffer has to be at least as large as the
+// biggest file there. The DIR commands are parsed later, after the buffers are
+// allocated, so look at gta_vc.dat now and include those sizes.
+static int32
+ScanLooseDirectories(void)
+{
+	int32 fd;
+	uint32 biggest = 0;
+	char line[256];
+
+	CFileMgr::SetDir("");
+	fd = CFileMgr::OpenFile("DATA\\GTA_VC.DAT", "r");
+	if(fd <= 0)
+		return 0;
+
+	while(CFileMgr::ReadLine(fd, line, sizeof(line))){
+		if(strncmp(line, "DIR ", 4) != 0)
+			continue;
+
+		char *dir = line + 4;
+		size_t len = strlen(dir);
+		while(len > 0 && (dir[len-1] == '\r' || dir[len-1] == '\n' || dir[len-1] == ' ' || dir[len-1] == '\t'))
+			dir[--len] = '\0';
+
+		char pattern[260];
+		WIN32_FIND_DATAA found;
+		sprintf(pattern, "%s\\*.*", dir);
+		HANDLE h = FindFirstFileA(pattern, &found);
+		if(h == INVALID_HANDLE_VALUE)
+			continue;
+
+		do {
+			if(found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+				continue;
+			uint32 size = ((uint32)found.nFileSizeLow + CDSTREAM_SECTOR_SIZE - 1) / CDSTREAM_SECTOR_SIZE;
+			// both channel halves have to be able to hold it
+			if(size * 2 > biggest)
+				biggest = size * 2;
+		} while(FindNextFileA(h, &found));
+		FindClose(h);
+	}
+
+	CFileMgr::CloseFile(fd);
+
+	return (int32)biggest;
+}
+
 void
 CStreaming::Init2(void)
 {
@@ -210,6 +258,11 @@ CStreaming::Init2(void)
 	ms_currentPedLoading = NUMMODELSPERPEDGROUP;	// unused, whatever it is
 
 	LoadCdDirectory();
+	{
+		int32 looseSize = ScanLooseDirectories();
+		if(looseSize > ms_streamingBufferSize)
+			ms_streamingBufferSize = looseSize;
+	}
 
 	// allocate streaming buffers
 	if(ms_streamingBufferSize & 1) ms_streamingBufferSize++;
@@ -563,8 +616,22 @@ CStreaming::LoadLooseDirectory(const char *dirname)
 
 		int32 streamId = -1;
 		if(strncasecmp(dot+1, "DFF", 3) == 0){
-			int32 id;
-			if(!CModelInfo::GetModelInfo(base, &id)){
+			// A map mod can reuse a name that already exists in the game (new
+			// island models called "bar", "door", ...). GetModelInfo returns
+			// the first match, which is the old model already in an image, and
+			// the loose file would replace that instead of the new one. Pick
+			// the model with no image entry instead.
+			int32 id = -1;
+			for(int32 m = 0; m < MODELINFOSIZE; m++){
+				CBaseModelInfo *mi = CModelInfo::GetModelInfo(m);
+				if(mi == nil || CGeneral::faststricmp(mi->GetModelName(), base) != 0)
+					continue;
+				if(ms_aInfoForModel[m].GetCdSize() != 0)
+					continue;
+				id = m;
+				break;
+			}
+			if(id == -1){
 				debug("DIR %s: %s has no IDE entry\n", dirname, name);
 				continue;
 			}
@@ -2232,6 +2299,15 @@ CStreaming::RequestModelStream(int32 ch)
 		return;
 
 	ms_aInfoForModel[streamId].GetCdPosnAndSize(posn, size);
+
+	if(size == 0){
+		// A requested model with no cd entry can never be read; dropping it
+		// keeps the channel from waiting on a zero length read forever.
+		printf("stream: %d (%s) has no cd entry\n", streamId, GetObjectName(streamId));
+		ms_aInfoForModel[streamId].RemoveFromList();
+		DecrementRef(streamId);
+		return;
+	}
 
 	if(IsLooseFile(streamId)){
 		// a loose file is read on its own; it is not part of an image

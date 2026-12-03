@@ -909,6 +909,9 @@ int8 CRunningScript::ProcessCommands1100To1199(int32 command)
 	*/
 	case COMMAND_LOAD_SPLASH_SCREEN:
 		CTheScripts::ReadTextLabelFromScript(&m_nIp, tmp);
+		// the 8 byte label is not necessarily terminated, and the name is
+		// used to build a file name below
+		tmp[KEY_LENGTH_IN_SCRIPT] = '\0';
 		for (int i = 0; i < KEY_LENGTH_IN_SCRIPT; i++)
 			tmp[i] = tolower(tmp[i]);
 		m_nIp += 8;
