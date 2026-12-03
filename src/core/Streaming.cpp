@@ -2546,7 +2546,10 @@ CStreaming::LoadAllRequestedModels(bool priority)
 
 					//printf("read: order %d, ch %d, id %d, size %d\n", readI, i, streamId, size);
 
-					CdStreamRead(i, ms_pStreamingBuffer[i], imgOffset+posn, size);
+					if(IsLooseFile(streamId))
+						ReadLooseFile(streamId, (uint8*)ms_pStreamingBuffer[i], size);
+					else
+						CdStreamRead(i, ms_pStreamingBuffer[i], imgOffset+posn, size);
 					readOrder[readI] = i;
 					if (first && readI+1 != ARRAY_SIZE(readOrder))
 						readOrder[readI+1] = -1;
@@ -2575,8 +2578,10 @@ CStreaming::LoadAllRequestedModels(bool priority)
 		//printf("process: order %d, ch %d, id %d\n", processI, nextChannel, streamIds[nextChannel]);
 
 		// Try again on error
-		while (CdStreamSync(nextChannel) != STREAM_NONE) {
-			CdStreamRead(nextChannel, ms_pStreamingBuffer[nextChannel], imgOffset+streamPoses[nextChannel], streamSizes[nextChannel]);
+		if(!IsLooseFile(streamIds[nextChannel])){
+			while (CdStreamSync(nextChannel) != STREAM_NONE) {
+				CdStreamRead(nextChannel, ms_pStreamingBuffer[nextChannel], imgOffset+streamPoses[nextChannel], streamSizes[nextChannel]);
+			}
 		}
 		ms_aInfoForModel[streamIds[nextChannel]].m_loadState = STREAMSTATE_READING;
 
