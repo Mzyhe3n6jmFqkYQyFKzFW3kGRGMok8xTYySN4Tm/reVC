@@ -1206,6 +1206,12 @@ CFileLoader::LoadObjectInstance(const char *line)
 		return;
 	assert(mi->IsSimple());
 
+	// IslandLOD models are the whole-map silhouette stand-ins. They exist once
+	// per world and only make sense for the vanilla map; with a bigger world the
+	// engine cannot decide when to drop them, so they are simply not created.
+	if(strncmp(mi->GetModelName(), "IslandLOD", 9) == 0)
+		return;
+
 	if(!CStreaming::IsObjectInCdImage(id))
 		debug("Not in cdimage %s\n", mi->GetModelName());
 
