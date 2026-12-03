@@ -235,7 +235,12 @@ CWaterLevel::Initialise(Const char *pWaterDat)
 			}
 		}
 
-		RemoveIsolatedWater();
+		// The isolated water pass floods from the grid corner and drops every
+		// water cell it cannot reach. With a map that is bigger than the
+		// original one the coastline cuts the outer sea into pieces, so large
+		// areas of open water were being deleted. Keep the water instead;
+		// stray patches look better than a missing ocean.
+		//RemoveIsolatedWater();
 
 		// calculate coarse tiles from fine tiles
 		for (int32 x = 0; x < MAX_LARGE_SECTORS; x++)

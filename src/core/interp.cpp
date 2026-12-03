@@ -71,15 +71,13 @@ InterpApplyRender(void)
 	CPtrList &list = CWorld::GetMovingEntityList();
 	for (CPtrNode *node = list.first; node; node = node->next) {
 		CPhysical *phys = (CPhysical*)node->item;
-		if (!phys || phys->m_rwObject == nil || !phys->m_prevMatrixValid)
+		if (!phys || phys->m_rwObject == nil)
 			continue;
-		// position only: rotating the root under a skinned ped tears the mesh,
-		// and blending the basis of a vehicle can flip its handedness, which
-		// made doors open on the wrong side. Orientation snaps on the tick.
-		CMatrix m;
-		m.CopyOnlyMatrix(phys->GetMatrix());
-		m.GetPosition() = phys->m_prevMatrix.GetPosition() +
-		                  (phys->GetMatrix().GetPosition() - phys->m_prevMatrix.GetPosition()) * t;
-		phys->GetMatrix().UpdateRWFrom(m);
+		// Entity transforms are not interpolated: the shadow passes and the
+		// skinned meshes read the simulation matrix, so moving only the render
+		// frame leaves a second copy at the tick position (visible ghosting).
+		// Only the camera is interpolated.
+		(void)phys;
+		break;
 	}
 }
