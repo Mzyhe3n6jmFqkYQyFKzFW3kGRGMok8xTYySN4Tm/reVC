@@ -304,6 +304,8 @@ psMouseSetPos(RwV2d *pos)
 	// has focus.
 	if(GetForegroundWindow() != PSGLOBAL(window))
 		return;
+	if(IsIconic(PSGLOBAL(window)) || !IsWindowVisible(PSGLOBAL(window)))
+		return;
 
 	point.x = (RwInt32) pos->x;
 	point.y = (RwInt32) pos->y;
@@ -970,15 +972,23 @@ MainWndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
 {
 	POINTS points;
 	static BOOL noMemory = FALSE;
+	static bool bCursorHidden = false;
 
 	
 	switch( message )
 	{
 		case WM_SETCURSOR:
 		{
-			ShowCursor(FALSE);
-			
-			SetCursor(nil);
+			// hide the cursor once, not on every message: repeated ShowCursor
+			// calls drive the display counter far below zero, after which the
+			// cursor stays hidden even outside the game window
+			if(GetForegroundWindow() == window){
+				if(!bCursorHidden){
+					ShowCursor(FALSE);
+					bCursorHidden = true;
+				}
+				SetCursor(nil);
+			}
 			
 			break; // is this correct ?
 		}
@@ -1317,6 +1327,15 @@ MainWndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
 #endif
 		{
 			CGame::InitAfterFocusLoss();
+#ifdef FIX_BUGS
+			// give the cursor and the mouse back to whatever window is in use
+			ReleaseCapture();
+			if(bCursorHidden){
+				while(ShowCursor(TRUE) < 0) {}
+				bCursorHidden = false;
+			}
+			SetCursor(LoadCursor(nil, IDC_ARROW));
+#endif
 			break;
 		}
 
