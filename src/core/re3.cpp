@@ -591,6 +591,7 @@ bool LoadINISettings()
 #ifdef DRAW_GAME_VERSION_TEXT
 	ReadIniIfExists("General", "DrawVersionText", &gbDrawVersionText);
 #endif
+	ReadIniIfExists("General", "ShowPosition", &bDisplayPosn);
 #ifdef NO_MOVIES
 	ReadIniIfExists("General", "NoMovies", &gbNoMovies);
 #endif
@@ -699,6 +700,7 @@ void SaveINISettings()
 #endif
 #ifdef DRAW_GAME_VERSION_TEXT
 	StoreIni("General", "DrawVersionText", gbDrawVersionText);
+	StoreIni("General", "ShowPosition", bDisplayPosn);
 #endif
 #ifdef NO_MOVIES
 	StoreIni("General", "NoMovies", gbNoMovies);
@@ -1181,6 +1183,7 @@ extern bool gbRenderWorld2;
 #endif
 
 		DebugMenuAddCmd("Game", "Teleport to map copy", TeleportToMapCopy);
+		DebugMenuAddVarBool8("Game", "Show position", (int8*)&bDisplayPosn, nil);
 #ifdef MAP_ENHANCEMENTS
 		DebugMenuAddCmd("Game", "Teleport to map waypoint", TeleportToWaypoint);
 #endif
