@@ -924,6 +924,10 @@ CWaterLevel::RenderWater()
 	float fHugeSectorMaxRenderDistSqr = SQR(fHugeSectorMaxRenderDist);
 	
 	float windAddUV = CWeather::WindClipped * 0.0005f + 0.0006f;
+	// the scroll is per frame, so scale it to keep the same speed at any frame
+	// rate; 1.0 at the 30 fps the game was tuned for
+	float frameScale = CTimer::GetTimeStep() * 0.6f;
+	windAddUV *= frameScale;
 	
 	float fAngle = (CTimer::GetTimeInMilliseconds() & 4095) * (TWOPI / 4096.0f);
 	
@@ -932,11 +936,11 @@ CWaterLevel::RenderWater()
 		TEXTURE_ADDU       += windAddUV;
 		TEXTURE_ADDV       += windAddUV;
 		
-		_TEXTURE_MASK_ADDU += Sin(fAngle) 		 * 0.0005f + 1.1f * windAddUV;
-		_TEXTURE_MASK_ADDV -= Cos(fAngle * 1.3f) * 0.0005f + 1.2f * windAddUV;
+		_TEXTURE_MASK_ADDU += (Sin(fAngle) 		 * 0.0005f + 1.1f * windAddUV) * frameScale;
+		_TEXTURE_MASK_ADDV -= (Cos(fAngle * 1.3f) * 0.0005f + 1.2f * windAddUV) * frameScale;
 		
-		_TEXTURE_WAKE_ADDU -= Sin(fAngle) 		 * 0.0003f + windAddUV;
-		_TEXTURE_WAKE_ADDV += Cos(fAngle * 0.7f) * 0.0003f + windAddUV;
+		_TEXTURE_WAKE_ADDU -= (Sin(fAngle) 		 * 0.0003f + windAddUV) * frameScale;
+		_TEXTURE_WAKE_ADDV += (Cos(fAngle * 0.7f) * 0.0003f + windAddUV) * frameScale;
 	}
 	
 	if ( _TEXTURE_MASK_ADDU >= 1.0f )
