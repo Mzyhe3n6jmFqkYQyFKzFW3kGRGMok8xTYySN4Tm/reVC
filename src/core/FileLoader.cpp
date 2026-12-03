@@ -120,6 +120,9 @@ CFileLoader::LoadLevel(const char *filename)
 		}else if(strncmp(line, "CDIMAGE", 7) == 0){
 			CdStreamAddImage(line + 8);
 #endif
+		}else if(strncmp(line, "DIR", 3) == 0){
+			// load dff/txd/col/ifp straight from a directory instead of an IMG
+			CStreaming::LoadLooseDirectory(line + 4);
 		}
 	}
 
