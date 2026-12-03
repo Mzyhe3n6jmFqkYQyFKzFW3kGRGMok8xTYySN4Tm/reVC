@@ -1104,8 +1104,8 @@ CShadows::RenderStoredShadows(void)
 
 					int32 nStartX = Max(CWorld::GetSectorIndexX(fStartX), 0);
 					int32 nStartY = Max(CWorld::GetSectorIndexY(fStartY), 0);
-					int32 nEndX   = Min(CWorld::GetSectorIndexX(fEndX), NUMSECTORS_X-1);
-					int32 nEndY   = Min(CWorld::GetSectorIndexY(fEndY), NUMSECTORS_Y-1);
+					int32 nEndX   = CWorld::ClampSectorX(CWorld::GetSectorIndexX(fEndX));
+					int32 nEndY   = CWorld::ClampSectorY(CWorld::GetSectorIndexY(fEndY));
 
 					CWorld::AdvanceCurrentScanCode();
 
@@ -1334,8 +1334,8 @@ CShadows::GeneratePolysForStaticShadow(int16 nStaticShadowID)
 
 	int32 nStartX = Max(CWorld::GetSectorIndexX(fStartX), 0);
 	int32 nStartY = Max(CWorld::GetSectorIndexY(fStartY), 0);
-	int32 nEndX   = Min(CWorld::GetSectorIndexX(fEndX), NUMSECTORS_X-1);
-	int32 nEndY   = Min(CWorld::GetSectorIndexY(fEndY), NUMSECTORS_Y-1);
+	int32 nEndX   = CWorld::ClampSectorX(CWorld::GetSectorIndexX(fEndX));
+	int32 nEndY   = CWorld::ClampSectorY(CWorld::GetSectorIndexY(fEndY));
 
 	CWorld::AdvanceCurrentScanCode();
 

@@ -603,16 +603,16 @@ CVehicle::DoBladeCollision(CVector pos, CMatrix &matrix, int16 rotorType, float 
 
 	int maxX = CWorld::GetSectorIndexX(pos.x + radius);
 #ifdef FIX_BUGS
-	if(maxX >= NUMSECTORS_X) maxX = NUMSECTORS_X - 1;
+	maxX = CWorld::ClampSectorX(maxX);
 #else
-	if(maxX >= NUMSECTORS_X) maxX = NUMSECTORS_X;
+	maxX = CWorld::ClampSectorX(maxX);
 #endif
 
 	int maxY = CWorld::GetSectorIndexY(pos.y + radius);
 #ifdef FIX_BUGS
-	if(maxY >= NUMSECTORS_Y) maxY = NUMSECTORS_Y - 1;
+	maxY = CWorld::ClampSectorY(maxY);
 #else
-	if(maxY >= NUMSECTORS_Y) maxY = NUMSECTORS_Y;
+	maxY = CWorld::ClampSectorY(maxY);
 #endif
 
 	CWorld::AdvanceCurrentScanCode();

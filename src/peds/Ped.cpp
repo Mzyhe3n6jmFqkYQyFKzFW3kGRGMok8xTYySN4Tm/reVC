@@ -7904,16 +7904,16 @@ CPed::LookForInterestingNodes(void)
 	if (minY < 0) minY = 0;
 	int maxX = CWorld::GetSectorIndexX(GetPosition().x + CHECK_NEARBY_THINGS_MAX_DIST);
 #ifdef FIX_BUGS
-	if (maxX >= NUMSECTORS_X) maxX = NUMSECTORS_X - 1;
+	maxX = CWorld::ClampSectorX(maxX);
 #else
-	if (maxX >= NUMSECTORS_X) maxX = NUMSECTORS_X;
+	maxX = CWorld::ClampSectorX(maxX);
 #endif
 
 	int maxY = CWorld::GetSectorIndexY(GetPosition().y + CHECK_NEARBY_THINGS_MAX_DIST);
 #ifdef FIX_BUGS
-	if (maxY >= NUMSECTORS_Y) maxY = NUMSECTORS_Y - 1;
+	maxY = CWorld::ClampSectorY(maxY);
 #else
-	if (maxY >= NUMSECTORS_Y) maxY = NUMSECTORS_Y;
+	maxY = CWorld::ClampSectorY(maxY);
 #endif
 
 	for (int curY = minY; curY <= maxY && !found; curY++) {

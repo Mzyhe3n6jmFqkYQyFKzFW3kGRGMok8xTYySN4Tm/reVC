@@ -366,9 +366,9 @@ CPlayerInfo::Process(void)
 					int minYSector = CWorld::GetSectorIndexY(minY);
 					if (minYSector < 0) minYSector = 0;
 					int maxXSector = CWorld::GetSectorIndexX(maxX);
-					if (maxXSector > NUMSECTORS_X - 1) maxXSector = NUMSECTORS_X - 1;
+					maxXSector = CWorld::ClampSectorX(maxXSector);
 					int maxYSector = CWorld::GetSectorIndexY(maxY);
-					if (maxYSector > NUMSECTORS_Y - 1) maxYSector = NUMSECTORS_Y - 1;
+					maxYSector = CWorld::ClampSectorY(maxYSector);
 
 					CWorld::AdvanceCurrentScanCode();
 

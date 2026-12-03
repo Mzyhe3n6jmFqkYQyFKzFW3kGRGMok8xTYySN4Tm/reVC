@@ -1946,10 +1946,10 @@ CPed::ProcessObjective(void)
 					float right = GetPosition().x + 10.0f;
 					float top = GetPosition().y - 10.0f;
 					float bottom = GetPosition().y + 10.0f;
-					int xstart = Max(0, CWorld::GetSectorIndexX(left));
-					int xend = Min(NUMSECTORS_X - 1, CWorld::GetSectorIndexX(right));
-					int ystart = Max(0, CWorld::GetSectorIndexY(top));
-					int yend = Min(NUMSECTORS_Y - 1, CWorld::GetSectorIndexY(bottom));
+					int xstart = CWorld::ClampSectorX(CWorld::GetSectorIndexX(left));
+					int xend = CWorld::ClampSectorX(CWorld::GetSectorIndexX(right));
+					int ystart = CWorld::ClampSectorY(CWorld::GetSectorIndexY(top));
+					int yend = CWorld::ClampSectorY(CWorld::GetSectorIndexY(bottom));
 					assert(xstart <= xend);
 					assert(ystart <= yend);
 

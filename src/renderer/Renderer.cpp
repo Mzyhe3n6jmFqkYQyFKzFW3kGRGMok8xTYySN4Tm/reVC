@@ -1079,11 +1079,11 @@ CRenderer::ScanWorld(void)
 		x1 = CWorld::GetSectorIndexX(rect.left);
 		if(x1 < 0) x1 = 0;
 		x2 = CWorld::GetSectorIndexX(rect.right);
-		if(x2 >= NUMSECTORS_X-1) x2 = NUMSECTORS_X-1;
+		x2 = CWorld::ClampSectorX(x2);
 		y1 = CWorld::GetSectorIndexY(rect.top);
 		if(y1 < 0) y1 = 0;
 		y2 = CWorld::GetSectorIndexY(rect.bottom);
-		if(y2 >= NUMSECTORS_Y-1) y2 = NUMSECTORS_Y-1;
+		y2 = CWorld::ClampSectorY(y2);
 		for(; x1 <= x2; x1++)
 			for(int y = y1; y <= y2; y++)
 				ScanSectorList(CWorld::GetSector(x1, y)->m_lists);
@@ -1209,11 +1209,11 @@ CRenderer::RequestObjectsInFrustum(void)
 		x1 = CWorld::GetSectorIndexX(rect.left);
 		if(x1 < 0) x1 = 0;
 		x2 = CWorld::GetSectorIndexX(rect.right);
-		if(x2 >= NUMSECTORS_X-1) x2 = NUMSECTORS_X-1;
+		x2 = CWorld::ClampSectorX(x2);
 		y1 = CWorld::GetSectorIndexY(rect.top);
 		if(y1 < 0) y1 = 0;
 		y2 = CWorld::GetSectorIndexY(rect.bottom);
-		if(y2 >= NUMSECTORS_Y-1) y2 = NUMSECTORS_Y-1;
+		y2 = CWorld::ClampSectorY(y2);
 		for(; x1 <= x2; x1++)
 			for(int y = y1; y <= y2; y++)
 				ScanSectorList_RequestModels(CWorld::GetSector(x1, y)->m_lists);
@@ -1349,12 +1349,10 @@ CRenderer::ScanSectorPoly(RwV2d *poly, int32 numVertices, void (*scanfunc)(CPtrL
 			xend = TOINT(xA);
 	}
 
-	while(y <= yend && y < NUMSECTORS_Y){
+	while(y <= yend){
 		// scan one x-line
-		if(y >= 0 && xstart < NUMSECTORS_X)
-			for(x = xstart; x <= xend && x != NUMSECTORS_X; x++)
-				if(x >= 0)
-					scanfunc(CWorld::GetSector(x, y)->m_lists);
+		for(x = xstart; x <= xend; x++)
+			scanfunc(CWorld::GetSector(x, y)->m_lists);
 
 		// advance one scan line
 		y++;
