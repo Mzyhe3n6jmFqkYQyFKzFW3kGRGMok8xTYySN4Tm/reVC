@@ -67,6 +67,12 @@ def main():
             elif stripped == 'end':
                 section = None
             elif stripped and not stripped.startswith('#') and spec:
+                # IslandLOD models describe the whole map silhouette once, not a
+                # per-area object; duplicating them puts a second set of giant
+                # LOD shells on top of the copy.
+                model = line.split(',')[1].strip() if ',' in line else ''
+                if model.lower().startswith('islandlod'):
+                    continue
                 line = shift_line(line, spec, dx, dy)
             out.append(line)
 

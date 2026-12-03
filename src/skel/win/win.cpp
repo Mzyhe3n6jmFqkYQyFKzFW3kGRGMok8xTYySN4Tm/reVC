@@ -299,6 +299,12 @@ psMouseSetPos(RwV2d *pos)
 {
 	POINT point;
 
+	// Only warp the cursor while this window owns the foreground: otherwise the
+	// game keeps pulling the pointer back even when another window or monitor
+	// has focus.
+	if(GetForegroundWindow() != PSGLOBAL(window))
+		return;
+
 	point.x = (RwInt32) pos->x;
 	point.y = (RwInt32) pos->y;
 
