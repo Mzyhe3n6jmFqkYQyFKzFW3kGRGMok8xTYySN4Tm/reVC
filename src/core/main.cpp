@@ -1161,7 +1161,7 @@ DisplayGameDebugText()
 		FrameSamples = 0;
 	}
 
-	if ( bDisplayPosn )
+	if ( bDisplayPosn && CWorld::Players[CWorld::PlayerInFocus].m_pPed != nil )
 	{
 		CVector pos = FindPlayerCoors();
 		int32 ZoneId = ARRAY_SIZE(ZonePrint)-1; // no zone

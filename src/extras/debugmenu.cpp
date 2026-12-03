@@ -1055,9 +1055,12 @@ DebugMenuRender(void)
 	Pt sz;
 	{
 		// show where the player is, the world can be bigger than Vice City now
-		CVector pos = CWorld::Players[CWorld::PlayerInFocus].GetPos();
+		CPlayerInfo &player = CWorld::Players[CWorld::PlayerInFocus];
 		char title[96];
-		sprintf(title, "Debug Menu   x %.1f  y %.1f  z %.1f", pos.x, pos.y, pos.z);
+		if(player.m_pPed)
+			sprintf(title, "Debug Menu   x %.1f  y %.1f  z %.1f", player.GetPos().x, player.GetPos().y, player.GetPos().z);
+		else
+			sprintf(title, "Debug Menu   (no player yet)");
 		sz = fontPrint(title, firstBorder*fontscale+30, topBorder, 0);
 	}
 
