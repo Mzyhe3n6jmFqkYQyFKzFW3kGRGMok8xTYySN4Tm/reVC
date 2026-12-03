@@ -1554,6 +1554,7 @@ Idle(void *arg)
 	if(CTimer::GetLogicTick()){
 		InterpSnapshotPrev();
 		CGame::Process();
+		InterpSnapshotCur();
 	}
 	tbEndTimer("CGame::Process");
 	POP_MEMID();
