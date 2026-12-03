@@ -1215,6 +1215,13 @@ extern bool gbRenderWorld2;
 		DebugMenuAddCmd("Game", "Switch car collision", SwitchCarCollision);
 		DebugMenuAddCmd("Game", "Toggle Comedy Controls", ToggleComedy);
 
+		// Water editing: the world's water comes from one 128x128 page that
+		// every map copy shares, and these write exceptions to
+		// data/waterfix.dat, which is applied on top of the page.
+		DebugMenuAddCmd("Water", "Toggle hole/water here", CWaterLevel::ToggleWaterFixAtPlayer);
+		DebugMenuAddCmd("Water", "Dump cell at player", CWaterLevel::DumpWaterAtPlayer);
+		DebugMenuAddCmd("Water", "Reload waterfix.dat", CWaterLevel::LoadWaterFixes);
+
 
 #ifdef MISSION_SWITCHER
 		DebugMenuEntry *missionEntry;
