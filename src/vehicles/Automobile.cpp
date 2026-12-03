@@ -1652,6 +1652,7 @@ CAutomobile::ProcessControl(void)
 		CCarCtrl::ScanForPedDanger(this);
 
 
+#if 0 // removed: forced U-turn at the world edge (bounds are handled elsewhere now)
 	// Turn around at the edge of the world
 	// TODO: make the numbers defines
 
@@ -1686,6 +1687,7 @@ CAutomobile::ProcessControl(void)
 		else if(heading < -HALFPI)
 			SetHeading(-PI-heading);
 	}
+#endif
 
 	if(bInfiniteMass){
 		m_vecMoveSpeed = CVector(0.0f, 0.0f, 0.0f);
