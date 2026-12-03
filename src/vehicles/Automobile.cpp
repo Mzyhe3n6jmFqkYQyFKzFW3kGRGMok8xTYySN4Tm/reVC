@@ -3991,11 +3991,11 @@ CAutomobile::RcbanditCheckHitWheels(void)
 	xmin = CWorld::GetSectorIndexX(GetPosition().x - 2.0f);
 	if(xmin < 0) xmin = 0;
 	xmax = CWorld::GetSectorIndexX(GetPosition().x + 2.0f);
-	if(xmax > NUMSECTORS_X-1) xmax = NUMSECTORS_X-1;
+	xmax = CWorld::ClampSectorX(xmax);
 	ymin = CWorld::GetSectorIndexY(GetPosition().y - 2.0f);
 	if(ymin < 0) ymin = 0;
 	ymax = CWorld::GetSectorIndexY(GetPosition().y + 2.0f);
-	if(ymax > NUMSECTORS_Y-1) ymax = NUMSECTORS_X-1;
+	ymax = CWorld::ClampSectorY(ymax);
 
 	CWorld::AdvanceCurrentScanCode();
 
@@ -5168,9 +5168,9 @@ CPed::DeadPedMakesTyresBloody(void)
 	int minY = CWorld::GetSectorIndexY(GetPosition().y - 2.0f);
 	if (minY < 0) minY = 0;
 	int maxX = CWorld::GetSectorIndexX(GetPosition().x + 2.0f);
-	if (maxX > NUMSECTORS_X-1) maxX = NUMSECTORS_X-1;
+	maxX = CWorld::ClampSectorX(maxX);
 	int maxY = CWorld::GetSectorIndexY(GetPosition().y + 2.0f);
-	if (maxY > NUMSECTORS_Y-1) maxY = NUMSECTORS_Y-1;
+	maxY = CWorld::ClampSectorY(maxY);
 
 	CWorld::AdvanceCurrentScanCode();
 

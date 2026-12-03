@@ -116,22 +116,45 @@ CSprite2d *CRadar::RadarSprites[RADAR_SPRITE_COUNT] = {
 #endif
 };
 
-// Why this doesn't coincide with world coordinates i don't know
-#define RADAR_MIN_X (-2000.0f)
-#define RADAR_MIN_Y (-2000.0f)
-#define RADAR_MAX_X (2000.0f)
-#define RADAR_MAX_Y (2000.0f)
+// The radar covers a rectangle of the world as an 8x8 grid of tiles. These used
+// to be hardcoded to the Vice City extents; the rectangle is now configurable
+// (CRadar::SetMapRect) so a larger map can be represented. The grid stays 8x8,
+// so a bigger area is simply drawn with less detail per tile.
+static float RadarMinX = -2000.0f;
+static float RadarMinY = -2000.0f;
+static float RadarMaxX = 2000.0f;
+static float RadarMaxY = 2000.0f;
+#define RADAR_MIN_X (RadarMinX)
+#define RADAR_MIN_Y (RadarMinY)
+#define RADAR_MAX_X (RadarMaxX)
+#define RADAR_MAX_Y (RadarMaxY)
 #define RADAR_SIZE_X (RADAR_MAX_X - RADAR_MIN_X)
 #define RADAR_SIZE_Y (RADAR_MAX_Y - RADAR_MIN_Y)
 
 #define RADAR_NUM_TILES (8)
-#define RADAR_TILE_SIZE (RADAR_SIZE_X / RADAR_NUM_TILES)
-static_assert(RADAR_TILE_SIZE == (RADAR_SIZE_Y / RADAR_NUM_TILES), "CRadar: not a square");
+static float RadarTileSizeX = 500.0f;
+static float RadarTileSizeY = 500.0f;
+#define RADAR_TILE_SIZE (RadarTileSizeX)
+#define RADAR_TILE_SIZE_Y (RadarTileSizeY)
 
 #define RADAR_MIN_RANGE (120.0f)
 #define RADAR_MAX_RANGE (350.0f)
 #define RADAR_MIN_SPEED (0.3f)
 #define RADAR_MAX_SPEED (0.9f)
+
+void
+CRadar::SetMapRect(float minX, float minY, float maxX, float maxY)
+{
+	RadarMinX = minX;
+	RadarMinY = minY;
+	RadarMaxX = maxX;
+	RadarMaxY = maxY;
+	RadarTileSizeX = (RadarMaxX - RadarMinX) / RADAR_NUM_TILES;
+	RadarTileSizeY = (RadarMaxY - RadarMinY) / RADAR_NUM_TILES;
+	if (RadarTileSizeX <= 0.0f) RadarTileSizeX = 500.0f;
+	if (RadarTileSizeY <= 0.0f) RadarTileSizeY = 500.0f;
+}
+
 
 CRGBA CRadar::ArrowBlipColour1;
 CRGBA CRadar::ArrowBlipColour2;
@@ -177,19 +200,19 @@ void GetTextureCorners(int32 x, int32 y, CVector2D *out)
 
 	// bottom left
 	out[0].x = RADAR_TILE_SIZE * (x);
-	out[0].y = RADAR_TILE_SIZE * (y - 1);
+	out[0].y = RADAR_TILE_SIZE_Y * (y - 1);
 
 	// bottom right
 	out[1].x = RADAR_TILE_SIZE * (x + 1);
-	out[1].y = RADAR_TILE_SIZE * (y - 1);
+	out[1].y = RADAR_TILE_SIZE_Y * (y - 1);
 
 	// top right
 	out[2].x = RADAR_TILE_SIZE * (x + 1);
-	out[2].y = RADAR_TILE_SIZE * (y);
+	out[2].y = RADAR_TILE_SIZE_Y * (y);
 
 	// top left
 	out[3].x = RADAR_TILE_SIZE * (x);
-	out[3].y = RADAR_TILE_SIZE * (y);
+	out[3].y = RADAR_TILE_SIZE_Y * (y);
 }
 
 uint8 CRadar::CalculateBlipAlpha(float dist)
@@ -699,7 +722,7 @@ void CRadar::DrawRadarMap()
 
 	// top left ist (0, 0)
 	int x = Floor((vec2DRadarOrigin.x - RADAR_MIN_X) / RADAR_TILE_SIZE);
-	int y = Ceil((RADAR_NUM_TILES - 1) - (vec2DRadarOrigin.y - RADAR_MIN_Y) / RADAR_TILE_SIZE);
+	int y = Ceil((RADAR_NUM_TILES - 1) - (vec2DRadarOrigin.y - RADAR_MIN_Y) / RADAR_TILE_SIZE_Y);
 	StreamRadarSections(x, y);
 
 	RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void*)FALSE);
@@ -1354,9 +1377,9 @@ void CRadar::StreamRadarSections(int32 x, int32 y)
 void CRadar::TransformRealWorldToTexCoordSpace(CVector2D &out, const CVector2D &in, int32 x, int32 y)
 {
 	out.x = in.x - (x * RADAR_TILE_SIZE + RADAR_MIN_X);
-	out.y = -(in.y - ((RADAR_NUM_TILES - y) * RADAR_TILE_SIZE + RADAR_MIN_Y));
+	out.y = -(in.y - ((RADAR_NUM_TILES - y) * RADAR_TILE_SIZE_Y + RADAR_MIN_Y));
 	out.x /= RADAR_TILE_SIZE;
-	out.y /= RADAR_TILE_SIZE;
+	out.y /= RADAR_TILE_SIZE_Y;
 }
 
 void CRadar::TransformRadarPointToRealWorldSpace(CVector2D &out, const CVector2D &in)

@@ -474,8 +474,8 @@ CWorld::ProcessVerticalLine(const CVector &point1, float z2, CColPoint &point, C
 	CVector point2(point1.x, point1.y, z2);
 	int secX = GetSectorIndexX(point1.x);
 	int secY = GetSectorIndexY(point1.y);
-	secX = Clamp(secX, 0, NUMSECTORS_X-1);
-	secY = Clamp(secY, 0, NUMSECTORS_Y-1);
+	secX = CWorld::ClampSectorX(secX);
+	secY = CWorld::ClampSectorY(secY);
 	return ProcessVerticalLineSector(*GetSector(secX, secY),
 	                                 CColLine(point1, point2), point, entity, checkBuildings, checkVehicles,
 	                                 checkPeds, checkObjects, checkDummies, ignoreSeeThrough, poly);
@@ -790,10 +790,10 @@ CWorld::FindObjectsInRange(Const CVector &centre, float radius, bool ignoreZ, in
 	if(minY <= 0) minY = 0;
 
 	int maxX = GetSectorIndexX(centre.x + radius);
-	if(maxX >= NUMSECTORS_X) maxX = NUMSECTORS_X - 1;
+	maxX = CWorld::ClampSectorX(maxX);
 
 	int maxY = GetSectorIndexY(centre.y + radius);
-	if(maxY >= NUMSECTORS_Y) maxY = NUMSECTORS_Y - 1;
+	maxY = CWorld::ClampSectorY(maxY);
 
 	AdvanceCurrentScanCode();
 
@@ -871,11 +871,11 @@ CWorld::FindObjectsOfTypeInRange(uint32 modelId, const CVector &position, float 
 	const int32 nStartX = Max(GetSectorIndexX(vecSectorStartPos.x), 0);
 	const int32 nStartY = Max(GetSectorIndexY(vecSectorStartPos.y), 0);
 #ifdef FIX_BUGS
-	const int32 nEndX = Min(GetSectorIndexX(vecSectorEndPos.x), NUMSECTORS_X - 1);
-	const int32 nEndY = Min(GetSectorIndexY(vecSectorEndPos.y), NUMSECTORS_Y - 1);
+	const int32 nEndX = CWorld::ClampSectorX(GetSectorIndexX(vecSectorEndPos.x));
+	const int32 nEndY = CWorld::ClampSectorY(GetSectorIndexY(vecSectorEndPos.y));
 #else
-	const int32 nEndX = Min(GetSectorIndexX(vecSectorEndPos.x), NUMSECTORS_X);
-	const int32 nEndY = Min(GetSectorIndexY(vecSectorEndPos.y), NUMSECTORS_Y);
+	const int32 nEndX = CWorld::ClampSectorX(GetSectorIndexX(vecSectorEndPos.x));
+	const int32 nEndY = CWorld::ClampSectorY(GetSectorIndexY(vecSectorEndPos.y));
 #endif
 	for(int32 y = nStartY; y <= nEndY; y++) {
 		for(int32 x = nStartX; x <= nEndX; x++) {
@@ -939,16 +939,16 @@ CWorld::TestSphereAgainstWorld(CVector centre, float radius, CEntity *entityToIg
 
 	int maxX = GetSectorIndexX(centre.x + radius);
 #ifdef FIX_BUGS
-	if(maxX >= NUMSECTORS_X) maxX = NUMSECTORS_X - 1;
+	maxX = CWorld::ClampSectorX(maxX);
 #else
-	if(maxX >= NUMSECTORS_X) maxX = NUMSECTORS_X;
+	maxX = CWorld::ClampSectorX(maxX);
 #endif
 
 	int maxY = GetSectorIndexY(centre.y + radius);
 #ifdef FIX_BUGS
-	if(maxY >= NUMSECTORS_Y) maxY = NUMSECTORS_Y - 1;
+	maxY = CWorld::ClampSectorY(maxY);
 #else
-	if(maxY >= NUMSECTORS_Y) maxY = NUMSECTORS_Y;
+	maxY = CWorld::ClampSectorY(maxY);
 #endif
 
 	AdvanceCurrentScanCode();
@@ -1145,11 +1145,11 @@ CWorld::FindObjectsKindaColliding(const CVector &position, float radius, bool bC
 	const int32 nStartX = Max(GetSectorIndexX(vecSectorStartPos.x), 0);
 	const int32 nStartY = Max(GetSectorIndexY(vecSectorStartPos.y), 0);
 #ifdef FIX_BUGS
-	const int32 nEndX = Min(GetSectorIndexX(vecSectorEndPos.x), NUMSECTORS_X - 1);
-	const int32 nEndY = Min(GetSectorIndexY(vecSectorEndPos.y), NUMSECTORS_Y - 1);
+	const int32 nEndX = CWorld::ClampSectorX(GetSectorIndexX(vecSectorEndPos.x));
+	const int32 nEndY = CWorld::ClampSectorY(GetSectorIndexY(vecSectorEndPos.y));
 #else
-	const int32 nEndX = Min(GetSectorIndexX(vecSectorEndPos.x), NUMSECTORS_X);
-	const int32 nEndY = Min(GetSectorIndexY(vecSectorEndPos.y), NUMSECTORS_Y);
+	const int32 nEndX = CWorld::ClampSectorX(GetSectorIndexX(vecSectorEndPos.x));
+	const int32 nEndY = CWorld::ClampSectorY(GetSectorIndexY(vecSectorEndPos.y));
 #endif
 	for(int32 y = nStartY; y <= nEndY; y++) {
 		for(int32 x = nStartX; x <= nEndX; x++) {
@@ -1229,11 +1229,11 @@ CWorld::FindObjectsIntersectingCube(const CVector &vecStartPos, const CVector &v
 	const int32 nStartX = Max(GetSectorIndexX(vecStartPos.x), 0);
 	const int32 nStartY = Max(GetSectorIndexY(vecStartPos.y), 0);
 #ifdef FIX_BUGS
-	const int32 nEndX = Min(GetSectorIndexX(vecStartPos.x), NUMSECTORS_X - 1);
-	const int32 nEndY = Min(GetSectorIndexY(vecStartPos.y), NUMSECTORS_Y - 1);
+	const int32 nEndX = CWorld::ClampSectorX(GetSectorIndexX(vecStartPos.x));
+	const int32 nEndY = CWorld::ClampSectorY(GetSectorIndexY(vecStartPos.y));
 #else
-	const int32 nEndX = Min(GetSectorIndexX(vecStartPos.x), NUMSECTORS_X);
-	const int32 nEndY = Min(GetSectorIndexY(vecStartPos.y), NUMSECTORS_Y);
+	const int32 nEndX = CWorld::ClampSectorX(GetSectorIndexX(vecStartPos.x));
+	const int32 nEndY = CWorld::ClampSectorY(GetSectorIndexY(vecStartPos.y));
 #endif
 	for(int32 y = nStartY; y <= nEndY; y++) {
 		for(int32 x = nStartX; x <= nEndX; x++) {
@@ -1315,11 +1315,11 @@ CWorld::FindObjectsIntersectingAngledCollisionBox(const CBox &boundingBox, const
 	const int32 nStartX = Max(GetSectorIndexX(fStartX), 0);
 	const int32 nStartY = Max(GetSectorIndexY(fStartY), 0);
 #ifdef FIX_BUGS
-	const int32 nEndX = Min(GetSectorIndexX(fEndX), NUMSECTORS_X - 1);
-	const int32 nEndY = Min(GetSectorIndexY(fEndY), NUMSECTORS_Y - 1);
+	const int32 nEndX = CWorld::ClampSectorX(GetSectorIndexX(fEndX));
+	const int32 nEndY = CWorld::ClampSectorY(GetSectorIndexY(fEndY));
 #else
-	const int32 nEndX = Min(GetSectorIndexX(fEndX), NUMSECTORS_X);
-	const int32 nEndY = Min(GetSectorIndexY(fEndY), NUMSECTORS_Y);
+	const int32 nEndX = CWorld::ClampSectorX(GetSectorIndexX(fEndX));
+	const int32 nEndY = CWorld::ClampSectorY(GetSectorIndexY(fEndY));
 #endif
 	for(int32 y = nStartY; y <= nEndY; y++) {
 		for(int32 x = nStartX; x <= nEndX; x++) {
@@ -1400,11 +1400,11 @@ CWorld::FindMissionEntitiesIntersectingCube(const CVector &vecStartPos, const CV
 	const int32 nStartX = Max(GetSectorIndexX(vecStartPos.x), 0);
 	const int32 nStartY = Max(GetSectorIndexY(vecStartPos.y), 0);
 #ifdef FIX_BUGS
-	const int32 nEndX = Min(GetSectorIndexX(vecEndPos.x), NUMSECTORS_X - 1);
-	const int32 nEndY = Min(GetSectorIndexY(vecEndPos.y), NUMSECTORS_Y - 1);
+	const int32 nEndX = CWorld::ClampSectorX(GetSectorIndexX(vecEndPos.x));
+	const int32 nEndY = CWorld::ClampSectorY(GetSectorIndexY(vecEndPos.y));
 #else
-	const int32 nEndX = Min(GetSectorIndexX(vecEndPos.x), NUMSECTORS_X);
-	const int32 nEndY = Min(GetSectorIndexY(vecEndPos.y), NUMSECTORS_Y);
+	const int32 nEndX = CWorld::ClampSectorX(GetSectorIndexX(vecEndPos.x));
+	const int32 nEndY = CWorld::ClampSectorY(GetSectorIndexY(vecEndPos.y));
 #endif
 	for(int32 y = nStartY; y <= nEndY; y++) {
 		for(int32 x = nStartX; x <= nEndX; x++) {
@@ -1523,11 +1523,11 @@ CWorld::CallOffChaseForArea(float x1, float y1, float x2, float y2)
 	const int32 nStartX = Max(GetSectorIndexX(fStartX), 0);
 	const int32 nStartY = Max(GetSectorIndexY(fStartY), 0);
 #ifdef FIX_BUGS
-	const int32 nEndX = Min(GetSectorIndexX(fEndX), NUMSECTORS_X - 1);
-	const int32 nEndY = Min(GetSectorIndexY(fEndY), NUMSECTORS_Y - 1);
+	const int32 nEndX = CWorld::ClampSectorX(GetSectorIndexX(fEndX));
+	const int32 nEndY = CWorld::ClampSectorY(GetSectorIndexY(fEndY));
 #else
-	const int32 nEndX = Min(GetSectorIndexX(fEndX), NUMSECTORS_X);
-	const int32 nEndY = Min(GetSectorIndexY(fEndY), NUMSECTORS_Y);
+	const int32 nEndX = CWorld::ClampSectorX(GetSectorIndexX(fEndX));
+	const int32 nEndY = CWorld::ClampSectorY(GetSectorIndexY(fEndY));
 #endif
 	for(int32 y = nStartY; y <= nEndY; y++) {
 		for(int32 x = nStartX; x <= nEndX; x++) {
@@ -2183,8 +2183,8 @@ CWorld::TriggerExplosion(const CVector &position, float fRadius, float fPower, C
 	CVector2D vecEndPos(position.x + fRadius, position.y + fRadius);
 	const int32 nStartX = Max(GetSectorIndexX(vecStartPos.x), 0);
 	const int32 nStartY = Max(GetSectorIndexY(vecStartPos.y), 0);
-	const int32 nEndX = Min(GetSectorIndexX(vecEndPos.x), NUMSECTORS_X - 1);
-	const int32 nEndY = Min(GetSectorIndexY(vecEndPos.y), NUMSECTORS_Y - 1);
+	const int32 nEndX = CWorld::ClampSectorX(GetSectorIndexX(vecEndPos.x));
+	const int32 nEndY = CWorld::ClampSectorY(GetSectorIndexY(vecEndPos.y));
 	for(int32 y = nStartY; y <= nEndY; y++) {
 		for(int32 x = nStartX; x <= nEndX; x++) {
 			CSector *pSector = GetSector(x, y);

@@ -26,6 +26,11 @@
 
 #define MAP_Z_LOW_LIMIT -100.0f
 
+// The sparse world has no size limit of its own. These helpers only keep
+// iteration loops bounded when they are fed garbage coordinates; they are not
+// world boundaries. +/-8192 sectors is +/-409600 units.
+#define WORLD_SECTOR_LIMIT 8192
+
 enum
 {
 	ENTITYLIST_BUILDINGS,
@@ -85,6 +90,8 @@ public:
 	static int GetSectorCount(void);
 	static CSector *GetSectorByIndex(int index);
 	static void DestroySectors(void);
+	static int ClampSectorX(int x) { return x < -WORLD_SECTOR_LIMIT ? -WORLD_SECTOR_LIMIT : (x > WORLD_SECTOR_LIMIT ? WORLD_SECTOR_LIMIT : x); }
+	static int ClampSectorY(int y) { return y < -WORLD_SECTOR_LIMIT ? -WORLD_SECTOR_LIMIT : (y > WORLD_SECTOR_LIMIT ? WORLD_SECTOR_LIMIT : y); }
 	static CPtrList &GetBigBuildingList(eLevelName i) { return ms_bigBuildingsList[i]; }
 	static CPtrList &GetMovingEntityList(void) { return ms_listMovingEntityPtrs; }
 	static uint16 GetCurrentScanCode(void) { return ms_nCurrentScanCode; }

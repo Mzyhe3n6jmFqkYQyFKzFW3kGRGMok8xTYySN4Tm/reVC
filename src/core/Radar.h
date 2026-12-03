@@ -243,6 +243,9 @@ public:
 #endif
 
 	static void InitFrontEndMap();
+	// Defines the world rectangle the radar map covers. Defaults to the Vice
+	// City extents; call this before the radar is used to describe a bigger map.
+	static void SetMapRect(float minX, float minY, float maxX, float maxY);
 	static void DrawYouAreHereSprite(float, float);
 #ifdef MAP_ENHANCEMENTS
 	static void ToggleTargetMarker(float, float);

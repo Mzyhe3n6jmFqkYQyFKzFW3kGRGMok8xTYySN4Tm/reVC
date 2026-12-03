@@ -897,10 +897,10 @@ CStreaming::InstanceLoadedModels(const CVector &pos)
 	if(minY <= 0) minY = 0;
 
 	int maxX = CWorld::GetSectorIndexX(pos.x + 80.0f);
-	if(maxX >= NUMSECTORS_X) maxX = NUMSECTORS_X - 1;
+	maxX = CWorld::ClampSectorX(maxX);
 
 	int maxY = CWorld::GetSectorIndexY(pos.y + 80.0f);
-	if(maxY >= NUMSECTORS_Y) maxY = NUMSECTORS_Y - 1;
+	maxY = CWorld::ClampSectorY(maxY);
 
 	int x, y;
 	for(y = minY; y <= maxY; y++){
@@ -2592,11 +2592,11 @@ CStreaming::AddModelsToRequestList(const CVector &pos, int32 flags)
 	ixmin = CWorld::GetSectorIndexX(xmin);
 	if(ixmin < 0) ixmin = 0;
 	ixmax = CWorld::GetSectorIndexX(xmax);
-	if(ixmax >= NUMSECTORS_X) ixmax = NUMSECTORS_X-1;
+	ixmax = CWorld::ClampSectorX(ixmax);
 	iymin = CWorld::GetSectorIndexY(ymin);
 	if(iymin < 0) iymin = 0;
 	iymax = CWorld::GetSectorIndexY(ymax);
-	if(iymax >= NUMSECTORS_Y) iymax = NUMSECTORS_Y-1;
+	iymax = CWorld::ClampSectorY(iymax);
 
 	CWorld::AdvanceCurrentScanCode();
 
@@ -2704,17 +2704,9 @@ CStreaming::DeleteFarAwayRwObjects(const CVector &pos)
 		if(posx < ms_oldSectorX){
 			for(r = 2; r <= 10; r++){
 				x = ms_oldSectorX + r;
-				if(x < 0)
-					continue;
-				if(x >= NUMSECTORS_X)
-					break;
 
 				for(i = -r; i <= r; i++){
 					y = ms_oldSectorY + i;
-					if(y < 0)
-						continue;
-					if(y >= NUMSECTORS_Y)
-						break;
 
 					sect = CWorld::GetSector(x, y);
 					DeleteRwObjectsInSectorList(sect->m_lists[ENTITYLIST_BUILDINGS]);
@@ -2734,10 +2726,6 @@ CStreaming::DeleteFarAwayRwObjects(const CVector &pos)
 
 				for(i = -r; i <= r; i++){
 					y = ms_oldSectorY + i;
-					if(y < 0)
-						continue;
-					if(y >= NUMSECTORS_Y)
-						break;
 
 					sect = CWorld::GetSector(x, y);
 					DeleteRwObjectsInSectorList(sect->m_lists[ENTITYLIST_BUILDINGS]);
@@ -2754,17 +2742,9 @@ CStreaming::DeleteFarAwayRwObjects(const CVector &pos)
 		if(posy < ms_oldSectorY){
 			for(r = 2; r <= 10; r++){
 				y = ms_oldSectorY + r;
-				if(y < 0)
-					continue;
-				if(y >= NUMSECTORS_Y)
-					break;
 
 				for(i = -r; i <= r; i++){
 					x = ms_oldSectorX + i;
-					if(x < 0)
-						continue;
-					if(x >= NUMSECTORS_X)
-						break;
 
 					sect = CWorld::GetSector(x, y);
 					DeleteRwObjectsInSectorList(sect->m_lists[ENTITYLIST_BUILDINGS]);
@@ -2784,10 +2764,6 @@ CStreaming::DeleteFarAwayRwObjects(const CVector &pos)
 
 				for(i = -r; i <= r; i++){
 					x = ms_oldSectorX + i;
-					if(x < 0)
-						continue;
-					if(x >= NUMSECTORS_X)
-						break;
 
 					sect = CWorld::GetSector(x, y);
 					DeleteRwObjectsInSectorList(sect->m_lists[ENTITYLIST_BUILDINGS]);
@@ -2862,7 +2838,7 @@ CStreaming::DeleteRwObjectsBehindCamera(size_t mem)
 		// looking west/east
 
 		ymin = Max(iy - 10, 0);
-		ymax = Min(iy + 10, NUMSECTORS_Y - 1);
+		ymax = CWorld::ClampSectorY(iy + 10);
 		assert(ymin <= ymax);
 
 		// Delete a block of sectors that we know is behind the camera
@@ -2873,8 +2849,8 @@ CStreaming::DeleteRwObjectsBehindCamera(size_t mem)
 			inc = 1;
 		}else{
 			// looking west
-			xmax = Min(ix + 2, NUMSECTORS_X - 1);
-			xmin = Min(ix + 10, NUMSECTORS_X - 1);
+			xmax = CWorld::ClampSectorX(ix + 2);
+			xmin = CWorld::ClampSectorX(ix + 10);
 			inc = -1;
 		}
 		for(y = ymin; y <= ymax; y++){
@@ -2900,8 +2876,8 @@ CStreaming::DeleteRwObjectsBehindCamera(size_t mem)
 			inc = 1;
 		}else{
 			// looking west
-			xmax = Min(ix - 10, NUMSECTORS_X - 1);
-			xmin = Min(ix + 2, NUMSECTORS_X - 1);
+			xmax = CWorld::ClampSectorX(ix - 10);
+			xmin = CWorld::ClampSectorX(ix + 2);
 			inc = -1;
 		}
 		for(y = ymin; y <= ymax; y++){
@@ -2928,7 +2904,7 @@ CStreaming::DeleteRwObjectsBehindCamera(size_t mem)
 		// looking north/south
 
 		xmin = Max(ix - 10, 0);
-		xmax = Min(ix + 10, NUMSECTORS_X - 1);
+		xmax = CWorld::ClampSectorX(ix + 10);
 		assert(xmin <= xmax);
 
 		// Delete a block of sectors that we know is behind the camera
@@ -2939,8 +2915,8 @@ CStreaming::DeleteRwObjectsBehindCamera(size_t mem)
 			inc = 1;
 		}else{
 			// looking south
-			ymax = Min(iy + 2, NUMSECTORS_Y - 1);
-			ymin = Min(iy + 10, NUMSECTORS_Y - 1);
+			ymax = CWorld::ClampSectorY(iy + 2);
+			ymin = CWorld::ClampSectorY(iy + 10);
 			inc = -1;
 		}
 		for(x = xmin; x <= xmax; x++){
@@ -2965,8 +2941,8 @@ CStreaming::DeleteRwObjectsBehindCamera(size_t mem)
 			inc = 1;
 		}else{
 			// looking south
-			ymax = Min(iy - 10, NUMSECTORS_Y - 1);
-			ymin = Min(iy + 2, NUMSECTORS_Y - 1);
+			ymax = CWorld::ClampSectorY(iy - 10);
+			ymin = CWorld::ClampSectorY(iy + 2);
 			inc = -1;
 		}
 		for(x = xmin; x <= xmax; x++){
