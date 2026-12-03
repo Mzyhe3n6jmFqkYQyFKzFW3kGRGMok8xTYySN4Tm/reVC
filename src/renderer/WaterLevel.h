@@ -26,10 +26,13 @@
 #define WATER_WIDTH		((WATER_END_X - WATER_START_X))
 #define WATER_HEIGHT	((WATER_END_Y - WATER_START_Y))
 
-#define WATER_UNSIGN_X(x)                   ( (x) + (WATER_WIDTH /2) )
-#define WATER_UNSIGN_Y(y)                   ( (y) + (WATER_HEIGHT/2) )
-#define WATER_SIGN_X(x)                     ( (x) - (WATER_WIDTH /2) )
-#define WATER_SIGN_Y(y)                     ( (y) - (WATER_HEIGHT/2) )
+// WATER_UNSIGN used to be (x + WIDTH/2), which is only the same as
+// (x - WATER_START) when the grid is centred on the origin. Anchor the
+// conversion to the grid origin so any start/count combination works.
+#define WATER_UNSIGN_X(x)                   ( (x) - WATER_START_X )
+#define WATER_UNSIGN_Y(y)                   ( (y) - WATER_START_Y )
+#define WATER_SIGN_X(x)                     ( (x) + WATER_START_X )
+#define WATER_SIGN_Y(y)                     ( (y) + WATER_START_Y )
 
 // 64x64 Large blocks 64x64 each
 #define WATER_TO_BLOCK_X(x)             ( WATER_UNSIGN_X(x) / WATER_BLOCK_SECTORS )
