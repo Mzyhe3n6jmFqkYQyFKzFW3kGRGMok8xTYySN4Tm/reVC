@@ -126,7 +126,13 @@ CWaterLevel::Initialise(Const char *pWaterDat)
 	}
 	while ( hFile < 0 );
 #else
-	int32 hFile = CFileMgr::OpenFile("DATA\\waterpro.dat", "rb");
+	// waterpro.dat is a precomputed copy of water.dat: the water levels, the
+	// rectangles and the fully classified 128x128 block grid. It goes stale as
+	// soon as the grid size or the map changes, so only use it with the
+	// original grid and fall back to parsing water.dat otherwise.
+	int32 hFile = -1;
+	if (MAX_SMALL_SECTORS == 128)
+		hFile = CFileMgr::OpenFile("DATA\\waterpro.dat", "rb");
 #endif
 	
 	if (hFile > 0)
