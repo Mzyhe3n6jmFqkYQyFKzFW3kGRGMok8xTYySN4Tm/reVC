@@ -4,9 +4,9 @@
 class CEntity;
 
 #ifdef FIX_BUGS
-#define LOD_DISTANCE (600.0f*TheCamera.LODDistMultiplier)
+#define LOD_DISTANCE (1200.0f*TheCamera.LODDistMultiplier)
 #else
-#define LOD_DISTANCE 600.0f
+#define LOD_DISTANCE 1200.0f
 #endif
 #define FADE_DISTANCE 20.0f
 #define STREAM_DISTANCE 30.0f

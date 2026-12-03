@@ -42,25 +42,25 @@ CPools::Initialise(void)
 {
 	PUSH_MEMID(MEMID_POOLS);
 	CHECKMEM("before pools");
-	ms_pPtrNodePool = new CCPtrNodePool(NUMPTRNODES, "PtrNode", NUMPTRNODES*8);
+	ms_pPtrNodePool = new CCPtrNodePool(NUMPTRNODES, "PtrNode", NUMPTRNODES*16);
 	CHECKMEM("after CPtrNodePool");
-	ms_pEntryInfoNodePool = new CEntryInfoNodePool(NUMENTRYINFOS, "EntryInfoNode", NUMENTRYINFOS*8);
+	ms_pEntryInfoNodePool = new CEntryInfoNodePool(NUMENTRYINFOS, "EntryInfoNode", NUMENTRYINFOS*16);
 	CHECKMEM("after CEntryInfoNodePool");
-	ms_pPedPool = new CPedPool(NUMPEDS, "Peds", NUMPEDS*4);
+	ms_pPedPool = new CPedPool(NUMPEDS, "Peds", NUMPEDS*8);
 	CHECKMEM("after CPedPool");
-	ms_pVehiclePool = new CVehiclePool(NUMVEHICLES, "Vehicles", NUMVEHICLES*4);
+	ms_pVehiclePool = new CVehiclePool(NUMVEHICLES, "Vehicles", NUMVEHICLES*8);
 	CHECKMEM("after CVehiclePool");
-	ms_pBuildingPool = new CBuildingPool(NUMBUILDINGS, "Buildings", NUMBUILDINGS*8);
+	ms_pBuildingPool = new CBuildingPool(NUMBUILDINGS, "Buildings", NUMBUILDINGS*16);
 	CHECKMEM("after CBuildingPool");
-	ms_pTreadablePool = new CTreadablePool(NUMTREADABLES, "Treadables", 64);
+	ms_pTreadablePool = new CTreadablePool(NUMTREADABLES, "Treadables", 128);
 	CHECKMEM("after CTreadablePool");
-	ms_pObjectPool = new CObjectPool(NUMOBJECTS, "Objects", NUMOBJECTS*8);
+	ms_pObjectPool = new CObjectPool(NUMOBJECTS, "Objects", NUMOBJECTS*16);
 	CHECKMEM("after CObjectPool");
-	ms_pDummyPool = new CDummyPool(NUMDUMMIES, "Dummys", NUMDUMMIES*8);
+	ms_pDummyPool = new CDummyPool(NUMDUMMIES, "Dummys", NUMDUMMIES*16);
 	CHECKMEM("after CDummyPool");
-	ms_pAudioScriptObjectPool = new CAudioScriptObjectPool(NUMAUDIOSCRIPTOBJECTS, "AudioScriptObj", NUMAUDIOSCRIPTOBJECTS*4);
+	ms_pAudioScriptObjectPool = new CAudioScriptObjectPool(NUMAUDIOSCRIPTOBJECTS, "AudioScriptObj", NUMAUDIOSCRIPTOBJECTS*8);
 	CHECKMEM("after cAudioScriptObjectPool");
-	ms_pColModelPool = new CColModelPool(NUMCOLMODELS, "ColModel", NUMCOLMODELS*4);
+	ms_pColModelPool = new CColModelPool(NUMCOLMODELS, "ColModel", NUMCOLMODELS*8);
 	CHECKMEM("after pools");
 	POP_MEMID();
 }
