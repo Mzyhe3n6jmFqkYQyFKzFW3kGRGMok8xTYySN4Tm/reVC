@@ -213,6 +213,15 @@ CWaterLevel::Initialise(Const char *pWaterDat)
 				{
 					float worldY = WATER_START_Y + y * SMALL_SECTOR_SIZE;
 
+					// Outside the original map there is nothing to obscure the
+					// water, and the sampling radius reaches into the coast, so
+					// the whole outer sea was being removed. Keep it.
+					bool insideOldMap =
+						worldX + SMALL_SECTOR_SIZE > WORLD_MIN_X && worldX < WORLD_MAX_X &&
+						worldY + SMALL_SECTOR_SIZE > WORLD_MIN_Y && worldY < WORLD_MAX_Y;
+					if (!insideOldMap)
+						continue;
+
 					int32 i;
 					for (i = 0; i <= 8; i += 4)
 					{
