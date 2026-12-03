@@ -1606,8 +1606,8 @@ Idle(void *arg)
 #ifdef FIX_BUGS
 		RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)FALSE); // TODO: temp? this fixes OpenGL render but there should be a better place for this
 		// This has to be done BEFORE RwCameraBeginUpdate
-		RwCameraSetFarClipPlane(Scene.camera, CTimeCycle::GetFarClip());
-		RwCameraSetFogDistance(Scene.camera, CTimeCycle::GetFogStart());
+		RwCameraSetFarClipPlane(Scene.camera, CTimeCycle::GetFarClip() * FARCLIP_SCALE);
+		RwCameraSetFogDistance(Scene.camera, CTimeCycle::GetFogStart() * FARCLIP_SCALE);
 #endif
 
 		if(CWeather::LightningFlash && !CCullZones::CamNoRain()){
@@ -1623,8 +1623,8 @@ Idle(void *arg)
 		DefinedState();
 
 #ifndef FIX_BUGS
-		RwCameraSetFarClipPlane(Scene.camera, CTimeCycle::GetFarClip());
-		RwCameraSetFogDistance(Scene.camera, CTimeCycle::GetFogStart());
+		RwCameraSetFarClipPlane(Scene.camera, CTimeCycle::GetFarClip() * FARCLIP_SCALE);
+		RwCameraSetFogDistance(Scene.camera, CTimeCycle::GetFogStart() * FARCLIP_SCALE);
 #endif
 
 		tbStartTimer(0, "RenderScene");
@@ -1939,8 +1939,8 @@ void TheGame(void)
 
 #ifdef FIX_BUGS
 				// This has to be done BEFORE RwCameraBeginUpdate
-				RwCameraSetFarClipPlane(Scene.camera, CTimeCycle::GetFarClip());
-				RwCameraSetFogDistance(Scene.camera, CTimeCycle::GetFogStart());
+				RwCameraSetFarClipPlane(Scene.camera, CTimeCycle::GetFarClip() * FARCLIP_SCALE);
+				RwCameraSetFogDistance(Scene.camera, CTimeCycle::GetFogStart() * FARCLIP_SCALE);
 #endif
 
 				if (CWeather::LightningFlash && !CCullZones::CamNoRain())
@@ -1950,8 +1950,8 @@ void TheGame(void)
 
 				DefinedState();
 #ifndef FIX_BUGS
-				RwCameraSetFarClipPlane(Scene.camera, CTimeCycle::GetFarClip());
-				RwCameraSetFogDistance(Scene.camera, CTimeCycle::GetFogStart());
+				RwCameraSetFarClipPlane(Scene.camera, CTimeCycle::GetFarClip() * FARCLIP_SCALE);
+				RwCameraSetFogDistance(Scene.camera, CTimeCycle::GetFogStart() * FARCLIP_SCALE);
 #endif
 
 				RenderScene();
