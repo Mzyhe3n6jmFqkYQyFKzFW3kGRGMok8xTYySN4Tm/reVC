@@ -79,6 +79,18 @@ WaterCellY(float worldY)
 	return (int32)Floor((worldY - WATER_START_Y) / SMALL_SECTOR_SIZE);
 }
 
+static inline int32
+WaterHugeIndexX(float worldX)
+{
+	return (int32)Floor((worldX + WATER_X_OFFSET - WATER_START_X) / HUGE_SECTOR_SIZE);
+}
+
+static inline int32
+WaterHugeIndexY(float worldY)
+{
+	return (int32)Floor((worldY - WATER_START_Y) / HUGE_SECTOR_SIZE);
+}
+
 static inline float
 WaterCellWorldX(int32 x)
 {
@@ -1167,19 +1179,19 @@ CWaterLevel::RenderWater()
 	
 	CVector2D camPos(TheCamera.GetPosition().x, TheCamera.GetPosition().y);
 
-	int32 nStartX = WaterCellX(camPos.x - fHugeSectorMaxRenderDist);
-	int32 nEndX   = WaterCellX(camPos.x + fHugeSectorMaxRenderDist) + 1;
-	int32 nStartY = WaterCellY(camPos.y - fHugeSectorMaxRenderDist);
-	int32 nEndY   = WaterCellY(camPos.y + fHugeSectorMaxRenderDist) + 1;
+	int32 nStartX = WaterHugeIndexX(camPos.x - fHugeSectorMaxRenderDist);
+	int32 nEndX   = WaterHugeIndexX(camPos.x + fHugeSectorMaxRenderDist) + 1;
+	int32 nStartY = WaterHugeIndexY(camPos.y - fHugeSectorMaxRenderDist);
+	int32 nEndY   = WaterHugeIndexY(camPos.y + fHugeSectorMaxRenderDist) + 1;
 	
 	if ( bUseCamStartX )
-		nStartX = WaterCellX(camPos.x);
+		nStartX = WaterHugeIndexX(camPos.x);
 	if ( bUseCamEndX )
-		nEndX   = WaterCellX(camPos.x);
+		nEndX   = WaterHugeIndexX(camPos.x);
 	if ( bUseCamStartY )
-		nStartY = WaterCellY(camPos.y);
+		nStartY = WaterHugeIndexY(camPos.y);
 	if ( bUseCamEndY )                             
-		nEndY   = WaterCellY(camPos.y);
+		nEndY   = WaterHugeIndexY(camPos.y);
 
 	// no clamp to a grid size: the page lookups answer for any coordinate
 	
@@ -1363,19 +1375,19 @@ CWaterLevel::RenderTransparentWater(void)
 	
 	CVector2D camPos(TheCamera.GetPosition().x, TheCamera.GetPosition().y);
 
-	int32 nStartX = WaterCellX(camPos.x - fHugeSectorMaxRenderDist);
-	int32 nEndX   = WaterCellX(camPos.x + fHugeSectorMaxRenderDist) + 1;
-	int32 nStartY = WaterCellY(camPos.y - fHugeSectorMaxRenderDist);
-	int32 nEndY   = WaterCellY(camPos.y + fHugeSectorMaxRenderDist) + 1;
+	int32 nStartX = WaterHugeIndexX(camPos.x - fHugeSectorMaxRenderDist);
+	int32 nEndX   = WaterHugeIndexX(camPos.x + fHugeSectorMaxRenderDist) + 1;
+	int32 nStartY = WaterHugeIndexY(camPos.y - fHugeSectorMaxRenderDist);
+	int32 nEndY   = WaterHugeIndexY(camPos.y + fHugeSectorMaxRenderDist) + 1;
 
 	if ( bUseCamStartX )
-		nStartX = WaterCellX(camPos.x);
+		nStartX = WaterHugeIndexX(camPos.x);
 	if ( bUseCamEndX )
-		nEndX   = WaterCellX(camPos.x);
+		nEndX   = WaterHugeIndexX(camPos.x);
 	if ( bUseCamStartY )
-		nStartY = WaterCellY(camPos.y);
+		nStartY = WaterHugeIndexY(camPos.y);
 	if ( bUseCamEndY )                                      
-		nEndY   = WaterCellY(camPos.y);
+		nEndY   = WaterHugeIndexY(camPos.y);
 	
 	// no clamp to a grid size: the page lookups answer for any coordinate
 	
