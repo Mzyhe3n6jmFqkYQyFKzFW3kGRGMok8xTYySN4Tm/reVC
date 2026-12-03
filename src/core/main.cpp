@@ -1178,7 +1178,7 @@ DisplayGameDebugText()
 		}
 
 		//NOTE: fps should be 30, but its 29 due to different fp2int conversion 
-		sprintf(str, "X:%4.0f Y:%4.0f Z:%4.0f F-%d %s-%s", pos.x, pos.y, pos.z, (int32)FramesPerSecond,
+		sprintf(str, "FPS:%3d  X:%4.0f Y:%4.0f Z:%4.0f  %s-%s", (int32)FramesPerSecond, pos.x, pos.y, pos.z,
 			ZonePrint[ZoneId].name, ZonePrint[ZoneId].area);
 
 		AsciiToUnicode(str, ustr);
