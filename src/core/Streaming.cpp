@@ -2437,6 +2437,12 @@ CStreaming::RetryLoadFile(int32 ch)
 		ms_channel[ch].numTries++;
 		if (CdStreamGetStatus(ch) == STREAM_READING || CdStreamGetStatus(ch) == STREAM_WAITING) break;
 	case CHANNELSTATE_IDLE:
+		if(ms_channel[ch].streamIds[0] != -1 && IsLooseFile(ms_channel[ch].streamIds[0])){
+			// loose files were already read straight from disk
+			ms_channel[ch].state = CHANNELSTATE_READING;
+			ms_channel[ch].field24 = 0;
+			break;
+		}
 		CdStreamRead(ch, ms_pStreamingBuffer[ch], ms_channel[ch].position, ms_channel[ch].size);
 		ms_channel[ch].state = CHANNELSTATE_READING;
 		ms_channel[ch].field24 = -600;
@@ -2640,9 +2646,13 @@ CStreaming::LoadAllRequestedModels(bool priority)
 		DecrementRef(streamId);
 
 		if(ms_aInfoForModel[streamId].GetCdPosnAndSize(posn, size)){
-			do
-				status = CdStreamRead(0, ms_pStreamingBuffer[0], imgOffset+posn, size);
-			while(CdStreamSync(0) || status == STREAM_NONE);
+			if(IsLooseFile(streamId)){
+				ReadLooseFile(streamId, (uint8*)ms_pStreamingBuffer[0], size);
+			}else{
+				do
+					status = CdStreamRead(0, ms_pStreamingBuffer[0], imgOffset+posn, size);
+				while(CdStreamSync(0) || status == STREAM_NONE);
+			}
 			ms_aInfoForModel[streamId].m_loadState = STREAMSTATE_READING;
 
 			MakeSpaceFor(size * CDSTREAM_SECTOR_SIZE);
