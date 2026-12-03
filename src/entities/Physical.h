@@ -18,6 +18,7 @@ class CPhysical : public CEntity
 public:
 	int32 m_audioEntityId;
 	CMatrix m_prevMatrix;	// matrix at the previous simulation tick, for render interpolation
+	bool m_prevMatrixValid;
 	float m_phys_unused1;
 	uint32 m_nLastTimeCollided;
 	CVector m_vecMoveSpeed;		// velocity

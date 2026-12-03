@@ -38,8 +38,10 @@ InterpSnapshotPrev(void)
 	CPtrList &list = CWorld::GetMovingEntityList();
 	for (CPtrNode *node = list.first; node; node = node->next) {
 		CPhysical *phys = (CPhysical*)node->item;
-		if (phys)
-			phys->m_prevMatrix.CopyOnlyMatrix(phys->GetMatrix());
+		if (!phys)
+			continue;
+		phys->m_prevMatrix.CopyOnlyMatrix(phys->GetMatrix());
+		phys->m_prevMatrixValid = true;
 	}
 }
 
@@ -70,6 +72,11 @@ InterpApplyRender(void)
 	for (CPtrNode *node = list.first; node; node = node->next) {
 		CPhysical *phys = (CPhysical*)node->item;
 		if (!phys || phys->m_rwObject == nil)
+			continue;
+		// only vehicles: peds are skinned and are driven by their bones, which
+		// are updated on the tick, so moving the root frame under them breaks
+		// the mesh
+		if (!phys->IsVehicle() || !phys->m_prevMatrixValid)
 			continue;
 		CMatrix m;
 		BlendMatrix(phys->m_prevMatrix, phys->GetMatrix(), t, m);
