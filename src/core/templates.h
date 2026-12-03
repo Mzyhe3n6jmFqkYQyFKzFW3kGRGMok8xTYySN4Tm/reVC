@@ -46,6 +46,7 @@ class CPool
 	int32  m_size;
 	int32  m_capacity;
 	int32  m_allocPtr;
+	int32  m_storedSize = 0;
 	bool   m_reserved;
 
 	// Commit [from, to) so the extra slots can be used. Memory is reserved up
@@ -235,14 +236,18 @@ public:
 	}
 	uint32 GetMaxEntrySize() const { return sizeof(U); }
 	void CopyBack(uint8 *&flags, U *&entries){
-		memcpy(m_flags, flags, sizeof(uint8)*m_size);
-		memcpy(m_entries, entries, sizeof(U)*m_size);
-		debug("Size copied:%d (%d)\n", sizeof(U)*m_size, m_size);
+		// the pool may have grown since the snapshot was taken, so only copy
+		// what was stored and leave newer slots as they are
+		int32 n = m_storedSize > 0 && m_storedSize < m_size ? m_storedSize : m_size;
+		memcpy(m_flags, flags, sizeof(uint8)*n);
+		memcpy(m_entries, entries, sizeof(U)*n);
+		debug("Size copied:%d (%d of %d)\n", sizeof(U)*n, n, m_size);
 		m_allocPtr = 0;
 		ClearStorage(flags, entries);
 		debug("CopyBack:%d (/%d)\n", GetNoOfUsedSpaces(), m_size); /* Assumed inlining */
 	}
 	void Store(uint8 *&flags, U *&entries){
+		m_storedSize = m_size;
 		flags = (uint8*)new uint8[sizeof(uint8)*m_size];
 		entries = (U*)new uint8[sizeof(U)*m_size];
 		memcpy(flags, m_flags, sizeof(uint8)*m_size);
