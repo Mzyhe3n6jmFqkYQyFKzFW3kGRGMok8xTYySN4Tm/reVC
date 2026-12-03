@@ -21,6 +21,8 @@ bool  CTimer::m_CodePause;
 #ifdef FIX_BUGS
 uint32 CTimer::m_LogicalFrameCounter;
 uint32 CTimer::m_LogicalFramesPassed;
+bool  CTimer::m_bLogicTick;
+float CTimer::m_fFrameDelta;
 #endif
 
 uint32 _nCyclesPerMS = 1;
@@ -136,6 +138,10 @@ void CTimer::Update(void)
 	}
 	m_LogicalFrameCounter += m_LogicalFramesPassed;
 
+	// one logic tick per 1/30 s of real time, independently of the frame rate
+	m_fFrameDelta = (float)(dblUpdInMs / 1000.0);
+	m_bLogicTick = m_LogicalFramesPassed > 0;
+
 	frameTimeFraction += dblUpdInMs;
 	frameTimeFractionScaled += frameTime;
 
@@ -145,9 +151,13 @@ void CTimer::Update(void)
 		ms_fTimeStep = 0.0f;
 	else
 	{
-		m_snTimeInMilliseconds += uint32(frameTimeFractionScaled);
-		m_snTimeInMillisecondsNonClipped += uint32(frameTimeFractionScaled);
-		ms_fTimeStep = frameTime / 1000.0f * 50.0f;
+		// the simulation always advances in whole 1/30 s steps, so the step
+		// itself is constant; real time only decides how many ticks happen
+		ms_fTimeStep = 1000.0f / 30.0f / 1000.0f * 50.0f;
+		if (m_bLogicTick) {
+			m_snTimeInMilliseconds += 1000 / 30;
+			m_snTimeInMillisecondsNonClipped += 1000 / 30;
+		}
 	}
 	frameTimeFraction -= uint32(frameTimeFraction);
 	frameTimeFractionScaled -= uint32(frameTimeFractionScaled);

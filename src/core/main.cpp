@@ -1550,7 +1550,8 @@ Idle(void *arg)
 	CPointLights::InitPerFrame();
 
 	tbStartTimer(0, "CGame::Process");
-	CGame::Process();
+	if(CTimer::GetLogicTick())
+		CGame::Process();
 	tbEndTimer("CGame::Process");
 	POP_MEMID();
 

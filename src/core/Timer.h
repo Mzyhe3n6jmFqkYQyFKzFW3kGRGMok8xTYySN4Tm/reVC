@@ -16,9 +16,17 @@ class CTimer
 	static uint32 m_LogicalFrameCounter;
 	static uint32 m_LogicalFramesPassed;
 #endif
+	// Fixed rate simulation: the game logic always advances in whole 1/30 s
+	// steps, no matter how fast the frame rate is. Rendering still happens
+	// every frame.
+	static bool  m_bLogicTick;
+	static float m_fFrameDelta;	// real seconds elapsed since the last frame
 public:
 	static bool  m_UserPause;
 	static bool  m_CodePause;
+
+	static bool GetLogicTick(void) { return m_bLogicTick; }
+	static float GetFrameDelta(void) { return m_fFrameDelta; }
 
 	static const float &GetTimeStep(void) { return ms_fTimeStep; }
 	static void SetTimeStep(float ts) { ms_fTimeStep = ts; }
