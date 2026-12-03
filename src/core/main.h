@@ -70,6 +70,7 @@ bool FredIsInFirstPersonCam(void);
 
 #ifdef DRAW_GAME_VERSION_TEXT
 extern bool gbDrawVersionText;
+extern bool bDisplayPosn;
 #endif
 
 #ifdef NO_MOVIES
