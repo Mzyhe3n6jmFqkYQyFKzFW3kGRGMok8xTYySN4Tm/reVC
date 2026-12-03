@@ -358,6 +358,14 @@ CStreaming::Update(void)
 
 	LoadRequestedModels();
 
+	// A copy of the map is a translation of the original, but the collision
+	// boxes of its models stay at the original coordinates. Ask for both.
+	CColStore::ClearCollisionNeededAtPosn();
+	for(int32 i = 1; i < CWorld::ms_nMapInstances; i++)
+		CColStore::AddCollisionNeededAtPosn(CVector2D(
+			FindPlayerCoors().x - CWorld::ms_aMapInstances[i].x,
+			FindPlayerCoors().y - CWorld::ms_aMapInstances[i].y));
+
 	if(CWorld::Players[0].m_pRemoteVehicle){
 		CColStore::AddCollisionNeededAtPosn(FindPlayerCoors());
 		CColStore::LoadCollision(CWorld::Players[0].m_pRemoteVehicle->GetPosition());

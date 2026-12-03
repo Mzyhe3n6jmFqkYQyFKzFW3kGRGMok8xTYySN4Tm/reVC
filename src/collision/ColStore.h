@@ -28,6 +28,7 @@ public:
 	static bool LoadCol(int32 storeID, uint8 *buffer, int32 bufsize);
 	static void RemoveCol(int32 slot);
 	static void AddCollisionNeededAtPosn(const CVector2D &pos);
+	static void ClearCollisionNeededAtPosn(void);
 	static void LoadAllCollision(void);
 	static void RemoveAllCollision(void);
 	static void LoadCollision(const CVector2D &pos);

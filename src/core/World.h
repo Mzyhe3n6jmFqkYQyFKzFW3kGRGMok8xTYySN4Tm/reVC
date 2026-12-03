@@ -12,6 +12,8 @@
 #define SECTOR_SIZE_X (50.0f)
 #define SECTOR_SIZE_Y (50.0f)
 
+#define MAX_MAP_INSTANCES 8
+
 #define NUMSECTORS_X (80)
 #define NUMSECTORS_Y (80)
 
@@ -71,6 +73,12 @@ public:
 
 	static uint8 PlayerInFocus;
 	static CPlayerInfo Players[NUMPLAYERS];
+	// Copies of the map are pure translations of the original. The water page
+	// and collision streaming both need to know where they are; the list is
+	// filled from data/watermaps.dat.
+	static int32 ms_nMapInstances;
+	static CVector2D ms_aMapInstances[MAX_MAP_INSTANCES];
+	static void LoadMapInstances(void);
 	static CEntity *pIgnoreEntity;
 	static bool bIncludeDeadPeds;
 	static bool bNoMoreCollisionTorque;
