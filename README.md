@@ -191,10 +191,11 @@ the behaviour was written against the format, in this source tree.
 
 A mod that only ships game files (models, textures, map data, text, audio) is
 installed the same way it is with the plugin. What does not work is what needs a
-program to run: a DLL/ASI, a CLEO script, a limit adjuster. The plugin also reads
-data lines out of a mod's readme on install; that is not done here, so a mod whose
-files are only described in its readme has to be put in place by hand first.
-When something in that format does not work here, the bug is in this loader.
+program to run: a DLL/ASI, a CLEO script, a limit adjuster. A `.txt` in a mod's
+root is its readme, and the data lines a readme can carry are read too: level
+sections, handling, carcols and weapon lines, the same set the plugin's data
+plugin takes. When something in that format does not work here, the bug is in
+this loader.
 
 The profile keys follow the plugin's `Profiles.*` sections (`Parents`,
 `IncludeMods`, `IgnoreMods`, `ExclusiveMods`, `IgnoreFiles`, `Priority`), and
@@ -418,6 +419,15 @@ by position. The counts are bounded by the game's own tables: extra fight moves
 or particles past `NUM_FIGHTMOVES` / `MAX_PARTICLES` are dropped with a log line.
 
 Any other data file is still an override.
+
+A `.txt` in a mod's root is read as a readme, the way the Mod Loader plugin does
+it: every line is offered to the parsers above, so a readme can carry a handling
+line, a carcols line, a weapon line or a level section (`IDE`, `IPL`,
+`TEXDICTION`, ...) instead of shipping the whole file. Only those four formats
+are recognised, and a line still has to look like the real file's line — the
+model or weapon name first, then its numbers — so the readme's prose is left
+alone. Readme lines are applied after the mod's own files, so they win over a
+shipped file for the same entry.
 
 ### Map files
 

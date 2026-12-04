@@ -20,6 +20,8 @@
 #include <map>
 #include <unordered_map>
 #include <algorithm>
+#include <cctype>
+#include <cstdio>
 
 #define MODS_DIR    "mods"
 #define MODS_CONFIG "mods\\mods.toml"
@@ -71,6 +73,8 @@ static std::unordered_map<std::string, std::string> s_files;
 // lowercased file name -> full path, for requests without a directory
 static std::unordered_map<std::string, std::string> s_filesByName;
 static std::vector<std::string> s_levelFiles;
+// readme files (.txt in a mod's root), in apply order
+static std::vector<std::string> s_readmes;
 // loose model files from the last scan, so a reload can notice removals
 static std::vector<std::string> s_loosePaths;
 // fake text files (.fxt), in apply order: the game's own folder first, then
@@ -266,6 +270,7 @@ ClearModData(void)
 	s_levelFiles.clear();
 	s_textFiles.clear();
 	s_musicFiles.clear();
+	s_readmes.clear();
 	s_ignorePatterns.clear();
 }
 
@@ -432,6 +437,41 @@ BuildModData(void)
 			if(FileExists(levelFile)){
 				s_levelFiles.push_back(levelFile);
 				debug("mods: %s adds level file %s\n", mod.name.c_str(), s_levelFileNames[f]);
+			}
+		}
+
+		// a .txt in the mod root is its readme; the plugin reads data lines out
+		// of it, and so does this engine (see GetReadmeLines)
+		{
+			WIN32_FIND_DATAA readme;
+			std::string pattern = mod.path + "\\*.txt";
+			std::string found[64];
+			int count = 0;
+			HANDLE h = FindFirstFileA(pattern.c_str(), &readme);
+
+			if(h != INVALID_HANDLE_VALUE){
+				do {
+					std::string name = readme.cFileName;
+					std::string lower = name;
+					for(size_t c = 0; c < lower.size(); c++)
+						lower[c] = (char)tolower((unsigned char)lower[c]);
+
+					if(readme.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+						continue;
+					// this one is a level file, not a readme
+					if(lower == "gta_vc.dat.txt")
+						continue;
+
+					if(count < 64)
+						found[count++] = name;
+				} while(FindNextFileA(h, &readme));
+				FindClose(h);
+			}
+
+			std::sort(found, found + count);
+			for(int i = 0; i < count; i++){
+				s_readmes.push_back(mod.path + "\\" + found[i]);
+				debug("mods: %s readme %s\n", mod.name.c_str(), found[i].c_str());
 			}
 		}
 
@@ -1181,6 +1221,33 @@ CModLoader::GetLevelFile(int index)
 	if(index < 0 || index >= (int)s_levelFiles.size())
 		return nil;
 	return s_levelFiles[index].c_str();
+}
+
+// Every line of every readme, in apply order. A parser takes the lines it can
+// parse, so one readme can carry handling, carcols, weapon and level lines at
+// the same time, the way the Mod Loader plugin does it.
+std::vector<std::string>
+CModLoader::GetReadmeLines(void)
+{
+	std::vector<std::string> lines;
+
+	for(size_t i = 0; i < s_readmes.size(); i++){
+		FILE *f = fopen(s_readmes[i].c_str(), "r");
+		if(f == nil)
+			continue;
+
+		char buffer[1024];
+		while(fgets(buffer, sizeof(buffer), f)){
+			size_t len = strcspn(buffer, "\r\n");
+			if(len > 0 && len < sizeof(buffer)){
+				buffer[len] = '\0';
+				lines.push_back(buffer);
+			}
+		}
+		fclose(f);
+	}
+
+	return lines;
 }
 
 int

@@ -2,6 +2,7 @@
 #define __MODLOADER_H__
 
 #include <string>
+#include <vector>
 
 // Folder based mod loading, in the spirit of the Mod Loader plugin but built
 // into the engine: everything under mods/<mod>/ is applied on top of the game
@@ -81,6 +82,11 @@ public:
 	// Level files (gta_vc.dat) that add to the game's own one.
 	static int  GetLevelFileCount(void);
 	static const char *GetLevelFile(int index);
+
+	// A .txt in a mod's root is its readme, in apply order. The Mod Loader
+	// plugin reads data lines out of readmes; every line is returned so each
+	// parser can take the ones it understands.
+	static std::vector<std::string> GetReadmeLines(void);
 
 	// Fake text files (.fxt) in apply order: the game's TEXT folder first, then
 	// every mod's. All of them add up, later ones winning a key.
