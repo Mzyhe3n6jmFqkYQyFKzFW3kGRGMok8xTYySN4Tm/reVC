@@ -113,9 +113,16 @@ public:
 	static int32       ms_nNoOfWaterLevels;
 	static float       ms_aWaterZs[48];
 	static CRect       ms_aWaterRects[48];
-	static int8        ms_aWaterPage[WATER_PAGE_SIZE][WATER_PAGE_SIZE];	// [x][y], as stored in waterpro.dat
+	// World-space land/water raster: NO_WATER is land, anything else is an index
+	// into ms_aWaterZs. Everything outside it is open sea. data/watermask.dat
+	// says where it sits and data/watermask.bin carries the cells.
+	static int8       *ms_pWaterMask;
+	static int32       ms_nWaterMaskWidth;
+	static int32       ms_nWaterMaskHeight;
+	static int32       ms_nWaterMaskX0;	// cell index of the first column
+	static int32       ms_nWaterMaskY0;
 	static bool        ms_bWaterPageLoaded;
-	static int32       ms_nOpenSeaLevel;	// index into ms_aWaterZs for water outside every page
+	static int32       ms_nOpenSeaLevel;	// index into ms_aWaterZs for water outside the mask
 	static bool        WavesCalculatedThisFrame;
 
 	static bool        RequireWavySector;
