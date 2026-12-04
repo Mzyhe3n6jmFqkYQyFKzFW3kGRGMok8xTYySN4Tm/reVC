@@ -175,7 +175,7 @@ the mod. Renaming the folder disables everything.
 ### Text
 
 A mod can replace the whole text table like any other file: a file at
-`mods/<mod>/TEXT/AMERICAN.GXT` wins over the game's for that language. Adding or
+`mods/<mod>/text/american.gxt` wins over the game's for that language. Adding or
 changing a few lines does not need a binary GXT editor, though: `.fxt` files are
 plain text, one `KEY value` per line, `#` starting a comment:
 
@@ -196,7 +196,7 @@ in the log instead of being guessed at, and so is a file with trailing junk. The
 `.json` extension is only picked up inside a `text` folder, so a mod's own JSON
 data is not mistaken for a text table; `.fxt` is read anywhere.
 
-Every text file in the game's `TEXT/` folder and inside a mod is read at startup,
+Every text file in the game's `text/` folder and inside a mod is read at startup,
 in apply order (the game folder first, then the mods), and a later line wins a
 key. They are looked up before the GXT, so a line overrides it, and a line with
 no value blanks the key out. Keys are the same seven characters the game uses.
@@ -257,17 +257,23 @@ the model id only exists once the IDE has been read.
 ## Diagnostics
 
 * Everything the game writes for diagnosis lives in its own folder:
-  `logs\reVC.log` for the debug output (stdout/stderr are redirected there at
-  startup) and `dmps\` for `crash_<time>.dmp` and `crash_<time>.txt`.
-* An unhandled exception writes a minidump plus a text file with the stack,
+  `logs\revc.log` for the debug output (stdout/stderr are redirected there at
+  startup) and `dmps\` for `crash_<time>.dmp` and `crash_<time>.txt`.* An unhandled exception writes a minidump plus a text file with the stack,
   resolved against the pdb next to the exe, so a crash can be read without a
   debugger attached.
 * Every load phase logs how long it took (`load: <phase> <ms> ms`), which is
   the first thing to look at when a load feels slow.
 
+The installation itself is stored in lowercase (`audio/`, `data/`, `models/`,
+`text/`, ...). Windows resolves names without case, so the engine's own
+`DATA\GTA_VC.DAT` style lookups keep working; the only names that had to change
+were the two files the game creates, which now use `logs\revc.log` and
+`revc.toml` so they match the rest. Savegames keep their `GTAVCsfN.b` spelling,
+because that is the name the save format expects.
+
 ## Settings
 
-Settings live in `reVC.toml` in the game directory. The format is TOML, parsed
+Settings live in `revc.toml` in the game directory. The format is TOML, parsed
 with [toml++](https://github.com/marzer/tomlplusplus) (`src/extras/toml.hpp`),
 so the whole syntax is accepted. The game writes sections of `key = value`;
 the file is rewritten on save, so hand-written comments are lost.

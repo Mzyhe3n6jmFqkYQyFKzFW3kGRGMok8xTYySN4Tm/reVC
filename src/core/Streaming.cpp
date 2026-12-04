@@ -202,7 +202,7 @@ StreamingBudget(void)
 		// the working directory moved into a map folder
 		CFileMgr::SetDir("");
 		uint32 mb = 0;
-		if(ReadSettingFromFile("reVC.toml", "Streaming", "MemoryMB", &mb) && mb >= 128 && mb <= 8192)
+		if(ReadSettingFromFile("revc.toml", "Streaming", "MemoryMB", &mb) && mb >= 128 && mb <= 8192)
 			return mb * MB;
 	}
 #endif

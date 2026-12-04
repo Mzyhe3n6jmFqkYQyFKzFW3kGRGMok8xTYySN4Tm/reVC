@@ -151,7 +151,7 @@ void SetupDiagnostics(void)
 
 	// stdout gets the log, stderr is pointed at the same stream so the two
 	// never fight over the file offset.
-	if(freopen(REVC_LOG_DIR "\\reVC.log", "w", stdout))
+	if(freopen(REVC_LOG_DIR "\\revc.log", "w", stdout))
 		*stderr = *stdout;
 	setvbuf(stdout, nil, _IONBF, 0);
 
