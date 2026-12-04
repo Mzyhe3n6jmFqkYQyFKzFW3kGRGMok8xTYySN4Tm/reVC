@@ -77,17 +77,30 @@ fixed; `FIX_BUGS_64` is always on.
   `pick` and `zone` sections by a world offset; IDE definitions, DFF/TXD models
   and COL collision are shared, because an instance carries its own placement
   matrix. The copies are listed in `data/gta_vc.dat` next to the originals.
-- `data/watermaps.dat` lists the offsets of the map instances. Water and
-  collision streaming both read it, so a copy gets dry land and working sea
-  without a second copy of any asset.
+- `data/watermaps.dat` lists the offsets of the map instances. Collision
+  streaming reads it, because the COL boxes of a translated copy still sit at
+  the original coordinates.
 
 ## Water
 
 The original engine classifies water in a fixed grid tied to the 6000x6000
-world, which breaks as soon as the map is bigger. Water is now one 128x128 page
-of classification (`waterpro.dat`, read only) shared by every instance, plus
-open sea everywhere outside an instance. `data/waterfix.dat` holds the
-exceptions where the classification is wrong, and can be edited at runtime:
+world, which breaks as soon as the map is bigger. Water is now one world-space
+raster of land: `data/watermask.dat` says where it sits and which water levels
+exist, `data/watermask.bin` carries one byte per cell (`NO_WATER`, or an index
+into the levels). A point outside the raster is open sea, so there is no grid
+size and no assumption that the map is a copy of Vice City: a custom map just
+paints its land into the raster.
+
+For a map made of copies of Vice City the raster follows the same offsets as the
+IPLs:
+
+    python utils/watermask.py --offset 0 0 --offset 8000 8000
+
+Without the two files the engine falls back to the classic 128x128 page at the
+original grid (`waterpro.dat`), or to `water.dat` when that is missing too.
+
+`data/waterfix.dat` holds the exceptions where the classification is wrong, and
+can be edited at runtime:
 
     python utils/wateroffset.py ...   # helper used to write the offsets
 
