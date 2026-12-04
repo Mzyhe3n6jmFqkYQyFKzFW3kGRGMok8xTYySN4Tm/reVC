@@ -116,10 +116,10 @@ the model id only exists once the IDE has been read.
 
 ## Settings
 
-Settings live in `userfiles\reVC.toml`, next to the exe (`userfiles` is created
-on first run). The format is TOML: sections of `key = value`, where strings are
-quoted, numbers are bare, and a comment runs to the end of the line. The file is
-rewritten by the game, so hand-written comments are lost.
+Settings live in `reVC.toml` in the game directory. The format is TOML:
+sections of `key = value`, where strings are quoted, numbers are bare, and a
+comment runs to the end of the line. The file is rewritten by the game, so
+hand-written comments are lost.
 
     [VideoMode]
     Width = 2560
@@ -130,8 +130,9 @@ rewritten by the game, so hand-written comments are lost.
     MemoryMB = 1024
 
 The file this replaces (`reVC.ini`) is read once, on the first start after the
-switch, and the values are written back out as TOML. The old binary settings
-file of retail Vice City (`gta_vc.set`) is not used or written any more.
+switch, and the values are written back out as TOML. The binary settings file
+of retail Vice City (`gta_vc.set`) is neither read nor written any more;
+`userfiles\` is only for savegames now.
 
 ## Known issues
 
