@@ -2164,7 +2164,7 @@ WinMain(HINSTANCE instance,
 	UpdateWindow(PSGLOBAL(window));
 	
 	{
-		CFileMgr::SetDirMyDocuments();
+		CFileMgr::SetDir("");
 		
 #ifdef LOAD_INI_SETTINGS
 		// At this point InitDefaultControlConfigJoyPad must have set all bindings to default and ms_padButtonsInited to number of detected buttons.
@@ -2172,16 +2172,6 @@ WinMain(HINSTANCE instance,
 		// so we can add new joy bindings **on top of** stored bindings.
 		int connectedPadButtons = ControlsManager.ms_padButtonsInited;
 #endif
-
-		int32 gta3set = CFileMgr::OpenFile("gta_vc.set", "r");
-
-		if ( gta3set )
-		{
-			ControlsManager.LoadSettings(gta3set);
-			CFileMgr::CloseFile(gta3set);
-		}
-		
-		CFileMgr::SetDir("");
 
 #ifdef LOAD_INI_SETTINGS
 		LoadINIControllerSettings();
