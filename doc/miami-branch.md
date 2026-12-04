@@ -1,0 +1,123 @@
+# The miami branch
+
+This branch takes reVC (the reverse engineered Vice City) and turns it into a
+64-bit build with a map that is no longer limited to one Vice City, a fixed
+simulation tick with interpolated rendering, and a folder based mod loader. It
+is not meant to be a drop-in replacement for upstream reVC; it is the engine
+behind one very large map.
+
+Everything below is a summary of what was changed and why. The commit history
+has the details.
+
+## 64-bit only
+
+The branch does not build for x86 anymore. Anything that stored a pointer in an
+`int32`, cast a pointer to `uint32`, or relied on `sizeof(void*) == 4` had to be
+fixed; `FIX_BUGS_64` is always on.
+
+Build (premake writes v143 into the solution, the machine only has v145):
+
+    $env:VSLANG='1033'
+    .\premake5.exe vs2022 --with-librw
+    msbuild build\reVC.sln /p:Configuration=Release ^
+        /p:Platform=win-amd64-librw_d3d9-oal /p:PlatformToolset=v145 /m
+
+`vendor/librw` points at a fork of librw; the texture upload bug that made
+textures come out wrong is fixed there, not here.
+
+## A map that is much larger than Vice City
+
+* The map used to be a fixed 6000x6000 rectangle with a 4000x4000 playable
+  area and a hard clamp on everything outside it. The clamp is gone, and the
+  sector grid is allocated per sector on first use, so coordinates far outside
+  the original map work instead of being folded back into it.
+* `NUM_MAPOBJECTS`, `NUMPTRNODES`, the building/dummy/colmodel pools and the
+  model stores are all larger, and the pools grow on demand: they reserve
+  address space with `VirtualAlloc` and only commit pages when the pool
+  actually needs them (`PoolReserve` / `PoolCommit`, `CPool::Grow`).
+* A second copy of Vice City is plain map data, not an engine trick. Every
+  `*.ipl` is run through `utils/iploffset.py`, which shifts the `inst`, `cull`,
+  `pick` and `zone` sections by a world offset; IDE definitions, DFF/TXD models
+  and COL collision are shared, because an instance carries its own placement
+  matrix. The copies are listed in `data/gta_vc.dat` next to the originals.
+* `data/watermaps.dat` lists the offsets of the map instances. Water and
+  collision streaming both read it, so a copy gets dry land and working sea
+  without a second copy of any asset.
+
+## Water
+
+The original engine classifies water in a fixed grid tied to the 6000x6000
+world, which breaks as soon as the map is bigger. Water is now one 128x128 page
+of classification (`waterpro.dat`, read only) shared by every instance, plus
+open sea everywhere outside an instance. `data/waterfix.dat` holds the
+exceptions where the classification is wrong, and can be edited at runtime:
+
+    python utils/wateroffset.py ...   # helper used to write the offsets
+
+The debug menu has a `Water` page: toggle a hole at the player, dump the cell
+under the player, reload `waterfix.dat`.
+
+## Frame pacing and interpolation
+
+* The simulation runs on a fixed 1/30 s tick (`a4e283f4`). Rendering is not
+  capped any more, so the frame rate is whatever the machine can do; vertical
+  sync is still on so the image does not tear.
+* Because the simulation steps at 30 Hz and the renderer does not, entity and
+  camera positions are interpolated between the last two ticks. Entities are
+  blended in the simulation matrix, vehicles rebuild a right handed basis from
+  their matrix (a straight copy mirrored them), and the blend is snapped when
+  a teleport collapses the two positions.
+* `FARCLIP_SCALE` scales the camera far clip and the fog start, so a map this
+  size is not cut off in front of the player.
+
+## Mods
+
+`src/core/ModLoader.cpp` is a small native mod loader, not the ModLoader DLL:
+
+    modloader/<mod>/data/gta_vc.dat   IDE/IPL/COLFILE lines are merged
+    modloader/<mod>/data/...          same path overwrites a game file
+    modloader/<mod>/models/...        dff/txd/col/ifp become loose streaming
+
+Mods are found by scanning `modloader/` at startup; folder order is priority,
+later wins. Nothing is ever written to the game files, and removing the folder
+uninstalls the mod. `modloader.off/` disables everything.
+
+Loose files are registered between the IDE pass and the IPL pass
+(`fa0decc8`), because a mod's map refers to models that only exist as files and
+the model id only exists once the IDE has been read.
+
+## Streaming
+
+* Loose models, textures and collisions are read through the same channels as
+  `gta3.img`, but a loose file has to fit in one channel buffer, so the buffer
+  is sized from the largest file in every `DIR` directory at startup.
+* The streaming budget used to be half of the free physical memory at startup.
+  That collapses to the 65 MB floor on a busy machine (the engine then
+  discards and re-reads models during a load) and grows to gigabytes on a big
+  machine (nothing is ever released). It is now a fixed window, 512-1536 MB,
+  settable in `reVC.ini`:
+
+      [Streaming]
+      MemoryMB=1024
+
+* Model stores and the texture store are larger (`config.h`), and `CStore::Alloc`
+  no longer hands out an address past the end when it runs out.
+
+## Diagnostics
+
+* Everything the game writes for diagnosis lives in its own folder:
+  `logs\reVC.log` for the debug output (stdout/stderr are redirected there at
+  startup) and `dmps\` for `crash_<time>.dmp` and `crash_<time>.txt`.
+* An unhandled exception writes a minidump plus a text file with the stack,
+  resolved against the pdb next to the exe, so a crash can be read without a
+  debugger attached.
+* Every load phase logs how long it took (`load: <phase> <ms> ms`), which is
+  the first thing to look at when a load feels slow.
+
+## Known issues
+
+* Tommy's Private Island, installed as a mod, empties the intro cutscene: the
+  stage renders as sky plus a T-pose player. The mod's models, script, text and
+  ped groups were all ruled out; what is left is `privateisle.IDE/IPL/COL`.
+* Fast vehicles can pass through map objects at 30 Hz; the simulation tick is
+  a fixed step and collision is sampled once per tick.
