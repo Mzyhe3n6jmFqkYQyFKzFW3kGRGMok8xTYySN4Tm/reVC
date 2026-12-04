@@ -31,6 +31,7 @@
 #include "Occlusion.h"
 #include "ModLoader.h"
 #include <string>
+#include <vector>
 #include <unordered_set>
 
 char CFileLoader::ms_line[256];
@@ -95,7 +96,37 @@ CFileLoader::LoadLevel(const char *filename)
 	fd = CFileMgr::OpenFile(filename, "r");
 	assert(fd > 0);
 
+	// Only the main level file gets the mod data. LoadLevel also runs for
+	// DEFAULT.DAT, and merging there would load every map IDE a second time.
+	bool isMainLevel = CGeneral::faststricmp(GetFilename(filename), "GTA_VC.DAT") == 0;
+
+	// The whole file is read first: the passes below need it, because the
+	// loose models of a mod are registered between the IDE and IPL lines.
+	std::vector<std::string> levelLines;
 	std::unordered_set<std::string> seenLines;
+
+	for(line = LoadLine(fd); line; line = LoadLine(fd)){
+		if(strncmp(line, "EXIT", 4) == 0)
+			break;
+		levelLines.push_back(line);
+	}
+	CFileMgr::CloseFile(fd);
+
+	if(isMainLevel){
+		for(int32 i = 0; i < CModLoader::GetLevelFileCount(); i++){
+			const char *modFile = CModLoader::GetLevelFile(i);
+			int32 mfd = CFileMgr::OpenFile(modFile, "r");
+			if(mfd <= 0)
+				continue;
+			debug("modloader: merging %s\n", modFile);
+			for(line = LoadLine(mfd); line; line = LoadLine(mfd)){
+				if(strncmp(line, "EXIT", 4) == 0)
+					break;
+				levelLines.push_back(line);
+			}
+			CFileMgr::CloseFile(mfd);
+		}
+	}
 
 	auto processLine = [&](char *line){
 		if(*line == '#')
@@ -159,39 +190,30 @@ CFileLoader::LoadLevel(const char *filename)
 		}
 	};
 
-	for(line = LoadLine(fd); line; line = LoadLine(fd)){
-		if(strncmp(line, "EXIT", 4) == 0)
-			break;
-		if(!NormalizeLevelLine(line, seenLines))
+	// IDE, COLFILE, TEXDICTION and DIR first. The IPLs wait until the loose
+	// models are registered, because a mod's map refers to models that only
+	// exist as files.
+	std::vector<std::string> deferredIpls;
+
+	for(size_t n = 0; n < levelLines.size(); n++){
+		char *text = (char*)levelLines[n].c_str();
+
+		if(!NormalizeLevelLine(text, seenLines))
 			continue;
-		processLine(line);
-	}
-	CFileMgr::CloseFile(fd);
 
-	// Only the main level file gets the mod data. LoadLevel also runs for
-	// DEFAULT.DAT, and merging there would load every map IDE a second time.
-	bool isMainLevel = CGeneral::faststricmp(GetFilename(filename), "GTA_VC.DAT") == 0;
-
-	// mods can add IDE/IPL/COLFILE lines on top of the game's own list
-	if(isMainLevel){
-		for(int32 i = 0; i < CModLoader::GetLevelFileCount(); i++){
-			const char *modFile = CModLoader::GetLevelFile(i);
-			int32 mfd = CFileMgr::OpenFile(modFile, "r");
-			if(mfd <= 0)
-				continue;
-			debug("modloader: merging %s\n", modFile);
-			for(line = LoadLine(mfd); line; line = LoadLine(mfd)){
-				if(strncmp(line, "EXIT", 4) == 0)
-					break;
-				if(!NormalizeLevelLine(line, seenLines))
-					continue;
-				processLine(line);
-			}
-			CFileMgr::CloseFile(mfd);
+		if(strncmp(text, "IPL", 3) == 0){
+			deferredIpls.push_back(levelLines[n]);
+			continue;
 		}
 
-		CModLoader::RegisterLooseFiles();
+		processLine(text);
 	}
+
+	if(isMainLevel)
+		CModLoader::RegisterLooseFiles();
+
+	for(size_t n = 0; n < deferredIpls.size(); n++)
+		processLine((char*)deferredIpls[n].c_str());
 
 	RwTexDictionarySetCurrent(savedTxd);
 
