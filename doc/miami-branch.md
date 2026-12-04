@@ -86,12 +86,11 @@ under the player, reload `waterfix.dat`.
 
 The PC mouse is read through DirectInput, which talks to the device directly.
 That is what Deskflow/Synergy breaks: while the mouse is on another computer the
-device still reports movement here, although no other program sees it, because no
-window message is sent. The game warps the pointer to the middle of the window
-every frame, so a real movement leaves the pointer away from that middle; a
-movement that leaves it exactly there did not come from this machine and is
-dropped, together with its buttons and wheel, until the pointer moves again.
-Menus are exempt, since their cursor is allowed to sit anywhere.
+device still reports movement and clicks here, although no other program reacts,
+because no window message is sent. Movement stays on DirectInput for its
+resolution. The buttons are taken from the window message state (`GetKeyState`),
+which a forwarded click never updates, so the game does not fire while the mouse
+is somewhere else. Menus read their own pointer and are not affected.
 
 ## Mods
 

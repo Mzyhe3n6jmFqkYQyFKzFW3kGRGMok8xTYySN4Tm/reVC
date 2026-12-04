@@ -896,49 +896,16 @@ void _InputConsumeMouseRelative(int *dx, int *dy);
 #endif
 
 #ifdef _WIN32
-// Deskflow/Synergy forward the device to another computer without moving this
-// one's pointer, so no other program reacts: their input arrives as window
-// messages. DirectInput reads the device itself and keeps reporting movement.
-// The cursor is warped to the middle of the window every frame, so a real
-// movement leaves the pointer away from that middle; forwarded movement leaves
-// it exactly there. Once a frame looks forwarded, keep ignoring the device
-// until the pointer moves again, which also drops the buttons and wheel.
-static bool s_mouseForeign;
-
-static bool
-MouseDeviceNotLocal(DIMOUSESTATE2 &state)
+// The buttons are taken from the window message state, not from the device.
+// DirectInput reads the mouse directly, so it still sees the physical button
+// while Deskflow/Synergy has forwarded the mouse to another computer; a normal
+// program only sees what the window queue delivers, and nothing is delivered
+// then. GetKeyState reads exactly that queue. Movement stays on DirectInput so
+// aiming does not lose its resolution.
+static inline bool
+MouseButtonDown(int vk)
 {
-	int dx = state.lX < 0 ? -state.lX : state.lX;
-	int dy = state.lY < 0 ? -state.lY : state.lY;
-	if(dx + dy == 0)
-		return s_mouseForeign;
-
-	POINT center;
-	RECT client;
-	GetClientRect(PSGLOBAL(window), &client);
-	center.x = (client.left + client.right) / 2;
-	center.y = (client.top + client.bottom) / 2;
-	ClientToScreen(PSGLOBAL(window), &center);
-
-	POINT cursor;
-	if(!GetCursorPos(&cursor))
-		return false;
-
-	int moved = cursor.x - center.x;
-	int movedY = cursor.y - center.y;
-	if(moved < 0) moved = -moved;
-	if(movedY < 0) movedY = -movedY;
-
-	if(moved + movedY > 1){
-		s_mouseForeign = false;
-		return false;
-	}
-
-	// a couple of units can be a slow real movement; anything more with the
-	// pointer still in the middle came from somewhere else
-	if(dx + dy >= 3)
-		s_mouseForeign = true;
-	return s_mouseForeign;
+	return (GetKeyState(vk) & 0x8000) != 0;
 }
 #endif
 
@@ -954,23 +921,6 @@ void CPad::UpdateMouse()
 
 		if ( PSGLOBAL(mouse) != nil && SUCCEEDED(_InputGetMouseState(&state)) )
 		{
-#ifdef _WIN32
-			static bool told;
-			if ( !FrontEndMenuManager.m_bMenuActive && MouseDeviceNotLocal(state) )
-			{
-				if ( !told ) {
-					told = true;
-					debug("mouse: the device moved without the pointer, ignoring it\n");
-				}
-				ZeroMemory(&state, sizeof(state));
-			}
-			else if ( told )
-			{
-				told = false;
-				debug("mouse: the pointer moved, taking the device again\n");
-			}
-#endif
-
 			int32 signX = 1;
 			int32 signy = 1;
 
@@ -986,11 +936,19 @@ void CPad::UpdateMouse()
 
 			PCTempMouseControllerState.x = (float)(signX * state.lX);
 			PCTempMouseControllerState.y = (float)(signy * state.lY);
+#ifdef _WIN32
+			PCTempMouseControllerState.LMB = MouseButtonDown(VK_LBUTTON) ? 128 : 0;
+			PCTempMouseControllerState.RMB = MouseButtonDown(VK_RBUTTON) ? 128 : 0;
+			PCTempMouseControllerState.MMB = MouseButtonDown(VK_MBUTTON) ? 128 : 0;
+			PCTempMouseControllerState.MXB1 = MouseButtonDown(VK_XBUTTON1) ? 128 : 0;
+			PCTempMouseControllerState.MXB2 = MouseButtonDown(VK_XBUTTON2) ? 128 : 0;
+#else
 			PCTempMouseControllerState.LMB = state.rgbButtons[0] & 128;
 			PCTempMouseControllerState.RMB = state.rgbButtons[1] & 128;
 			PCTempMouseControllerState.MMB = state.rgbButtons[2] & 128;
 			PCTempMouseControllerState.MXB1 = state.rgbButtons[3] & 128;
 			PCTempMouseControllerState.MXB2 = state.rgbButtons[4] & 128;
+#endif
 
 			if ( state.lZ > 0 )
 				PCTempMouseControllerState.WHEELUP = 1;
