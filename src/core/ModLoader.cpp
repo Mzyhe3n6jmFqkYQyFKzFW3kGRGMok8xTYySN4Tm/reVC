@@ -488,24 +488,10 @@ CModLoader::Initialise(void)
 	if(!s_root.empty() && s_root.back() == '\\')
 		s_root.pop_back();
 
-	// The folder used to be called "modloader", and the config was next to the
-	// exe. Take both over so a rename does not lose what is already installed.
-	std::string mods = Rooted(MODS_DIR);
-	if(GetFileAttributesA(mods.c_str()) == INVALID_FILE_ATTRIBUTES){
-		std::string old = Rooted("modloader");
-		if(GetFileAttributesA(old.c_str()) != INVALID_FILE_ATTRIBUTES &&
-		   MoveFileA(old.c_str(), mods.c_str()))
-			debug("mods: renamed modloader to mods\n");
-	}
-	CreateDirectoryA(mods.c_str(), nil);
-
-	std::string config = Rooted(MODS_CONFIG);
-	if(GetFileAttributesA(config.c_str()) == INVALID_FILE_ATTRIBUTES){
-		std::string oldConfig = Rooted("modloader.toml");
-		if(GetFileAttributesA(oldConfig.c_str()) != INVALID_FILE_ATTRIBUTES &&
-		   MoveFileA(oldConfig.c_str(), config.c_str()))
-			debug("mods: moved modloader.toml into the mods folder\n");
-	}
+	// the mods folder is created on demand; an installation from the old name is
+	// deliberately not taken over, because the two are not the same loader and
+	// having both around is more likely to confuse than to help
+	CreateDirectoryA(Rooted(MODS_DIR).c_str(), nil);
 
 	ParseCommandLine();
 	ScanMods();

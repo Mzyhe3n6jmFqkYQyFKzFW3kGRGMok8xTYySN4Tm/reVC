@@ -1,4 +1,6 @@
 #include "common.h"
+#include <string>
+#include "ModLoader.h"
 
 #include "main.h"
 #include "FileMgr.h"
@@ -137,6 +139,38 @@ CWeaponInfo::Initialise(void)
 	debug("CWeaponInfo ready\n");
 }
 
+// Reads one weapon.dat into work_buff, dropping its end marker so several files
+// can be parsed as one. One line is one weapon, keyed by name.
+static size_t
+AppendWeaponFile(const char *path, size_t used)
+{
+	FILE *f = fopen(path, "r");
+	if(f == nil){
+		debug("weapon: cannot open %s\n", path);
+		return used;
+	}
+
+	size_t before = used;
+	char line[256];
+	while(fgets(line, sizeof(line), f)){
+		if(strncmp(line, "ENDWEAPONDATA", 13) == 0)
+			continue;
+
+		size_t len = strcspn(line, "\r\n");
+		if(used + len + 2 >= sizeof(work_buff)){
+			debug("weapon: %s does not fit, rest ignored\n", path);
+			break;
+		}
+		memcpy(work_buff + used, line, len);
+		used += len;
+		work_buff[used++] = '\n';
+	}
+
+	fclose(f);
+	debug("weapon: %s, %d bytes\n", path, (int)(used - before));
+	return used;
+}
+
 void
 CWeaponInfo::LoadWeaponData(void)
 {
@@ -151,9 +185,30 @@ CWeaponInfo::LoadWeaponData(void)
 
 	size_t bp, buflen;
 	int lp, linelen;
-		
+
+	// The game's own file, then every mod's, in apply order. One line is one
+	// weapon and the parser keys on the name, so a mod only ships the weapons it
+	// changes. Reading WEAPON.DAT through CFileMgr would have given us only the
+	// winning mod file and every other weapon would keep its defaults.
+	size_t used = 0;
+	std::string base = std::string(CFileMgr::GetRootDirName()) + "DATA\\WEAPON.DAT";
+	used = AppendWeaponFile(base.c_str(), used);
+
+	const char *relative = "data\\weapon.dat";
+	int modFiles = CModLoader::GetProvidedFileCount(relative);
+	for(int i = 0; i < modFiles; i++){
+		const char *path = CModLoader::GetProvidedFile(relative, i);
+		if(path != nil)
+			used = AppendWeaponFile(path, used);
+	}
+
+	// the parser returns at this line, and the buffer has to end with a newline
+	// or the line reader walks past it
+	memcpy(work_buff + used, "ENDWEAPONDATA\n", 15);
+	used += 14;
+	buflen = used;
+
 	CFileMgr::SetDir("DATA");
-	buflen = CFileMgr::LoadFile("WEAPON.DAT", work_buff, sizeof(work_buff), "r");
 
 	for (bp = 0; bp < buflen; ) {
 		// read file line by line
@@ -218,6 +273,14 @@ CWeaponInfo::LoadWeaponData(void)
 			return;
 
 		weaponType = FindWeaponType(weaponName);
+
+		// FindWeaponType answers UNARMED for a name it does not know, and a mod
+		// with a typo would then overwrite the unarmed entry with, say, a
+		// pistol. Skip the line instead.
+		if (weaponType == WEAPONTYPE_UNARMED && strcmp(weaponName, ms_aWeaponNames[WEAPONTYPE_UNARMED]) != 0) {
+			debug("weapon: no weapon called %s, line ignored\n", weaponName);
+			continue;
+		}
 
 		CVector vecFireOffset(fireOffsetX, fireOffsetY, fireOffsetZ);
 
