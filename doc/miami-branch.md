@@ -114,6 +114,25 @@ the model id only exists once the IDE has been read.
 * Every load phase logs how long it took (`load: <phase> <ms> ms`), which is
   the first thing to look at when a load feels slow.
 
+## Settings
+
+Settings live in `userfiles\reVC.toml`, next to the exe (`userfiles` is created
+on first run). The format is TOML: sections of `key = value`, where strings are
+quoted, numbers are bare, and a comment runs to the end of the line. The file is
+rewritten by the game, so hand-written comments are lost.
+
+    [VideoMode]
+    Width = 2560
+    Height = 1440
+    Windowed = 0
+
+    [Streaming]
+    MemoryMB = 1024
+
+The file this replaces (`reVC.ini`) is read once, on the first start after the
+switch, and the values are written back out as TOML. The old binary settings
+file of retail Vice City (`gta_vc.set`) is not used or written any more.
+
 ## Known issues
 
 * Fast vehicles can pass through map objects at 30 Hz; the simulation tick is
