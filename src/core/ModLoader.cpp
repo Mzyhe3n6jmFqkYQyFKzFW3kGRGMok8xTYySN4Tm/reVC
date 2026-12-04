@@ -70,6 +70,8 @@ static std::vector<std::string> s_loosePaths;
 
 // -nomods / -mod <name>[=<priority>] from the command line
 static bool s_noMods;
+static std::string s_profile = "default";
+static bool s_profileFromCommandLine;
 static std::vector<std::string> s_onlyMods;
 static std::map<std::string, int32> s_commandPriority;
 
@@ -282,6 +284,27 @@ BuildModData(void)
 	}
 }
 
+// toml++ returns a null node for a missing key; every lookup has to go through
+// this or a config without that key walks into a null pointer.
+template<typename T>
+static bool
+GetValue(toml::table *table, const char *key, T *out)
+{
+	if(table == nil)
+		return false;
+	toml::node *node = table->get(key);
+	if(node == nil)
+		return false;
+	auto value = node->value<T>();
+	if(!value)
+		return false;
+	*out = *value;
+	return true;
+}
+
+// Applies the overrides of the selected profile on top of the mod table.
+static void ApplyProfile(toml::table &config);
+
 void
 CModLoader::LoadConfig(void)
 {
@@ -292,35 +315,94 @@ CModLoader::LoadConfig(void)
 		return;	// no config yet, every mod keeps its default
 	}
 
+	// the selected profile can come from the command line, which wins
+	if(s_profileFromCommandLine == false && config.get("profile") != nil)
+		GetValue(&config, "profile", &s_profile);
+
 	toml::node *mods = config.get("mod");
-	if(mods == nil || !mods->is_array())
+	if(mods != nil && mods->is_array()){
+		for(toml::node &entry : *mods->as_array()){
+			toml::table *table = entry.as_table();
+			if(table == nil)
+				continue;
+
+			std::string name;
+			if(!GetValue(table, "name", &name))
+				continue;
+
+			int32 mod = FindMod(name);
+			if(mod < 0)
+				continue;
+
+			int64_t priority;
+			if(GetValue(table, "priority", &priority))
+				s_mods[mod].priority = (int32)priority;
+			bool enabled;
+			if(GetValue(table, "enabled", &enabled))
+				s_mods[mod].enabled = enabled ? 1 : 0;
+		}
+	}
+
+	ApplyProfile(config);
+}
+
+// A profile is a set of overrides on top of the mod table, plus a switch that
+// turns everything off. It is how a mod collection gets loaded as a set without
+// editing every entry by hand.
+static void
+ApplyProfile(toml::table &config)
+{
+	toml::node *profiles = config.get("profiles");
+	if(profiles == nil || !profiles->is_table())
+		return;
+	toml::node *node = profiles->as_table()->get(s_profile);
+	if(node == nil || !node->is_table()){
+		debug("modloader: no profile named %s, using the mod table as is\n", s_profile.c_str());
+		return;
+	}
+	toml::table *profile = node->as_table();
+
+	bool ignoreAll = false;
+	if(GetValue(profile, "ignore_all_mods", &ignoreAll) && ignoreAll){
+		for(int32 i = 0; i < s_numMods; i++)
+			s_mods[i].enabled = 0;
+		debug("modloader: profile %s ignores every mod\n", s_profile.c_str());
+		return;
+	}
+
+	toml::node *modsNode = profile->get("mods");
+	if(modsNode == nil || !modsNode->is_table())
 		return;
 
-	for(toml::node &entry : *mods->as_array()){
-		toml::table *table = entry.as_table();
-		if(table == nil)
-			continue;
-		auto name = table->get("name")->value<std::string>();
-		if(!name)
-			continue;
-
-		int32 mod = FindMod(*name);
+	for(auto &entry : *modsNode->as_table()){
+		int32 mod = FindMod(std::string(entry.first.str()));
 		if(mod < 0)
 			continue;
-
-		if(auto priority = table->get("priority")->value<int64_t>())
-			s_mods[mod].priority = (int32)*priority;
-		if(auto enabled = table->get("enabled")->value<bool>())
-			s_mods[mod].enabled = *enabled ? 1 : 0;
+		toml::table *overrides = entry.second.as_table();
+		if(overrides == nil)
+			continue;
+		int64_t priority;
+		if(GetValue(overrides, "priority", &priority))
+			s_mods[mod].priority = (int32)priority;
+		bool enabled;
+		if(GetValue(overrides, "enabled", &enabled))
+			s_mods[mod].enabled = enabled ? 1 : 0;
 	}
+	debug("modloader: profile %s applied\n", s_profile.c_str());
 }
 
 void
 CModLoader::SaveConfig(void)
 {
+	// the file is read back and only the mod table is replaced, so profiles and
+	// anything else a person put in there survive a save
 	toml::table config;
-	toml::array mods;
+	try {
+		config = toml::parse_file(ConfigPath());
+	}catch(const toml::parse_error &){
+	}
 
+	toml::array mods;
 	for(int32 i = 0; i < s_numMods; i++){
 		toml::table entry;
 		entry.insert_or_assign("name", s_mods[i].name);
@@ -329,10 +411,12 @@ CModLoader::SaveConfig(void)
 		mods.push_back(std::move(entry));
 	}
 	config.insert_or_assign("mod", std::move(mods));
+	config.insert_or_assign("profile", s_profile);
 
 	std::ofstream file(ConfigPath());
 	if(file){
 		file << "# Mod Loader. Higher priority wins a conflict; a disabled mod is not loaded.\n";
+		file << "# [[mod]] is the base list, [profiles.<name>.mods.<mod>] overrides it.\n";
 		file << config;
 	}
 }
@@ -370,6 +454,9 @@ ParseCommandLine(void)
 	for(size_t i = 0; i < args.size(); i++){
 		if(args[i] == "-nomods"){
 			s_noMods = true;
+		}else if(args[i] == "-modprof" && i + 1 < args.size()){
+			s_profile = args[++i];
+			s_profileFromCommandLine = true;
 		}else if(args[i] == "-mod" && i + 1 < args.size()){
 			std::string mod = args[++i];
 			int32 priority = 20;	// what the original gives a -mod
