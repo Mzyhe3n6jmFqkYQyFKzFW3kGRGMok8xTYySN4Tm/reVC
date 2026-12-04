@@ -168,24 +168,30 @@ CFileLoader::LoadLevel(const char *filename)
 	}
 	CFileMgr::CloseFile(fd);
 
-	// mods can add IDE/IPL/COLFILE lines on top of the game's own list
-	for(int32 i = 0; i < CModLoader::GetLevelFileCount(); i++){
-		const char *modFile = CModLoader::GetLevelFile(i);
-		int32 mfd = CFileMgr::OpenFile(modFile, "r");
-		if(mfd <= 0)
-			continue;
-		debug("modloader: merging %s\n", modFile);
-		for(line = LoadLine(mfd); line; line = LoadLine(mfd)){
-			if(strncmp(line, "EXIT", 4) == 0)
-				break;
-			if(!NormalizeLevelLine(line, seenLines))
-				continue;
-			processLine(line);
-		}
-		CFileMgr::CloseFile(mfd);
-	}
+	// Only the main level file gets the mod data. LoadLevel also runs for
+	// DEFAULT.DAT, and merging there would load every map IDE a second time.
+	bool isMainLevel = CGeneral::faststricmp(GetFilename(filename), "GTA_VC.DAT") == 0;
 
-	CModLoader::RegisterLooseFiles();
+	// mods can add IDE/IPL/COLFILE lines on top of the game's own list
+	if(isMainLevel){
+		for(int32 i = 0; i < CModLoader::GetLevelFileCount(); i++){
+			const char *modFile = CModLoader::GetLevelFile(i);
+			int32 mfd = CFileMgr::OpenFile(modFile, "r");
+			if(mfd <= 0)
+				continue;
+			debug("modloader: merging %s\n", modFile);
+			for(line = LoadLine(mfd); line; line = LoadLine(mfd)){
+				if(strncmp(line, "EXIT", 4) == 0)
+					break;
+				if(!NormalizeLevelLine(line, seenLines))
+					continue;
+				processLine(line);
+			}
+			CFileMgr::CloseFile(mfd);
+		}
+
+		CModLoader::RegisterLooseFiles();
+	}
 
 	RwTexDictionarySetCurrent(savedTxd);
 
