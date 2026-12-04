@@ -1,6 +1,10 @@
 #include "common.h"
 #include "platform.h"
 
+#ifndef MASTER
+#include <chrono>
+#endif
+
 #include "Game.h"
 #include "main.h"
 #include "RwHelper.h"
@@ -96,6 +100,25 @@
 #include "TexturePools.h"
 #endif
 
+// A level load is the slowest thing the game does, and this map is twice the
+// size of the original, so every phase reports how long it took. The numbers
+// end up in logs\reVC.log and answer "why was that slow" without a profiler.
+#ifndef MASTER
+static std::chrono::steady_clock::time_point s_loadMark;
+
+static void
+LoadPhase(const char *name)
+{
+	auto now = std::chrono::steady_clock::now();
+	if(s_loadMark.time_since_epoch().count() != 0)
+		debug("load: %-22s %5lld ms\n", name,
+			(long long)std::chrono::duration_cast<std::chrono::milliseconds>(now - s_loadMark).count());
+	s_loadMark = now;
+}
+#else
+#define LoadPhase(name) ((void)0)
+#endif
+
 eLevelName CGame::currLevel;
 int32 CGame::currArea;
 bool CGame::bDemoMode = true;
@@ -161,6 +184,7 @@ void MessageScreen(char *msg)
 bool
 CGame::InitialiseOnceBeforeRW(void)
 {
+	LoadPhase("start");
 	CFileMgr::Initialise();
 	CdStreamInit(MAX_CDCHANNELS);
 	debug("size of matrix %d\n", sizeof(CMatrix));
@@ -319,8 +343,8 @@ void CGame::ShutdownRenderWare(void)
 #endif
 }
 
-bool CGame::InitialiseOnceAfterRW(void)
-{
+bool CGame::InitialiseOnceAfterRW(void){
+	LoadPhase("rw init");
 	TheText.Load();
 	CTimer::Initialise();
 	CTempColModels::Initialise();
@@ -353,6 +377,7 @@ bool CGame::InitialiseOnceAfterRW(void)
 	DMAudio.SetEffectsFadeVol(127);
 	DMAudio.SetMusicFadeVol(127);
 #endif
+	LoadPhase("text and audio");
 	return true;
 }
 
@@ -368,6 +393,7 @@ bool CGame::Initialise(const char* datFile)
 {
 	ResetLoadingScreenBar();
 	strcpy(aDatFile, datFile);
+
 
 #ifdef GTA_PS2
 	// TODO: upload VU0 collision code here
@@ -407,6 +433,8 @@ bool CGame::Initialise(const char* datFile)
 	LoadingScreen("Loading the Game", "Setup game variables", nil);
 	POP_MEMID();
 
+	LoadPhase("boot");
+
 #ifdef GTA_PS2
 	CDma::SyncChannel(0, true);
 #endif
@@ -431,9 +459,13 @@ bool CGame::Initialise(const char* datFile)
 	CRecordDataForGame::Init();
 	CRestart::Initialise();
 
+	LoadPhase("subsystems");
+
 	PUSH_MEMID(MEMID_WORLD);
 	CWorld::Initialise();
 	POP_MEMID();
+
+	LoadPhase("world");
 
 	PUSH_MEMID(MEMID_TEXTURES);
 	CParticle::Initialise();
@@ -456,8 +488,12 @@ bool CGame::Initialise(const char* datFile)
 
 	CdStreamAddImage("MODELS\\GTA3.IMG");
 
+	LoadPhase("models");
+
 	CFileLoader::LoadLevel("DATA\\DEFAULT.DAT");
+	LoadPhase("default.dat");
 	CFileLoader::LoadLevel(datFile);
+	LoadPhase("gta_vc.dat");
 
 	LoadingScreen("Loading the Game", "Add Particles", nil);
 	CWorld::AddParticles();
@@ -468,6 +504,7 @@ bool CGame::Initialise(const char* datFile)
 
 	LoadingScreen("Loading the Game", "Setup paths", nil);
 	ThePaths.PreparePathData();
+	LoadPhase("paths");
 	for (int i = 0; i < NUMPLAYERS; i++)
 		CWorld::Players[i].Clear();
 	CWorld::Players[0].LoadPlayerSkin();
@@ -475,6 +512,7 @@ bool CGame::Initialise(const char* datFile)
 
 	LoadingScreen("Loading the Game", "Setup water", nil);
 	CWaterLevel::Initialise("DATA\\WATER.DAT");
+	LoadPhase("water");
 	TheConsole.Init();
 	CDraw::SetFOV(120.0f);
 	CDraw::ms_fLODDistance = 500.0f;
@@ -484,6 +522,7 @@ bool CGame::Initialise(const char* datFile)
 	CStreaming::LoadInitialPeds();
 	CStreaming::RequestBigBuildings(LEVEL_GENERIC);
 	CStreaming::LoadAllRequestedModels(false);
+	LoadPhase("big buildings");
 	CStreaming::RemoveIslandsNotUsed(currLevel);
 	printf("Streaming uses %zuK of its memory", CStreaming::ms_memoryUsed / 1024); // original modifier was %d
 
@@ -491,9 +530,11 @@ bool CGame::Initialise(const char* datFile)
 	PUSH_MEMID(MEMID_ANIMATION);
 	CAnimManager::LoadAnimFiles();
 	POP_MEMID();
+	LoadPhase("anims");
 
 	CStreaming::LoadInitialWeapons();
 	CStreaming::LoadAllRequestedModels(0);
+	LoadPhase("weapons");
 	CPed::Initialise();
 	CRouteNode::Initialise();
 	CEventList::Initialise();
@@ -531,6 +572,7 @@ bool CGame::Initialise(const char* datFile)
 	CTheScripts::Init();
 	CGangs::Initialise();
 	POP_MEMID();
+	LoadPhase("scripts");
 
 	LoadingScreen("Loading the Game", "Setup game variables", nil);
 	CClock::Initialise(1000);
@@ -566,9 +608,11 @@ bool CGame::Initialise(const char* datFile)
 		CTheScripts::Process();
 		TheCamera.Process();
 	}
+	LoadPhase("start script");
 
 	LoadingScreen("Loading the Game", "Load scene", nil);
 	CCollision::ms_collisionInMemory = currLevel;
+	LoadPhase("game variables");
 	for (int i = 0; i < MAX_PADS; i++)
 		CPad::GetPad(i)->Clear(true);
 #ifdef USE_TEXTURE_POOL
@@ -586,6 +630,7 @@ bool CGame::Initialise(const char* datFile)
 
 	DMAudio.SetStartingTrackPositions(TRUE);
 	DMAudio.ChangeMusicMode(MUSICMODE_GAME);
+	LoadPhase("done");
 	return true;
 }
 
@@ -652,6 +697,7 @@ bool CGame::ShutDown(void)
 
 void CGame::ReInitGameObjectVariables(void)
 {
+	LoadPhase("reinit start");
 	CGameLogic::InitAtStartOfGame();
 #ifdef PS2_MENU
 	if ( !TheMemoryCard.m_bWantToLoad )
@@ -676,6 +722,7 @@ void CGame::ReInitGameObjectVariables(void)
 	CStreaming::RemoveIslandsNotUsed(LEVEL_BEACH);
 	CStreaming::RemoveIslandsNotUsed(LEVEL_MAINLAND);
 	CStreaming::LoadAllRequestedModels(false);
+	LoadPhase("reinit stream");
 	currArea = AREA_MAIN_MAP;
 	CPed::Initialise();
 	CEventList::Initialise();
@@ -697,6 +744,7 @@ void CGame::ReInitGameObjectVariables(void)
 	CTheScripts::Init();
 	CGangs::Initialise();
 	POP_MEMID();
+	LoadPhase("reinit script");
 
 	CTimer::Initialise();
 	CClock::Initialise(1000);
@@ -730,6 +778,7 @@ void CGame::ReInitGameObjectVariables(void)
 	
 	for (int32 i = 0; i < MAX_PADS; i++)
 		CPad::GetPad(i)->Clear(true);
+	LoadPhase("reinit done");
 }
 
 void CGame::ReloadIPLs(void)
