@@ -4,6 +4,9 @@
 #include "FileMgr.h"
 #include "Physical.h"
 #include "HandlingMgr.h"
+#include "ModLoader.h"
+
+#include <string>
 
 cHandlingDataMgr mod_HandlingManager;
 
@@ -134,6 +137,40 @@ cHandlingDataMgr::Initialise(void)
 	field_10 = 0.98f;
 }
 
+// Reads one handling file into work_buff, stopping at its end marker and
+// normalising line endings. Several files can be read into the same buffer and
+// parsed as one, because the parser looks a vehicle up by name: a later line
+// simply overwrites the entry the earlier one filled in.
+static size_t
+AppendHandlingFile(const char *path, size_t used)
+{
+	FILE *f = fopen(path, "r");
+	if(f == nil){
+		debug("handling: cannot open %s\n", path);
+		return used;
+	}
+
+	size_t before = used;
+	char line[256];
+	while(fgets(line, sizeof(line), f)){
+		if(strncmp(line, ";the end", 8) == 0)
+			break;
+
+		size_t len = strcspn(line, "\r\n");
+		if(used + len + 2 >= sizeof(work_buff)){
+			debug("handling: %s does not fit, rest ignored\n", path);
+			break;
+		}
+		memcpy(work_buff + used, line, len);
+		used += len;
+		work_buff[used++] = '\n';
+	}
+
+	fclose(f);
+	debug("handling: %s, %d bytes\n", path, (int)(used - before));
+	return used;
+}
+
 void
 cHandlingDataMgr::LoadHandlingData(void)
 {
@@ -148,9 +185,25 @@ cHandlingDataMgr::LoadHandlingData(void)
 	tBoatHandlingData *boatHandling;
 	tBikeHandlingData *bikeHandling;
 
-	CFileMgr::SetDir("DATA");
-	CFileMgr::LoadFile(HandlingFilename, work_buff, sizeof(work_buff), "r");
-	CFileMgr::SetDir("");
+	// The game's own file first, then every mod's on top of it. Reading it
+	// through CFileMgr would have handed us only the winning mod file, which is
+	// how a mod used to replace the whole handling table with its three lines.
+	size_t used = 0;
+	std::string base = std::string(CFileMgr::GetRootDirName()) + "DATA\\HANDLING.CFG";
+	used = AppendHandlingFile(base.c_str(), used);
+
+	const char *relative = "data\\handling.cfg";
+	int modFiles = CModLoader::GetProvidedFileCount(relative);
+	for(int i = 0; i < modFiles; i++){
+		const char *path = CModLoader::GetProvidedFile(relative, i);
+		if(path != nil)
+			used = AppendHandlingFile(path, used);
+	}
+
+	// the parser stops at this line, and a file that is only the marker leaves
+	// the table empty instead of walking off the buffer
+	memcpy(work_buff + used, ";the end\n", 10);
+	used += 9;
 
 	start = (char*)work_buff;
 	end = start+1;

@@ -606,6 +606,44 @@ CModLoader::GetLevelFileCount(void)
 	return (int)s_levelFiles.size();
 }
 
+// Every mod file that provides this game path, in apply order. Data files that
+// know how to merge themselves (handling.cfg) ask for all of them instead of
+// taking the winning one.
+int
+CModLoader::GetProvidedFileCount(const char *relative)
+{
+	if(!s_initialised)
+		return 0;
+	std::vector<int32> order;
+	GetApplyOrder(order);
+	int count = 0;
+	for(size_t i = 0; i < order.size(); i++)
+		if(FileExists(s_mods[order[i]].path + "\\" + relative))
+			count++;
+	return count;
+}
+
+const char *
+CModLoader::GetProvidedFile(const char *relative, int index)
+{
+	static std::string found;
+	if(!s_initialised || index < 0)
+		return nil;
+
+	std::vector<int32> order;
+	GetApplyOrder(order);
+	for(size_t i = 0; i < order.size(); i++){
+		std::string path = s_mods[order[i]].path + "\\" + relative;
+		if(!FileExists(path))
+			continue;
+		if(index-- == 0){
+			found = path;
+			return found.c_str();
+		}
+	}
+	return nil;
+}
+
 const char *
 CModLoader::GetLevelFile(int index)
 {
