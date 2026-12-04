@@ -87,6 +87,12 @@ public:
 	static int  GetTextFileCount(void);
 	static const char *GetTextFile(int index);
 
+	// Songs a mod adds to the user radio, in apply order. The game's own MP3
+	// folder is found by the audio code itself; these are the mod ones, which
+	// add to the same list instead of replacing anything.
+	static int  GetMusicFileCount(void);
+	static const char *GetMusicFile(int index);
+
 	// Data files whose parser numbers its entries by position: the game file
 	// followed by every mod's copy. With nameKeyed, a mod's line is matched to
 	// the game's line by the name in front of it (a line the game does not have

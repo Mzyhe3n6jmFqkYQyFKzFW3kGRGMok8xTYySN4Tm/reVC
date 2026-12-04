@@ -1,197 +1,418 @@
 <img src="https://github.com/mrxenginner/reVC/blob/miami/res/images/logo_1024.png?raw=true" alt="reVC logo" width="200">
 
-## Intro
+# reVC, miami branch
 
-In this repository you'll find the fully reversed source code for GTA VC ([miami](https://github.com/mrxenginner/reVC/tree/miami/) branch).
+This branch takes [reVC](https://github.com/mrxenginner/reVC) (the reverse
+engineered Vice City) and turns it into a 64-bit build with a map that is no
+longer limited to one Vice City, a fixed simulation tick with interpolated
+rendering, and a folder based mod loader. It is not meant to be a drop-in
+replacement for upstream reVC; it is the engine behind one very large map.
 
-It has been tested and works on Windows, Android, Linux, MacOS and FreeBSD, on x86, amd64, arm and arm64.\
-Rendering is handled either by original RenderWare (D3D8)
-or the reimplementation [librw](https://github.com/aap/librw) (D3D9, OpenGL 2.1 or above, OpenGL ES 2.0 or above).\
-Audio is done with MSS (using dlls from original GTA) or OpenAL.
+Everything below is a summary of what was changed and why. The commit history
+has the details.
 
-We cannot build for PS2 or Xbox yet. If you're interested in doing so, get in touch with us.
+## Requirements
 
-## Installation
+- Original Vice City game files. The build does not ship them.
+- Windows 10 or 11, 64-bit, and a Direct3D 9 capable GPU. There is no x86
+  build any more.
+- `OpenAL32.dll`, `libsndfile-1.dll` and `libmpg123-0.dll` next to the exe (the
+  OpenAL build in the build folder already copies them).
 
-- reVC requires game assets to work, so you **must** own [a copy of GTA Vice City](https://store.steampowered.com/app/12110/Grand_Theft_Auto_Vice_City/).
-- Build reVC or download the latest build:
-  - [Windows D3D9 MSS 32bit](https://nightly.link/mrxenginner/reVC/workflows/reVC_msvc_x86/miami/reVC_Release_win-x86-librw_d3d9-mss.zip)
-  - [Windows D3D9 64bit](https://nightly.link/mrxenginner/reVC/workflows/reVC_msvc_amd64/miami/reVC_Release_win-amd64-librw_d3d9-oal.zip)
-  - [Windows OpenGL 64bit](https://nightly.link/mrxenginner/reVC/workflows/reVC_msvc_amd64/miami/reVC_Release_win-amd64-librw_gl3_glfw-oal.zip)
-  - [Linux 64bit](https://nightly.link/mrxenginner/reVC/workflows/build-cmake-conan/miami/ubuntu-18.04-gl3.zip)
-  - [MacOS 64bit x86-64](https://nightly.link/mrxenginner/reVC/workflows/build-cmake-conan/miami/macos-latest-gl3.zip)
-  - [Android armeabi-v7a and arm64-v8a](https://nightly.link/mrxenginner/reVC/workflows/build-android/miami/revc-release.zip)
-  
-- Extract the downloaded zip over your GTA VC directory and run reVC. The zip includes the binary, updated and additional gamefiles and in case of OpenAL the required dlls.
+The installation directory is lowercase (`audio/`, `data/`, `models/`, `text/`,
+...). Windows resolves names without case, so the engine's own
+`DATA\GTA_VC.DAT` style lookups keep working; the only names that had to change
+are the two files the game creates, which now use `logs\revc.log` and
+`revc.toml` so they match the rest. Savegames keep their `GTAVCsfN.b` spelling,
+because that is the name the save format expects.
 
-## Screenshots
+## Building
 
-![screen_ 1613087332](https://user-images.githubusercontent.com/1521437/107714111-f84f3200-6ccc-11eb-902e-d757481d579a.png)
-![screen_ 1613086852](https://user-images.githubusercontent.com/1521437/107714115-fa18f580-6ccc-11eb-9de5-eb4cd04865d3.png)
-![screen_ 1613086989](https://user-images.githubusercontent.com/1521437/107714103-f38a7e00-6ccc-11eb-88a3-c8c2033c51d6.png)
-![screen_ 1613087193](https://user-images.githubusercontent.com/1521437/107714106-f4bbab00-6ccc-11eb-96a9-13821d9b9684.png)
+Build (premake writes v143 into the solution, the machine only has v145):
 
-## Improvements
+    $env:VSLANG='1033'
+    .\premake5.exe vs2022 --with-librw
+    msbuild build\reVC.sln /p:Configuration=Release ^
+        /p:Platform=win-amd64-librw_d3d9-oal /p:PlatformToolset=v145 /m
 
-We have implemented a number of changes and improvements to the original game.
-They can be configured in `core/config.h`.
-Some of them can be toggled at runtime, some cannot.
+Adding a file to `src/core` needs premake to run again, or the file is not in
+the project.
 
-* Fixed a lot of smaller and bigger bugs
-* User files (saves and settings) stored in GTA root directory
-* Settings stored in reVC.ini file instead of gta_vc.set
-* Debug menu to do and change various things (Ctrl-M to open)
-* Debug camera (Ctrl-B to toggle)
-* Rotatable camera
-* XInput controller support (Windows)
-* No loading screens between islands ("map memory usage" in menu)
-* Rendering
-  * Widescreen support (properly scaled HUD, Menu and FOV)
-  * PS2 MatFX (vehicle reflections)
-  * PS2 alpha test (better rendering of transparency)
-  * Xbox vehicle rendering
-  * Xbox world lightmap rendering (needs Xbox map)
-  * Xbox ped rim light
-  * Xbox screen rain droplets
-  * More customizable colourfilter
-* Menu
-  * More options
-  * Controller configuration menu
-  * ...
-* Can load DFFs and TXDs from other platforms, possibly with a performance penalty
-* ...
+`vendor/librw` points at a fork of librw; the texture upload bug that made
+textures come out wrong is fixed there, not here.
 
-## To-Do
+The project builds as C++23, the newest standard this toolset names (C++26 only
+exists behind `/std:c++latest`, which moves with the compiler). MSVC switches
+on `/permissive-` for C++20 and later, and this code base predates that
+strictness in about a hundred places (string literals passed as `char *`), so
+the project passes `/permissive` explicitly.
 
-The following things would be nice to have/do:
+## Running
 
-* Fix physics for high FPS
-* Improve performance on lower end devices, especially the OpenGL layer on the Raspberry Pi (if you have experience with this, please get in touch)
-* [PS2 port](https://github.com/mrxenginner/reVC/wiki/PS2-port)
-* Xbox port (not quite as important)
-* reverse remaining unused/debug functions
-* compare CodeWarrior build with original binary for more accurate code (very tedious)
+Run `revc.exe` from the game directory. Settings are written to `revc.toml`
+next to it, and diagnostics to `logs\revc.log` and `dmps\`.
 
-## Modding
+- `R` in the main menu starts the free roam script (`data/freeroam_miami.scm`),
+  which is the quickest way into the map without a save.
+- `Ctrl-M` opens the debug menu, `Ctrl-B` toggles the debug camera.
 
-Asset modifications (models, texture, handling, script, ...) should work the same way as with original GTA for the most part.
+## 64-bit only
 
-Mods that make changes to the code (dll/asi, CLEO, limit adjusters) will *not* work.
-Some things these mods do are already implemented in re3 (much of SkyGFX, GInput, SilentPatch, Widescreen fix),
-others can easily be achieved (increasing limis, see `config.h`),
-others will simply have to be rewritten and integrated into the code directly.
-Sorry for the inconvenience.
+The branch does not build for x86 anymore. Anything that stored a pointer in an
+`int32`, cast a pointer to `uint32`, or relied on `sizeof(void*) == 4` had to be
+fixed; `FIX_BUGS_64` is always on.
 
-## Building from Source  
+## A map that is much larger than Vice City
 
-When using premake, you may want to point GTA_VC_RE_DIR environment variable to GTA Vice City root folder if you want the executable to be moved there via post-build script.
+- The map used to be a fixed 6000x6000 rectangle with a 4000x4000 playable area
+  and a hard clamp on everything outside it. The clamp is gone, and the sector
+  grid is allocated per sector on first use, so coordinates far outside the
+  original map work instead of being folded back into it.
+- `NUM_MAPOBJECTS`, `NUMPTRNODES`, the building/dummy/colmodel pools and the
+  model stores are all larger, and the pools grow on demand: they reserve
+  address space with `VirtualAlloc` and only commit pages when the pool
+  actually needs them (`PoolReserve` / `PoolCommit`, `CPool::Grow`).
+- A second copy of Vice City is plain map data, not an engine trick. Every
+  `*.ipl` is run through `utils/iploffset.py`, which shifts the `inst`, `cull`,
+  `pick` and `zone` sections by a world offset; IDE definitions, DFF/TXD models
+  and COL collision are shared, because an instance carries its own placement
+  matrix. The copies are listed in `data/gta_vc.dat` next to the originals.
+- `data/watermaps.dat` lists the offsets of the map instances. Water and
+  collision streaming both read it, so a copy gets dry land and working sea
+  without a second copy of any asset.
 
-Clone the repository with `git clone --recursive -b miami https://github.com/mrxenginner/reVC.git reVC`. Then `cd reVC` into the cloned repository.
+## Water
 
-<details><summary>Android</summary>
+The original engine classifies water in a fixed grid tied to the 6000x6000
+world, which breaks as soon as the map is bigger. Water is now one 128x128 page
+of classification (`waterpro.dat`, read only) shared by every instance, plus
+open sea everywhere outside an instance. `data/waterfix.dat` holds the
+exceptions where the classification is wrong, and can be edited at runtime:
 
-For Android using Android Studio, proceed: [Building on Android](https://github.com/mrxenginner/reVC/wiki/Building-on-Android)
+    python utils/wateroffset.py ...   # helper used to write the offsets
 
-</details>
+The exceptions are merged like the other data files: the game's file is read
+first and then every mod's `data/waterfix.dat`, in apply order, with the last
+entry for a cell winning. A mod can therefore ship only the cells it changes, and
+it does not have to copy the fixes written by the debug menu. `hole` and `water`
+lines are the same as before.
 
-<details><summary>Linux Premake</summary>
+The debug menu has a `Water` page: toggle a hole at the player, dump the cell
+under the player, reload `waterfix.dat`.
 
-For Linux using premake, proceed: [Building on Linux](https://github.com/mrxenginner/reVC/wiki/Building-on-Linux)
+## Frame pacing and interpolation
 
-</details>
+- The simulation runs on a fixed 1/30 s tick (`a4e283f4`). Rendering is not
+  capped any more, so the frame rate is whatever the machine can do; vertical
+  sync is still on so the image does not tear.
+- Because the simulation steps at 30 Hz and the renderer does not, entity and
+  camera positions are interpolated between the last two ticks. Entities are
+  blended in the simulation matrix, vehicles rebuild a right handed basis from
+  their matrix (a straight copy mirrored them), and the blend is snapped when
+  a teleport collapses the two positions.
+- `FARCLIP_SCALE` scales the camera far clip and the fog start, so a map this
+  size is not cut off in front of the player.
 
-<details><summary>Linux Conan</summary>
+## Mouse
 
-Install python and conan, and then run build.
-```
-conan export vendor/librw librw/master@
-mkdir build
-cd build
-conan install .. reVC/miami@ -if build -o reVC:audio=openal -o librw:platform=gl3 -o librw:gl3_gfxlib=glfw --build missing -s reVC:build_type=RelWithDebInfo -s librw:build_type=RelWithDebInfo
-conan build .. -if build -bf build -pf package
-```
-</details>
+The PC mouse is read through DirectInput, which talks to the device directly.
+That is what Deskflow/Synergy breaks: while the mouse is on another computer the
+device still reports movement and clicks here, although no other program reacts,
+because no window message is sent. Movement stays on DirectInput for its
+resolution. The buttons are taken from the window message state (`GetKeyState`),
+which a forwarded click never updates, so the game does not fire while the mouse
+is somewhere else. Menus read their own pointer and are not affected.
 
-<details><summary>MacOS Premake</summary>
+## Mods
 
-For MacOS using premake, proceed: [Building on MacOS](https://github.com/mrxenginner/reVC/wiki/Building-on-MacOS)
+`src/core/ModLoader.cpp` is a small native mod loader, not the ModLoader DLL:
 
-</details>
+    mods/<mod>/data/gta_vc.dat   IDE/IPL/COLFILE lines are merged
+    mods/<mod>/data/...          same path overwrites a game file
+    mods/<mod>/models/...        dff/txd/col/ifp become loose streaming
+    mods/<mod>/audio/...         stations, cutscene streams and the sound bank
+    mods/<mod>/mp3/...           songs added to the user radio
+    mods/<mod>/<name>.img        an extra archive, with its .dir next to it
 
-<details><summary>FreeBSD</summary>
+A mod that was packed for the Mod Loader plugin runs unchanged, because the
+folder does not have to mirror the game path exactly:
 
-For FreeBSD using premake, proceed: [Building on FreeBSD](https://github.com/mrxenginner/reVC/wiki/Building-on-FreeBSD)
+    gta_vc.dat, gta_vc.dat.txt   merged like data/gta_vc.dat (an archive
+                                 unpacked over the game folder has it in the
+                                 root, old VC map mods ship it as .txt)
+    gta3.img/<model>.dff/.txd    loose models, as if they were in models/,
+                                 which is how every VC map mod ships them
 
-</details>
+The lines a mod adds to `gta_vc.dat` name paths such as
+`DATA\MAPS\freeway\Expressway.IDE`; every file a mod provides is looked up by
+that same path, so its own IDE, IPL and COL files are the ones that open.
 
-<details><summary>Windows</summary>
+Mods are found by scanning `mods/` at startup, which the game creates if it is
+missing. Each one has a priority and a switch, kept in `mods/mods.toml` (created
+on the first run):
 
-Assuming you have Visual Studio 2015/2017/2019:
-- Run one of the `premake-vsXXXX.cmd` variants on root folder.
-- Open build/reVC.sln with Visual Studio and compile the solution.
-    
-Microsoft recently discontinued its downloads of the DX9 SDK. You can download an archived version here: https://archive.org/details/dxsdk_jun10
+    [[mod]]
+    name = "tommys"
+    priority = 50
+    enabled = true
 
-**If you choose OpenAL on Windows** You must read [Running OpenAL build on Windows](https://github.com/mrxenginner/reVC/wiki/Running-OpenAL-build-on-Windows).
-</details>
+Higher priority wins a file conflict; at equal priority the folder name decides,
+later winning. An `.img` inside a mod is opened next to `gta3.img` and its `.dir`
+is loaded into streaming, so a mod can ship new models without touching
+`gta3.img`; the models come from the mod's own IDE. The engine will not let a
+mod archive replace a model that `gta3.img` already provides.
 
-> :information_source: premake has an `--with-lto` option if you want the project to be compiled with Link Time Optimization.
+The folder is watched: a few seconds after something under `mods/` stops
+changing, the loader rescans, re-reads the config and picks up loose models that
+changed on disk (a model whose file is newer is dropped, so the next request
+streams it again, which is what makes replacing a texture or a vehicle a matter
+of swapping the file). Data files are opened through the loader every time, so
+those change on the next open anyway. A mod's IPL is rebuilt in place (see
+below); an IDE or COL change still needs a level load, because the model and
+collision stores are built once. `watch = false` at the top of `mods.toml` turns
+the watcher off.
 
-> :information_source: There are various settings in [config.h](https://github.com/mrxenginner/reVC/tree/miami/src/core/config.h), you may want to take a look there.
+`MODS` in the main menu (and in the pause menu, above `Quit game`) opens a normal
+frontend page with one row per mod: the value on the right is its switch and its
+priority. `left`/`right` or the wheel change the priority, `ENTER` switches the
+mod, and the change is kept in `mods.toml` as soon as the cursor leaves the row.
+The first row picks the profile, the page row turns the list, and `RELOAD MODS`
+rescans the folder. Everything the page changes is applied immediately; only the
+map data waits for a level reload.
 
-> :information_source: reVC uses completely homebrew RenderWare-replacement rendering engine; [librw](https://github.com/aap/librw/). librw comes as submodule of re3, but you also can use LIBRW enviorenment variable to specify path to your own librw.
+Two arguments from the original Mod Loader work: `-nomods` loads nothing, and
+`-mod <name>[=<priority>]` loads only the named mod (priority 20 unless given).
 
-If you feel the need, you can also use CodeWarrior 7 to compile reVC using the supplied codewarrior/reVC.mcp project - this requires the original RW34 libraries, and the DX8 SDK. The build is unstable compared to the MSVC builds though, and is mostly meant to serve as a reference.
+On top of the mod table there are profiles, which override it as a set:
+
+    profile = "default"
+
+    [profiles.testing.mods.tommys]
+    priority = 99
+    enabled = false
+
+    [profiles.off]
+    exclude_all = true
+
+    [profiles.custom]
+    include = ["tommys", "hud_*"]
+    exclude = ["hud_debug"]
+    ignore_files = ["models/old/*.txd", "data/*.dat"]
+    exclusive_mods = ["secret"]
+
+    [profiles.combo]
+    parents = ["custom"]
+    include = ["extra"]
+
+Every mod table in `[profiles.<name>.mods.<mod>]` applies on top of `[[mod]]`.
+Besides those, `exclude_all = true` (also known as `ignore_all_mods`) turns every
+mod off, `include` turns names back on and `exclude` turns names off; both accept
+`*` and `?`, and run in that order, so a profile is either "everything but these"
+or "only these". A mod named in a list that does not exist is logged.
+
+`parents` applies another profile first, so the child overrides it; the chain is
+followed recursively and stops at depth eight. `ignore_files` keeps files out of
+the mods the same way: the pattern is matched against the path inside the mod
+(`models/old/thing.txd`), with the same `*` and `?`, and the ignored file is
+never registered. It is how a profile disables part of a mod without editing it.
+
+`exclusive_mods` marks mods as belonging to the profiles that name them: a mod
+named by any profile is switched off under every other profile, even when the
+mod table turns it on. Naming the mod in a parent counts, so a child inherits the
+right to use it. This is how two profiles can ship conflicting alternatives
+without a priority fight.
+
+When two mods give the same file, the log says which one won:
+
+    mods: models\test.dff from beta replaces the one from alpha
+
+Pick a profile with the `profile` key, `-modprof <name>`, or the first row of the
+Mods page; the command line wins and locks the row. Saving the config rewrites
+the mod table and the selected profile name, and leaves the profile sections
+alone, except that a switch turned on the Mods page while a profile is active is
+also written into that profile so the profile does not undo it.
+
+Nothing is ever written to the game files, and removing the folder uninstalls
+the mod. Renaming the folder disables everything.
+
+### Audio
+
+Audio follows the same rule as the rest: a mod ships a file at the game path and
+the game opens the mod's file.
+
+    mods/<mod>/audio/wave.adf     a radio station
+    mods/<mod>/audio/city.mp3     a cutscene or ambient stream
+    mods/<mod>/audio/sfx.sdt      the sound bank description
+    mods/<mod>/audio/sfx.raw      and its samples
+    mods/<mod>/mp3/song.mp3       a song for the user radio
+
+The streamed files (stations, `.mp3`, `.wav`, `.vb`) are looked up when they are
+opened, so replacing one is a file copy. The sound bank is a pair: `sfx.sdt`
+holds the offsets into `sfx.raw`, so a mod that ships only one of the two is
+ignored (`audio: a mod ships only one half of the sound bank`) instead of
+reading the wrong bytes. Songs in a mod's `mp3` folder are added to the same
+list as the game's `mp3` folder, in apply order, so custom radio mods become
+plug and play.
+
+The game caches how long every streamed track is in `audio/sound.cache`. The
+cache now stores a stamp of the files it was built from, so replacing a station
+or a cutscene stream invalidates it and the lengths are read again; that first
+start after an audio change takes a few seconds longer.
+
+### Text
+
+A mod can replace the whole text table like any other file: a file at
+`mods/<mod>/text/american.gxt` wins over the game's for that language. Adding or
+changing a few lines does not need a binary GXT editor, though: `.fxt` files are
+plain text, one `KEY value` per line, `#` starting a comment:
+
+    # mods/hud/text/menu.fxt
+    FEP_OPT SETTINGS
+    FEP_STG NEW GAME
+
+In a folder called `text`, a `.json` file does the same job as one flat object of
+strings (no comments, as JSON has none):
+
+    {
+      "FEP_OPT": "SETTINGS",
+      "FEP_STG": "NEW GAME"
+    }
+
+Only string values are read; a nested object or a number is rejected with a line
+in the log instead of being guessed at, and so is a file with trailing junk. The
+`.json` extension is only picked up inside a `text` folder, so a mod's own JSON
+data is not mistaken for a text table; `.fxt` is read anywhere.
+
+Every text file in the game's `text/` folder and inside a mod is read at startup,
+in apply order (the game folder first, then the mods), and a later line wins a
+key. They are looked up before the GXT, so a line overrides it, and a line with
+no value blanks the key out. Keys are the same seven characters the game uses.
+The lines are sorted once after loading and looked up with a binary search, so a
+lookup costs a couple of comparisons, the same as a GXT key: adding thousands of
+lines does not make drawing slower, it only makes startup read them.
+
+The engine's own menu keys (`FET_MOD`, `FEO_MOD`, `MEN_MPF`, `MEN_MPG`, `MEN_MPR`)
+are checked first and cannot be overridden by a file.
+
+### Data files
+
+Data files that the loader knows how to merge are not replaced wholesale.
+`data/handling.cfg` is read as the game's own file followed by every mod's file
+in apply order and parsed as one buffer; the parser looks a vehicle up by name,
+so a mod only has to ship the lines it changes and everything else keeps its
+original values. `data/carcols.dat` is the same idea: a mod's `col` section adds
+colours to the end of the table and its `car` lines replace that car's colours.
+`data/weapon.dat` works like handling: one line is one weapon and the parser keys
+on the name. IDE files are merged too: the game's `generic.ide` and every mod's
+copy of the same path are parsed one after the other, and since an entry is keyed
+by model id, a mod can add or redefine entries without shipping the whole file.
+`data/pedstats.dat` is positional in the game's own parser (the name in the file
+is ignored, the line number is the type), so a mod's file is matched by name
+instead and only the entries it names are replaced. `data/object.dat` is the same
+situation for a different reason: the game assigns object info ids as it reads,
+so a mod's line is matched by object name and written into the entry that model
+already has. `data/ped.dat` is keyed by ped type name, so a mod can change one
+type with one line and its `Threat`/`Avoid` lines; those lines replace the whole
+set, they do not add to it.
+
+`data/fistfite.dat`, `data/particle.cfg` and `data/surface.dat` also number their
+entries by line, and the game reads the first word of a line as a label it does
+not use. The loader reads the game's file, remembers which line belongs to which
+label, and a mod's line replaces the line with the same label, so one changed
+move, particle or surface is one line in the mod. A label the game does not have
+is added after the last entry, and a file with no labels falls back to matching
+by position. The counts are bounded by the game's own tables: extra fight moves
+or particles past `NUM_FIGHTMOVES` / `MAX_PARTICLES` are dropped with a log line.
+
+Any other data file is still an override.
+
+### Map files
+
+IDE, IPL and COL files are the map itself: the level loader creates every entity
+while it reads them. An IPL that only places objects is rebuilt in place when a
+mod changes it: the loader keeps the list of objects each IPL created, removes
+exactly those and reads the file again, without a level load. The dynamic props
+are put back on the ground like at the end of a level load, and an object the
+game itself replaced while playing (a dummy promoted to a real object when the
+player touched it) is removed too instead of being left behind.
+
+Only the `inst` section is rebuilt. Zones, cull zones, occlusion volumes, paths
+and pickups are global lists without an undo, so a change there, or an IDE or COL
+change, waits for a level load and the log says so:
+
+    mods: map files changed, rebuilding mod IPLs (IDE/COL wait for a level load)
+
+A scene that uses a path-carrying model (`ThePaths.IsPathObject`) is left alone as
+well: path data is indexed by the order those objects were created in, so taking
+one out would break it.
+
+Loose files are registered between the IDE pass and the IPL pass, and again after
+`CStreaming::Init` (which clears every model's position and size) because a mod's
+map refers to models that only exist as files, and the model id only exists once
+the IDE has been read.
+
+## Streaming
+
+- Loose models, textures and collisions are read through the same channels as
+  `gta3.img`, but a loose file has to fit in one channel buffer, so the buffer
+  is sized from the largest file in every `DIR` directory at startup, and from
+  the largest loose file a mod ships, which is usually its texture dictionary.
+- The streaming budget used to be half of the free physical memory at startup.
+  That collapses to the 65 MB floor on a busy machine (the engine then
+  discards and re-reads models during a load) and grows to gigabytes on a big
+  machine (nothing is ever released). It is now a fixed window, 512-1536 MB,
+  settable in `revc.toml`:
+
+      [Streaming]
+      MemoryMB = 1024
+
+- Model stores and the texture store are larger (`config.h`), and `CStore::Alloc`
+  no longer hands out an address past the end when it runs out.
+
+## Diagnostics
+
+- Everything the game writes for diagnosis lives in its own folder:
+  `logs\revc.log` for the debug output (stdout/stderr are redirected there at
+  startup) and `dmps\` for `crash_<time>.dmp` and `crash_<time>.txt`. An
+  unhandled exception writes a minidump plus a text file with the stack,
+  resolved against the pdb next to the exe, so a crash can be read without a
+  debugger attached.
+- Every load phase logs how long it took (`load: <phase> <ms> ms`), which is
+  the first thing to look at when a load feels slow.
+
+## Settings
+
+Settings live in `revc.toml` in the game directory. The format is TOML, parsed
+with [toml++](https://github.com/marzer/tomlplusplus) (`src/extras/toml.hpp`),
+so the whole syntax is accepted. The game writes sections of `key = value`;
+the file is rewritten on save, so hand-written comments are lost.
+
+    [VideoMode]
+    Width = 2560
+    Height = 1440
+    Windowed = 0
+
+    [Streaming]
+    MemoryMB = 1024
+
+The file this replaces (`reVC.ini`) is read once, on the first start after the
+switch, and the values are written back out as TOML. The binary settings file
+of retail Vice City (`gta_vc.set`) is neither read nor written any more;
+`userfiles\` is only for savegames now.
+
+## Known issues
+
+- Fast vehicles can pass through map objects at 30 Hz; the simulation tick is
+  a fixed step and collision is sampled once per tick.
+- `.asi` plugins and CLEO scripts are not loaded; code has to be built in.
+- `audio/` is not merged at the sample level: a mod replaces a whole streamed
+  file or the whole sound bank, it cannot add one sound to a bank.
 
 ## Contributing
-As long as it's not linux/cross-platform skeleton/compatibility layer, all of the code on the repo that's not behind a preprocessor condition(like FIX_BUGS) are **completely** reversed code from original binaries.  
 
-We **don't** accept custom codes, as long as it's not wrapped via preprocessor conditions, or it's linux/cross-platform skeleton/compatibility layer.
-
-We accept only these kinds of PRs;
-
-- A new feature that exists in at least one of the GTAs (if it wasn't in III/VC then it doesn't have to be decompilation)  
-- Game, UI or UX bug fixes (if it's a fix to original code, it should be behind FIX_BUGS)
-- Platform-specific and/or unused code that's not been reversed yet
-- Makes reversed code more understandable/accurate, as in "which code would produce this assembly".
-- A new cross-platform skeleton/compatibility layer, or improvements to them
-- Translation fixes, for languages original game supported
-- Code that increase maintainability  
-
-We have a [Coding Style](https://github.com/mrxenginner/reVC/blob/miami/CODING_STYLE.md) document that isn't followed or enforced very well.
-
-Do not use features from C++11 or later.
-
-
-## History
-
-re3 was started sometime in the spring of 2018,
-initially as a way to test reversed collision and physics code
-inside the game.
-This was done by replacing single functions of the game
-with their reversed counterparts using a dll.
-
-After a bit of work the project lay dormant for about a year
-and was picked up again and pushed to github in May 2019.
-At the time I (aap) had reversed around 10k lines of code and estimated
-the final game to have around 200-250k.
-Others quickly joined the effort (Fire_Head, shfil, erorcun and Nick007J
-in time order, and Serge a bit later) and we made very quick progress
-throughout the summer of 2019
-after which the pace slowed down a bit.
-
-Due to everyone staying home during the start of the Corona pandemic
-everybody had a lot of time to work on re3 again and
-we finally got a standalone exe in April 2020 (around 180k lines by then).
-
-After the initial excitement and fixing and polishing the code further,
-reVC was started in early May 2020 by starting from re3 code,
-not by starting from scratch replacing functions with a dll.
-After a few months of mostly steady progress we considered reVC
-finished in December.
-
-Since then we have started reLCS, which is currently work in progress.
-
+This branch is a personal tree, not a pull request against upstream reVC. It is
+kept in a state that builds and runs on its own; the commit history is the
+changelog.
 
 ## License
 

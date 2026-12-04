@@ -42,6 +42,7 @@ std::queue<std::pair<IDecoder*, void*>> gStreamsToClose;
 #endif
 
 #include "sampman.h"
+#include "ModLoader.h"
 
 #ifndef _WIN32
 #include "crossplatform.h"
@@ -1259,8 +1260,15 @@ bool CStream::Open(const char* filename, uint32 overrideSampleRate)
 	m_nLoopCount = 1;
 
 // Be case-insensitive on linux (from https://github.com/OneSadCookie/fcaseopen/)
+// A mod can ship a radio station, a cutscene stream or a sound bank at the same
+// path, so the name is looked up before the file is opened.
+	char modFile[MAX_PATH];
+	const char *openName = filename;
+	if (CModLoader::Resolve(filename, modFile, sizeof(modFile)))
+		openName = modFile;
+
 #if !defined(_WIN32)
-	char *real = casepath(filename);
+	char *real = casepath(openName);
 	if (real) {
 		strcpy(m_aFilename, real);
 		free(real);
@@ -1268,7 +1276,7 @@ bool CStream::Open(const char* filename, uint32 overrideSampleRate)
 #else
 	{
 #endif
-		strcpy(m_aFilename, filename);
+		strcpy(m_aFilename, openName);
 	}
 		
 	DEV("Stream %s\n", m_aFilename);

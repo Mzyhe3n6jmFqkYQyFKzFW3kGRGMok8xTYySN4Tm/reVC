@@ -2,6 +2,9 @@
 
 #ifdef AUDIO_OAL
 #include <time.h>
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 #include "eax.h"
 #include "eax-util.h"
@@ -47,6 +50,7 @@
 #include "MusicManager.h"
 #include "Frontend.h"
 #include "Timer.h"
+#include "ModLoader.h"
 #ifdef AUDIO_OAL_USE_OPUS
 #include <opusfile.h>
 #endif
@@ -478,6 +482,44 @@ _ResolveLink(char const *path, char *out)
 }
 
 static void
+_AddModMusic(const char *filepath)
+{
+	if(filepath == nil || aStream[0] == nil || !aStream[0]->Open(filepath))
+		return;
+
+	uint32 length = aStream[0]->GetLengthMS();
+	aStream[0]->Close();
+
+	tMP3Entry *entry = new tMP3Entry;
+	if(entry == nil)
+		return;
+
+	const char *name = strrchr(filepath, '\\');
+	if(name == nil)
+		name = strrchr(filepath, '/');
+	name = name ? name + 1 : filepath;
+	strcpy(entry->aFilename, name);
+
+	entry->nTrackLength = length;
+	entry->nTrackStreamPos = 0;
+	entry->pNext = nil;
+	entry->pLinkPath = new char[strlen(filepath) + 1];
+	strcpy(entry->pLinkPath, filepath);
+
+	if(_pMP3List == nil)
+		_pMP3List = entry;
+	else {
+		tMP3Entry *tail = _pMP3List;
+		while(tail->pNext != nil)
+			tail = tail->pNext;
+		tail->pNext = entry;
+	}
+	nNumMP3s++;
+
+	debug("audio: %s is on the user radio\n", filepath);
+}
+
+static void
 _FindMP3s(void)
 {
 	tMP3Entry *pList;
@@ -524,9 +566,7 @@ _FindMP3s(void)
 	hFind = FindFirstFile(path, &fd);
 	
 	if ( hFind == INVALID_HANDLE_VALUE ) 
-	{
-		return;
-	}
+		goto modSongs;
 
 	bShortcut = FALSE;
 	bInitFirstEntry = TRUE;
@@ -657,6 +697,11 @@ _FindMP3s(void)
 	} while (FindNextFile(hFind, &fd));
 
 	FindClose(hFind);
+
+modSongs:
+	// a mod ships songs in its own mp3 folder; they are added to the same list
+	for(int32 i = 0; i < CModLoader::GetMusicFileCount(); i++)
+		_AddModMusic(CModLoader::GetMusicFile(i));
 }
 
 static void
@@ -762,6 +807,36 @@ void cSampleManager::ReleaseDigitalHandle(void)
 void cSampleManager::ReacquireDigitalHandle(void)
 {
 	// TODO? alcProcessContext
+}
+
+// Hash of the size and time of the file behind every streamed sound name, so
+// the length cache notices a mod that replaced a station or a cutscene stream.
+static uint32
+_StreamedFileStamp(void)
+{
+	uint32 hash = 2166136261u;
+
+	for(int32 i = 0; i < TOTAL_STREAMED_SOUNDS; i++){
+		char resolved[MAX_PATH];
+		const char *name = StreamedNameTable[i];
+		if(CModLoader::Resolve(name, resolved, sizeof(resolved)))
+			name = resolved;
+
+#ifdef _WIN32
+		WIN32_FILE_ATTRIBUTE_DATA attributes;
+		if(!GetFileAttributesExA(name, GetFileExInfoStandard, &attributes))
+			continue;
+		hash = (hash ^ (uint32)attributes.nFileSizeLow) * 16777619u;
+		hash = (hash ^ (uint32)attributes.ftLastWriteTime.dwLowDateTime) * 16777619u;
+#else
+		struct stat status;
+		if(stat(name, &status) != 0)
+			continue;
+		hash = (hash ^ (uint32)status.st_size) * 16777619u;
+		hash = (hash ^ (uint32)status.st_mtime) * 16777619u;
+#endif
+	}
+	return hash;
 }
 
 bool8
@@ -918,12 +993,23 @@ cSampleManager::Initialise(void)
 	}
 
 #ifdef AUDIO_CACHE
+	// The cache holds how long each streamed track is, which is only true while
+	// the files behind it are the same. A mod shipping a station or a cutscene
+	// stream changes the length, so the stamp of everything the names resolve to
+	// is stored next to the lengths and a mismatch rebuilds the cache.
 	FILE *cacheFile = fcaseopen("audio\\sound.cache", "rb");
 	if (cacheFile) {
 		debug("Loadind audio cache (If game crashes around here, then your cache is corrupted, remove audio/sound.cache)\n");
-		fread(nStreamLength, sizeof(uint32), TOTAL_STREAMED_SOUNDS, cacheFile);
+		size_t got = fread(nStreamLength, sizeof(uint32), TOTAL_STREAMED_SOUNDS, cacheFile);
+		uint32 stamp = 0;
+		size_t stampGot = fread(&stamp, sizeof(stamp), 1, cacheFile);
 		fclose(cacheFile);
-	} else
+		if (got != TOTAL_STREAMED_SOUNDS || stampGot != 1 || stamp != _StreamedFileStamp()) {
+			debug("audio cache is out of date, reading the stream lengths again\n");
+			cacheFile = nil;
+		}
+	}
+	if (cacheFile == nil)
 	{
 		debug("Cannot load audio cache\n");
 #endif
@@ -948,6 +1034,8 @@ cSampleManager::Initialise(void)
 		if(cacheFile) {
 			debug("Saving audio cache\n");
 			fwrite(nStreamLength, sizeof(uint32), TOTAL_STREAMED_SOUNDS, cacheFile);
+			uint32 stamp = _StreamedFileStamp();
+			fwrite(&stamp, sizeof(stamp), 1, cacheFile);
 			fclose(cacheFile);
 		} else {
 			debug("Cannot save audio cache\n");
@@ -2031,12 +2119,29 @@ bool8
 cSampleManager::InitialiseSampleBanks(void)
 {
 	int32 nBank = SFX_BANK_0;
-	
-	fpSampleDescHandle = fcaseopen(SampleBankDescFilename, "rb");
+
+	// a mod can ship its own sound bank at the same path, so both files are
+	// looked up before they are opened. They are a pair: the description holds
+	// the offsets into the data file, so taking one from a mod and the other
+	// from the game would read the wrong bytes.
+	char bankDesc[MAX_PATH];
+	char bankData[MAX_PATH];
+	const char *descName = SampleBankDescFilename;
+	const char *dataName = SampleBankDataFilename;
+	bool descFromMod = CModLoader::Resolve(SampleBankDescFilename, bankDesc, sizeof(bankDesc));
+	bool dataFromMod = CModLoader::Resolve(SampleBankDataFilename, bankData, sizeof(bankData));
+	if(descFromMod && dataFromMod){
+		descName = bankDesc;
+		dataName = bankData;
+		debug("audio: sound bank from a mod\n");
+	}else if(descFromMod || dataFromMod)
+		debug("audio: a mod ships only one half of the sound bank, using the game's\n");
+
+	fpSampleDescHandle = fcaseopen(descName, "rb");
 	if ( fpSampleDescHandle == NULL )
 		return FALSE;
 #ifndef OPUS_SFX
-	fpSampleDataHandle = fcaseopen(SampleBankDataFilename, "rb");
+	fpSampleDataHandle = fcaseopen(dataName, "rb");
 	if ( fpSampleDataHandle == NULL )
 	{
 		fclose(fpSampleDescHandle);
@@ -2050,7 +2155,7 @@ cSampleManager::InitialiseSampleBanks(void)
 	rewind(fpSampleDataHandle);
 #else
 	int e;
-	fpSampleDataHandle = op_open_file(SampleBankDataFilename, &e);
+	fpSampleDataHandle = op_open_file(dataName, &e);
 #endif
 	fread(m_aSamples, sizeof(tSample), TOTAL_AUDIO_SAMPLES, fpSampleDescHandle);
 #ifdef OPUS_SFX
