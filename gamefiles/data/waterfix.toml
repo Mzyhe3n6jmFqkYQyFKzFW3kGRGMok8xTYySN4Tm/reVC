@@ -1,0 +1,13 @@
+# Water fixes, appended by the debug menu (Ctrl-M, Water).
+#
+# [[fix]]
+# type = "hole"      # no water here
+# x = -201.0
+# y = -1502.0
+# # x2 = ..., y2 = ...   for a rectangle
+#
+# [[fix]]
+# type = "water"     # water here
+# x = 10.0
+# y = 20.0
+# z = 6.0

@@ -28,6 +28,8 @@
 #include "CdStream.h"
 #include "Pad.h"
 #include "RenderBuffer.h"
+#include "toml.hpp"
+#include <string>
 #include <rwcore.h>
 #include <rpworld.h>
 #include <rpmatfx.h>
@@ -152,22 +154,26 @@ AddWaterFixRect(int8 value, float x1, float y1, float x2, float y2)
 static void
 AppendWaterFixLine(int32 cellX, int32 cellY, int8 value)
 {
-	int32 fd;
-	char buf[128];
+	char path[FILEMGR_PATH_SIZE];
+	char buf[256];
 	float x = WaterCellWorldX(cellX) + SMALL_SECTOR_SIZE * 0.5f;
 	float y = WaterCellWorldY(cellY) + SMALL_SECTOR_SIZE * 0.5f;
 
-	fd = CFileMgr::OpenFile("data\\waterfix.dat", "a");
-	if (fd <= 0)
+	sprintf(path, "%sdata\\waterfix.toml", CFileMgr::GetRootDirName());
+
+	FILE *file = fopen(path, "ab");
+	if(file == nil)
 		return;
 
-	if (value == NO_WATER)
-		sprintf(buf, "hole %.1f %.1f\n", x, y);
-	else
-		sprintf(buf, "water %.1f %.1f %.1f\n", x, y, CWaterLevel::ms_aWaterZs[value]);
+	// a new table per fix; the leading newline keeps it valid even when the
+	// file does not end with one
+	sprintf(buf, "\n[[fix]]\ntype = \"%s\"\nx = %.1f\ny = %.1f\n",
+	        value == NO_WATER ? "hole" : "water", x, y);
+	if(value != NO_WATER)
+		sprintf(buf + strlen(buf), "z = %g\n", CWaterLevel::ms_aWaterZs[value]);
 
-	CFileMgr::Write(fd, buf, strlen(buf));
-	CFileMgr::CloseFile(fd);
+	fwrite(buf, 1, strlen(buf), file);
+	fclose(file);
 }
 
 
@@ -458,11 +464,11 @@ InitialiseWaterMask(void)
 	       MASK_IMAGE);
 }
 
-// data/watermask.dat places the mask and names its water levels:
+// data/watermask.toml places the mask and names its water levels:
 //
-//     origin <world x> <world y>   corner of the mask's first cell
-//     size <width> <height>        in cells; the picture has to match
-//     level <z>                    repeatable, 0 is the sea
+//     origin = [-2448.0, -2048.0]   corner of the mask's first cell
+//     size = [128, 128]             in cells; the picture has to match
+//     levels = [6.0]                0 is the sea
 //
 // The picture and the cells it compiles to are data/waters/defaultmask.png and
 // .bin. There is no grid size and no instance list: a point inside the mask uses
@@ -470,49 +476,34 @@ InitialiseWaterMask(void)
 static bool
 LoadWaterMaskConfig(float *originX, float *originY, int32 *width, int32 *height)
 {
-	char *line;
-	int32 hFile;
-	int32 levels = 0;
-	bool haveOrigin = false;
+	toml::table config;
+	std::string path = std::string(CFileMgr::GetRootDirName()) + "data\\watermask.toml";
 
-	*width = 0;
-	*height = 0;
-
-	CFileMgr::SetDir("");
-	hFile = CFileMgr::OpenFile("DATA\\watermask.dat", "r");
-	if(hFile <= 0)
+	try {
+		config = toml::parse_file(path);
+	}catch(const toml::parse_error &){
 		return false;
-
-	while((line = CFileLoader::LoadLine(hFile))){
-		char key[32];
-
-		if(*line == '\0' || *line == ';' || *line == '#')
-			continue;
-		if(sscanf(line, "%31s", key) != 1)
-			continue;
-
-		if(_stricmp(key, "origin") == 0){
-			if(sscanf(line, "%*s %f %f", originX, originY) == 2)
-				haveOrigin = true;
-		}else if(_stricmp(key, "size") == 0){
-			sscanf(line, "%*s %d %d", width, height);
-		}else if(_stricmp(key, "level") == 0){
-			float z;
-			if(levels < 48 && sscanf(line, "%*s %f", &z) == 1)
-				CWaterLevel::ms_aWaterZs[levels++] = z;
-		}else if(_stricmp(key, "cell") == 0){
-			// the water grid the rest of the code uses is 32 units, so a
-			// different cell size would silently misplace the mask
-			int32 size = SMALL_SECTOR_SIZE;
-			if(sscanf(line, "%*s %d", &size) == 1 && size != SMALL_SECTOR_SIZE)
-				printf("watermask.dat: cell %d ignored, the grid is %d\n", size, SMALL_SECTOR_SIZE);
-		}
 	}
 
-	CFileMgr::CloseFile(hFile);
+	toml::array *origin = config["origin"].as_array();
+	toml::array *size = config["size"].as_array();
 
-	CWaterLevel::ms_nNoOfWaterLevels = levels;
-	return haveOrigin && *width > 0 && *height > 0;
+	if(origin == nil || origin->size() < 2 || size == nil || size->size() < 2)
+		return false;
+
+	*originX = (float)(*origin)[0].value_or(0.0);
+	*originY = (float)(*origin)[1].value_or(0.0);
+	*width = (int32)(*size)[0].value_or(0);
+	*height = (int32)(*size)[1].value_or(0);
+
+	CWaterLevel::ms_nNoOfWaterLevels = 0;
+	if(toml::array *levels = config["levels"].as_array())
+		for(auto &z : *levels)
+			if(CWaterLevel::ms_nNoOfWaterLevels < 48)
+				CWaterLevel::ms_aWaterZs[CWaterLevel::ms_nNoOfWaterLevels++] =
+					(float)z.value_or(0.0);
+
+	return *width > 0 && *height > 0;
 }
 
 void
@@ -527,8 +518,8 @@ CWaterLevel::Initialise(void)
 	ms_nWaterMaskY0 = 0;
 
 	// One mask describes the land of the whole map in world coordinates; the
-	// picture in data/waters is the source, the cells next to it are the cache,
-	// and waterpro.dat is only ever imported once here.
+	// picture in data/waters is the source and the cells next to it are the
+	// cache, placed by data/watermask.toml.
 	InitialiseWaterMask();
 
 	// open sea uses the level the original sea does (6.0 in the shipped
@@ -545,11 +536,12 @@ CWaterLevel::Initialise(void)
 	// the debug menu and for hand editing
 	{
 		char path[FILEMGR_PATH_SIZE];
-		sprintf(path, "%sdata\\waterfix.dat", CFileMgr::GetRootDirName());
+		sprintf(path, "%sdata\\waterfix.toml", CFileMgr::GetRootDirName());
 		if(GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES){
 			FILE *f = fopen(path, "wb");
 			if(f != nil){
-				fprintf(f, "; Water fixes: 'hole x y' removes water, 'water x y z' adds it.\n");
+				fprintf(f, "# Water fixes, appended by the debug menu (Ctrl-M, Water).\n");
+				fprintf(f, "# [[fix]] type = \"hole\" removes water, type = \"water\" adds it.\n");
 				fclose(f);
 			}
 		}
@@ -861,61 +853,56 @@ CWaterLevel::GetCoarseBlock(int x, int y)
 }
 
 // One waterfix file. Entries are keyed by cell, so a later file (a mod) simply
-// wins over an earlier one for the same cell.
+// wins over an earlier one for the same cell. The file is TOML:
+//
+//     [[fix]]
+//     type = "hole"          or "water"
+//     x = -201.0
+//     y = -1502.0
+//     # x2 = ..., y2 = ...  for a rectangle
+//     # z = 6.0             for water
 void
 CWaterLevel::LoadWaterFixFile(const char *path)
 {
-	int32 hFile;
-	char *line;
-	int lines = 0;
+	toml::table config;
+	int fixes = 0;
 
-	hFile = CFileMgr::OpenFile(path, "r");
-	if (hFile <= 0) {
-		debug("waterfix: cannot open %s\n", path);
+	try {
+		config = toml::parse_file(path);
+	}catch(const toml::parse_error &){
+		debug("waterfix: cannot parse %s\n", path);
 		return;
 	}
 
-	while ((line = CFileLoader::LoadLine(hFile))) {
-		float x1, y1, x2, y2, z;
-		int n;
-
-		if (*line == '\0' || *line == ';' || *line == '#')
-			continue;
-
-		if (strncmp(line, "hole", 4) == 0) {
-			n = sscanf(line + 4, "%f %f %f %f", &x1, &y1, &x2, &y2);
-
-			if (n == 2)
-				x2 = x1, y2 = y1;
-			else if (n != 4)
-				continue;
-
-			AddWaterFixRect(NO_WATER, x1, y1, x2, y2);
-			lines++;
-		}
-		else if (strncmp(line, "water", 5) == 0) {
-			int8 level = ms_nOpenSeaLevel;
-
-			n = sscanf(line + 5, "%f %f %f %f %f", &x1, &y1, &x2, &y2, &z);
-
-			if (n == 3) {
-				x2 = x1, y2 = y1;
-				level = WaterLevelIndex(z);
-			}
-			else if (n == 5)
-				level = WaterLevelIndex(z);
-			else if (n == 2)
-				x2 = x1, y2 = y1;
-			else if (n != 4)
-				continue;
-
-			AddWaterFixRect(level, x1, y1, x2, y2);
-			lines++;
-		}
+	toml::array *list = config["fix"].as_array();
+	if(list == nil){
+		debug("waterfix: %s has no [[fix]] entries\n", path);
+		return;
 	}
 
-	CFileMgr::CloseFile(hFile);
-	debug("waterfix: %s, %d lines\n", path, lines);
+	for(auto &entry : *list){
+		toml::table *fix = entry.as_table();
+		if(fix == nil)
+			continue;
+
+		std::string type = (*fix)["type"].value_or(std::string());
+		float x = (float)(*fix)["x"].value_or(0.0);
+		float y = (float)(*fix)["y"].value_or(0.0);
+		float x2 = (float)(*fix)["x2"].value_or((double)x);
+		float y2 = (float)(*fix)["y2"].value_or((double)y);
+
+		if(type == "hole"){
+			AddWaterFixRect(NO_WATER, x, y, x2, y2);
+			fixes++;
+		}else if(type == "water"){
+			float z = (float)(*fix)["z"].value_or((double)ms_aWaterZs[ms_nOpenSeaLevel]);
+			AddWaterFixRect(WaterLevelIndex(z), x, y, x2, y2);
+			fixes++;
+		}else
+			debug("waterfix: %s: unknown fix type\n", path);
+	}
+
+	debug("waterfix: %s, %d fixes\n", path, fixes);
 }
 
 void
@@ -929,9 +916,9 @@ CWaterLevel::LoadWaterFixes(void)
 	// the game's file first, by absolute path so the modloader cannot answer
 	// with a mod's copy as if it were the original
 	std::string root = CFileMgr::GetRootDirName();
-	LoadWaterFixFile((root + "data\\waterfix.dat").c_str());
+	LoadWaterFixFile((root + "data\\waterfix.toml").c_str());
 
-	const char *relative = "data\\waterfix.dat";
+	const char *relative = "data\\waterfix.toml";
 	int modFiles = CModLoader::GetProvidedFileCount(relative);
 	for (int i = 0; i < modFiles; i++) {
 		const char *path = CModLoader::GetProvidedFile(relative, i);

@@ -85,7 +85,7 @@ fixed; `FIX_BUGS_64` is always on.
 
 The original engine classifies water in a fixed grid tied to the 6000x6000
 world, which breaks as soon as the map is bigger. Water is now one world-space
-raster of land: `data/watermask.dat` says where it sits and which water levels
+raster of land: `data/watermask.toml` says where it sits and which water levels
 exist, and the raster itself is `data/waters/defaultmask.png` (black land, white
 sea). The engine compiles that picture into `data/waters/defaultmask.bin` and
 recompiles it whenever the picture is newer, so the picture is the file to edit.
@@ -94,7 +94,7 @@ assumption that the map is a copy of Vice City: a custom map just paints its
 land into the picture.
 
 The converted files are required: the engine no longer reads `waterpro.dat`, and
-without `data/watermask.dat` and the picture every point is open sea. To convert
+without `data/watermask.toml` and the picture every point is open sea. To convert
 the game's page once:
 
     python utils/waterpro.py --waterpro path/to/waterpro.dat
@@ -104,17 +104,21 @@ the IPLs:
 
     python utils/waterpro.py --offset 0 0 --offset 8000 8000
 
-`data/waterfix.dat` holds the exceptions where the classification is wrong. The
-debug menu writes it (`hole x y`, `water x y z`) and it can be edited by hand.
+`data/waterfix.toml` holds the exceptions where the classification is wrong. The
+debug menu appends a `[[fix]]` table to it and it can be edited by hand:
+
+    [[fix]]
+    type = "hole"          # no water here; "water" adds it back
+    x = -201.0
+    y = -1502.0
 
 The exceptions are merged like the other data files: the game's file is read
-first and then every mod's `data/waterfix.dat`, in apply order, with the last
+first and then every mod's `data/waterfix.toml`, in apply order, with the last
 entry for a cell winning. A mod can therefore ship only the cells it changes, and
-it does not have to copy the fixes written by the debug menu. `hole` and `water`
-lines are the same as before.
+it does not have to copy the fixes written by the debug menu.
 
 The debug menu has a `Water` page: toggle a hole at the player, dump the cell
-under the player, reload `waterfix.dat`.
+under the player, reload `waterfix.toml`.
 
 ## Frame pacing and interpolation
 
