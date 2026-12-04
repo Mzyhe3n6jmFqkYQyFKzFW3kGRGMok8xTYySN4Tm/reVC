@@ -147,6 +147,22 @@ The lines a mod adds to `gta_vc.dat` name paths such as
 `DATA\MAPS\freeway\Expressway.IDE`; every file a mod provides is looked up by
 that same path, so its own IDE, IPL and COL files are the ones that open.
 
+### About the Mod Loader plugin
+
+The folder layout is the one [Mod Loader](https://github.com/thelink2012/modloader)
+by LINK/2012 defined for GTA III, Vice City and San Andreas, and this loader is
+written to read it. It is not that plugin: it is compiled into the engine, so
+nothing is injected and no `.asi` is loaded, and no code from it is used here —
+the behaviour was written against the format, in this source tree. A mod that only
+ships game files (models, textures, map data, text, audio) works the same way it
+does with the plugin; a mod that ships a DLL/ASI, a CLEO script or a limit
+adjuster does not, because there is no plugin host to run it. When something in
+that format does not work here, the bug is in this loader.
+
+The profile idea (including `include`/`exclude`, `parents` and `exclusive_mods`)
+follows the plugin's profiles, and `mods.toml` is this branch's own file format
+for them.
+
 Mods are found by scanning `mods/` at startup, which the game creates if it is
 missing. Each one has a priority and a switch, kept in `mods/mods.toml` (created
 on the first run):
@@ -161,6 +177,45 @@ later winning. An `.img` inside a mod is opened next to `gta3.img` and its `.dir
 is loaded into streaming, so a mod can ship new models without touching
 `gta3.img`; the models come from the mod's own IDE. The engine will not let a
 mod archive replace a model that `gta3.img` already provides.
+
+### How it works
+
+There is one hook and one file map. `CModLoader::Initialise` runs from
+`CFileMgr::Initialise`, before the game opens anything, and builds:
+
+    s_files         "data/maps/freeway/expressway.ide" -> the mod's absolute path
+    s_filesByName   "expressway.ide"                   -> the same path
+    s_levelFiles    every gta_vc.dat variant, in apply order
+    s_textFiles     .fxt/.json for the text table
+    s_musicFiles    mp3 files for the user radio
+    s_loosePaths    dff/txd/col/ifp for streaming
+
+`CFileMgr::OpenFile` then asks `CModLoader::Resolve` for every read; a hit opens
+the mod's file instead of the game's. That is the whole override mechanism, and
+because it sits in the file manager, nothing else in the engine had to know about
+mods to support them. The game's own copies are still reachable: the IDE loader
+opens the base file by absolute path, and the data mergers read the game file
+themselves, so a mod's copy can never be mistaken for the original.
+
+Merging is opt-in per file type, because only the parser knows how to combine two
+files. `CFileLoader::LoadLevel` appends the mods' `gta_vc.dat` lines to the game's
+(the lines are lowercased and de-duplicated, so a mod can ship a full copy);
+`LoadObjectTypes` reads the game's IDE and then every mod's copy of the same path,
+keying entries by model id; `CModLoader::MergeDataFile` does the same job for the
+data files whose entries can be matched by name or position; `CWaterLevel` merges
+`waterfix.dat` cell by cell; the text loader reads every `.fxt`/`.json` and lets a
+later line win a key.
+
+Loose models are not files of their own kind: `RegisterLooseFile` looks the model
+up by name and attaches the file to the streaming id the IDE gave it, so the
+streamer reads a mod file where it would otherwise read `gta3.img`. That has to
+happen twice — once after the IDE pass, and again after `CStreaming::Init`, which
+clears the table it writes into. The streaming buffers are sized from the largest
+of those files, because a loose file is read in one piece.
+
+A mod's own `.img` is a real archive: `CdStreamAddImage` opens it next to
+`gta3.img` and its `.dir` is loaded, so its models are streamed like any other
+archive, but a model `gta3.img` already has stays the game's.
 
 The folder is watched: a few seconds after something under `mods/` stops
 changing, the loader rescans, re-reads the config and picks up loose models that
