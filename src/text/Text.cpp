@@ -20,6 +20,40 @@ CText::CText(void)
 	bIsMissionTextLoaded = false;
 	memset(szMissionTableName, 0, sizeof(szMissionTableName));
 	memset(WideErrorString, 0, sizeof(WideErrorString));
+	numCustomKeys = 0;
+}
+
+void
+CText::CopyCustomText(wchar *dst, const wchar *src)
+{
+	int i = 0;
+	for(; i < CUSTOM_TEXT_LEN - 1 && src[i] != '\0'; i++)
+		dst[i] = src[i];
+	dst[i] = '\0';
+}
+
+void
+CText::AddCustomKey(const char *key, const wchar *text)
+{
+	if(key == nil || text == nil)
+		return;
+
+	for(int i = 0; i < numCustomKeys; i++){
+		if(strncmp(customKeys[i].key, key, CUSTOM_KEY_LEN - 1) == 0){
+			CopyCustomText(customKeys[i].text, text);
+			return;
+		}
+	}
+
+	if(numCustomKeys >= MAX_CUSTOM_KEYS){
+		debug("text: no room for key %s\n", key);
+		return;
+	}
+
+	strncpy(customKeys[numCustomKeys].key, key, CUSTOM_KEY_LEN - 1);
+	customKeys[numCustomKeys].key[CUSTOM_KEY_LEN - 1] = '\0';
+	CopyCustomText(customKeys[numCustomKeys].text, text);
+	numCustomKeys++;
 }
 
 void
@@ -119,6 +153,10 @@ CText::Unload(void)
 wchar*
 CText::Get(const char *key)
 {
+	for(int i = 0; i < numCustomKeys; i++)
+		if(strncmp(customKeys[i].key, key, CUSTOM_KEY_LEN - 1) == 0)
+			return customKeys[i].text;
+
 	uint8 result = false;
 #if defined (FIX_BUGS) || defined(FIX_BUGS_64)
 	wchar *outstr = keyArray.Search(key, data.chars, &result);

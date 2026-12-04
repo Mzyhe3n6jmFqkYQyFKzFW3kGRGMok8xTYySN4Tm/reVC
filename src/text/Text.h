@@ -85,11 +85,24 @@ class CText
 	bool bIsMissionTextLoaded;
 	char szMissionTableName[8];
 	CMissionTextOffsets MissionTextOffsets;
+
+	// Keys the engine itself needs, for menus and messages that have no entry in
+	// the game's own text table. They are looked up before the loaded GXT, so a
+	// key defined here wins, and they survive a language change because loading
+	// a GXT only rebuilds the key arrays and data.
+	enum { MAX_CUSTOM_KEYS = 64, CUSTOM_KEY_LEN = 8, CUSTOM_TEXT_LEN = 128 };
+	struct {
+		char key[CUSTOM_KEY_LEN];
+		wchar text[CUSTOM_TEXT_LEN];
+	} customKeys[MAX_CUSTOM_KEYS];
+	int numCustomKeys;
+	static void CopyCustomText(wchar *dst, const wchar *src);
 public:
 	CText(void);
 	void Load(void);
 	void Unload(void);
 	wchar *Get(const char *key);
+	void AddCustomKey(const char *key, const wchar *text);
 	wchar GetUpperCase(wchar c);
 	void UpperCase(wchar *s);
 	void GetNameOfLoadedMissionText(char *outName);

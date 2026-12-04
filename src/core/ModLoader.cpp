@@ -7,7 +7,8 @@
 #include "Streaming.h"
 #include "CdStream.h"
 #include "FileMgr.h"
-#include "debugmenu.h"
+#include "Frontend.h"
+#include "Text.h"
 #include "toml.hpp"
 
 #include <fstream>
@@ -35,8 +36,10 @@ struct ModInfo
 	std::string name;
 	std::string dir;		// relative to the game root, "mods\name"
 	std::string path;		// absolute, for the file map
-	int32 priority;
-	int8 enabled;			// int8 so the debug menu can bind to it
+	int32 priority;			// what is applied, after the profile
+	int8 enabled;
+	int32 basePriority;		// what the mod table in mods.toml says
+	int8 baseEnabled;
 	std::string levelFile;
 	std::vector<ModImage> images;
 };
@@ -74,6 +77,7 @@ static std::vector<std::string> s_loosePaths;
 static bool s_noMods;
 static std::string s_profile = "default";
 static bool s_profileFromCommandLine;
+static std::vector<std::string> s_profileNames;
 
 // Watching the folder: a thread reports that something changed, the game picks
 // it up between frames and reloads once the changes have stopped arriving.
@@ -83,6 +87,9 @@ static volatile LONG s_watchLastChange;
 static bool s_watchEnabled = true;
 static std::vector<std::string> s_onlyMods;
 static std::map<std::string, int32> s_commandPriority;
+// set when the frontend menu changed a mod, so a save also writes that change
+// into the active profile instead of letting the profile undo it
+static int32 s_menuEdited = -1;
 
 static void
 NormalizePath(std::string &path)
@@ -249,12 +256,12 @@ ScanMods(void)
 		mod.name = found.cFileName;
 		mod.dir = std::string(MODS_DIR) + "\\" + mod.name;
 		mod.path = s_root + "\\" + mod.dir;
-		mod.priority = CModLoader::DEFAULT_PRIORITY;
-		mod.enabled = 1;
+		mod.priority = mod.basePriority = CModLoader::DEFAULT_PRIORITY;
+		mod.enabled = mod.baseEnabled = 1;
 
 		std::map<std::string, int32>::iterator cmd = s_commandPriority.find(mod.name);
 		if(cmd != s_commandPriority.end())
-			mod.priority = cmd->second;
+			mod.priority = mod.basePriority = cmd->second;
 	} while(FindNextFileA(h, &found));
 
 	FindClose(h);
@@ -314,47 +321,147 @@ GetValue(toml::table *table, const char *key, T *out)
 // Applies the overrides of the selected profile on top of the mod table.
 static void ApplyProfile(toml::table &config);
 
+// The names the profile menu offers. "default" is the mod table itself and is
+// always there; the rest come from the config, sorted.
+static void
+CollectProfiles(toml::table *config)
+{
+	s_profileNames.clear();
+	s_profileNames.push_back("default");
+
+	if(config != nil){
+		toml::node *profiles = config->get("profiles");
+		if(profiles != nil && profiles->is_table()){
+			for(auto &entry : *profiles->as_table()){
+				std::string name(entry.first.str());
+				if(name != "default")
+					s_profileNames.push_back(name);
+			}
+		}
+	}
+
+	// a profile selected on the command line may not be in the file yet
+	if(std::find(s_profileNames.begin(), s_profileNames.end(), s_profile) == s_profileNames.end())
+		s_profileNames.push_back(s_profile);
+
+	std::sort(s_profileNames.begin() + 1, s_profileNames.end());
+}
+
 void
 CModLoader::LoadConfig(void)
 {
 	toml::table config;
+	bool parsed = true;
 	try {
 		config = toml::parse_file(ConfigPath());
 	}catch(const toml::parse_error &){
-		return;	// no config yet, every mod keeps its default
+		parsed = false;	// no config yet, every mod keeps its default
 	}
 
-	// the selected profile can come from the command line, which wins
-	if(s_profileFromCommandLine == false && config.get("profile") != nil)
-		GetValue(&config, "profile", &s_profile);
+	if(parsed){
+		// the selected profile can come from the command line, which wins
+		if(s_profileFromCommandLine == false && config.get("profile") != nil)
+			GetValue(&config, "profile", &s_profile);
 
-	GetValue(&config, "watch", &s_watchEnabled);
+		GetValue(&config, "watch", &s_watchEnabled);
+	}
 
-	toml::node *mods = config.get("mod");
-	if(mods != nil && mods->is_array()){
-		for(toml::node &entry : *mods->as_array()){
-			toml::table *table = entry.as_table();
-			if(table == nil)
-				continue;
+	CollectProfiles(parsed ? &config : nil);
 
-			std::string name;
-			if(!GetValue(table, "name", &name))
-				continue;
+	// The mod table is what the file says; the profile is applied on top of it.
+	// Reset it first, so an entry removed from the file cannot linger.
+	for(int32 i = 0; i < s_numMods; i++){
+		ModInfo &mod = s_mods[i];
+		std::map<std::string, int32>::iterator cmd = s_commandPriority.find(mod.name);
+		mod.basePriority = cmd != s_commandPriority.end() ? cmd->second : CModLoader::DEFAULT_PRIORITY;
+		mod.baseEnabled = 1;
+	}
 
-			int32 mod = FindMod(name);
-			if(mod < 0)
-				continue;
+	if(parsed){
+		toml::node *mods = config.get("mod");
+		if(mods != nil && mods->is_array()){
+			for(toml::node &entry : *mods->as_array()){
+				toml::table *table = entry.as_table();
+				if(table == nil)
+					continue;
 
-			int64_t priority;
-			if(GetValue(table, "priority", &priority))
-				s_mods[mod].priority = (int32)priority;
-			bool enabled;
-			if(GetValue(table, "enabled", &enabled))
-				s_mods[mod].enabled = enabled ? 1 : 0;
+				std::string name;
+				if(!GetValue(table, "name", &name))
+					continue;
+
+				int32 mod = FindMod(name);
+				if(mod < 0)
+					continue;
+
+				int64_t priority;
+				if(GetValue(table, "priority", &priority))
+					s_mods[mod].basePriority = (int32)priority;
+				bool enabled;
+				if(GetValue(table, "enabled", &enabled))
+					s_mods[mod].baseEnabled = enabled ? 1 : 0;
+			}
 		}
 	}
 
-	ApplyProfile(config);
+	for(int32 i = 0; i < s_numMods; i++){
+		s_mods[i].priority = s_mods[i].basePriority;
+		s_mods[i].enabled = s_mods[i].baseEnabled;
+	}
+
+	if(parsed)
+		ApplyProfile(config);
+}
+
+// Folder names are matched with * and ? so a profile can name a family of mods
+// (test_*) instead of every one of them.
+static bool
+WildcardMatch(const char *pattern, const char *name)
+{
+	while(*pattern != '\0'){
+		if(*pattern == '*'){
+			while(*pattern == '*')
+				pattern++;
+			if(*pattern == '\0')
+				return true;
+			for(; *name != '\0'; name++)
+				if(WildcardMatch(pattern, name))
+					return true;
+			return false;
+		}
+		if(*pattern == '?'){
+			if(*name == '\0')
+				return false;
+		}else if(tolower((unsigned char)*pattern) != tolower((unsigned char)*name)){
+			return false;
+		}
+		pattern++;
+		name++;
+	}
+	return *name == '\0';
+}
+
+// One list of names from a profile, applied to the switch of every mod it names.
+static void
+SetModsFromList(toml::node *list, bool on, const char *what)
+{
+	if(list == nil || !list->is_array())
+		return;
+
+	for(toml::node &entry : *list->as_array()){
+		auto name = entry.value<std::string>();
+		if(!name)
+			continue;
+
+		bool any = false;
+		for(int32 i = 0; i < s_numMods; i++){
+			if(WildcardMatch(name->c_str(), s_mods[i].name.c_str())){
+				s_mods[i].enabled = on ? 1 : 0;
+				any = true;
+			}
+		}
+		if(!any)
+			debug("mods: profile %s %s no mod named %s\n", s_profile.c_str(), what, name->c_str());
+	}
 }
 
 // A profile is a set of overrides on top of the mod table, plus a switch that
@@ -374,12 +481,20 @@ ApplyProfile(toml::table &config)
 	toml::table *profile = node->as_table();
 
 	bool ignoreAll = false;
-	if(GetValue(profile, "ignore_all_mods", &ignoreAll) && ignoreAll){
+	GetValue(profile, "ignore_all_mods", &ignoreAll);
+	bool excludeAll = false;
+	if(GetValue(profile, "exclude_all", &excludeAll))
+		ignoreAll = ignoreAll || excludeAll;
+	if(ignoreAll){
 		for(int32 i = 0; i < s_numMods; i++)
 			s_mods[i].enabled = 0;
-		debug("mods: profile %s ignores every mod\n", s_profile.c_str());
-		return;
+		debug("mods: profile %s excludes every mod\n", s_profile.c_str());
 	}
+
+	// include is how a profile says "only these": it runs after the all-off
+	// switch above, and exclude takes names back out of that list
+	SetModsFromList(profile->get("include"), true, "includes");
+	SetModsFromList(profile->get("exclude"), false, "excludes");
 
 	toml::node *modsNode = profile->get("mods");
 	if(modsNode == nil || !modsNode->is_table())
@@ -402,6 +517,18 @@ ApplyProfile(toml::table &config)
 	debug("mods: profile %s applied\n", s_profile.c_str());
 }
 
+// The table under this key, created when it is missing or not a table.
+static toml::table *
+ChildTable(toml::table *parent, const char *key)
+{
+	toml::node *node = parent->get(key);
+	if(node == nil || !node->is_table()){
+		parent->insert_or_assign(key, toml::table{});
+		node = parent->get(key);
+	}
+	return node->as_table();
+}
+
 void
 CModLoader::SaveConfig(void)
 {
@@ -417,16 +544,30 @@ CModLoader::SaveConfig(void)
 	for(int32 i = 0; i < s_numMods; i++){
 		toml::table entry;
 		entry.insert_or_assign("name", s_mods[i].name);
-		entry.insert_or_assign("priority", (int64_t)s_mods[i].priority);
-		entry.insert_or_assign("enabled", s_mods[i].enabled != 0);
+		entry.insert_or_assign("priority", (int64_t)s_mods[i].basePriority);
+		entry.insert_or_assign("enabled", s_mods[i].baseEnabled != 0);
 		mods.push_back(std::move(entry));
 	}
 	config.insert_or_assign("mod", std::move(mods));
 	config.insert_or_assign("profile", s_profile);
 
+	// A change made in the menu has to survive the profile being applied again,
+	// so while a profile is active the same values are written into it. The
+	// section is created when the profile did not carry this mod yet.
+	if(s_menuEdited >= 0 && s_menuEdited < s_numMods && s_profile != "default"){
+		toml::table *profiles = ChildTable(&config, "profiles");
+		toml::table *profile = ChildTable(profiles, s_profile.c_str());
+		toml::table *profileMods = ChildTable(profile, "mods");
+		toml::table *entry = ChildTable(profileMods, s_mods[s_menuEdited].name.c_str());
+		entry->insert_or_assign("enabled", s_mods[s_menuEdited].enabled != 0);
+		entry->insert_or_assign("priority", (int64_t)s_mods[s_menuEdited].priority);
+	}
+	s_menuEdited = -1;
+
 	std::ostringstream text;
 	text << "# Mod Loader. Higher priority wins a conflict; a disabled mod is not loaded.\n";
 	text << "# [[mod]] is the base list, [profiles.<name>.mods.<mod>] overrides it.\n";
+	text << "# A profile can also list names: include = [\"a\", \"b*\"], exclude = [\"c\"].\n";
 	text << config;
 
 	// Writing the same content again would be a change as far as the folder
@@ -581,6 +722,9 @@ CModLoader::Initialise(void)
 	debug("mods: %d mods, %d files, %d level files, %d images\n",
 		s_numMods, (int)s_files.size(), (int)s_levelFiles.size(), (int)GetImageCount());
 
+#ifdef CUSTOM_FRONTEND_OPTIONS
+	ModsMenuRefresh();
+#endif
 }
 
 void
@@ -612,6 +756,10 @@ CModLoader::Reload(void)
 
 	debug("mods: reloaded, %d mods, %d files, %d level files\n",
 		s_numMods, (int)s_files.size(), (int)s_levelFiles.size());
+
+#ifdef CUSTOM_FRONTEND_OPTIONS
+	ModsMenuRefresh();
+#endif
 }
 
 int
@@ -798,13 +946,126 @@ CModLoader::GetImageCount(void)
 
 
 void
-CModLoader::AddDebugMenu(void)
+CModLoader::SetModEnabled(int index, bool enabled)
 {
-	DebugMenuAddCmd("Mods", "Reload mods", [](){ CModLoader::Reload(); });
+	if(index < 0 || index >= s_numMods)
+		return;
+	if((s_mods[index].enabled != 0) == enabled)
+		return;
 
-	for(int32 i = 0; i < s_numMods; i++){
-		std::string path = std::string("Mods|") + s_mods[i].name;
-		DebugMenuAddVarBool8(path.c_str(), "Enabled", &s_mods[i].enabled, nil);
-		DebugMenuAddVar(path.c_str(), "Priority", &s_mods[i].priority, nil, 1, 0, 100, nil);
+	s_mods[index].baseEnabled = enabled ? 1 : 0;
+	s_mods[index].enabled = s_mods[index].baseEnabled;
+	debug("mods: %s switched %s\n", s_mods[index].name.c_str(), enabled ? "on" : "off");
+
+	// the menu changed the set of files, so rebuild it and keep the change
+	s_menuEdited = index;
+	Reload();
+}
+
+void
+CModLoader::SetModPriority(int index, int32 priority)
+{
+	if(index < 0 || index >= s_numMods)
+		return;
+	if(priority < 0)
+		priority = 0;
+	if(priority > 100)
+		priority = 100;
+	if(priority == s_mods[index].priority)
+		return;
+
+	s_mods[index].basePriority = priority;
+	s_mods[index].priority = priority;
+	debug("mods: %s priority %d\n", s_mods[index].name.c_str(), priority);
+
+	s_menuEdited = index;
+	Reload();
+}
+
+int
+CModLoader::GetProfileCount(void)
+{
+	return (int)s_profileNames.size();
+}
+
+const char *
+CModLoader::GetProfileName(int index)
+{
+	if(index < 0 || index >= (int)s_profileNames.size())
+		return "";
+	return s_profileNames[index].c_str();
+}
+
+int
+CModLoader::GetProfileIndex(void)
+{
+	for(size_t i = 0; i < s_profileNames.size(); i++)
+		if(s_profileNames[i] == s_profile)
+			return (int)i;
+	return 0;
+}
+
+bool
+CModLoader::SelectProfile(int index)
+{
+	if(s_profileFromCommandLine)
+		return false;
+	if(index < 0 || index >= (int)s_profileNames.size())
+		return false;
+	if(s_profileNames[index] == s_profile)
+		return true;
+
+	s_profile = s_profileNames[index];
+	debug("mods: profile %s selected\n", s_profile.c_str());
+	Reload();
+	return true;
+}
+
+bool
+CModLoader::IsProfileLocked(void)
+{
+	return s_profileFromCommandLine;
+}
+
+// The Mods page needs a key for every row before the list is drawn. Only the
+// rows on the page that is about to be shown matter; the title and the row
+// labels stay the same.
+void
+CModLoader::UpdateMenuText(int page)
+{
+	static const struct {
+		const char *key;
+		const char *text;
+	} fixed[] = {
+		{ "FET_MOD", "MODS" },
+		{ "FEO_MOD", "MODS" },
+		{ "MEN_MPF", "PROFILE" },
+		{ "MEN_MPG", "PAGE" },
+		{ "MEN_MPR", "RELOAD MODS" },
+	};
+
+	wchar wide[128];
+	for(size_t i = 0; i < sizeof(fixed)/sizeof(fixed[0]); i++){
+		int c = 0;
+		for(; c < 127 && fixed[i].text[c] != '\0'; c++)
+			wide[c] = (unsigned char)fixed[i].text[c];
+		wide[c] = '\0';
+		TheText.AddCustomKey(fixed[i].key, wide);
+	}
+
+	// 8 rows per page, the same count MenuScreensCustom.cpp has
+	for(int row = 0; row < 8; row++){
+		int32 mod = page * 8 + row;
+		char key[8];
+		sprintf(key, "MM%02d", row + 1);
+
+		int c = 0;
+		if(mod >= 0 && mod < s_numMods){
+			const char *name = s_mods[mod].name.c_str();
+			for(; c < 127 && name[c] != '\0'; c++)
+				wide[c] = (unsigned char)name[c];
+		}
+		wide[c] = '\0';
+		TheText.AddCustomKey(key, wide);
 	}
 }

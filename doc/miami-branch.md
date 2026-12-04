@@ -107,8 +107,15 @@ streams it again, which is what makes replacing a texture or a vehicle a matter
 of swapping the file). Data files are opened through the loader every time, so
 those change on the next open anyway. IDE/IPL data still needs a level reload,
 because the map is already built. `watch = false` at the top of `mods.toml` turns
-the watcher off, and the debug menu's `Mods` page has the same reload on a
-command.
+the watcher off.
+
+`MODS` in the main menu (and in the pause menu, above `Quit game`) opens a normal
+frontend page with one row per mod: the value on the right is its switch and its
+priority. `left`/`right` or the wheel change the priority, `ENTER` switches the
+mod, and the change is kept in `mods.toml` as soon as the cursor leaves the row.
+The first row picks the profile, the page row turns the list, and `RELOAD MODS`
+rescans the folder. Everything the page changes is applied immediately; only the
+map data waits for a level reload.
 
 Two arguments from the original Mod Loader work: `-nomods` loads nothing, and
 `-mod <name>[=<priority>]` loads only the named mod (priority 20 unless given).
@@ -122,11 +129,23 @@ On top of the mod table there are profiles, which override it as a set:
     enabled = false
 
     [profiles.off]
-    ignore_all_mods = true
+    exclude_all = true
 
-Pick a profile with the `profile` key or `-modprof <name>`, the command line
-winning. Saving the config rewrites the mod table and the selected profile name
-and leaves the profile sections alone.
+    [profiles.custom]
+    include = ["tommys", "hud_*"]
+    exclude = ["hud_debug"]
+
+Every mod table in `[profiles.<name>.mods.<mod>]` applies on top of `[[mod]]`.
+Besides those, `exclude_all = true` (also known as `ignore_all_mods`) turns every
+mod off, `include` turns names back on and `exclude` turns names off; both accept
+`*` and `?`, and run in that order, so a profile is either "everything but these"
+or "only these". A mod named in a list that does not exist is logged.
+
+Pick a profile with the `profile` key, `-modprof <name>`, or the first row of the
+Mods page; the command line wins and locks the row. Saving the config rewrites
+the mod table and the selected profile name, and leaves the profile sections
+alone, except that a switch turned on the Mods page while a profile is active is
+also written into that profile so the profile does not undo it.
 
 Nothing is ever written to the game files, and removing the folder uninstalls
 the mod. Renaming the folder disables everything.

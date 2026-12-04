@@ -30,6 +30,7 @@
 #include "IniFile.h"
 #include "CarCtrl.h"
 #include "Population.h"
+#include "ModLoader.h"
 
 // Menu screens array is at the bottom of the file.
 
@@ -337,6 +338,263 @@ void ControllerTypeAfterChange(int8 before, int8 after)
 }
 #endif
 
+// MENUPAGE_MODS: the mod list as a normal frontend page. One row per mod with
+// its switch and priority, and rows for the profile, the page, a reload and
+// back. The names are not strings in the GXT, so CModLoader::UpdateMenuText
+// fills the keys the rows use. The page is laid out again whenever the list
+// changes.
+//
+// Eight per page keeps the whole page at twelve rows, which is what the menu
+// shows without a scrollbar, so the wheel is free to adjust the values.
+#define MODS_PAGE_ROWS	8
+#define MODS_ROW_PROFILE 0
+#define MODS_ROW_FIRST	1
+#define MODS_ROW_PAGE	(MODS_ROW_FIRST + MODS_PAGE_ROWS)
+#define MODS_ROW_RELOAD	(MODS_ROW_PAGE + 1)
+#define MODS_ROW_BACK	(MODS_ROW_RELOAD + 1)
+
+static int modsPage;
+static int modsPending[MODS_PAGE_ROWS];
+static wchar modsText[MODS_PAGE_ROWS][64];
+
+static int
+ModsPageCount(void)
+{
+	int count = CModLoader::GetModCount();
+	return count > 0 ? (count + MODS_PAGE_ROWS - 1) / MODS_PAGE_ROWS : 1;
+}
+
+// The mod on this slot of the page that is shown, or -1 for one past the end.
+static int
+ModsModAtSlot(int slot)
+{
+	int index = modsPage * MODS_PAGE_ROWS + slot;
+	return index < CModLoader::GetModCount() ? index : -1;
+}
+
+static wchar *
+ModsWide(int slot, const char *ascii)
+{
+	int i = 0;
+	for(; i < 63 && ascii[i] != '\0'; i++)
+		modsText[slot][i] = (unsigned char)ascii[i];
+	modsText[slot][i] = '\0';
+	return modsText[slot];
+}
+
+static int
+ModsUsedSlots(void)
+{
+	int used = 0;
+	for(int slot = 0; slot < MODS_PAGE_ROWS; slot++)
+		if(ModsModAtSlot(slot) >= 0)
+			used++;
+	return used;
+}
+
+// The rows as they are in the array to begin with: the page is rebuilt from
+// these every time, because an unused mod row is dropped instead of staying an
+// empty line that still counts as an option.
+static CMenuScreenCustom::CMenuEntry modsEntries[MODS_ROW_BACK + 1];
+static bool modsCaptured;
+
+// Takes the priorities of the page that is now shown, so a change made with
+// the arrows can be kept when the cursor leaves it.
+static void
+ModsResetPending(void)
+{
+	for(int slot = 0; slot < MODS_PAGE_ROWS; slot++){
+		int mod = ModsModAtSlot(slot);
+		modsPending[slot] = mod >= 0 ? CModLoader::GetModPriority(mod) : 0;
+	}
+}
+
+// Lays the page out for the current page and mod count. Called before the menu
+// is processed, never while it is being drawn.
+void
+ModsMenuRefresh(void)
+{
+	CMenuScreenCustom &screen = aScreens[MENUPAGE_MODS];
+
+	if(!modsCaptured){
+		for(int i = 0; i <= MODS_ROW_BACK; i++)
+			modsEntries[i] = screen.m_aEntries[i];
+		modsCaptured = true;
+	}
+
+	int pages = ModsPageCount();
+	if(modsPage >= pages)
+		modsPage = pages - 1;
+
+	ModsResetPending();
+
+	CMenuScreenCustom::CMenuEntry rows[NUM_MENUROWS];
+	memset(rows, 0, sizeof(rows));
+
+	int count = 0;
+	rows[count++] = modsEntries[MODS_ROW_PROFILE];
+	for(int slot = 0; slot < MODS_PAGE_ROWS; slot++){
+		if(ModsModAtSlot(slot) < 0)
+			break;
+		rows[count++] = modsEntries[MODS_ROW_FIRST + slot];
+	}
+
+	static const int commands[] = { MODS_ROW_PAGE, MODS_ROW_RELOAD, MODS_ROW_BACK };
+	for(size_t i = 0; i < sizeof(commands)/sizeof(commands[0]); i++)
+		rows[count++] = modsEntries[commands[i]];
+
+	for(int i = count; i < NUM_MENUROWS; i++)
+		rows[i].m_Action = MENUACTION_NOTHING;
+
+	// the positions are worked out again on the next draw
+	for(int i = 0; i < count; i++){
+		rows[i].m_X = i == count - 1 ? 320 : 0;	// the back row is centred
+		rows[i].m_Y = 0;
+	}
+
+	memcpy(screen.m_aEntries, rows, sizeof(rows));
+
+	FrontEndMenuManager.m_nTotalListRow = count;
+	FrontEndMenuManager.m_nFirstVisibleRowOnList = 0;
+	if(FrontEndMenuManager.m_nCurrOption >= count)
+		FrontEndMenuManager.m_nCurrOption = count - 1;
+
+	// the mouse marker is drawn without checking what the row is, so a row that
+	// no longer exists would leave a bar under the list
+	if(FrontEndMenuManager.m_nCurrScreen == MENUPAGE_MODS &&
+	   FrontEndMenuManager.m_nOptionMouseHovering >= count)
+		FrontEndMenuManager.m_nOptionMouseHovering = -1;
+
+	CModLoader::UpdateMenuText(modsPage);
+}
+
+static wchar *
+ModsProfileDraw(bool *disabled, bool)
+{
+	char text[128];
+	int index = CModLoader::GetProfileIndex();
+	sprintf(text, "%s (%d/%d)", CModLoader::GetProfileName(index), index + 1, CModLoader::GetProfileCount());
+	if(CModLoader::IsProfileLocked())
+		*disabled = true;
+	return ModsWide(0, text);
+}
+
+static void
+ModsProfilePress(int8 action)
+{
+	if(action != FEOPTION_ACTION_SELECT && action != FEOPTION_ACTION_LEFT && action != FEOPTION_ACTION_RIGHT)
+		return;
+
+	int count = CModLoader::GetProfileCount();
+	if(count <= 1 || CModLoader::IsProfileLocked())
+		return;
+
+	int step = action == FEOPTION_ACTION_LEFT ? -1 : 1;
+	CModLoader::SelectProfile((CModLoader::GetProfileIndex() + step + count) % count);
+	ModsResetPending();
+}
+
+static wchar *
+ModsRowDraw(int slot, bool *disabled, bool)
+{
+	int mod = ModsModAtSlot(slot);
+	if(mod < 0){
+		*disabled = true;
+		return ModsWide(slot, "");
+	}
+
+	char text[32];
+	sprintf(text, "%s  %d", CModLoader::GetModEnabled(mod) ? "ON" : "OFF", modsPending[slot]);
+	return ModsWide(slot, text);
+}
+
+static void
+ModsRowPress(int slot, int8 action)
+{
+	int mod = ModsModAtSlot(slot);
+	if(mod < 0)
+		return;
+
+	switch(action){
+	case FEOPTION_ACTION_SELECT:
+		CModLoader::SetModEnabled(mod, !CModLoader::GetModEnabled(mod));
+		ModsResetPending();
+		break;
+	case FEOPTION_ACTION_LEFT:
+		if(modsPending[slot] > 0)
+			modsPending[slot]--;
+		break;
+	case FEOPTION_ACTION_RIGHT:
+		if(modsPending[slot] < 100)
+			modsPending[slot]++;
+		break;
+	case FEOPTION_ACTION_FOCUSLOSS:
+		if(modsPending[slot] != CModLoader::GetModPriority(mod))
+			CModLoader::SetModPriority(mod, modsPending[slot]);
+		break;
+	}
+}
+
+static wchar *
+ModsPageDraw(bool *disabled, bool)
+{
+	char text[32];
+	int pages = ModsPageCount();
+	sprintf(text, "%d/%d", modsPage + 1, pages);
+	if(pages <= 1)
+		*disabled = true;
+	return ModsWide(0, text);
+}
+
+static void
+ModsPagePress(int8 action)
+{
+	if(action != FEOPTION_ACTION_SELECT && action != FEOPTION_ACTION_LEFT && action != FEOPTION_ACTION_RIGHT)
+		return;
+
+	int pages = ModsPageCount();
+	if(pages <= 1)
+		return;
+
+	int next = modsPage + (action == FEOPTION_ACTION_LEFT ? -1 : 1);
+	if(next < 0 || next >= pages)
+		return;
+
+	modsPage = next;
+	ModsMenuRefresh();
+	FrontEndMenuManager.m_nCurrOption = 1 + ModsUsedSlots();
+}
+
+static wchar *
+ModsReloadDraw(bool *, bool) { return ModsWide(0, ""); }
+
+static void
+ModsReloadPress(int8 action)
+{
+	if(action != FEOPTION_ACTION_SELECT)
+		return;
+	CModLoader::Reload();
+	ModsMenuRefresh();
+}
+
+// The frontend callbacks get no context, so each row gets a small wrapper that
+// knows its slot in the page.
+#define MODS_ROW_CALLBACKS(n) \
+	static wchar *ModsRowDraw##n(bool *disabled, bool hovering) { return ModsRowDraw(n, disabled, hovering); } \
+	static void ModsRowPress##n(int8 action) { ModsRowPress(n, action); }
+MODS_ROW_CALLBACKS(0)
+MODS_ROW_CALLBACKS(1)
+MODS_ROW_CALLBACKS(2)
+MODS_ROW_CALLBACKS(3)
+MODS_ROW_CALLBACKS(4)
+MODS_ROW_CALLBACKS(5)
+MODS_ROW_CALLBACKS(6)
+MODS_ROW_CALLBACKS(7)
+#undef MODS_ROW_CALLBACKS
+
+#define MODS_ROW_ENTRY(n, key) \
+	MENUACTION_CFO_DYNAMIC, key, { new CCFODynamic(nil, nil, nil, ModsRowDraw##n, ModsRowPress##n) }, 0, 0, MENUALIGN_LEFT,
+
 CMenuScreenCustom aScreens[] = {
 	// MENUPAGE_STATS = 0
 	{ "FEH_STA", MENUPAGE_NONE, nil, nil,
@@ -612,6 +870,7 @@ CMenuScreenCustom aScreens[] = {
 	{ "FEM_MM", MENUPAGE_DISABLED, nil, nil,
 		  MENUACTION_CHANGEMENU,	"FEP_STG",	{nil, SAVESLOT_NONE,	MENUPAGE_NEW_GAME}, 320, 170, MENUALIGN_CENTER,
 		  MENUACTION_CHANGEMENU,	"FEP_OPT",	{nil, SAVESLOT_NONE,	MENUPAGE_OPTIONS}, 0, 0, MENUALIGN_CENTER,
+		  MENUACTION_CHANGEMENU,	"FEO_MOD",	{nil, SAVESLOT_NONE,	MENUPAGE_MODS}, 0, 0, MENUALIGN_CENTER,
 		  MENUACTION_CHANGEMENU,	"FEP_QUI",	{nil, SAVESLOT_NONE,	MENUPAGE_EXIT}, 0, 0, MENUALIGN_CENTER,
    },
 
@@ -639,6 +898,7 @@ CMenuScreenCustom aScreens[] = {
 		MENUACTION_CHANGEMENU,	"FEP_STA",	{nil, SAVESLOT_NONE, MENUPAGE_STATS}, 0, 0, MENUALIGN_CENTER,
 		MENUACTION_CHANGEMENU,	"FEH_BRI",	{nil, SAVESLOT_NONE, MENUPAGE_BRIEFS}, 0, 0, MENUALIGN_CENTER,
 		MENUACTION_CHANGEMENU,	"FET_OPT",	{nil, SAVESLOT_NONE, MENUPAGE_OPTIONS}, 0, 0, MENUALIGN_CENTER,
+		MENUACTION_CHANGEMENU,	"FEO_MOD",	{nil, SAVESLOT_NONE, MENUPAGE_MODS}, 0, 0, MENUALIGN_CENTER,
 		MENUACTION_CHANGEMENU,	"FEP_QUI",	{nil, SAVESLOT_NONE, MENUPAGE_EXIT}, 0, 0, MENUALIGN_CENTER,
    },
 
@@ -756,6 +1016,24 @@ CMenuScreenCustom aScreens[] = {
 		MENUACTION_REJECT_RETRY,	"FEM_NO",   { nil, SAVESLOT_NONE, MENUPAGE_NONE }, 320, 225, MENUALIGN_CENTER,
 	},
 #endif
+
+	// MENUPAGE_MODS
+	// Previous page is NONE: the menu resolves that to the pause menu in a game
+	// and to the main menu otherwise, which is where this page is opened from.
+	{ "FET_MOD", MENUPAGE_NONE, new CCustomScreenLayout({40, 78, 25, true, true}), nil,
+		MENUACTION_CFO_DYNAMIC, "MEN_MPF", { new CCFODynamic(nil, nil, nil, ModsProfileDraw, ModsProfilePress) }, 0, 0, MENUALIGN_LEFT,
+		MODS_ROW_ENTRY(0, "MM01")
+		MODS_ROW_ENTRY(1, "MM02")
+		MODS_ROW_ENTRY(2, "MM03")
+		MODS_ROW_ENTRY(3, "MM04")
+		MODS_ROW_ENTRY(4, "MM05")
+		MODS_ROW_ENTRY(5, "MM06")
+		MODS_ROW_ENTRY(6, "MM07")
+		MODS_ROW_ENTRY(7, "MM08")
+		MENUACTION_CFO_DYNAMIC, "MEN_MPG", { new CCFODynamic(nil, nil, nil, ModsPageDraw, ModsPagePress) }, 0, 0, MENUALIGN_LEFT,
+		MENUACTION_CFO_DYNAMIC, "MEN_MPR", { new CCFODynamic(nil, nil, nil, ModsReloadDraw, ModsReloadPress) }, 0, 0, MENUALIGN_LEFT,
+		MENUACTION_GOBACK, "FEDS_TB", {nil, SAVESLOT_NONE, MENUPAGE_NONE}, 320, 0, MENUALIGN_CENTER,
+	},
 
 	// MENUPAGE_OUTRO = 34
 	{ "", 0, nil, nil, },

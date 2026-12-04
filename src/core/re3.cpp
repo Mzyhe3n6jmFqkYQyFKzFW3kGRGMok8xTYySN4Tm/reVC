@@ -196,7 +196,6 @@ CustomFrontendOptionsPopulate(void)
 
 #ifdef LOAD_INI_SETTINGS
 #include "toml.hpp"
-#include "ModLoader.h"
 
 // The settings file is TOML, parsed with toml++. A file written before the
 // switch (reVC.ini) is read once by the small INI reader below and written
@@ -1410,10 +1409,6 @@ extern bool gbRenderWorld2;
 		DebugMenuAddCmd("Water", "Toggle hole/water here", CWaterLevel::ToggleWaterFixAtPlayer);
 		DebugMenuAddCmd("Water", "Dump cell at player", CWaterLevel::DumpWaterAtPlayer);
 		DebugMenuAddCmd("Water", "Reload waterfix.dat", CWaterLevel::LoadWaterFixes);
-
-		// The mod folder: one submenu per mod with its switch and priority,
-		// and a command that rescans the folder.
-		CModLoader::AddDebugMenu();
 
 
 #ifdef MISSION_SWITCHER
