@@ -52,7 +52,6 @@ int32 CWaterLevel::ms_nWaterMaskWidth;
 int32 CWaterLevel::ms_nWaterMaskHeight;
 int32 CWaterLevel::ms_nWaterMaskX0;
 int32 CWaterLevel::ms_nWaterMaskY0;
-bool CWaterLevel::ms_bWaterPageLoaded;
 int32 CWaterLevel::ms_nOpenSeaLevel;
 bool CWaterLevel::WavesCalculatedThisFrame;
 
@@ -404,7 +403,6 @@ BuildWaterMaskFromWaterPro(void)
 
 	CWaterLevel::ms_nWaterMaskX0 = 0;
 	CWaterLevel::ms_nWaterMaskY0 = 0;
-	CWaterLevel::ms_bWaterPageLoaded = true;
 	printf("Water page loaded from waterpro.dat\n");
 	return true;
 }
@@ -503,7 +501,6 @@ CWaterLevel::Initialise(Const char *pWaterDat)
 {
 	ms_nNoOfWaterLevels = 0;
 	ms_nOpenSeaLevel = -1;
-	ms_bWaterPageLoaded = false;
 	ms_pWaterMask = nil;
 	ms_nWaterMaskWidth = 0;
 	ms_nWaterMaskHeight = 0;
