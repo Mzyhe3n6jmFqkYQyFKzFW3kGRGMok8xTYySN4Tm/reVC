@@ -9,7 +9,7 @@ and writes the placement file that says where that picture sits:
     python waterpro.py --offset 0 0 --offset 8000 8000   # plus a copy
 
     data/watermask.toml                one [[mask]] per placement
-    data/waters/defaultmask.png        the picture, black land / white sea
+    data/water/defaultmask.png        the picture, black land / white sea
 
 The same picture is reused for every offset, so copies of the map do not make
 bigger pictures. The engine compiles each picture into a .bin next to it and
@@ -32,7 +32,7 @@ PAGE = 128
 
 WATERPRO_SIZE = 4 + 48 * 4 + 48 * 16 + 64 * 64 + 128 * 128
 
-IMAGE = 'waters/defaultmask.png'
+IMAGE = 'water/defaultmask.png'
 
 
 def read_waterpro(path):
@@ -71,8 +71,8 @@ def main():
                              % (dx, dy, CELL))
         placements.append((PAGE_ORIGIN_X + dx, PAGE_ORIGIN_Y + dy))
 
-    waters = os.path.join(args.out, 'waters')
-    os.makedirs(waters, exist_ok=True)
+    water = os.path.join(args.out, 'water')
+    os.makedirs(water, exist_ok=True)
 
     from PIL import Image
 
@@ -88,7 +88,7 @@ def main():
             else:
                 pixels[x, y] = (255, max(0, 255 - 32 * value), 0)
 
-    png = os.path.join(waters, 'defaultmask.png')
+    png = os.path.join(water, 'defaultmask.png')
     img.save(png)
 
     with open(os.path.join(args.out, 'watermask.toml'), 'w', newline='\n') as f:

@@ -258,8 +258,8 @@ AllocWaterMask(int32 width, int32 height)
 	if(CWaterLevel::ms_pWaterMask == nil)
 		return false;
 
-	// sea until a cell says otherwise
-	memset(CWaterLevel::ms_pWaterMask, 0, width * height);
+	// no picture yet: the nearest one answers for the gaps
+	memset(CWaterLevel::ms_pWaterMask, MASK_GAP, width * height);
 	CWaterLevel::ms_nWaterMaskWidth = width;
 	CWaterLevel::ms_nWaterMaskHeight = height;
 	return true;
@@ -276,21 +276,70 @@ FreeWaterMask(void)
 
 // data/watermask.toml places pictures of the water mask:
 //
-//     levels = [6.0]
+//     levels = [6.0]                     shared by every picture
 //
 //     [[mask]]
-//     image = "waters/defaultmask.png"   relative to data/
+//     image  = "water/defaultmask.png"  relative to data/
 //     origin = [-2448.0, -2048.0]        world corner of the first cell
+//     levels = [6.0, 0.0]                optional, this picture's own table
+//     sea    = 6.0                       optional, water outside this picture
 //
-// The same picture can be placed several times and several pictures can be
-// used; a cell outside every placement is open sea. Each picture keeps its
+// A picture colour is an index into its own levels: white is 0,
+// (255, 255-32i, 0) is i, black is land. `sea` is the height of the open water
+// around that picture and defaults to levels[0], so a copy of the map keeps its
+// own sea all the way out; where two pictures are near, the nearest one owns
+// the water. A cell outside every picture is open sea. The same picture can be
+// placed several times and several pictures can be used; each picture keeps its
 // cells in a .bin next to it, rebuilt when the picture is newer.
 struct WaterMaskPlacement
 {
 	std::string image;
-	float originX;
-	float originY;
+	float originX, originY;
+	std::vector<float> levels;	// empty means "use the shared table"
+	float sea;			// height outside this picture
+	bool hasSea;
+	int32 seaIndex;			// index into ms_aWaterZs, filled at load
+	int32 x0, y0;			// first cell in world cell coordinates
+	int32 width, height;
+	int8 *cells;
 };
+
+// Kept after loading for the open-sea fallback; the cells themselves are freed
+// once the union raster is built.
+static std::vector<WaterMaskPlacement> ms_aWaterMasks;
+
+// Which sea a point outside the pictures belongs to: the nearest picture owns
+// it, so an island keeps its own height all the way out. Ties go to the later
+// placement, the same as overlapping pictures.
+static int8
+OpenSeaAt(int32 x, int32 y)
+{
+	if (ms_aWaterMasks.empty())
+		return CWaterLevel::ms_nOpenSeaLevel;
+
+	int8 best = CWaterLevel::ms_nOpenSeaLevel;
+	int64 bestDist = 0x7fffffffffffffffLL;
+
+	for (size_t i = 0; i < ms_aWaterMasks.size(); i++) {
+		const WaterMaskPlacement &mask = ms_aWaterMasks[i];
+
+		int64 dx = 0, dy = 0;
+
+		if (x < mask.x0) dx = mask.x0 - x;
+		else if (x >= mask.x0 + mask.width) dx = x - (mask.x0 + mask.width) + 1;
+		if (y < mask.y0) dy = mask.y0 - y;
+		else if (y >= mask.y0 + mask.height) dy = y - (mask.y0 + mask.height) + 1;
+
+		int64 dist = dx * dx + dy * dy;
+
+		if (dist <= bestDist) {
+			bestDist = dist;
+			best = (int8)mask.seaIndex;
+		}
+	}
+
+	return best;
+}
 
 // Black is land, white is level 0, (255, 255-32i, 0) is level i; a drawn
 // picture with other colours goes by brightness.
@@ -452,6 +501,20 @@ LoadMaskPicture(const char *imageName, int8 **cells, int32 *width, int32 *height
 	return ok;
 }
 
+static void
+ReadLevelArray(toml::array *array, std::vector<float> &levels)
+{
+	if (array == nil)
+		return;
+
+	for (auto &z : *array) {
+		if (levels.size() >= ARRAY_SIZE(CWaterLevel::ms_aWaterZs))
+			break;
+
+		levels.push_back((float)z.value_or(0.0));
+	}
+}
+
 static bool
 LoadWaterMaskConfig(std::vector<WaterMaskPlacement> &placements)
 {
@@ -464,16 +527,16 @@ LoadWaterMaskConfig(std::vector<WaterMaskPlacement> &placements)
 		return false;
 	}
 
-	CWaterLevel::ms_nNoOfWaterLevels = 0;
-	if(toml::array *levels = config["levels"].as_array())
-		for(auto &z : *levels)
-			if(CWaterLevel::ms_nNoOfWaterLevels < 48)
-				CWaterLevel::ms_aWaterZs[CWaterLevel::ms_nNoOfWaterLevels++] =
-					(float)z.value_or(0.0);
+	std::vector<float> sharedLevels;
+	ReadLevelArray(config["levels"].as_array(), sharedLevels);
 
 	toml::array *masks = config["mask"].as_array();
-	if(masks == nil)
+	if(masks == nil){
+		// levels without a picture still answer for the whole world
+		for(size_t i = 0; i < sharedLevels.size(); i++)
+			WaterLevelIndex(sharedLevels[i]);
 		return false;
+	}
 
 	for(auto &entry : *masks){
 		toml::table *mask = entry.as_table();
@@ -492,6 +555,25 @@ LoadWaterMaskConfig(std::vector<WaterMaskPlacement> &placements)
 		placement.image = image;
 		placement.originX = (float)(*origin)[0].value_or(0.0);
 		placement.originY = (float)(*origin)[1].value_or(0.0);
+		placement.hasSea = false;
+		placement.sea = 0.0f;
+		placement.seaIndex = 0;
+		placement.x0 = 0;
+		placement.y0 = 0;
+		placement.width = 0;
+		placement.height = 0;
+		placement.cells = nil;
+
+		ReadLevelArray((*mask)["levels"].as_array(), placement.levels);
+		if(placement.levels.empty())
+			placement.levels = sharedLevels;
+
+		toml::node_view<toml::node> sea = (*mask)["sea"];
+		if(sea.is_number()){
+			placement.sea = (float)sea.value_or(0.0);
+			placement.hasSea = true;
+		}
+
 		placements.push_back(placement);
 	}
 
@@ -501,48 +583,51 @@ LoadWaterMaskConfig(std::vector<WaterMaskPlacement> &placements)
 static void
 InitialiseWaterMask(void)
 {
-	struct LoadedMask
-	{
-		int8 *cells;
-		int32 width, height;
-		int32 x0, y0;
-	};
-
 	std::vector<WaterMaskPlacement> placements;
 	if(!LoadWaterMaskConfig(placements)){
 		printf("watermask: data/watermask.toml is missing or has no [[mask]]\n");
 		return;
 	}
 
-	std::vector<LoadedMask> loaded;
 	int32 minX = 0x7fffffff, minY = 0x7fffffff;
 	int32 maxX = -0x7fffffff, maxY = -0x7fffffff;
 
-	for(size_t i = 0; i < placements.size(); i++){
-		LoadedMask mask;
+	ms_aWaterMasks.clear();
 
-		if(!LoadMaskPicture(placements[i].image.c_str(), &mask.cells, &mask.width, &mask.height))
+	for(size_t i = 0; i < placements.size(); i++){
+		WaterMaskPlacement &mask = placements[i];
+
+		if(!LoadMaskPicture(mask.image.c_str(), &mask.cells, &mask.width, &mask.height))
 			continue;
 
-		mask.x0 = WaterCellX(placements[i].originX);
-		mask.y0 = WaterCellY(placements[i].originY);
+		mask.x0 = WaterCellX(mask.originX);
+		mask.y0 = WaterCellY(mask.originY);
+
+		if(mask.levels.empty()){
+			printf("watermask: %s has no levels, using 6.0\n", mask.image.c_str());
+			mask.levels.push_back(6.0f);
+		}
+
+		// the water around the picture keeps its own height
+		mask.seaIndex = WaterLevelIndex(mask.hasSea ? mask.sea : mask.levels[0]);
 
 		if(mask.x0 < minX) minX = mask.x0;
 		if(mask.y0 < minY) minY = mask.y0;
 		if(mask.x0 + mask.width > maxX) maxX = mask.x0 + mask.width;
 		if(mask.y0 + mask.height > maxY) maxY = mask.y0 + mask.height;
 
-		loaded.push_back(mask);
+		ms_aWaterMasks.push_back(mask);
 	}
 
-	if(loaded.empty()){
+	if(ms_aWaterMasks.empty()){
 		printf("watermask: no picture could be loaded, everything is open sea\n");
 		return;
 	}
 
 	if(!AllocWaterMask(maxX - minX, maxY - minY)){
-		for(size_t i = 0; i < loaded.size(); i++)
-			free(loaded[i].cells);
+		for(size_t i = 0; i < ms_aWaterMasks.size(); i++)
+			free(ms_aWaterMasks[i].cells);
+		ms_aWaterMasks.clear();
 		return;
 	}
 
@@ -550,27 +635,55 @@ InitialiseWaterMask(void)
 	CWaterLevel::ms_nWaterMaskY0 = minY;
 
 	// in file order, so a later placement wins where two of them overlap
-	for(size_t i = 0; i < loaded.size(); i++){
-		LoadedMask &mask = loaded[i];
+	for(size_t i = 0; i < ms_aWaterMasks.size(); i++){
+		WaterMaskPlacement &mask = ms_aWaterMasks[i];
+		int8 remap[8];
+		int32 bad = 0;
+
+		for(int32 level = 0; level < 8; level++)
+			remap[level] = level < (int32)mask.levels.size()
+				? (int8)WaterLevelIndex(mask.levels[level])
+				: NO_WATER;
 
 		for(int32 x = 0; x < mask.width; x++)
-			for(int32 y = 0; y < mask.height; y++)
-				MaskCell(mask.x0 - minX + x, mask.y0 - minY + y) =
-					mask.cells[x*mask.height + y];
+			for(int32 y = 0; y < mask.height; y++){
+				int8 value = mask.cells[x*mask.height + y];
+
+				if(value >= 8){
+					bad++;
+					value = NO_WATER;
+				}else if(value >= 0)
+					value = remap[value];
+
+				MaskCell(mask.x0 - minX + x, mask.y0 - minY + y) = value;
+			}
+
+		if(bad)
+			printf("watermask: %s has %d cells above its %d levels, those are land\n",
+			       mask.image.c_str(), bad, (int32)mask.levels.size());
 
 		free(mask.cells);
+		mask.cells = nil;
 	}
 
-	printf("water mask: %dx%d at (%d,%d), %d placements, %d levels\n",
-	       maxX - minX, maxY - minY, minX, minY, (int)loaded.size(),
-	       CWaterLevel::ms_nNoOfWaterLevels);
+	printf("water mask: %dx%d at (%d,%d), %d placements, %d levels, %d KB%s\n",
+	       maxX - minX, maxY - minY, minX, minY, (int)ms_aWaterMasks.size(),
+	       CWaterLevel::ms_nNoOfWaterLevels, (maxX - minX) * (maxY - minY) / 1024,
+	       (maxX - minX) * (maxY - minY) >= 1024*1024 ? " (spread out)" : "");
+
+	for(size_t i = 0; i < ms_aWaterMasks.size(); i++)
+		printf("watermask: %s at (%d,%d) %dx%d, %d levels, sea %.1f\n",
+		       ms_aWaterMasks[i].image.c_str(), ms_aWaterMasks[i].x0, ms_aWaterMasks[i].y0,
+		       ms_aWaterMasks[i].width, ms_aWaterMasks[i].height,
+		       (int)ms_aWaterMasks[i].levels.size(),
+		       CWaterLevel::ms_aWaterZs[ms_aWaterMasks[i].seaIndex]);
 }
 
 void
 CWaterLevel::Initialise(void)
 {
 	ms_nNoOfWaterLevels = 0;
-	ms_nOpenSeaLevel = -1;
+	ms_nOpenSeaLevel = 0;
 	ms_pWaterMask = nil;
 	ms_nWaterMaskWidth = 0;
 	ms_nWaterMaskHeight = 0;
@@ -578,16 +691,12 @@ CWaterLevel::Initialise(void)
 	ms_nWaterMaskY0 = 0;
 
 	// One mask describes the land of the whole map in world coordinates; the
-	// picture in data/waters is the source and the cells next to it are the
-	// cache, placed by data/watermask.toml.
+	// pictures are the source and the cells next to them are the cache, placed
+	// by data/watermask.toml.
 	InitialiseWaterMask();
 
-	// open sea uses the level the original sea does (6.0 in the shipped
-	// waterpro.dat), so the horizon matches the coastline
-	if (ms_nNoOfWaterLevels > 0)
-		ms_nOpenSeaLevel = 0;
-	else {
-		ms_nOpenSeaLevel = 0;
+	// nothing usable: the classic sea, so the horizon still matches
+	if (ms_nNoOfWaterLevels == 0) {
 		ms_nNoOfWaterLevels = 1;
 		ms_aWaterZs[0] = 6.0f;
 	}
@@ -893,10 +1002,15 @@ CWaterLevel::GetBlock(int x, int y)
 
 	if (ms_pWaterMask != nil &&
 	    (uint32)mx < (uint32)ms_nWaterMaskWidth &&
-	    (uint32)my < (uint32)ms_nWaterMaskHeight)
-		return MaskCell(mx, my);
+	    (uint32)my < (uint32)ms_nWaterMaskHeight) {
+		int8 value = MaskCell(mx, my);
 
-	return ms_nOpenSeaLevel;
+		// a gap inside the raster still belongs to the nearest picture
+		if (value != MASK_GAP)
+			return value;
+	}
+
+	return OpenSeaAt(x, y);
 }
 
 int8
@@ -955,7 +1069,8 @@ CWaterLevel::LoadWaterFixFile(const char *path)
 			AddWaterFixRect(NO_WATER, x, y, x2, y2);
 			fixes++;
 		}else if(type == "water"){
-			float z = (float)(*fix)["z"].value_or((double)ms_aWaterZs[ms_nOpenSeaLevel]);
+			float z = (float)(*fix)["z"].value_or(
+				(double)ms_aWaterZs[OpenSeaAt(WaterCellX(x), WaterCellY(y))]);
 			AddWaterFixRect(WaterLevelIndex(z), x, y, x2, y2);
 			fixes++;
 		}else
@@ -1000,7 +1115,7 @@ CWaterLevel::ToggleWaterFixAtPlayer(void)
 	CVector pos = player->GetPosition();
 	int32 cx = WaterCellX(pos.x);
 	int32 cy = WaterCellY(pos.y);
-	int8 value = GetBlock(cx, cy) >= 0 ? NO_WATER : ms_nOpenSeaLevel;
+	int8 value = GetBlock(cx, cy) >= 0 ? NO_WATER : OpenSeaAt(cx, cy);
 
 	(*ms_pWaterFixes)[WaterCellKey(cx, cy)] = value;
 	AppendWaterFixLine(cx, cy, value);
@@ -1031,7 +1146,7 @@ CWaterLevel::DumpWaterAtPlayer(void)
 	printf("water dump: player (%.1f, %.1f, %.1f)\n", pos.x, pos.y, pos.z);
 	printf("  mask: %s, open sea z %.1f\n",
 		ms_pWaterMask != nil ? "watermask" : "none",
-		ms_aWaterZs[ms_nOpenSeaLevel]);
+		ms_aWaterZs[OpenSeaAt(cx, cy)]);
 	printf("  cell (%d,%d) centre (%.1f,%.1f) value %d%s", cx, cy,
 		WaterCellWorldX(cx) + SMALL_SECTOR_SIZE * 0.5f,
 		WaterCellWorldY(cy) + SMALL_SECTOR_SIZE * 0.5f,

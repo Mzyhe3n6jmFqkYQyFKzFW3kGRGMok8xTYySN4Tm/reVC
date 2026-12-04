@@ -3,5 +3,5 @@
 levels = [6]
 
 [[mask]]
-image = "waters/defaultmask.png"
+image = "water/defaultmask.png"
 origin = [-2448, -2048]
