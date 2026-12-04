@@ -141,7 +141,8 @@ psCameraShowRaster(RwCamera *camera)
 #ifdef LEGACY_MENU_OPTIONS
     if (FrontEndMenuManager.m_PrefsVsync || FrontEndMenuManager.m_bMenuActive)
 #else
-        if (FrontEndMenuManager.m_PrefsFrameLimiter || FrontEndMenuManager.m_bMenuActive)
+    // always wait for vsync: the 30 fps cap is gone, but tearing is not wanted
+    if (true)
 #endif
         RwCameraShowRaster(camera, PSGLOBAL(window), rwRASTERFLIPWAITVSYNC);
     else
@@ -1760,8 +1761,10 @@ main(int argc, char *argv[])
                         float ms = (float)CTimer::GetCurrentTimeInCycles() / (float)CTimer::GetCyclesPerMillisecond();
                         if ( RwInitialised )
                         {
-                            if (!FrontEndMenuManager.m_PrefsFrameLimiter || (1000.0f / (float)RsGlobal.maxFPS) < ms)
-                                RsEventHandler(rsIDLE, (void *)TRUE);
+                            // no frame limiter: the old 30 fps cap is gone, the
+                            // simulation runs on its own fixed tick instead
+                            (void)ms;
+                            RsEventHandler(rsIDLE, (void *)TRUE);
                         }
                         break;
                     }

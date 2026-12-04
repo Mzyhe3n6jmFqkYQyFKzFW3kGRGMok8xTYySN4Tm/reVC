@@ -76,11 +76,6 @@
 	#define DENSITY_SLIDERS 
 #endif
 
-#ifdef NO_ISLAND_LOADING
-	#define ISLAND_LOADING_SELECTOR MENUACTION_CFO_SELECT, "FEM_ISL", { new CCFOSelect((int8*)&FrontEndMenuManager.m_PrefsIslandLoading, "Graphics", "IslandLoading", islandLoadingOpts, ARRAY_SIZE(islandLoadingOpts), true, IslandLoadingAfterChange) }, 0, 0, MENUALIGN_LEFT,
-#else
-	#define ISLAND_LOADING_SELECTOR 
-#endif
 
 #ifdef EXTENDED_COLOURFILTER
 	#define POSTFX_SELECTORS \
@@ -115,18 +110,7 @@ void RestoreDefGraphics(int8 action) {
 	#ifdef MULTISAMPLING
 		FrontEndMenuManager.m_nPrefsMSAALevel = FrontEndMenuManager.m_nDisplayMSAALevel = 0;
 	#endif
-	#ifdef NO_ISLAND_LOADING
-	    	if (!FrontEndMenuManager.m_bGameNotLoaded) {
-	    		FrontEndMenuManager.m_PrefsIslandLoading = FrontEndMenuManager.ISLAND_LOADING_LOW;
-				CStreaming::RemoveUnusedBigBuildings(CGame::currLevel);
-				CStreaming::RemoveUnusedBuildings(CGame::currLevel);
-				CStreaming::RequestIslands(CGame::currLevel);
-		        CStreaming::LoadAllRequestedModels(true);
-	    	} else
-	    		FrontEndMenuManager.m_PrefsIslandLoading = FrontEndMenuManager.ISLAND_LOADING_LOW;
-	#endif
-	#ifdef GRAPHICS_MENU_OPTIONS // otherwise Frontend will handle those
-		FrontEndMenuManager.m_PrefsFrameLimiter = true;
+		#ifdef GRAPHICS_MENU_OPTIONS // otherwise Frontend will handle those
 		FrontEndMenuManager.m_PrefsVsyncDisp = true;
 		#ifdef LEGACY_MENU_OPTIONS
 			FrontEndMenuManager.m_PrefsVsync = true;
@@ -162,40 +146,6 @@ void RestoreDefDisplay(int8 action) {
 		FrontEndMenuManager.SaveSettings();
 	#endif
 }
-
-#ifdef NO_ISLAND_LOADING
-const char *islandLoadingOpts[] = { "FEM_LOW", "FEM_MED", "FEM_HIG" };
-void IslandLoadingAfterChange(int8 before, int8 after) {
-	if (!FrontEndMenuManager.m_bGameNotLoaded) {
-		if (after > FrontEndMenuManager.ISLAND_LOADING_LOW) {
-		    FrontEndMenuManager.m_PrefsIslandLoading = before; // calls below needs previous mode :shrug:
-		    
-		    if (after == FrontEndMenuManager.ISLAND_LOADING_HIGH) {
-			    CStreaming::RemoveIslandsNotUsed(LEVEL_BEACH);
-			    CStreaming::RemoveIslandsNotUsed(LEVEL_MAINLAND);
-			}
-		    if (before == FrontEndMenuManager.ISLAND_LOADING_LOW) {
-			    FrontEndMenuManager.m_PrefsIslandLoading = after;
-			    CStreaming::RequestBigBuildings(CGame::currLevel);
-			    
-		    } else if (before == FrontEndMenuManager.ISLAND_LOADING_HIGH) {
-			    FrontEndMenuManager.m_PrefsIslandLoading = after;
-			    CStreaming::RequestIslands(CGame::currLevel);
-		    } else
-		    	    FrontEndMenuManager.m_PrefsIslandLoading = after;
-		    	    
-		} else { // low
-		    CStreaming::RemoveUnusedBigBuildings(CGame::currLevel);
-		    CStreaming::RemoveUnusedBuildings(CGame::currLevel);
-		    CStreaming::RequestIslands(CGame::currLevel);
-		}
-
-		CStreaming::LoadAllRequestedModels(true);
-	}
-
-	FrontEndMenuManager.SetHelperText(0);
-}
-#endif
 
 #ifdef PED_CAR_DENSITY_SLIDERS
 void PedDensityChange(float before, float after) {
@@ -445,7 +395,6 @@ CMenuScreenCustom aScreens[] = {
 		MENUACTION_SCREENRES,	"FED_RES", {nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS}, 0, 0, MENUALIGN_LEFT,
 		VIDEOMODE_SELECTOR
 		MULTISAMPLING_SELECTOR
-		ISLAND_LOADING_SELECTOR
 		DUALPASS_SELECTOR
 		CUTSCENE_BORDERS_TOGGLE
 		FREE_CAM_TOGGLE
@@ -776,7 +725,6 @@ CMenuScreenCustom aScreens[] = {
 		MENUACTION_FRAMESYNC,	"FEM_VSC", {nil, SAVESLOT_NONE, MENUPAGE_GRAPHICS_SETTINGS}, 0, 0, MENUALIGN_LEFT,
 #endif
 		MULTISAMPLING_SELECTOR
-		ISLAND_LOADING_SELECTOR
 		DUALPASS_SELECTOR
 #ifdef EXTENDED_COLOURFILTER
 		POSTFX_SELECTORS

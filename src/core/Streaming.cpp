@@ -1064,15 +1064,10 @@ CStreaming::RequestBigBuildings(eLevelName level)
 	n = CPools::GetBuildingPool()->GetSize()-1;
 	for(i = n; i >= 0; i--){
 		b = CPools::GetBuildingPool()->GetSlot(i);
-		if(b && b->bIsBIGBuilding
-#ifdef NO_ISLAND_LOADING
-		   && (((FrontEndMenuManager.m_PrefsIslandLoading != CMenuManager::ISLAND_LOADING_LOW) && (b != pIslandLODmainlandEntity) &&
-		        (b != pIslandLODbeachEntity)) ||
-		       (b->m_level == level))
-#else
-		   && b->m_level == level
-#endif
-			)
+		// Every big building, not only the ones of the current island: with the
+		// island LOD models gone, the buildings behind the horizon are ordinary
+		// world geometry and have to be there whichever island the player is on.
+		if(b && b->bIsBIGBuilding)
 			if(!b->bStreamBIGBuilding)
 				RequestModel(b->GetModelIndex(), BIGBUILDINGFLAGS);
 	}
@@ -1088,14 +1083,7 @@ CStreaming::RequestBigBuildings(eLevelName level, const CVector &pos)
 	n = CPools::GetBuildingPool()->GetSize()-1;
 	for(i = n; i >= 0; i--){
 		b = CPools::GetBuildingPool()->GetSlot(i);
-		if(b && b->bIsBIGBuilding
-#ifdef NO_ISLAND_LOADING
-		    && (((FrontEndMenuManager.m_PrefsIslandLoading != CMenuManager::ISLAND_LOADING_LOW) && (b != pIslandLODmainlandEntity) && (b != pIslandLODbeachEntity)
-				) || (b->m_level == level))
-#else
-		   && b->m_level == level
-#endif
-		)
+		if(b && b->bIsBIGBuilding)
 			if(b->bStreamBIGBuilding){
 				if(CRenderer::ShouldModelBeStreamed(b, pos))
 					RequestModel(b->GetModelIndex(), 0);
@@ -1496,13 +1484,6 @@ CStreaming::RemoveBuildingsNotInArea(int32 area)
 void
 CStreaming::RemoveUnusedBigBuildings(eLevelName level)
 {
-	ISLAND_LOADING_IS(LOW)
-	{
-	if(level != LEVEL_BEACH)
-		RemoveBigBuildings(LEVEL_BEACH);
-	if(level != LEVEL_MAINLAND)
-		RemoveBigBuildings(LEVEL_MAINLAND);
-	}
 	RemoveIslandsNotUsed(level);
 }
 
@@ -1533,21 +1514,10 @@ CStreaming::RemoveIslandsNotUsed(eLevelName level)
 		if(building->GetModelIndex() == islandLODbeach)
 			pIslandLODbeachEntity = building;
 	}
-#ifdef NO_ISLAND_LOADING
-	if(FrontEndMenuManager.m_PrefsIslandLoading == CMenuManager::ISLAND_LOADING_HIGH) {
-		DeleteIsland(pIslandLODmainlandEntity);
-		DeleteIsland(pIslandLODbeachEntity);
-	} else
-#endif
-	switch(level){
-	case LEVEL_MAINLAND:
-		DeleteIsland(pIslandLODmainlandEntity);
-		break;
-	case LEVEL_BEACH:
-		DeleteIsland(pIslandLODbeachEntity);
-
-		break;
-	}
+	// Everything is loaded all the time, so the stand-ins are not needed at
+	// all, whichever island the player is on.
+	DeleteIsland(pIslandLODmainlandEntity);
+	DeleteIsland(pIslandLODbeachEntity);
 }
 
 void
@@ -2153,38 +2123,15 @@ CStreaming::LoadBigBuildingsWhenNeeded(void)
 
 	CTimer::Suspend();
 	CGame::currLevel = CTheZones::m_CurrLevel;
-	ISLAND_LOADING_IS(LOW)
-	{
-		DMAudio.SetEffectsFadeVol(0);
-		CPad::StopPadsShaking();
-		CCollision::LoadCollisionScreen(CGame::currLevel);
-		DMAudio.Service();
-
-		RemoveUnusedBigBuildings(CGame::currLevel);
-		RemoveUnusedBuildings(CGame::currLevel);
-		RemoveUnusedModelsInLoadedList();
-		CGame::TidyUpMemory(true, true);
-	}
 	CReplay::EmptyReplayBuffer();
 	if(CGame::currLevel != LEVEL_GENERIC)
 		LoadSplash(GetLevelSplashScreen(CGame::currLevel));
-
-	ISLAND_LOADING_IS(LOW)
-		CStreaming::RequestBigBuildings(CGame::currLevel, TheCamera.GetPosition());
-#ifdef NO_ISLAND_LOADING
-	else if(FrontEndMenuManager.m_PrefsIslandLoading == CMenuManager::ISLAND_LOADING_MEDIUM) {
-		RemoveIslandsNotUsed(CGame::currLevel);
-		CStreaming::RequestIslands(CGame::currLevel);
-	}
-#endif
 
 	CStreaming::LoadAllRequestedModels(false);
 
 	CGame::TidyUpMemory(true, true);
 	CTimer::Resume();
 
-	ISLAND_LOADING_IS(LOW)
-		DMAudio.SetEffectsFadeVol(127);
 }
 
 

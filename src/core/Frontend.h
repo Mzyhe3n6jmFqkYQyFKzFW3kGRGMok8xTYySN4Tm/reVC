@@ -254,7 +254,6 @@ enum eMenuAction
 	MENUACTION_INVERTPADY,
 	MENUACTION_CTRLDISPLAY,
 	MENUACTION_FRAMESYNC,
-	MENUACTION_FRAMELIMIT,
 	MENUACTION_TRAILS,
 	MENUACTION_SUBTITLES,
 	MENUACTION_WIDESCREEN,
@@ -612,7 +611,6 @@ public:
 	int8 m_PrefsUseWideScreen;
 	int8 m_PrefsVsync;
 	int8 m_PrefsVsyncDisp;
-	int8 m_PrefsFrameLimiter;
 	int8 m_nPrefsAudio3DProviderIndex;
 	int8 m_PrefsSpeakers;
 	int8 m_PrefsDMA;
@@ -768,22 +766,6 @@ public:
 	CMenuManager(void);
 	~CMenuManager(void) { UnloadTextures(); }
 
-#ifdef NO_ISLAND_LOADING
-	enum
-	{
-		ISLAND_LOADING_LOW = 0,
-		ISLAND_LOADING_MEDIUM,
-		ISLAND_LOADING_HIGH
-	};
-
-	int8 m_PrefsIslandLoading;
-
-	#define ISLAND_LOADING_IS(p) if (FrontEndMenuManager.m_PrefsIslandLoading == CMenuManager::ISLAND_LOADING_##p)
-	#define ISLAND_LOADING_ISNT(p) if (FrontEndMenuManager.m_PrefsIslandLoading != CMenuManager::ISLAND_LOADING_##p)
-#else
-	#define ISLAND_LOADING_IS(p)
-	#define ISLAND_LOADING_ISNT(p)
-#endif
 
 #ifdef XBOX_MESSAGE_SCREEN
 	static uint32 m_nDialogHideTimer;

@@ -178,7 +178,6 @@ public:
 	static int32 OS_Language;
 	static int8 m_PrefsVsync;
 	static int8 m_PrefsVsyncDisp;
-	static int8 m_PrefsFrameLimiter;
 	static int8 m_PrefsSpeakers;
 	static int32 m_ControlMethod;
 	static int8 m_PrefsDMA;
