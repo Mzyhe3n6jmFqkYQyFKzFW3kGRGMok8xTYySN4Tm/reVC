@@ -234,6 +234,9 @@ enum eMenuScreen
 #ifdef MISSION_REPLAY
 	MENUPAGE_MISSION_RETRY,
 #endif
+#ifdef CUSTOM_FRONTEND_OPTIONS
+	MENUPAGE_MODS,
+#endif
 
 	MENUPAGE_OUTRO, // Originally 34, but CFO needs last screen to be empty to count number of menu pages
 	MENUPAGES
@@ -517,6 +520,10 @@ struct CMenuScreenCustom
 	} m_aEntries[NUM_MENUROWS];
 };
 extern CMenuScreenCustom aScreens[MENUPAGES];
+
+// Rebuilds the Mods page for the current page and mod count. Defined next to
+// the screens in MenuScreensCustom.cpp, called before the menu is processed.
+void ModsMenuRefresh(void);
 #endif
 
 struct MenuTrapezoid

@@ -3,8 +3,7 @@
 
 // Folder based mod loading, in the spirit of the Mod Loader plugin but built
 // into the engine: everything under mods/<mod>/ is applied on top of the game
-// without touching the original files. The folder is created on first run, and
-// an installation from when it was called "modloader" is taken over.
+// without touching the original files. The folder is created on first run.
 //
 //   mods/<mod>/data/gta_vc.dat      extra IDE/IPL/COLFILE lines are merged
 //                                   into the game's own list
@@ -21,8 +20,8 @@
 //   enabled = true
 //
 // Higher priority wins a file conflict, and at equal priority the folder name
-// decides, later winning. The debug menu has a Mods page for both, and a
-// command that rescans the folder.
+// decides, later winning. MODS in the main menu opens a page that lists every
+// mod with its switch and priority, and rescans the folder on demand.
 class CModLoader
 {
 public:
@@ -49,6 +48,22 @@ public:
 	static int32 GetModPriority(int index);
 	static bool  GetModEnabled(int index);
 
+	// Switches a mod and changes its priority; both are written to mods.toml and
+	// applied right away, because the frontend menu calls them.
+	static void SetModEnabled(int index, bool enabled);
+	static void SetModPriority(int index, int32 priority);
+
+	// Profiles, in the order the menu shows them. The first is always "default".
+	static int  GetProfileCount(void);
+	static const char *GetProfileName(int index);
+	static int  GetProfileIndex(void);
+	static bool SelectProfile(int index);
+
+	// Fills the text keys of the Mods page for one page of the list. The page is
+	// drawn by MenuScreensCustom.cpp, which calls this when it changes page.
+	static void UpdateMenuText(int page);
+	static bool IsProfileLocked(void);
+
 	// True when a mod provides this game file; out receives its path.
 	static bool Resolve(const char *path, char *out, int outSize);
 
@@ -68,9 +83,6 @@ public:
 	// ready for their directories.
 	static void AddImages(void);
 	static int  GetImageCount(void);
-
-	// Per mod switch and priority, plus a reload command.
-	static void AddDebugMenu(void);
 };
 
 #endif
