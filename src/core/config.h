@@ -234,7 +234,6 @@ enum Config {
 
 #define FINAL
 #define MASTER
-//#define USE_MY_DOCUMENTS
 #define THIS_IS_STUPID
 #define DONT_FIX_REPLAY_BUGS
 #define USE_TXD_CDIMAGE // generate and load textures from txd.img
@@ -282,7 +281,6 @@ enum Config {
 
 #ifdef FINAL
 	// in all games
-#	define USE_MY_DOCUMENTS	// use my documents directory for user files
 #else
 	// not in any game
 #	define CHATTYSPLASH	// print what the game is loading
