@@ -444,8 +444,9 @@ CStreaming::Update(void)
 
 	LoadRequestedModels();
 
-	// A copy of the map is a translation of the original, but the collision
-	// boxes of its models stay at the original coordinates. Ask for both.
+	// The COL store keeps a COL file in memory while a position is inside the
+	// box it got from the map data. Those boxes describe the original map, so a
+	// translated copy has to ask about the position it would have there.
 	CColStore::ClearCollisionNeededAtPosn();
 	for(int32 i = 1; i < CWorld::ms_nMapInstances; i++)
 		CColStore::AddCollisionNeededAtPosn(CVector2D(
