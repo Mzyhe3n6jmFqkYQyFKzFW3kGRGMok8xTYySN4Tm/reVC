@@ -618,6 +618,7 @@ CStreaming::RegisterLooseFile(const char *path)
 			debug("loose %s: no IDE entry\n", path);
 			return;
 		}
+		debug("loose %s -> model %d\n", path, id);
 		streamId = id;
 	}else if(strncasecmp(dot+1, "TXD", 3) == 0){
 		streamId = CTxdStore::FindTxdSlot(base);
