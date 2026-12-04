@@ -3065,7 +3065,7 @@ CMenuManager::LoadAllTextures()
 void
 CMenuManager::LoadSettings()
 {
-	// The settings are reVC.toml. The binary gta_vc.set of the retail build is
+	// The settings are revc.toml. The binary gta_vc.set of the retail build is
 	// not read: it was a dump of a fixed struct, this build never writes one,
 	// and every value in it has a name in the settings file now.
 	CFileMgr::SetDir("");

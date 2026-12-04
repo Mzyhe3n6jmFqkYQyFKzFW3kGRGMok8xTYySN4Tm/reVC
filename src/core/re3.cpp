@@ -205,13 +205,13 @@ static const char *
 GetINIFilePath()
 {
 	static char path[PATH_MAX];
-	int length = snprintf(path, sizeof(path), "%s/reVC.toml", GetMacOSUserFilesFolder());
-	return length >= 0 && length < (int)sizeof(path) ? path : "reVC.toml";
+	int length = snprintf(path, sizeof(path), "%s/revc.toml", GetMacOSUserFilesFolder());
+	return length >= 0 && length < (int)sizeof(path) ? path : "revc.toml";
 }
 
 static const char *kSettingsFile = nil;	// filled in by the first call
 #else
-static const char kSettingsFile[] = "reVC.toml";
+static const char kSettingsFile[] = "revc.toml";
 static const char kLegacySettingsFile[] = "reVC.ini";
 #endif
 
