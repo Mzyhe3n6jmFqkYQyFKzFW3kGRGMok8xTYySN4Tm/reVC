@@ -100,9 +100,16 @@ is loaded into streaming, so a mod can ship new models without touching
 mod archive replace a model that `gta3.img` already provides.
 
 The debug menu has a `Mods` page with one submenu per mod (switch and priority)
-and a `Reload mods` command. Reload rescans the folder and re-reads the config,
-and changes to file overrides and loose models take effect immediately; new IDE
-or IPL data needs a level reload, because the map is already built.
+and a `Reload mods` command. Reload rescans the folder, re-reads the config and
+picks up loose models that changed on disk: a model whose file is newer is
+dropped, so the next request streams it again, which is what makes replacing a
+texture or a vehicle a matter of swapping the file and pressing reload. Data
+files are opened through the loader every time, so those change on the next
+open without any reload. IDE/IPL data still needs a level reload, because the
+map is already built.
+
+Two arguments from the original Mod Loader work: `-nomods` loads nothing, and
+`-mod <name>[=<priority>]` loads only the named mod (priority 20 unless given).
 
 Nothing is ever written to the game files, and removing the folder uninstalls
 the mod. `modloader.off/` disables everything.

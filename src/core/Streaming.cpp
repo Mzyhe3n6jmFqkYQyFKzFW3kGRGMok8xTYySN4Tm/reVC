@@ -581,7 +581,14 @@ CStreaming::LoadCdDirectory(const char *dirname, int n)
 // Loose files: models, textures, collisions and animations that are read
 // straight from a directory instead of an IMG archive. Registered by the
 // DIR command in gta_vc.dat.
-static std::unordered_map<int32, std::string> s_looseFiles;
+struct LooseFile
+{
+	std::string path;
+	uint32 size;		// in sectors, as the streaming table wants it
+	uint64 stamp;		// modification time, to notice a file that changed
+};
+
+static std::unordered_map<int32, LooseFile> s_looseFiles;
 
 static bool
 IsLooseFile(int32 streamId)
@@ -592,17 +599,86 @@ IsLooseFile(int32 streamId)
 static bool
 ReadLooseFile(int32 streamId, uint8 *dst, uint32 sizeInSectors)
 {
-	std::unordered_map<int32, std::string>::iterator it = s_looseFiles.find(streamId);
+	std::unordered_map<int32, LooseFile>::iterator it = s_looseFiles.find(streamId);
 	if(it == s_looseFiles.end())
 		return false;
-	int fd = CFileMgr::OpenFile(it->second.c_str(), "rb");
+	int fd = CFileMgr::OpenFile(it->second.path.c_str(), "rb");
 	if(fd <= 0){
-		debug("loose file missing: %s\n", it->second.c_str());
+		debug("loose file missing: %s\n", it->second.path.c_str());
 		return false;
 	}
 	size_t got = CFileMgr::Read(fd, (char*)dst, (ssize_t)sizeInSectors*CDSTREAM_SECTOR_SIZE);
 	CFileMgr::CloseFile(fd);
 	return got > 0;
+}
+
+// Size in sectors and the last write time of a loose file.
+static bool
+LooseFileStamp(const char *path, uint32 *size, uint64 *stamp)
+{
+	WIN32_FILE_ATTRIBUTE_DATA attributes;
+	if(!GetFileAttributesExA(path, GetFileExInfoStandard, &attributes))
+		return false;
+	*size = (attributes.nFileSizeLow + CDSTREAM_SECTOR_SIZE - 1) / CDSTREAM_SECTOR_SIZE;
+	*stamp = ((uint64)attributes.ftLastWriteTime.dwHighDateTime << 32) | attributes.ftLastWriteTime.dwLowDateTime;
+	return *size != 0;
+}
+
+// Name of a loose file without its directory and extension. Returns a pointer
+// to the dot in path, or nil when the name is unusable.
+static const char *
+LooseBaseName(const char *path, char *base, size_t baseSize)
+{
+	const char *name = strrchr(path, '\\');
+	if(name == nil)
+		return nil;
+	name++;
+	const char *dot = strrchr(name, '.');
+	if(dot == nil || dot == name)
+		return nil;
+
+	size_t len = dot - name;
+	if(len >= baseSize) len = baseSize - 1;
+	memcpy(base, name, len);
+	base[len] = '\0';
+	return dot;
+}
+
+// The streaming id a loose file belongs to, or -1.
+int32
+CStreaming::LooseStreamId(const char *path, const char *base, const char *dot)
+{
+	if(strncasecmp(dot+1, "DFF", 3) == 0){
+		// A map mod can reuse a name that already exists in the game (new
+		// island models called "bar", "door", ...). GetModelInfo returns the
+		// first match, which is the old model already in an image, and the
+		// loose file would replace that instead of the new one. Pick the model
+		// with no image entry instead.
+		for(int32 m = 0; m < MODELINFOSIZE; m++){
+			CBaseModelInfo *mi = CModelInfo::GetModelInfo(m);
+			if(mi == nil || CGeneral::faststricmp(mi->GetModelName(), base) != 0)
+				continue;
+			if(ms_aInfoForModel[m].GetCdSize() != 0)
+				continue;
+			debug("loose %s -> model %d\n", path, m);
+			return m;
+		}
+		debug("loose %s: no IDE entry\n", path);
+		return -1;
+	}
+	if(strncasecmp(dot+1, "TXD", 3) == 0){
+		int32 id = CTxdStore::FindTxdSlot(base);
+		if(id == -1) id = CTxdStore::AddTxdSlot(base);
+		return id + STREAM_OFFSET_TXD;
+	}
+	if(strncasecmp(dot+1, "COL", 3) == 0){
+		int32 id = CColStore::FindColSlot(base);
+		if(id == -1) id = CColStore::AddColSlot(base);
+		return id + STREAM_OFFSET_COL;
+	}
+	if(strncasecmp(dot+1, "IFP", 3) == 0)
+		return CAnimManager::RegisterAnimBlock(base) + STREAM_OFFSET_ANIM;
+	return -1;
 }
 
 // Registers one loose file by name. Shared by the DIR command and by the
@@ -615,58 +691,13 @@ CStreaming::RegisterLooseFile(const char *path)
 #else
 	static uint32 posnCounter = 0xFF000000;	// outside any image, only an ordering hint
 
-	const char *name = strrchr(path, '\\');
-	if(name == nil)
-		return;
-	name++;
-	const char *dot = strrchr(name, '.');
-	if(dot == nil || dot == name)
-		return;
-
 	char base[64];
-	size_t len = dot - name;
-	if(len >= sizeof(base)) len = sizeof(base) - 1;
-	memcpy(base, name, len);
-	base[len] = '\0';
-
-	int32 streamId = -1;
-	if(strncasecmp(dot+1, "DFF", 3) == 0){
-		// A map mod can reuse a name that already exists in the game (new
-		// island models called "bar", "door", ...). GetModelInfo returns the
-		// first match, which is the old model already in an image, and the
-		// loose file would replace that instead of the new one. Pick the model
-		// with no image entry instead.
-		int32 id = -1;
-		for(int32 m = 0; m < MODELINFOSIZE; m++){
-			CBaseModelInfo *mi = CModelInfo::GetModelInfo(m);
-			if(mi == nil || CGeneral::faststricmp(mi->GetModelName(), base) != 0)
-				continue;
-			if(ms_aInfoForModel[m].GetCdSize() != 0)
-				continue;
-			id = m;
-			break;
-		}
-		if(id == -1){
-			debug("loose %s: no IDE entry\n", path);
-			return;
-		}
-		debug("loose %s -> model %d\n", path, id);
-		streamId = id;
-	}else if(strncasecmp(dot+1, "TXD", 3) == 0){
-		streamId = CTxdStore::FindTxdSlot(base);
-		if(streamId == -1) streamId = CTxdStore::AddTxdSlot(base);
-		streamId += STREAM_OFFSET_TXD;
-	}else if(strncasecmp(dot+1, "COL", 3) == 0){
-		streamId = CColStore::FindColSlot(base);
-		if(streamId == -1) streamId = CColStore::AddColSlot(base);
-		streamId += STREAM_OFFSET_COL;
-	}else if(strncasecmp(dot+1, "IFP", 3) == 0){
-		streamId = CAnimManager::RegisterAnimBlock(base);
-		streamId += STREAM_OFFSET_ANIM;
-	}else
+	const char *dot = LooseBaseName(path, base, sizeof(base));
+	if(dot == nil)
 		return;
 
-	if(streamId < 0 || streamId >= NUMSTREAMINFO)
+	int32 streamId = LooseStreamId(path, base, dot);
+	if(streamId < 0)
 		return;
 
 	if(ms_aInfoForModel[streamId].GetCdSize()){
@@ -674,16 +705,55 @@ CStreaming::RegisterLooseFile(const char *path)
 		return;
 	}
 
-	WIN32_FILE_ATTRIBUTE_DATA attributes;
-	if(!GetFileAttributesExA(path, GetFileExInfoStandard, &attributes))
+	LooseFile file;
+	if(!LooseFileStamp(path, &file.size, &file.stamp))
+		return;
+	file.path = path;
+
+	ms_aInfoForModel[streamId].SetCdPosnAndSize(posnCounter++, file.size);
+	s_looseFiles[streamId] = file;
+#endif
+}
+
+// Picks up a loose file that changed on disk: the model is dropped so the next
+// request reads it again, and the size in the streaming table follows the file.
+// Called by the modloader after it rescans its folder.
+void
+CStreaming::ReloadLooseFile(const char *path)
+{
+#ifndef _WIN32
+	(void)path;
+#else
+	std::unordered_map<int32, LooseFile>::iterator it = s_looseFiles.begin();
+	for(; it != s_looseFiles.end(); ++it)
+		if(it->second.path == path)
+			break;
+	if(it == s_looseFiles.end())
+		return;
+	int32 streamId = it->first;
+
+	uint32 size;
+	uint64 stamp;
+	if(!LooseFileStamp(path, &size, &stamp)){
+		// the file is gone: stop reading it, and drop the model so nothing
+		// keeps pointing at a file that isn't there
+		debug("loose %s: removed, dropping model %d\n", path, streamId);
+		s_looseFiles.erase(it);
+		RemoveModel(streamId);
+		ms_aInfoForModel[streamId].SetCdPosnAndSize(0, 0);
+		return;
+	}
+
+	if(it->second.size == size && it->second.stamp == stamp)
 		return;
 
-	uint32 size = (attributes.nFileSizeLow + CDSTREAM_SECTOR_SIZE - 1) / CDSTREAM_SECTOR_SIZE;
-	if(size == 0)
-		return;
-
-	ms_aInfoForModel[streamId].SetCdPosnAndSize(posnCounter++, size);
-	s_looseFiles[streamId] = path;
+	debug("loose %s: changed, reloading model %d\n", path, streamId);
+	it->second.size = size;
+	it->second.stamp = stamp;
+	RemoveModel(streamId);
+	uint32 posn, oldSize;
+	ms_aInfoForModel[streamId].GetCdPosnAndSize(posn, oldSize);
+	ms_aInfoForModel[streamId].SetCdPosnAndSize(posn, size);
 #endif
 }
 
