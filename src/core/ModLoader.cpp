@@ -65,6 +65,13 @@ static std::unordered_map<std::string, std::string> s_files;
 // lowercased file name -> full path, for requests without a directory
 static std::unordered_map<std::string, std::string> s_filesByName;
 static std::vector<std::string> s_levelFiles;
+// loose model files from the last scan, so a reload can notice removals
+static std::vector<std::string> s_loosePaths;
+
+// -nomods / -mod <name>[=<priority>] from the command line
+static bool s_noMods;
+static std::vector<std::string> s_onlyMods;
+static std::map<std::string, int32> s_commandPriority;
 
 static void
 NormalizePath(std::string &path)
@@ -188,6 +195,11 @@ ClearModData(void)
 static void
 ScanMods(void)
 {
+	if(s_noMods){
+		debug("modloader: -nomods, nothing is loaded\n");
+		return;
+	}
+
 	WIN32_FIND_DATAA found;
 	std::string pattern = Rooted(MODLOADER_DIR "\\*");
 	HANDLE h = FindFirstFileA(pattern.c_str(), &found);
@@ -199,6 +211,16 @@ ScanMods(void)
 			continue;
 		if(strcmp(found.cFileName, ".") == 0 || strcmp(found.cFileName, "..") == 0)
 			continue;
+
+		// -mod only loads the named mods
+		if(!s_onlyMods.empty()){
+			bool wanted = false;
+			for(size_t i = 0; i < s_onlyMods.size(); i++)
+				if(s_onlyMods[i] == found.cFileName)
+					wanted = true;
+			if(!wanted)
+				continue;
+		}
 
 		int32 existing = FindMod(found.cFileName);
 		if(existing >= 0){
@@ -218,6 +240,10 @@ ScanMods(void)
 		mod.path = s_root + "\\" + mod.dir;
 		mod.priority = CModLoader::DEFAULT_PRIORITY;
 		mod.enabled = 1;
+
+		std::map<std::string, int32>::iterator cmd = s_commandPriority.find(mod.name);
+		if(cmd != s_commandPriority.end())
+			mod.priority = cmd->second;
 	} while(FindNextFileA(h, &found));
 
 	FindClose(h);
@@ -242,6 +268,17 @@ BuildModData(void)
 
 		// in apply order, so a log reader can see which mod sits on top
 		debug("modloader: applying %s, priority %d\n", mod.name.c_str(), mod.priority);
+	}
+
+	s_loosePaths.clear();
+	for(std::unordered_map<std::string, std::string>::iterator it = s_files.begin(); it != s_files.end(); ++it){
+		const std::string &key = it->first;
+		if(key.size() < 4 || key.compare(0, 5, "data\\") == 0)
+			continue;
+		const char *ext = key.c_str() + key.size() - 4;
+		if(strcmp(ext, ".dff") == 0 || strcmp(ext, ".txd") == 0 ||
+		   strcmp(ext, ".col") == 0 || strcmp(ext, ".ifp") == 0)
+			s_loosePaths.push_back(it->second);
 	}
 }
 
@@ -300,6 +337,57 @@ CModLoader::SaveConfig(void)
 	}
 }
 
+// -nomods turns the loader off, -mod <name> loads only the named mods (the
+// original Mod Loader takes the same arguments). Parsed from the raw command
+// line because this runs before the game has looked at argv.
+static void
+ParseCommandLine(void)
+{
+	const char *line = GetCommandLineA();
+	if(line == nil)
+		return;
+
+	std::vector<std::string> args;
+	std::string current;
+	bool quoted = false;
+	for(const char *c = line; ; c++){
+		if(*c == '"'){
+			quoted = !quoted;
+			continue;
+		}
+		if(*c == '\0' || (!quoted && (*c == ' ' || *c == '\t'))){
+			if(!current.empty()){
+				args.push_back(current);
+				current.clear();
+			}
+			if(*c == '\0')
+				break;
+			continue;
+		}
+		current += *c;
+	}
+
+	for(size_t i = 0; i < args.size(); i++){
+		if(args[i] == "-nomods"){
+			s_noMods = true;
+		}else if(args[i] == "-mod" && i + 1 < args.size()){
+			std::string mod = args[++i];
+			int32 priority = 20;	// what the original gives a -mod
+			size_t equals = mod.find('=');
+			if(equals != std::string::npos){
+				priority = atoi(mod.c_str() + equals + 1);
+				mod = mod.substr(0, equals);
+			}
+			s_onlyMods.push_back(mod);
+			s_commandPriority[mod] = priority;
+		}
+	}
+
+	if(s_noMods || !s_onlyMods.empty())
+		debug("modloader: command line %s%s\n", s_noMods ? "-nomods" : "-mod",
+			s_noMods ? "" : " list given");
+}
+
 void
 CModLoader::Initialise(void)
 {
@@ -313,6 +401,7 @@ CModLoader::Initialise(void)
 	if(!s_root.empty() && s_root.back() == '\\')
 		s_root.pop_back();
 
+	ParseCommandLine();
 	ScanMods();
 	LoadConfig();
 	BuildModData();
@@ -320,6 +409,7 @@ CModLoader::Initialise(void)
 	// leave the file behind the first time, so the format is discoverable
 	if(!FileExists(ConfigPath()))
 		SaveConfig();
+
 
 	debug("modloader: %d mods, %d files, %d level files, %d images\n",
 		s_numMods, (int)s_files.size(), (int)s_levelFiles.size(), (int)GetImageCount());
@@ -332,14 +422,25 @@ CModLoader::Reload(void)
 	if(!s_initialised)
 		return;
 
+	// paths from before the rescan: a mod file that disappeared is dropped by
+	// ReloadLooseFile, one that stayed is reloaded if it changed on disk
+	std::vector<std::string> before = s_loosePaths;
+
 	SaveConfig();
 	ClearModData();
 	ScanMods();
 	LoadConfig();
 	BuildModData();
 
-	// models and map data that are already loaded keep their old state; the
-	// maps above decide what happens the next time something is opened
+	// a loose model that changed is dropped from memory so the next request
+	// reads the file again
+	for(size_t i = 0; i < before.size(); i++)
+		CStreaming::ReloadLooseFile(before[i].c_str());
+	for(size_t i = 0; i < s_loosePaths.size(); i++)
+		CStreaming::ReloadLooseFile(s_loosePaths[i].c_str());
+
+	// new files get bound to their model; ones that are already bound are left
+	// alone by RegisterLooseFile
 	RegisterLooseFiles();
 
 	debug("modloader: reloaded, %d mods, %d files, %d level files\n",

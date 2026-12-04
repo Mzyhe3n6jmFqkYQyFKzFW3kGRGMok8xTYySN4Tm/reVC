@@ -123,6 +123,10 @@ public:
 	static void LoadCdDirectory(const char *dirname, int32 n);
 	static void LoadLooseDirectory(const char *dirname);
 	static void RegisterLooseFile(const char *path);
+	// Drops a loose model that changed on disk so the next request reads it.
+	static void ReloadLooseFile(const char *path);
+	// The streaming id a loose file name belongs to, or -1.
+	static int32 LooseStreamId(const char *path, const char *base, const char *dot);
 	static bool ConvertBufferToObject(int8 *buf, int32 streamId);
 	static bool FinishLoadingLargeFile(int8 *buf, int32 streamId);
 	static bool HasModelLoaded(int32 id) { return ms_aInfoForModel[id].m_loadState == STREAMSTATE_LOADED; }
