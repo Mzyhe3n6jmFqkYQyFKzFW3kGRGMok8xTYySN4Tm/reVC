@@ -48,6 +48,11 @@ public:
 	// True when a mod provides this game file; out receives its path.
 	static bool Resolve(const char *path, char *out, int outSize);
 
+	// Every mod file for a game path, in apply order, for data files that merge
+	// themselves instead of replacing the whole file.
+	static int  GetProvidedFileCount(const char *relative);
+	static const char *GetProvidedFile(const char *relative, int index);
+
 	// Level files (gta_vc.dat) that add to the game's own one.
 	static int  GetLevelFileCount(void);
 	static const char *GetLevelFile(int index);

@@ -129,6 +129,12 @@ and leaves the profile sections alone.
 Nothing is ever written to the game files, and removing the folder uninstalls
 the mod. `modloader.off/` disables everything.
 
+Data files that the loader knows how to merge are not replaced wholesale.
+`data/handling.cfg` is read as the game's own file followed by every mod's file
+in apply order and parsed as one buffer; the parser looks a vehicle up by name,
+so a mod only has to ship the lines it changes and everything else keeps its
+original values. Any other data file is still an override.
+
 Loose files are registered between the IDE pass and the IPL pass
 (`fa0decc8`), because a mod's map refers to models that only exist as files and
 the model id only exists once the IDE has been read.
