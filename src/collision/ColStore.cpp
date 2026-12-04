@@ -173,7 +173,8 @@ CColStore::ClearCollisionNeededAtPosn(void)
 
 // A copy of the map sits at a translation of the original, so the box a COL
 // file was given describes where that file's models were placed in the original
-// map. Ask about the original position of the player for every instance.
+// map. Look the file up at the position the player would have there; the
+// positions are search positions, not collision ones.
 static bool
 ColSlotNeededAtExtraPositions(CRect &box, float margin)
 {
