@@ -77,9 +77,9 @@ fixed; `FIX_BUGS_64` is always on.
   `pick` and `zone` sections by a world offset; IDE definitions, DFF/TXD models
   and COL collision are shared, because an instance carries its own placement
   matrix. The copies are listed in `data/gta_vc.dat` next to the originals.
-- `data/watermaps.dat` lists the offsets of the map instances. Collision
-  streaming reads it, because the COL boxes of a translated copy still sit at
-  the original coordinates.
+- Nothing has to list the copies for collision either: a COL file is kept in
+  memory while a lookup position is inside the box its models were placed in,
+  and a translated copy widens that box by itself as it loads.
 
 ## Water
 

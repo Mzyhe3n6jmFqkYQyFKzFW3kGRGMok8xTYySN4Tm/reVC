@@ -1594,13 +1594,10 @@ CFileLoader::LoadObjectInstance(const char *line)
 		CWorld::Add(entity);
 
 		CColModel *col = entity->GetColModel();
-		if(col->numSpheres || col->numBoxes || col->numTriangles){
-			if(col->level != 0)
-				CColStore::GetBoundingBox(col->level).ContainRect(entity->GetBoundRect());
-		}else
+		if(col == nil || !(col->numSpheres || col->numBoxes || col->numTriangles))
 			entity->bUsesCollision = false;
 
-		if(entity->GetPosition().z + col->boundingBox.min.z < 6.0f)
+		if(col != nil && entity->GetPosition().z + col->boundingBox.min.z < 6.0f)
 			entity->bUnderwater = true;
 	}else{
 		entity = new CDummyObject;
@@ -1617,6 +1614,17 @@ CFileLoader::LoadObjectInstance(const char *line)
 			entity->bIsVisible = false;
 		entity->m_level = CTheZones::GetLevelFromPosition(&entity->GetPosition());
 		entity->m_area = area;
+	}
+
+	// The COL store looks a COL file up by the box its models were placed in, so
+	// every placed instance widens that box, wherever it is. A copy of the map
+	// therefore needs no list of its own: the box grows to cover it, and the
+	// same shared collision streams in there as well. Dummies count too, or a
+	// file whose models are only props would keep an empty box.
+	{
+		CColModel *col = entity->GetColModel();
+		if(col != nil && col->level != 0)
+			CColStore::GetBoundingBox(col->level).ContainRect(entity->GetBoundRect());
 	}
 
 	if(s_recording != nil){

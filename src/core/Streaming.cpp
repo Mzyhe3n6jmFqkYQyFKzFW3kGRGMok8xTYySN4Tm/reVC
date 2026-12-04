@@ -444,14 +444,11 @@ CStreaming::Update(void)
 
 	LoadRequestedModels();
 
-	// The COL store keeps a COL file in memory while a position is inside the
-	// box it got from the map data. Those boxes describe the original map, so a
-	// translated copy has to ask about the position it would have there.
+	// A COL file is kept in memory while a lookup position is inside the box
+	// that file was given from its models' placements, so a copy of the map
+	// widens the box on its own (see CFileLoader::LoadObjectInstance). The
+	// extra position is for loading around a remote vehicle, not for copies.
 	CColStore::ClearCollisionNeededAtPosn();
-	for(int32 i = 1; i < CWorld::ms_nMapInstances; i++)
-		CColStore::AddCollisionNeededAtPosn(CVector2D(
-			FindPlayerCoors().x - CWorld::ms_aMapInstances[i].x,
-			FindPlayerCoors().y - CWorld::ms_aMapInstances[i].y));
 
 	if(CWorld::Players[0].m_pRemoteVehicle){
 		CColStore::AddCollisionNeededAtPosn(FindPlayerCoors());
