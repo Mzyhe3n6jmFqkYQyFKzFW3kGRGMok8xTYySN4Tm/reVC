@@ -13,4 +13,4 @@
 [submodule "vendor/librw"]
 	path = vendor/librw
 	url = https://github.com/Mzyhe3n6jmFqkYQyFKzFW3kGRGMok8xTYySN4Tm/librw.git
-	branch = personal
+	branch = master
