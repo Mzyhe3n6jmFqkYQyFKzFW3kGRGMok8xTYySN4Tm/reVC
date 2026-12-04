@@ -105,8 +105,9 @@ changing, the loader rescans, re-reads the config and picks up loose models that
 changed on disk (a model whose file is newer is dropped, so the next request
 streams it again, which is what makes replacing a texture or a vehicle a matter
 of swapping the file). Data files are opened through the loader every time, so
-those change on the next open anyway. IDE/IPL data still needs a level reload,
-because the map is already built. `watch = false` at the top of `mods.toml` turns
+those change on the next open anyway. A mod's IPL is rebuilt in place (see
+below); an IDE or COL change still needs a level load, because the model and
+collision stores are built once. `watch = false` at the top of `mods.toml` turns
 the watcher off.
 
 `MODS` in the main menu (and in the pause menu, above `Quit game`) opens a normal
@@ -227,11 +228,22 @@ type with one line and its `Threat`/`Avoid` lines; those lines replace the whole
 set, they do not add to it. Any other data file is still an override.
 
 IDE, IPL and COL files are the map itself: the level loader creates every entity
-while it reads them, so a change there is only picked up by the next level load.
-The folder watcher notices such a change and says so in the log, instead of
-pretending it was applied:
+while it reads them. An IPL that only places objects is rebuilt in place when a
+mod changes it: the loader keeps the list of objects each IPL created, removes
+exactly those and reads the file again, without a level load. The dynamic props
+are put back on the ground like at the end of a level load, and an object the
+game itself replaced while playing (a dummy promoted to a real object when the
+player touched it) is removed too instead of being left behind.
 
-    mods: map files changed; IDE/IPL/COL changes wait for the next level load
+Only the `inst` section is rebuilt. Zones, cull zones, occlusion volumes, paths
+and pickups are global lists without an undo, so a change there, or an IDE or COL
+change, waits for a level load and the log says so:
+
+    mods: map files changed, rebuilding mod IPLs (IDE/COL wait for a level load)
+
+A scene that uses a path-carrying model (`ThePaths.IsPathObject`) is left alone as
+well: path data is indexed by the order those objects were created in, so taking
+one out would break it.
 
 Loose files are registered between the IDE pass and the IPL pass
 (`fa0decc8`), because a mod's map refers to models that only exist as files and

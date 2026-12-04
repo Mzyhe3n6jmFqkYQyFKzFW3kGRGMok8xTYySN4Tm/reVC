@@ -8,6 +8,7 @@
 #include "DummyObject.h"
 #include "Particle.h"
 #include "General.h"
+#include "FileLoader.h"
 #include "ObjectData.h"
 #include "World.h"
 #include "Floater.h"
@@ -110,6 +111,7 @@ CObject::CObject(CDummyObject *dummy)
 
 CObject::~CObject(void)
 {
+	CFileLoader::ForgetSceneEntity(this);
 	CRadar::ClearBlipForEntity(BLIP_OBJECT, CPools::GetObjectPool()->GetIndex(this));
 
 	if (m_nRefModelIndex != -1)

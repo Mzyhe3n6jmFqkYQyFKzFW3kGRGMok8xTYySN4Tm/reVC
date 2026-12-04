@@ -1,3 +1,7 @@
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 #include "common.h"
 #include <ctype.h>
 #include "main.h"
@@ -20,6 +24,7 @@
 #include "PathFind.h"
 #include "ObjectData.h"
 #include "DummyObject.h"
+#include "Pools.h"
 #include "World.h"
 #include "Zones.h"
 #include "ZoneCull.h"
@@ -30,8 +35,10 @@
 #include "ColStore.h"
 #include "Occlusion.h"
 #include "ModLoader.h"
+#include <map>
 #include <string>
 #include <vector>
+#include <unordered_map>
 #include <unordered_set>
 
 char CFileLoader::ms_line[256];
@@ -1235,6 +1242,175 @@ CFileLoader::Load2dEffect(const char *line)
 	CTxdStore::PopCurrentTxd();
 }
 
+// A scene is one IPL file. The entities it created are kept here so a mod's
+// placements can be taken out and built again without touching the rest of the
+// map. The key is the path the level file spells, lowercased, so opening it
+// again goes through the modloader and picks up the current version.
+struct SceneRecord
+{
+	std::vector<CEntity*> entities;
+	std::string source;	// the mod file the entities came from, empty for the game's own
+	uint64 stamp;
+	bool reloadable;
+};
+
+static std::map<std::string, SceneRecord> s_scenes;
+static SceneRecord *s_recording;
+// entity -> where it sits in a scene, so the game deleting one object costs a
+// hash lookup instead of a walk over every scene
+static std::unordered_map<CEntity*, std::pair<SceneRecord*, size_t>> s_sceneEntityIndex;
+// set while a mod scene is rebuilt: only the objects come back, the zone, cull,
+// path and pickup lists have no undo and keep what the level load put there
+static bool s_instancesOnly;
+
+// A dummy can be turned into a real object while the game runs, which frees
+// its slot; the record is told about that, and this catches anything else.
+static bool
+SceneEntityPresent(CEntity *entity)
+{
+	if(entity == nil)
+		return false;
+
+	if(entity->IsDummy()){
+		CDummy *dummy = (CDummy*)entity;
+		CDummyPool *pool = CPools::GetDummyPool();
+		int32 index = pool->GetJustIndex_NoFreeAssert(dummy);
+		if(index < 0 || index >= pool->GetSize())
+			return false;
+		return pool->GetSlot(index) == dummy;
+	}
+
+	if(entity->IsObject()){
+		CObject *object = (CObject*)entity;
+		CObjectPool *pool = CPools::GetObjectPool();
+		int32 index = pool->GetJustIndex_NoFreeAssert(object);
+		if(index < 0 || index >= pool->GetSize())
+			return false;
+		return pool->GetSlot(index) == object;
+	}
+
+	return true;
+}
+
+static std::string
+SceneKey(const char *path)
+{
+	std::string key = path;
+	for(size_t i = 0; i < key.size(); i++){
+		if(key[i] == '/')
+			key[i] = '\\';
+		key[i] = tolower((unsigned char)key[i]);
+	}
+	return key;
+}
+
+// Size and write time, enough to notice an edit without reading the file.
+static uint64
+SceneStamp(const char *path)
+{
+#ifdef _WIN32
+	WIN32_FILE_ATTRIBUTE_DATA file;
+	if(!GetFileAttributesExA(path, GetFileExInfoStandard, &file))
+		return 0;
+	return ((uint64)file.nFileSizeHigh << 32 | file.nFileSizeLow) ^
+	       ((uint64)file.ftLastWriteTime.dwHighDateTime << 32 | file.ftLastWriteTime.dwLowDateTime);
+#else
+	(void)path;
+	return 0;
+#endif
+}
+
+void
+CFileLoader::ForgetSceneEntity(CEntity *entity)
+{
+	std::unordered_map<CEntity*, std::pair<SceneRecord*, size_t>>::iterator it = s_sceneEntityIndex.find(entity);
+	if(it == s_sceneEntityIndex.end())
+		return;
+	it->second.first->entities[it->second.second] = nil;
+	s_sceneEntityIndex.erase(it);
+}
+
+void
+CFileLoader::ReplaceSceneEntity(CEntity *from, CEntity *to)
+{
+	std::unordered_map<CEntity*, std::pair<SceneRecord*, size_t>>::iterator it = s_sceneEntityIndex.find(from);
+	if(it == s_sceneEntityIndex.end())
+		return;
+
+	std::pair<SceneRecord*, size_t> where = it->second;
+	where.first->entities[where.second] = to;
+	s_sceneEntityIndex.erase(it);
+	s_sceneEntityIndex[to] = where;
+}
+
+void
+CFileLoader::ClearScenes(void)
+{
+	s_sceneEntityIndex.clear();
+	s_scenes.clear();
+	s_recording = nil;
+}
+
+void
+CFileLoader::ReloadModScenes(void)
+{
+	int rebuilt = 0;
+	int buildingsBefore = CPools::GetBuildingPool()->GetNoOfUsedSpaces();
+	int dummiesBefore = CPools::GetDummyPool()->GetNoOfUsedSpaces();
+
+	for(std::map<std::string, SceneRecord>::iterator it = s_scenes.begin(); it != s_scenes.end(); ++it){
+		SceneRecord &scene = it->second;
+		if(!scene.reloadable || scene.source.empty())
+			continue;
+
+		char resolved[260];
+		if(!CModLoader::Resolve(it->first.c_str(), resolved, sizeof(resolved)))
+			continue;	// no mod provides this IPL any more, leave the map alone
+		if(scene.source == resolved && scene.stamp == SceneStamp(resolved))
+			continue;	// unchanged
+
+		// still openable? a mod that was switched off may have taken it away
+		int fd = CFileMgr::OpenFile(it->first.c_str(), "rb");
+		if(fd <= 0){
+			debug("mods: %s is gone, leaving its objects\n", it->first.c_str());
+			continue;
+		}
+		CFileMgr::CloseFile(fd);
+
+		int count = (int)scene.entities.size();
+		int kept = 0;
+		for(int i = 0; i < count; i++){
+			CEntity *entity = scene.entities[i];
+			if(!SceneEntityPresent(entity)){
+				// promoted to a real object while the game ran; it owns itself now
+				kept++;
+				continue;
+			}
+			CWorld::Remove(entity);
+			s_sceneEntityIndex.erase(entity);
+			delete entity;
+		}
+		if(kept > 0)
+			debug("mods: %s: %d objects were replaced at runtime and kept\n", it->first.c_str(), kept);
+		scene.entities.clear();
+
+		s_instancesOnly = true;
+		LoadScene(it->first.c_str());
+		s_instancesOnly = false;
+
+		debug("mods: %s rebuilt, %d objects\n", it->first.c_str(), (int)scene.entities.size());
+		rebuilt++;
+	}
+
+	// like the end of a level load: put the dynamic objects back on the ground
+	if(rebuilt > 0)
+		CWorld::RepositionCertainDynamicObjects();
+
+	debug("mods: %d mod map files rebuilt, buildings %d -> %d, dummies %d -> %d\n",
+		rebuilt, buildingsBefore, CPools::GetBuildingPool()->GetNoOfUsedSpaces(),
+		dummiesBefore, CPools::GetDummyPool()->GetNoOfUsedSpaces());
+}
+
 void
 CFileLoader::LoadScene(const char *filename)
 {
@@ -1251,13 +1427,33 @@ CFileLoader::LoadScene(const char *filename)
 	int fd;
 	int section;
 	int pathType, pathIndex;
-
 	section = NONE;
 	pathIndex = -1;
+
+	std::string sceneKey = SceneKey(filename);
+	SceneRecord &scene = s_scenes[sceneKey];
+	for(size_t i = 0; i < scene.entities.size(); i++)
+		s_sceneEntityIndex.erase(scene.entities[i]);
+	scene.entities.clear();
+	scene.reloadable = true;
+	scene.source.clear();
+	scene.stamp = 0;
+
+	char resolved[260];
+	if(CModLoader::Resolve(sceneKey.c_str(), resolved, sizeof(resolved))){
+		scene.source = resolved;
+		scene.stamp = SceneStamp(resolved);
+	}
+	s_recording = &scene;
+
 	debug("Creating objects from %s...\n", filename);
 
 	fd = CFileMgr::OpenFile(filename, "rb");
 	assert(fd > 0);
+	if(fd <= 0){
+		s_recording = nil;
+		return;
+	}
 	for(line = CFileLoader::LoadLine(fd); line; line = CFileLoader::LoadLine(fd)){
 		if(*line == '\0' || *line == '#')
 			continue;
@@ -1276,19 +1472,21 @@ CFileLoader::LoadScene(const char *filename)
 			LoadObjectInstance(line);
 			break;
 		case ZONE:
-			LoadZone(line);
+			if(!s_instancesOnly) LoadZone(line);
 			break;
 		case CULL:
-			LoadCullZone(line);
+			if(!s_instancesOnly) LoadCullZone(line);
 			break;
 		case OCCL:
-			LoadOcclusionVolume(line);
+			if(!s_instancesOnly) LoadOcclusionVolume(line);
 			break;
 		case PICK:
 			// unused
-			LoadPickup(line);
+			if(!s_instancesOnly) LoadPickup(line);
 			break;
 		case PATH:
+			if(s_instancesOnly)
+				break;
 			if(pathIndex == -1){
 				LoadPathHeader(line, pathType);
 				pathIndex = 0;
@@ -1307,6 +1505,7 @@ CFileLoader::LoadScene(const char *filename)
 		}
 	}
 	CFileMgr::CloseFile(fd);
+	s_recording = nil;
 
 	debug("Finished loading IPL\n");
 }
@@ -1411,6 +1610,13 @@ CFileLoader::LoadObjectInstance(const char *line)
 			entity->bIsVisible = false;
 		entity->m_level = CTheZones::GetLevelFromPosition(&entity->GetPosition());
 		entity->m_area = area;
+	}
+
+	if(s_recording != nil){
+		s_sceneEntityIndex[entity] = std::make_pair(s_recording, s_recording->entities.size());
+		s_recording->entities.push_back(entity);
+		if(entity->IsBuilding() && ((CBuilding*)entity)->GetIsATreadable())
+			s_recording->reloadable = false;
 	}
 
 	RwMatrixDestroy(xform);

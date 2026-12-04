@@ -240,7 +240,9 @@ public:
 	void PreparePathDataForType(uint8 type, CTempNode *tempnodes, CPathInfoForObject *objectpathinfo,
 		float maxdist, CPathInfoForObject *detachednodes, int32 numDetached);
 
-	bool IsPathObject(int id) { return id < PATHNODESIZE && (InfoForTileCars[id*12].type != 0 || InfoForTilePeds[id*12].type != 0); }
+	// nil once the path data has been prepared, so nothing loaded after the
+	// level can call this: a map object created later is a plain building
+	bool IsPathObject(int id) { return InfoForTileCars != nil && InfoForTilePeds != nil && id < PATHNODESIZE && (InfoForTileCars[id*12].type != 0 || InfoForTilePeds[id*12].type != 0); }
 
 	float CalcRoadDensity(float x, float y);
 	bool TestForPedTrafficLight(CPathNode *n1, CPathNode *n2);

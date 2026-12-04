@@ -6,6 +6,7 @@
 #include "Population.h"
 #include "CopPed.h"
 #include "Wanted.h"
+#include "FileLoader.h"
 #include "FileMgr.h"
 #include "Gangs.h"
 #include "ModelIndices.h"
@@ -933,6 +934,7 @@ CPopulation::ConvertToRealObject(CDummyObject *dummy)
 	if (!obj)
 		return;
 
+	CFileLoader::ReplaceSceneEntity(dummy, obj);
 	CWorld::Remove(dummy);
 	delete dummy;
 	CWorld::Add(obj);

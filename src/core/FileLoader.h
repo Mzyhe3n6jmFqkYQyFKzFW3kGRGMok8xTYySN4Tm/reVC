@@ -1,6 +1,8 @@
 #ifndef __GTA_FILELOADER_H__
 #define __GTA_FILELOADER_H__
 
+class CEntity;
+
 class CFileLoader
 {
 	static char ms_line[256];
@@ -37,6 +39,24 @@ public:
 
 	static void LoadScene(const char *filename);
 	static void LoadObjectInstance(const char *line);
+
+	// Rebuilds the objects of the mod-provided IPLs whose file changed, without
+	// reloading the level. Only the inst section is re-applied: zones, cull
+	// zones, occlusion, paths and pickups are global lists with no undo, so
+	// changes there still wait for a level load.
+	static void ReloadModScenes(void);
+
+	// An object of a scene was deleted by the game (a dummy promoted to a real
+	// object), so a rebuild must not touch it any more.
+	static void ForgetSceneEntity(CEntity *entity);
+
+	// The same, but the scene follows the new entity instead: a promoted dummy
+	// becomes a real object that the rebuild should still take away.
+	static void ReplaceSceneEntity(CEntity *from, CEntity *to);
+
+	// The world is being torn down: forget every scene and its objects without
+	// touching them, the engine frees the pools itself.
+	static void ClearScenes(void);
 	static void LoadZone(const char *line);
 	static void LoadCullZone(const char *line);
 	static void LoadPickup(const char *line);
