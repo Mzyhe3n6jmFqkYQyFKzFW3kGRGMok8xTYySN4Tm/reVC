@@ -62,11 +62,19 @@ WriteStack(FILE *f, HANDLE process, CONTEXT *ctx)
 static bool s_inCrashHandler;
 
 static void
+EnsureDumpFolder(void)
+{
+	CreateDirectoryA(REVC_DUMP_DIR, nil);
+}
+
+static void
 WriteDump(EXCEPTION_POINTERS *info, const char *reason)
 {
 	if (s_inCrashHandler)
 		return;
 	s_inCrashHandler = true;
+
+	EnsureDumpFolder();
 
 	SYSTEMTIME st;
 	GetLocalTime(&st);
@@ -82,7 +90,7 @@ WriteDump(EXCEPTION_POINTERS *info, const char *reason)
 		RtlCaptureContext(&ctx);
 
 	// minidump
-	sprintf(path, "%s.dmp", base);
+	sprintf(path, "%s\\%s.dmp", REVC_DUMP_DIR, base);
 	HANDLE hFile = CreateFileA(path, GENERIC_WRITE, 0, nil, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nil);
 	if (hFile != INVALID_HANDLE_VALUE) {
 		MINIDUMP_EXCEPTION_INFORMATION mei;
@@ -97,7 +105,7 @@ WriteDump(EXCEPTION_POINTERS *info, const char *reason)
 	}
 
 	// text log
-	sprintf(path, "%s.txt", base);
+	sprintf(path, "%s\\%s.txt", REVC_DUMP_DIR, base);
 	FILE *f = fopen(path, "w");
 	if (f) {
 		fprintf(f, "reVC crash\nreason: %s\n", reason ? reason : "(none)");
@@ -132,7 +140,22 @@ CrashFilter(EXCEPTION_POINTERS *info)
 
 void InstallCrashHandler(void)
 {
+	EnsureDumpFolder();
 	SetUnhandledExceptionFilter(CrashFilter);
+}
+
+void SetupDiagnostics(void)
+{
+	CreateDirectoryA(REVC_LOG_DIR, nil);
+	EnsureDumpFolder();
+
+	// stdout gets the log, stderr is pointed at the same stream so the two
+	// never fight over the file offset.
+	if(freopen(REVC_LOG_DIR "\\reVC.log", "w", stdout))
+		*stderr = *stdout;
+	setvbuf(stdout, nil, _IONBF, 0);
+
+	InstallCrashHandler();
 }
 
 void WriteCrashDumpNow(const char *reason)
@@ -142,6 +165,7 @@ void WriteCrashDumpNow(const char *reason)
 
 #else
 
+void SetupDiagnostics(void) {}
 void InstallCrashHandler(void) {}
 void WriteCrashDumpNow(const char *reason) { (void)reason; }
 
