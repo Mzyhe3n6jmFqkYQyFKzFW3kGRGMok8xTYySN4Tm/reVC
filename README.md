@@ -85,13 +85,21 @@ fixed; `FIX_BUGS_64` is always on.
 
 The original engine classifies water in a fixed grid tied to the 6000x6000
 world, which breaks as soon as the map is bigger. Water is now one world-space
-raster of land: `data/watermask.toml` says where it sits and which water levels
-exist, and the raster itself is `data/waters/defaultmask.png` (black land, white
-sea). The engine compiles that picture into `data/waters/defaultmask.bin` and
-recompiles it whenever the picture is newer, so the picture is the file to edit.
-A point outside the raster is open sea, so there is no grid size and no
-assumption that the map is a copy of Vice City: a custom map just paints its
-land into the picture.
+raster of land: `data/watermask.toml` places one or more pictures and names the
+water levels, and the pictures live in `data/waters/` (black land, white sea).
+The engine compiles each picture into a `.bin` next to it and recompiles that
+whenever the picture is newer, so the picture is the file to edit. A point
+outside every placement is open sea, so there is no grid size and no assumption
+that the map is a copy of Vice City: a custom map just paints its land.
+
+    levels = [6.0]
+
+    [[mask]]
+    image = "waters/defaultmask.png"
+    origin = [-2448.0, -2048.0]
+
+The same picture can be listed several times at different origins (a copy of the
+map), and several pictures can be used; later entries win where they overlap.
 
 The converted files are required: the engine no longer reads `waterpro.dat`, and
 without `data/watermask.toml` and the picture every point is open sea. To convert
