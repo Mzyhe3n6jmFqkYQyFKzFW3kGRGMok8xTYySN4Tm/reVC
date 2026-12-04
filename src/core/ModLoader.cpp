@@ -72,6 +72,13 @@ static std::unordered_map<std::string, std::string> s_filesByName;
 static std::vector<std::string> s_levelFiles;
 // loose model files from the last scan, so a reload can notice removals
 static std::vector<std::string> s_loosePaths;
+// fake text files (.fxt), in apply order: the game's own folder first, then
+// each mod
+static std::vector<std::string> s_textFiles;
+// path relative to the mod -> the mod that provides it, for the conflict log
+static std::unordered_map<std::string, std::string> s_fileOwners;
+// file patterns the active profile keeps out of the mods
+static std::vector<std::string> s_ignorePatterns;
 
 // -nomods / -mod <name>[=<priority>] from the command line
 static bool s_noMods;
@@ -143,6 +150,18 @@ GetApplyOrder(std::vector<int32> &order)
 	}
 }
 
+static bool WildcardMatch(const char *pattern, const char *name);
+
+// True when the active profile asked for this file to be left out.
+static bool
+IsIgnored(const std::string &key)
+{
+	for(size_t i = 0; i < s_ignorePatterns.size(); i++)
+		if(WildcardMatch(s_ignorePatterns[i].c_str(), key.c_str()))
+			return true;
+	return false;
+}
+
 static void
 ScanDirectory(ModInfo &mod, const std::string &relative, int depth)
 {
@@ -171,10 +190,21 @@ ScanDirectory(ModInfo &mod, const std::string &relative, int depth)
 		std::string key = child;
 		NormalizePath(key);
 
+		// a profile can keep a file out of a mod without editing the mod
+		if(IsIgnored(key)){
+			debug("mods: %s ignores %s\n", mod.name.c_str(), key.c_str());
+			continue;
+		}
+
 		// the level file is merged, not opened through this map
 		if(key != "data\\gta_vc.dat"){
 			// later mods win, so simply overwrite
+			std::unordered_map<std::string, std::string>::iterator previous = s_fileOwners.find(key);
+			if(previous != s_fileOwners.end())
+				debug("mods: %s from %s replaces the one from %s\n",
+					key.c_str(), mod.name.c_str(), previous->second.c_str());
 			s_files[key] = full;
+			s_fileOwners[key] = mod.name;
 
 			size_t slash = key.find_last_of('\\');
 			std::string name = slash == std::string::npos ? key : key.substr(slash + 1);
@@ -207,7 +237,10 @@ ClearModData(void)
 {
 	s_files.clear();
 	s_filesByName.clear();
+	s_fileOwners.clear();
 	s_levelFiles.clear();
+	s_textFiles.clear();
+	s_ignorePatterns.clear();
 }
 
 static void
@@ -270,6 +303,37 @@ ScanMods(void)
 	std::sort(s_mods, s_mods + s_numMods, [](const ModInfo &a, const ModInfo &b){ return a.name < b.name; });
 }
 
+// Every .fxt under this folder, recursive. They are fake text, so unlike the
+// other files several of them add up instead of one winning.
+static void
+CollectTextFiles(const std::string &dir, std::vector<std::string> &out, int depth = 0)
+{
+	WIN32_FIND_DATAA found;
+	HANDLE h = FindFirstFileA((dir + "\\*.*").c_str(), &found);
+	if(h == INVALID_HANDLE_VALUE)
+		return;
+
+	do {
+		if(strcmp(found.cFileName, ".") == 0 || strcmp(found.cFileName, "..") == 0)
+			continue;
+		if(found.cFileName[0] == '.')
+			continue;
+
+		std::string path = dir + "\\" + found.cFileName;
+		if(found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY){
+			if(depth < MAX_SCAN_DEPTH)
+				CollectTextFiles(path, out, depth + 1);
+			continue;
+		}
+
+		const char *dot = strrchr(found.cFileName, '.');
+		if(dot != nil && _stricmp(dot, ".fxt") == 0)
+			out.push_back(path);
+	} while(FindNextFileA(h, &found));
+
+	FindClose(h);
+}
+
 static void
 BuildModData(void)
 {
@@ -286,6 +350,20 @@ BuildModData(void)
 
 		// in apply order, so a log reader can see which mod sits on top
 		debug("mods: applying %s, priority %d\n", mod.name.c_str(), mod.priority);
+	}
+
+	// fake text: the game's own folder first, then each mod in apply order
+	{
+		std::vector<std::string> files;
+		CollectTextFiles(Rooted("TEXT"), files);
+		std::sort(files.begin(), files.end());
+		s_textFiles.insert(s_textFiles.end(), files.begin(), files.end());
+	}
+	for(size_t n = 0; n < order.size(); n++){
+		std::vector<std::string> files;
+		CollectTextFiles(s_mods[order[n]].path, files);
+		std::sort(files.begin(), files.end());
+		s_textFiles.insert(s_textFiles.end(), files.begin(), files.end());
 	}
 
 	s_loosePaths.clear();
@@ -442,7 +520,7 @@ WildcardMatch(const char *pattern, const char *name)
 
 // One list of names from a profile, applied to the switch of every mod it names.
 static void
-SetModsFromList(toml::node *list, bool on, const char *what)
+SetModsFromList(toml::node *list, bool on, const char *profile, const char *what)
 {
 	if(list == nil || !list->is_array())
 		return;
@@ -460,25 +538,40 @@ SetModsFromList(toml::node *list, bool on, const char *what)
 			}
 		}
 		if(!any)
-			debug("mods: profile %s %s no mod named %s\n", s_profile.c_str(), what, name->c_str());
+			debug("mods: profile %s %s no mod named %s\n", profile, what, name->c_str());
 	}
 }
 
 // A profile is a set of overrides on top of the mod table, plus a switch that
 // turns everything off. It is how a mod collection gets loaded as a set without
-// editing every entry by hand.
+// editing every entry by hand. Parents are applied first, so this profile can
+// override everything they set.
 static void
-ApplyProfile(toml::table &config)
+ApplyProfileTable(toml::table &config, const std::string &name, int depth)
 {
+	if(depth > 8){
+		debug("mods: profile %s inherits too deeply\n", name.c_str());
+		return;
+	}
+
 	toml::node *profiles = config.get("profiles");
 	if(profiles == nil || !profiles->is_table())
 		return;
-	toml::node *node = profiles->as_table()->get(s_profile);
+	toml::node *node = profiles->as_table()->get(name);
 	if(node == nil || !node->is_table()){
-		debug("mods: no profile named %s, using the mod table as is\n", s_profile.c_str());
+		debug("mods: no profile named %s\n", name.c_str());
 		return;
 	}
 	toml::table *profile = node->as_table();
+
+	toml::node *parents = profile->get("parents");
+	if(parents != nil && parents->is_array()){
+		for(toml::node &entry : *parents->as_array()){
+			auto parent = entry.value<std::string>();
+			if(parent && *parent != name)
+				ApplyProfileTable(config, *parent, depth + 1);
+		}
+	}
 
 	bool ignoreAll = false;
 	GetValue(profile, "ignore_all_mods", &ignoreAll);
@@ -488,13 +581,26 @@ ApplyProfile(toml::table &config)
 	if(ignoreAll){
 		for(int32 i = 0; i < s_numMods; i++)
 			s_mods[i].enabled = 0;
-		debug("mods: profile %s excludes every mod\n", s_profile.c_str());
+		debug("mods: profile %s excludes every mod\n", name.c_str());
 	}
 
 	// include is how a profile says "only these": it runs after the all-off
 	// switch above, and exclude takes names back out of that list
-	SetModsFromList(profile->get("include"), true, "includes");
-	SetModsFromList(profile->get("exclude"), false, "excludes");
+	SetModsFromList(profile->get("include"), true, name.c_str(), "includes");
+	SetModsFromList(profile->get("exclude"), false, name.c_str(), "excludes");
+
+	// files kept out of the mods, matched against the path inside the mod
+	toml::node *ignored = profile->get("ignore_files");
+	if(ignored != nil && ignored->is_array()){
+		for(toml::node &entry : *ignored->as_array()){
+			auto pattern = entry.value<std::string>();
+			if(!pattern)
+				continue;
+			std::string normalized = *pattern;
+			NormalizePath(normalized);
+			s_ignorePatterns.push_back(normalized);
+		}
+	}
 
 	toml::node *modsNode = profile->get("mods");
 	if(modsNode == nil || !modsNode->is_table())
@@ -514,6 +620,13 @@ ApplyProfile(toml::table &config)
 		if(GetValue(overrides, "enabled", &enabled))
 			s_mods[mod].enabled = enabled ? 1 : 0;
 	}
+}
+
+static void
+ApplyProfile(toml::table &config)
+{
+	s_ignorePatterns.clear();
+	ApplyProfileTable(config, s_profile, 0);
 	debug("mods: profile %s applied\n", s_profile.c_str());
 }
 
@@ -882,6 +995,20 @@ CModLoader::GetLevelFile(int index)
 	if(index < 0 || index >= (int)s_levelFiles.size())
 		return nil;
 	return s_levelFiles[index].c_str();
+}
+
+int
+CModLoader::GetTextFileCount(void)
+{
+	return (int)s_textFiles.size();
+}
+
+const char *
+CModLoader::GetTextFile(int index)
+{
+	if(index < 0 || index >= (int)s_textFiles.size())
+		return nil;
+	return s_textFiles[index].c_str();
 }
 
 void

@@ -134,12 +134,27 @@ On top of the mod table there are profiles, which override it as a set:
     [profiles.custom]
     include = ["tommys", "hud_*"]
     exclude = ["hud_debug"]
+    ignore_files = ["models/old/*.txd", "data/*.dat"]
+
+    [profiles.combo]
+    parents = ["custom"]
+    include = ["extra"]
 
 Every mod table in `[profiles.<name>.mods.<mod>]` applies on top of `[[mod]]`.
 Besides those, `exclude_all = true` (also known as `ignore_all_mods`) turns every
 mod off, `include` turns names back on and `exclude` turns names off; both accept
 `*` and `?`, and run in that order, so a profile is either "everything but these"
 or "only these". A mod named in a list that does not exist is logged.
+
+`parents` applies another profile first, so the child overrides it; the chain is
+followed recursively and stops at depth eight. `ignore_files` keeps files out of
+the mods the same way: the pattern is matched against the path inside the mod
+(`models/old/thing.txd`), with the same `*` and `?`, and the ignored file is
+never registered. It is how a profile disables part of a mod without editing it.
+
+When two mods give the same file, the log says which one won:
+
+    mods: models\test.dff from beta replaces the one from alpha
 
 Pick a profile with the `profile` key, `-modprof <name>`, or the first row of the
 Mods page; the command line wins and locks the row. Saving the config rewrites
@@ -149,6 +164,28 @@ also written into that profile so the profile does not undo it.
 
 Nothing is ever written to the game files, and removing the folder uninstalls
 the mod. Renaming the folder disables everything.
+
+### Text
+
+A mod can replace the whole text table like any other file: a file at
+`mods/<mod>/TEXT/AMERICAN.GXT` wins over the game's for that language. Adding or
+changing a few lines does not need a binary GXT editor, though: `.fxt` files are
+plain text, one `KEY value` per line, `#` starting a comment:
+
+    # mods/hud/text/menu.fxt
+    FEP_OPT SETTINGS
+    FEP_STG NEW GAME
+
+Every `.fxt` in the game's `TEXT/` folder and anywhere inside a mod is read at
+startup, in apply order (the game folder first, then the mods), and a later line
+wins a key. They are looked up before the GXT, so a line overrides it, and a line
+with no value blanks the key out. Keys are the same seven characters the game
+uses. The lines are sorted once after loading and looked up with a binary search,
+so a lookup costs a couple of comparisons, the same as a GXT key: adding
+thousands of lines does not make drawing slower, it only makes startup read them.
+
+The engine's own menu keys (`FET_MOD`, `FEO_MOD`, `MEN_MPF`, `MEN_MPG`, `MEN_MPR`)
+are checked first and cannot be overridden by a file.
 
 Data files that the loader knows how to merge are not replaced wholesale.
 `data/handling.cfg` is read as the game's own file followed by every mod's file
