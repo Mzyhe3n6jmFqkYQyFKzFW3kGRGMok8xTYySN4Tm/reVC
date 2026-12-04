@@ -1,4 +1,7 @@
-# Written by utils/waterpro.py. The cells are in waters/defaultmask.png.
-origin = [-2448, -2048]
-size = [128, 128]
+# Written by utils/waterpro.py. The picture can be edited;
+# its cells are rebuilt when it is newer than the .bin.
 levels = [6]
+
+[[mask]]
+image = "waters/defaultmask.png"
+origin = [-2448, -2048]

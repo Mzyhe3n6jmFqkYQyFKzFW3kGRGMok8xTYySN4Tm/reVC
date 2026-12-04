@@ -30,6 +30,7 @@
 #include "RenderBuffer.h"
 #include "toml.hpp"
 #include <string>
+#include <vector>
 #include <rwcore.h>
 #include <rpworld.h>
 #include <rpmatfx.h>
@@ -273,19 +274,26 @@ FreeWaterMask(void)
 	CWaterLevel::ms_nWaterMaskHeight = 0;
 }
 
-// data/watermask.toml places the raster, data/waters/defaultmask.png carries it:
+// data/watermask.toml places pictures of the water mask:
 //
-//     origin <world x> <world y>   corner of the mask's first cell
-//     size <width> <height>        in cells, for the .bin below
-//     image <path>                 or a PNG, which also gives the size
-//     level <z>                    repeatable, 0 is the sea
+//     levels = [6.0]
 //
-// The PNG is the same picture watermaskpng.py writes: black is land, white is
-// level 0, (255, 255-32i, 0) is level i. With an image there is no .bin to keep
-// in sync; the picture is decoded when the level loads.
+//     [[mask]]
+//     image = "waters/defaultmask.png"   relative to data/
+//     origin = [-2448.0, -2048.0]        world corner of the first cell
 //
-// There is no grid size and no instance list: a point inside the raster uses
-// the cell it lands in, everything else is open sea.
+// The same picture can be placed several times and several pictures can be
+// used; a cell outside every placement is open sea. Each picture keeps its
+// cells in a .bin next to it, rebuilt when the picture is newer.
+struct WaterMaskPlacement
+{
+	std::string image;
+	float originX;
+	float originY;
+};
+
+// Black is land, white is level 0, (255, 255-32i, 0) is level i; a drawn
+// picture with other colours goes by brightness.
 static int8
 WaterMaskColour(int r, int g, int b)
 {
@@ -296,21 +304,18 @@ WaterMaskColour(int r, int g, int b)
 	for(int level = 1; level < 8; level++)
 		if(r == 255 && g == Max(0, 255 - 32*level) && b == 0)
 			return level;
-	// a drawn image, go by brightness
 	return (r + g + b) / 3 < 128 ? NO_WATER : 0;
 }
 
-// data/waters holds the picture and the cells compiled from it. A mod can
-// replace either like any other file.
-#define MASK_IMAGE  "data\\waters\\defaultmask.png"
-#define MASK_BINARY "data\\waters\\defaultmask.bin"
-
-static bool LoadWaterMaskConfig(float *originX, float *originY, int32 *width, int32 *height);
-
+// Image paths in the TOML are relative to data/, and a mod can provide them
+// like any other file.
 static void
-ResolveWaterPath(const char *relative, char *out, int outSize)
+ResolveWaterPath(const char *name, char *out, int outSize)
 {
+	char relative[FILEMGR_PATH_SIZE];
 	char resolved[FILEMGR_PATH_SIZE];
+
+	snprintf(relative, sizeof(relative), "data\\%s", name);
 
 	if(CModLoader::Resolve(relative, resolved, sizeof(resolved)))
 		snprintf(out, outSize, "%s", resolved);
@@ -331,150 +336,124 @@ WaterFileStamp(const char *path, uint64 *stamp)
 	return true;
 }
 
-static bool
-WriteWaterMaskBinary(const char *path, int32 width, int32 height)
+// The cells of one picture, cached next to it as "WMK1", width, height, cells.
+static void
+MaskCachePath(const char *imagePath, char *out, int outSize)
 {
-	FILE *f = fopen(path, "wb");
-	if(f == nil)
-		return false;
-
-	size_t want = (size_t)width * height;
-	size_t wrote = fwrite(CWaterLevel::ms_pWaterMask, 1, want, f);
-	fclose(f);
-	return wrote == want;
+	snprintf(out, outSize, "%s", imagePath);
+	char *dot = strrchr(out, '.');
+	if(dot != nil)
+		strcpy(dot, ".bin");
+	else
+		strcat(out, ".bin");
 }
 
-// The cells compiled from the picture. The picture wins when it is newer, so
-// editing the PNG is enough to change the mask.
 static bool
-LoadMaskBinary(int32 width, int32 height)
+ReadMaskCache(const char *path, int8 **cells, int32 *width, int32 *height)
 {
-	char bin[FILEMGR_PATH_SIZE];
-	char png[FILEMGR_PATH_SIZE];
-	uint64 binStamp, pngStamp;
-
-	ResolveWaterPath(MASK_BINARY, bin, sizeof(bin));
-	ResolveWaterPath(MASK_IMAGE, png, sizeof(png));
-
-	FILE *f = fopen(bin, "rb");
+	FILE *f = fopen(path, "rb");
 	if(f == nil)
 		return false;
 
-	fseek(f, 0, SEEK_END);
-	long size = ftell(f);
-	fseek(f, 0, SEEK_SET);
+	char magic[4];
+	int32 w, h;
 
-	bool havePng = WaterFileStamp(png, &pngStamp);
-
-	if(size != (long)width * height || !WaterFileStamp(bin, &binStamp) ||
-	   (havePng && pngStamp > binStamp)){
+	if(fread(magic, 1, 4, f) != 4 || memcmp(magic, "WMK1", 4) != 0 ||
+	   fread(&w, 4, 1, f) != 1 || fread(&h, 4, 1, f) != 1 || w <= 0 || h <= 0){
 		fclose(f);
 		return false;
 	}
 
-	if(!AllocWaterMask(width, height)){
+	int8 *buf = (int8*)malloc((size_t)w * h);
+	if(buf == nil || fread(buf, 1, (size_t)w * h, f) != (size_t)w * h){
+		free(buf);
 		fclose(f);
 		return false;
 	}
 
-	size_t got = fread(CWaterLevel::ms_pWaterMask, 1, size, f);
 	fclose(f);
-
-	if(got != (size_t)size){
-		FreeWaterMask();
-		return false;
-	}
-
-	printf("water mask: %dx%d from %s\n", width, height, MASK_BINARY);
+	*cells = buf;
+	*width = w;
+	*height = h;
 	return true;
 }
 
-// Black is land, white is level 0, (255, 255-32i, 0) is level i; a drawn
-// picture with other colours goes by brightness. The result is written back as
-// the cells, so the next start does not decode the picture again.
-static bool
-CompileMaskFromPNG(int32 width, int32 height)
+static void
+WriteMaskCache(const char *path, const int8 *cells, int32 width, int32 height)
 {
-	char png[FILEMGR_PATH_SIZE];
-	char bin[FILEMGR_PATH_SIZE];
+	FILE *f = fopen(path, "wb");
+	if(f == nil)
+		return;
 
-	ResolveWaterPath(MASK_IMAGE, png, sizeof(png));
+	fwrite("WMK1", 1, 4, f);
+	fwrite(&width, 4, 1, f);
+	fwrite(&height, 4, 1, f);
+	fwrite(cells, 1, (size_t)width * height, f);
+	fclose(f);
+}
 
-	FILE *probe = fopen(png, "rb");
-	if(probe == nil)
+// One picture's cells, from its cache when the picture did not change since,
+// otherwise decoded from the PNG and written back.
+static bool
+LoadMaskPicture(const char *imageName, int8 **cells, int32 *width, int32 *height)
+{
+	char imagePath[FILEMGR_PATH_SIZE];
+	char cachePath[FILEMGR_PATH_SIZE];
+	uint64 imageStamp, cacheStamp;
+
+	ResolveWaterPath(imageName, imagePath, sizeof(imagePath));
+	MaskCachePath(imagePath, cachePath, sizeof(cachePath));
+
+	bool haveImage = WaterFileStamp(imagePath, &imageStamp);
+
+	if(ReadMaskCache(cachePath, cells, width, height)){
+		if(!haveImage ||
+		   (WaterFileStamp(cachePath, &cacheStamp) && cacheStamp >= imageStamp))
+			return true;
+
+		// the picture is newer than the cells compiled from it
+		free(*cells);
+		*cells = nil;
+	}
+
+	if(!haveImage){
+		printf("watermask: %s is missing\n", imageName);
 		return false;
-	fclose(probe);
+	}
 
-	RwImage *image = rw::readPNG(png);
+	RwImage *image = rw::readPNG(imagePath);
 	if(image == nil){
-		printf("watermask: cannot decode %s\n", MASK_IMAGE);
+		printf("watermask: cannot decode %s\n", imageName);
 		return false;
 	}
 
 	bool ok = false;
 
-	if(image->width != width || image->height != height)
-		printf("watermask: %s is %dx%d, watermask.toml says %dx%d\n",
-		       MASK_IMAGE, image->width, image->height, width, height);
-	else if(image->depth != 24 && image->depth != 32)
-		printf("watermask: %s has depth %d, need RGB or RGBA\n", MASK_IMAGE, image->depth);
-	else if(AllocWaterMask(width, height)){
-		int bytes = image->depth / 8;
-		for(int x = 0; x < width; x++)
-			for(int y = 0; y < height; y++){
-				uint8 *p = image->pixels + (y*width + x) * bytes;
-				MaskCell(x, y) = WaterMaskColour(p[0], p[1], p[2]);
-			}
-		ok = true;
-	}
+	if((image->depth == 24 || image->depth == 32) && image->width > 0 && image->height > 0){
+		int8 *buf = (int8*)malloc((size_t)image->width * image->height);
+		if(buf != nil){
+			int bytes = image->depth / 8;
+			for(int x = 0; x < image->width; x++)
+				for(int y = 0; y < image->height; y++){
+					uint8 *p = image->pixels + (y*image->width + x) * bytes;
+					buf[x*image->height + y] = WaterMaskColour(p[0], p[1], p[2]);
+				}
+			*cells = buf;
+			*width = image->width;
+			*height = image->height;
+			WriteMaskCache(cachePath, buf, *width, *height);
+			ok = true;
+		}
+	}else
+		printf("watermask: %s is %dx%d depth %d, need an RGB or RGBA PNG\n",
+		       imageName, image->width, image->height, image->depth);
 
 	image->destroy();
-
-	if(!ok)
-		return false;
-
-	ResolveWaterPath(MASK_BINARY, bin, sizeof(bin));
-	if(!WriteWaterMaskBinary(bin, width, height))
-		printf("watermask: could not write %s, the picture will be decoded again\n",
-		       MASK_BINARY);
-
-	printf("water mask: %dx%d from %s\n", width, height, MASK_IMAGE);
-	return true;
+	return ok;
 }
 
-
-static void
-InitialiseWaterMask(void)
-{
-	float originX = 0.0f, originY = 0.0f;
-	int32 width = 0, height = 0;
-
-	if(!LoadWaterMaskConfig(&originX, &originY, &width, &height)){
-		printf("watermask: data/watermask.toml is missing, everything is open sea\n");
-		return;
-	}
-
-	CWaterLevel::ms_nWaterMaskX0 = WaterCellX(originX);
-	CWaterLevel::ms_nWaterMaskY0 = WaterCellY(originY);
-
-	if(LoadMaskBinary(width, height) || CompileMaskFromPNG(width, height))
-		return;
-
-	printf("watermask: %s is missing or not usable, everything is open sea\n",
-	       MASK_IMAGE);
-}
-
-// data/watermask.toml places the mask and names its water levels:
-//
-//     origin = [-2448.0, -2048.0]   corner of the mask's first cell
-//     size = [128, 128]             in cells; the picture has to match
-//     levels = [6.0]                0 is the sea
-//
-// The picture and the cells it compiles to are data/waters/defaultmask.png and
-// .bin. There is no grid size and no instance list: a point inside the mask uses
-// the cell it lands in, everything outside is open sea.
 static bool
-LoadWaterMaskConfig(float *originX, float *originY, int32 *width, int32 *height)
+LoadWaterMaskConfig(std::vector<WaterMaskPlacement> &placements)
 {
 	toml::table config;
 	std::string path = std::string(CFileMgr::GetRootDirName()) + "data\\watermask.toml";
@@ -485,17 +464,6 @@ LoadWaterMaskConfig(float *originX, float *originY, int32 *width, int32 *height)
 		return false;
 	}
 
-	toml::array *origin = config["origin"].as_array();
-	toml::array *size = config["size"].as_array();
-
-	if(origin == nil || origin->size() < 2 || size == nil || size->size() < 2)
-		return false;
-
-	*originX = (float)(*origin)[0].value_or(0.0);
-	*originY = (float)(*origin)[1].value_or(0.0);
-	*width = (int32)(*size)[0].value_or(0);
-	*height = (int32)(*size)[1].value_or(0);
-
 	CWaterLevel::ms_nNoOfWaterLevels = 0;
 	if(toml::array *levels = config["levels"].as_array())
 		for(auto &z : *levels)
@@ -503,7 +471,99 @@ LoadWaterMaskConfig(float *originX, float *originY, int32 *width, int32 *height)
 				CWaterLevel::ms_aWaterZs[CWaterLevel::ms_nNoOfWaterLevels++] =
 					(float)z.value_or(0.0);
 
-	return *width > 0 && *height > 0;
+	toml::array *masks = config["mask"].as_array();
+	if(masks == nil)
+		return false;
+
+	for(auto &entry : *masks){
+		toml::table *mask = entry.as_table();
+		if(mask == nil)
+			continue;
+
+		std::string image = (*mask)["image"].value_or(std::string());
+		toml::array *origin = (*mask)["origin"].as_array();
+
+		if(image.empty() || origin == nil || origin->size() < 2){
+			printf("watermask: a [[mask]] entry needs image and origin\n");
+			continue;
+		}
+
+		WaterMaskPlacement placement;
+		placement.image = image;
+		placement.originX = (float)(*origin)[0].value_or(0.0);
+		placement.originY = (float)(*origin)[1].value_or(0.0);
+		placements.push_back(placement);
+	}
+
+	return !placements.empty();
+}
+
+static void
+InitialiseWaterMask(void)
+{
+	struct LoadedMask
+	{
+		int8 *cells;
+		int32 width, height;
+		int32 x0, y0;
+	};
+
+	std::vector<WaterMaskPlacement> placements;
+	if(!LoadWaterMaskConfig(placements)){
+		printf("watermask: data/watermask.toml is missing or has no [[mask]]\n");
+		return;
+	}
+
+	std::vector<LoadedMask> loaded;
+	int32 minX = 0x7fffffff, minY = 0x7fffffff;
+	int32 maxX = -0x7fffffff, maxY = -0x7fffffff;
+
+	for(size_t i = 0; i < placements.size(); i++){
+		LoadedMask mask;
+
+		if(!LoadMaskPicture(placements[i].image.c_str(), &mask.cells, &mask.width, &mask.height))
+			continue;
+
+		mask.x0 = WaterCellX(placements[i].originX);
+		mask.y0 = WaterCellY(placements[i].originY);
+
+		if(mask.x0 < minX) minX = mask.x0;
+		if(mask.y0 < minY) minY = mask.y0;
+		if(mask.x0 + mask.width > maxX) maxX = mask.x0 + mask.width;
+		if(mask.y0 + mask.height > maxY) maxY = mask.y0 + mask.height;
+
+		loaded.push_back(mask);
+	}
+
+	if(loaded.empty()){
+		printf("watermask: no picture could be loaded, everything is open sea\n");
+		return;
+	}
+
+	if(!AllocWaterMask(maxX - minX, maxY - minY)){
+		for(size_t i = 0; i < loaded.size(); i++)
+			free(loaded[i].cells);
+		return;
+	}
+
+	CWaterLevel::ms_nWaterMaskX0 = minX;
+	CWaterLevel::ms_nWaterMaskY0 = minY;
+
+	// in file order, so a later placement wins where two of them overlap
+	for(size_t i = 0; i < loaded.size(); i++){
+		LoadedMask &mask = loaded[i];
+
+		for(int32 x = 0; x < mask.width; x++)
+			for(int32 y = 0; y < mask.height; y++)
+				MaskCell(mask.x0 - minX + x, mask.y0 - minY + y) =
+					mask.cells[x*mask.height + y];
+
+		free(mask.cells);
+	}
+
+	printf("water mask: %dx%d at (%d,%d), %d placements, %d levels\n",
+	       maxX - minX, maxY - minY, minX, minY, (int)loaded.size(),
+	       CWaterLevel::ms_nNoOfWaterLevels);
 }
 
 void

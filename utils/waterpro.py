@@ -2,19 +2,19 @@
 """Convert waterpro.dat into the water mask the engine reads.
 
 Water is one world-space raster of land, and everything outside it is open sea.
-This tool makes that raster from the classic waterpro.dat page, stamped once per
-map copy, and writes it as a picture:
+This tool turns the classic waterpro.dat page into the picture the engine uses,
+and writes the placement file that says where that picture sits:
 
     python waterpro.py                          # just the one map
     python waterpro.py --offset 0 0 --offset 8000 8000   # plus a copy
 
-    data/watermask.toml                placement and levels
+    data/watermask.toml                one [[mask]] per placement
     data/waters/defaultmask.png        the picture, black land / white sea
 
-The engine compiles the picture into data/waters/defaultmask.bin on the next
-level load and recompiles it whenever the picture is newer, so the .bin is not
-written here. Offsets must be multiples of the 32 unit cell; the map builder
-already works in those units (see iploffset.py).
+The same picture is reused for every offset, so copies of the map do not make
+bigger pictures. The engine compiles each picture into a .bin next to it and
+rebuilds that when the picture is newer. Offsets must be multiples of the 32
+unit cell; the map builder already works in those units (see iploffset.py).
 
 waterpro.dat itself is only an input now: the engine does not read it, and the
 converted files are required for water to exist at all.
@@ -32,6 +32,8 @@ PAGE = 128
 
 WATERPRO_SIZE = 4 + 48 * 4 + 48 * 16 + 64 * 64 + 128 * 128
 
+IMAGE = 'waters/defaultmask.png'
+
 
 def read_waterpro(path):
     with open(path, 'rb') as f:
@@ -45,18 +47,6 @@ def read_waterpro(path):
     levels = list(struct.unpack_from('<48f', data, 4))[:count]
     page = data[4 + 48 * 4 + 48 * 16 + 64 * 64:]
     return levels, page
-
-
-def stamp(mask, width, height, page, cell_x, cell_y):
-    for x in range(PAGE):
-        row = x * PAGE
-        mx = cell_x + x
-        if mx < 0 or mx >= width:
-            continue
-        for y in range(PAGE):
-            my = cell_y + y
-            if 0 <= my < height:
-                mask[mx * height + my] = page[row + y]
 
 
 def main():
@@ -74,48 +64,23 @@ def main():
     levels, page = read_waterpro(args.levels or args.waterpro)
 
     offsets = args.offset or [(0.0, 0.0)]
-    cells = []
+    placements = []
     for dx, dy in offsets:
-        cx = dx / CELL
-        cy = dy / CELL
-        if cx != int(cx) or cy != int(cy):
+        if dx % CELL or dy % CELL:
             raise SystemExit('offset %g %g is not a multiple of the %d unit cell'
                              % (dx, dy, CELL))
-        cells.append((int(cx), int(cy)))
-
-    min_x = min(c[0] for c in cells)
-    min_y = min(c[1] for c in cells)
-    max_x = max(c[0] + PAGE for c in cells)
-    max_y = max(c[1] + PAGE for c in cells)
-
-    width = max_x - min_x
-    height = max_y - min_y
-
-    # sea everywhere, then each copy's page (land included) on top
-    mask = bytearray(width * height)
-    for cx, cy in cells:
-        stamp(mask, width, height, page, cx - min_x, cy - min_y)
-
-    origin_x = PAGE_ORIGIN_X + min_x * CELL
-    origin_y = PAGE_ORIGIN_Y + min_y * CELL
+        placements.append((PAGE_ORIGIN_X + dx, PAGE_ORIGIN_Y + dy))
 
     waters = os.path.join(args.out, 'waters')
     os.makedirs(waters, exist_ok=True)
 
-    dat = os.path.join(args.out, 'watermask.toml')
-    with open(dat, 'w', newline='\n') as f:
-        f.write('# Written by utils/waterpro.py. The cells are in waters/defaultmask.png.\n')
-        f.write('origin = [%.0f, %.0f]\n' % (origin_x, origin_y))
-        f.write('size = [%d, %d]\n' % (width, height))
-        f.write('levels = [%s]\n' % ', '.join('%g' % z for z in levels))
-
     from PIL import Image
 
-    img = Image.new('RGB', (width, height))
+    img = Image.new('RGB', (PAGE, PAGE))
     pixels = img.load()
-    for x in range(width):
-        for y in range(height):
-            value = mask[x * height + y]
+    for x in range(PAGE):
+        for y in range(PAGE):
+            value = page[x * PAGE + y]
             if value >= 0x80:
                 pixels[x, y] = (0, 0, 0)
             elif value == 0:
@@ -126,9 +91,16 @@ def main():
     png = os.path.join(waters, 'defaultmask.png')
     img.save(png)
 
-    land = sum(1 for v in mask if v >= 0x80)	# NO_WATER is -128
-    print('%s: %dx%d cells at (%.0f,%.0f), %d levels, %d land cells'
-          % (png, width, height, origin_x, origin_y, len(levels), land))
+    with open(os.path.join(args.out, 'watermask.toml'), 'w', newline='\n') as f:
+        f.write('# Written by utils/waterpro.py. The picture can be edited;\n')
+        f.write('# its cells are rebuilt when it is newer than the .bin.\n')
+        f.write('levels = [%s]\n' % ', '.join('%g' % z for z in levels))
+        for ox, oy in placements:
+            f.write('\n[[mask]]\n')
+            f.write('image = "%s"\n' % IMAGE)
+            f.write('origin = [%.0f, %.0f]\n' % (ox, oy))
+
+    print('%s: %d placements, %d levels' % (png, len(placements), len(levels)))
 
 
 if __name__ == '__main__':
