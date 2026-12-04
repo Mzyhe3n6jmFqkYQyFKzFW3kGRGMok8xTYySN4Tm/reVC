@@ -500,6 +500,14 @@ of retail Vice City (`gta_vc.set`) is neither read nor written any more;
 - `.asi` plugins and CLEO scripts are not loaded; code has to be built in.
 - `audio/` is not merged at the sample level: a mod replaces a whole streamed
   file or the whole sound bank, it cannot add one sound to a bank.
+- Water can still be *seen* where the game says there is no water. Seen at the
+  Washington Mall garage and its ramp, around (-200, -1384) and (-225, -1384),
+  from the upper level (z ~ 8-9) looking at a floor below the water line: a
+  sheet of water lies over the floor, and the `Water` debug dump reports the
+  cell as land, so nothing in the game treats it as water. It is a rendering
+  problem, not the mask. The far water and the horizon ring now draw exactly
+  per cell, so it comes from somewhere else and is still open; it does not
+  affect gameplay.
 
 ## Contributing
 
