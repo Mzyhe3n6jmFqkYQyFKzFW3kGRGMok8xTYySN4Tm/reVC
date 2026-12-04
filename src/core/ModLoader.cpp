@@ -155,6 +155,26 @@ GetApplyOrder(std::vector<int32> &order)
 
 static bool WildcardMatch(const char *pattern, const char *name);
 
+// The level file is merged into the game's own gta_vc.dat, never opened as a
+// replacement, so the name it has to be found under is listed here. ModLoader
+// puts it at data\gta_vc.dat, an archive unpacked over the game folder has it in
+// the root, and the older map mods ship the same lines as gta_vc.dat.txt.
+static const char *s_levelFileNames[] = {
+	"data\\gta_vc.dat",
+	"data\\gta_vc.dat.txt",
+	"gta_vc.dat",
+	"gta_vc.dat.txt",
+};
+
+static bool
+IsLevelFileName(const std::string &key)
+{
+	for(size_t i = 0; i < sizeof(s_levelFileNames)/sizeof(s_levelFileNames[0]); i++)
+		if(key == s_levelFileNames[i])
+			return true;
+	return false;
+}
+
 // True when the active profile asked for this file to be left out.
 static bool
 IsIgnored(const std::string &key)
@@ -200,7 +220,7 @@ ScanDirectory(ModInfo &mod, const std::string &relative, int depth)
 		}
 
 		// the level file is merged, not opened through this map
-		if(key != "data\\gta_vc.dat"){
+		if(!IsLevelFileName(key)){
 			// later mods win, so simply overwrite
 			std::unordered_map<std::string, std::string>::iterator previous = s_fileOwners.find(key);
 			if(previous != s_fileOwners.end())
@@ -402,9 +422,15 @@ BuildModData(void)
 		ModInfo &mod = s_mods[order[n]];
 		ScanDirectory(mod, "", 0);
 
-		std::string levelFile = mod.path + "\\data\\gta_vc.dat";
-		if(FileExists(levelFile))
-			s_levelFiles.push_back(levelFile);
+		// every level file the mod has, so an archive unpacked into the root and
+		// a ModLoader folder both work without the mod being reorganised
+		for(size_t f = 0; f < sizeof(s_levelFileNames)/sizeof(s_levelFileNames[0]); f++){
+			std::string levelFile = mod.path + "\\" + s_levelFileNames[f];
+			if(FileExists(levelFile)){
+				s_levelFiles.push_back(levelFile);
+				debug("mods: %s adds level file %s\n", mod.name.c_str(), s_levelFileNames[f]);
+			}
+		}
 
 		// in apply order, so a log reader can see which mod sits on top
 		debug("mods: applying %s, priority %d\n", mod.name.c_str(), mod.priority);
@@ -1049,7 +1075,7 @@ CModLoader::Resolve(const char *path, char *out, int outSize)
 
 	// the level file is merged, never replaced, and mod files themselves are
 	// opened by their own path
-	if(key == "data\\gta_vc.dat")
+	if(IsLevelFileName(key))
 		return false;
 	if(key.compare(0, sizeof(MODS_DIR), MODS_DIR "\\") == 0)
 		return false;
@@ -1261,6 +1287,25 @@ CModLoader::RegisterLooseFiles(void)
 
 		CStreaming::RegisterLooseFile(it->second.c_str());
 	}
+}
+
+// The streaming buffers are allocated from the biggest file found in a DIR
+// folder, because a loose file is read into a channel buffer in one piece. A
+// mod's own loose files are read the same way, so they have to be counted too,
+// or a texture larger than the buffer can never be loaded.
+uint32
+CModLoader::GetLargestLooseFileSectors(void)
+{
+	uint32 biggest = 0;
+	for(size_t i = 0; i < s_loosePaths.size(); i++){
+		WIN32_FILE_ATTRIBUTE_DATA attributes;
+		if(!GetFileAttributesExA(s_loosePaths[i].c_str(), GetFileExInfoStandard, &attributes))
+			continue;
+		uint32 sectors = ((uint32)attributes.nFileSizeLow + CDSTREAM_SECTOR_SIZE - 1) / CDSTREAM_SECTOR_SIZE;
+		if(sectors > biggest)
+			biggest = sectors;
+	}
+	return biggest;
 }
 
 void

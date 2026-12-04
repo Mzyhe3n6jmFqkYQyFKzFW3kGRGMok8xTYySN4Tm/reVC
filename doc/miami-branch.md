@@ -101,6 +101,19 @@ is somewhere else. Menus read their own pointer and are not affected.
     mods/<mod>/models/...        dff/txd/col/ifp become loose streaming
     mods/<mod>/<name>.img        an extra archive, with its .dir next to it
 
+A mod that was packed for the Mod Loader plugin runs unchanged, because the
+folder does not have to mirror the game path exactly:
+
+    gta_vc.dat, gta_vc.dat.txt   merged like data/gta_vc.dat (an archive
+                                 unpacked over the game folder has it in the
+                                 root, old VC map mods ship it as .txt)
+    gta3.img/<model>.dff/.txd    loose models, as if they were in models/,
+                                 which is how every VC map mod ships them
+
+The lines a mod adds to `gta_vc.dat` name paths such as
+`DATA\MAPS\freeway\Expressway.IDE`; every file a mod provides is looked up by
+that same path, so its own IDE, IPL and COL files are the ones that open.
+
 Mods are found by scanning `mods/` at startup, which the game creates if it is missing.
 Each one has a priority and a switch, kept in `mods/mods.toml` (created on the
 first run):
@@ -280,7 +293,8 @@ the model id only exists once the IDE has been read.
 
 * Loose models, textures and collisions are read through the same channels as
   `gta3.img`, but a loose file has to fit in one channel buffer, so the buffer
-  is sized from the largest file in every `DIR` directory at startup.
+  is sized from the largest file in every `DIR` directory at startup, and from
+  the largest loose file a mod ships, which is usually its texture dictionary.
 * The streaming budget used to be half of the free physical memory at startup.
   That collapses to the 65 MB floor on a busy machine (the engine then
   discards and re-reads models during a load) and grows to gigabytes on a big

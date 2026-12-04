@@ -177,6 +177,10 @@ CFileLoader::LoadLevel(const char *filename)
 				for(int i = 0; i < MODELINFOSIZE; i++)
 					if(CModelInfo::GetModelInfo(i))
 						CModelInfo::GetModelInfo(i)->ConvertAnimFileIndex();
+				// Init2() cleared the position and size of every model, which is
+				// what a loose file lives in. The mods have to be put back now
+				// that the IDE entries they point at exist.
+				CModLoader::RegisterLooseFiles();
 				objectsLoaded = true;
 			}
 			PUSH_MEMID(MEMID_WORLD);
@@ -216,6 +220,9 @@ CFileLoader::LoadLevel(const char *filename)
 		processLine(text);
 	}
 
+	// the main level: models come from loose mod files once the IDEs defined
+	// them (the IPL pass below registers them again, because CStreaming::Init
+	// clears every model's position and size)
 	if(isMainLevel)
 		CModLoader::RegisterLooseFiles();
 

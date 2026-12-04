@@ -100,6 +100,11 @@ public:
 	// Register dff/txd/col/ifp from every mod as loose streaming files.
 	static void RegisterLooseFiles(void);
 
+	// Largest loose mod file, in cd sectors. The streaming buffers are
+	// allocated before any loose file is registered, so the size has to be
+	// known up front or a big mod texture cannot be read at all.
+	static uint32 GetLargestLooseFileSectors(void);
+
 	// Archives a mod ships, added next to gta3.img and read once streaming is
 	// ready for their directories.
 	static void AddImages(void);
