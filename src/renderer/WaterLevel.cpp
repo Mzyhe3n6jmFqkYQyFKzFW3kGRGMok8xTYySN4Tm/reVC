@@ -299,11 +299,76 @@ LoadWaterPro(int8 *page)
 // data/watermask.dat places the raster, data/watermask.bin carries it:
 //
 //     origin <world x> <world y>   corner of the mask's first cell
-//     size <width> <height>        in cells
+//     size <width> <height>        in cells, for the .bin below
+//     image <path>                 or a PNG, which also gives the size
 //     level <z>                    repeatable, 0 is the sea
+//
+// The PNG is the same picture watermaskpng.py writes: black is land, white is
+// level 0, (255, 255-32i, 0) is level i. With an image there is no .bin to keep
+// in sync; the picture is decoded when the level loads.
 //
 // There is no grid size and no instance list: a point inside the raster uses
 // the cell it lands in, everything else is open sea.
+static int8
+WaterMaskColour(int r, int g, int b)
+{
+	if(r == 0 && g == 0 && b == 0)
+		return NO_WATER;
+	if(r == 255 && g == 255 && b == 255)
+		return 0;
+	for(int level = 1; level < 8; level++)
+		if(r == 255 && g == Max(0, 255 - 32*level) && b == 0)
+			return level;
+	// a drawn image, go by brightness
+	return (r + g + b) / 3 < 128 ? NO_WATER : 0;
+}
+
+static bool
+LoadWaterMaskImage(const char *name)
+{
+	char path[FILEMGR_PATH_SIZE];
+	char resolved[FILEMGR_PATH_SIZE];
+
+	// the image follows the same rule as every other file a mod can replace
+	if(CModLoader::Resolve(name, resolved, sizeof(resolved)))
+		strcpy(path, resolved);
+	else
+		sprintf(path, "%s%s", CFileMgr::GetRootDirName(), name);
+
+	// readPNG asserts when the file is missing, so look before calling it
+	FILE *probe = fopen(path, "rb");
+	if(probe == nil){
+		printf("watermask: cannot open %s\n", path);
+		return false;
+	}
+	fclose(probe);
+
+	RwImage *image = rw::readPNG(path);
+	if(image == nil){
+		printf("watermask: cannot decode %s\n", name);
+		return false;
+	}
+
+	bool ok = false;
+
+	if((image->depth == 24 || image->depth == 32) && image->width > 0 && image->height > 0){
+		if(AllocWaterMask(image->width, image->height)){
+			int bytes = image->depth / 8;
+			for(int x = 0; x < image->width; x++)
+				for(int y = 0; y < image->height; y++){
+					uint8 *p = image->pixels + (y*image->width + x) * bytes;
+					MaskCell(x, y) = WaterMaskColour(p[0], p[1], p[2]);
+				}
+			ok = true;
+		}
+	}else
+		printf("watermask: %s is %dx%d depth %d, need an RGB or RGBA PNG\n",
+		       name, image->width, image->height, image->depth);
+
+	image->destroy();
+	return ok;
+}
+
 static bool
 LoadWaterMaskFile(void)
 {
@@ -313,6 +378,9 @@ LoadWaterMaskFile(void)
 	int32 width = 0, height = 0;
 	int32 levels = 0;
 	bool haveOrigin = false;
+	char imageName[FILEMGR_PATH_SIZE];
+
+	imageName[0] = '\0';
 
 	CFileMgr::SetDir("");
 	hFile = CFileMgr::OpenFile("DATA\\watermask.dat", "r");
@@ -332,6 +400,8 @@ LoadWaterMaskFile(void)
 				haveOrigin = true;
 		}else if(_stricmp(key, "size") == 0){
 			sscanf(line, "%*s %d %d", &width, &height);
+		}else if(_stricmp(key, "image") == 0){
+			sscanf(line, "%*s %255s", imageName);
 		}else if(_stricmp(key, "level") == 0){
 			float z;
 			if(levels < 48 && sscanf(line, "%*s %f", &z) == 1)
@@ -347,34 +417,46 @@ LoadWaterMaskFile(void)
 
 	CFileMgr::CloseFile(hFile);
 
-	if(!haveOrigin || width <= 0 || height <= 0)
+	if(!haveOrigin)
 		return false;
 
 	CWaterLevel::ms_nNoOfWaterLevels = levels;
 	CWaterLevel::ms_nWaterMaskX0 = WaterCellX(originX);
 	CWaterLevel::ms_nWaterMaskY0 = WaterCellY(originY);
 
-	if(!AllocWaterMask(width, height))
-		return false;
+	if(imageName[0] != '\0'){
+		if(!LoadWaterMaskImage(imageName))
+			return false;
+	}else{
+		if(width <= 0 || height <= 0){
+			printf("watermask.dat has neither an image nor a size\n");
+			return false;
+		}
 
-	hFile = CFileMgr::OpenFile("DATA\\watermask.bin", "rb");
-	if(hFile <= 0){
-		FreeWaterMask();
-		return false;
+		if(!AllocWaterMask(width, height))
+			return false;
+
+		hFile = CFileMgr::OpenFile("DATA\\watermask.bin", "rb");
+		if(hFile <= 0){
+			FreeWaterMask();
+			return false;
+		}
+
+		bool ok = CFileMgr::Read(hFile, (char*)CWaterLevel::ms_pWaterMask, width*height) == (size_t)(width*height);
+		CFileMgr::CloseFile(hFile);
+
+		if(!ok){
+			printf("watermask.bin does not match the size in watermask.dat\n");
+			FreeWaterMask();
+			return false;
+		}
 	}
 
-	bool ok = CFileMgr::Read(hFile, (char*)CWaterLevel::ms_pWaterMask, width*height) == (size_t)(width*height);
-	CFileMgr::CloseFile(hFile);
-
-	if(!ok){
-		printf("watermask.bin does not match the size in watermask.dat\n");
-		FreeWaterMask();
-		return false;
-	}
-
-	printf("water mask: %dx%d cells at (%d,%d), %d levels\n",
-	       width, height, CWaterLevel::ms_nWaterMaskX0, CWaterLevel::ms_nWaterMaskY0,
-	       CWaterLevel::ms_nNoOfWaterLevels);
+	printf("water mask: %dx%d cells at (%d,%d), %d levels%s\n",
+	       CWaterLevel::ms_nWaterMaskWidth, CWaterLevel::ms_nWaterMaskHeight,
+	       CWaterLevel::ms_nWaterMaskX0, CWaterLevel::ms_nWaterMaskY0,
+	       CWaterLevel::ms_nNoOfWaterLevels,
+	       imageName[0] != '\0' ? ", from a PNG" : "");
 	return true;
 }
 
@@ -404,6 +486,8 @@ BuildWaterMaskFromWaterPro(void)
 	CWaterLevel::ms_nWaterMaskX0 = 0;
 	CWaterLevel::ms_nWaterMaskY0 = 0;
 	printf("Water page loaded from waterpro.dat\n");
+	printf("watermask: waterpro.dat is the legacy page; utils/watermask.py "
+	       "--image data/watermask.png converts it\n");
 	return true;
 }
 
