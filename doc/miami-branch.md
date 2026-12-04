@@ -25,6 +25,12 @@ Build (premake writes v143 into the solution, the machine only has v145):
 `vendor/librw` points at a fork of librw; the texture upload bug that made
 textures come out wrong is fixed there, not here.
 
+The project builds as C++23, the newest standard this toolset names (C++26 only
+exists behind `/std:c++latest`, which moves with the compiler). MSVC switches
+on `/permissive-` for C++20 and later, and this code base predates that
+strictness in about a hundred places (string literals passed as `char *`), so
+the project passes `/permissive` explicitly.
+
 ## A map that is much larger than Vice City
 
 * The map used to be a fixed 6000x6000 rectangle with a 4000x4000 playable
