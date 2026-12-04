@@ -3073,93 +3073,17 @@ CMenuManager::LoadAllTextures()
 void
 CMenuManager::LoadSettings()
 {
-	CFileMgr::SetDirMyDocuments();
-	int fileHandle = CFileMgr::OpenFile("gta_vc.set", "r");
-
+	// The settings are reVC.toml. The binary gta_vc.set of the retail build is
+	// not read: it was a dump of a fixed struct, this build never writes one,
+	// and every value in it has a name in the settings file now.
+	CFileMgr::SetDir("");
 	int32 prevLang = m_PrefsLanguage;
 	MousePointerStateHelper.bInvertVertically = true;
 	CMBlur::BlurOn = false;
 
-	// 50 is silly
-	char headerText[50];
-	int someVersion = 0;
-	bool fileIsValid = true;
-
-	if (fileHandle) {
-		CFileMgr::Read(fileHandle, headerText, 29);
-
-		if (strncmp(headerText, TopLineEmptyFile, sizeof(TopLineEmptyFile) - 1) == 0) {
-			fileIsValid = false;
-		} else {
-			CFileMgr::Seek(fileHandle, 0, 0);
-			CFileMgr::Read(fileHandle, (char*)&someVersion, sizeof(someVersion));
-		}
-		if (fileIsValid && someVersion >= 3) {
-			ControlsManager.LoadSettings(fileHandle);
-#ifdef IMPROVED_VIDEOMODE
-			CFileMgr::Read(fileHandle, (char*)&m_nPrefsWidth, sizeof(m_nPrefsWidth));
-			CFileMgr::Read(fileHandle, (char*)&m_nPrefsHeight, sizeof(m_nPrefsHeight));
-			CFileMgr::Read(fileHandle, (char*)&m_nPrefsDepth, sizeof(m_nPrefsDepth));
-			CFileMgr::Read(fileHandle, (char*)&m_nPrefsWindowed, sizeof(m_nPrefsWindowed));
-			CFileMgr::Read(fileHandle, (char*)&m_nPrefsSubsystem, sizeof(m_nPrefsSubsystem));
-			if(m_nPrefsWindowed != 0 && m_nPrefsWindowed != 1){
-				// garbage data from vanilla settings file
-				// let skeleton find something
-				m_nPrefsWidth = 0;
-				m_nPrefsHeight = 0;
-				m_nPrefsDepth = 0;
-				m_nPrefsWindowed = 0;
-				m_nPrefsSubsystem = 0;
-			}
-			m_nSelectedScreenMode = m_nPrefsWindowed;
-#else
-			CFileMgr::Read(fileHandle, gString, 20);
-#endif
-			CFileMgr::Read(fileHandle, gString, 20);
-			CFileMgr::Read(fileHandle, gString, 4);
-			CFileMgr::Read(fileHandle, gString, 4);
-			CFileMgr::Read(fileHandle, gString, 1);
-#ifdef LEGACY_MENU_OPTIONS
-			CFileMgr::Read(fileHandle, (char*)&m_PrefsVsyncDisp, 1);
-			CFileMgr::Read(fileHandle, (char*)&CMBlur::BlurOn, 1);
-#else
-			CFileMgr::Read(fileHandle, gString, 1);
-			CFileMgr::Read(fileHandle, gString, 1);
-#endif
-			CFileMgr::Read(fileHandle, (char*)&TheCamera.m_bHeadBob, 1);
-			CFileMgr::Read(fileHandle, (char*)&TheCamera.m_fMouseAccelHorzntl, 4);
-			CFileMgr::Read(fileHandle, (char*)&MousePointerStateHelper.bInvertVertically, 1);
-			CFileMgr::Read(fileHandle, (char*)&CVehicle::m_bDisableMouseSteering, 1);
-			CFileMgr::Read(fileHandle, (char*)&m_PrefsSfxVolume, 1);
-			CFileMgr::Read(fileHandle, (char*)&m_PrefsMusicVolume, 1);
-			CFileMgr::Read(fileHandle, (char*)&m_PrefsMP3BoostVolume, 1);
-			CFileMgr::Read(fileHandle, (char*)&m_PrefsRadioStation, 1);
-			CFileMgr::Read(fileHandle, (char*)&m_PrefsSpeakers, 1);
-			CFileMgr::Read(fileHandle, (char*)&m_nPrefsAudio3DProviderIndex, 1);
-			CFileMgr::Read(fileHandle, (char*)&m_PrefsDMA, 1);
-			CFileMgr::Read(fileHandle, (char*)&m_PrefsBrightness, 2);
-			CFileMgr::Read(fileHandle, (char*)&m_PrefsLOD, sizeof(m_PrefsLOD));
-			CFileMgr::Read(fileHandle, (char*)&m_PrefsShowSubtitles, 1);
-			CFileMgr::Read(fileHandle, (char*)&m_PrefsUseWideScreen, 1);
-			CFileMgr::Read(fileHandle, (char*)&m_PrefsFrameLimiter, 1);
-			CFileMgr::Read(fileHandle, (char*)&m_nDisplayVideoMode, 1);
-			CFileMgr::Read(fileHandle, m_PrefsSkinFile, 256);
-			CFileMgr::Read(fileHandle, (char*)&m_ControlMethod, 1);
-			CFileMgr::Read(fileHandle, (char*)&m_PrefsLanguage, 1);
-			CFileMgr::Read(fileHandle, (char*)&m_PrefsShowHud, 1);
-			CFileMgr::Read(fileHandle, (char*)&m_PrefsRadarMode, 1);
-			CFileMgr::Read(fileHandle, (char*)&m_PrefsShowLegends, 1);
-		}
-	}
-
-	CFileMgr::CloseFile(fileHandle);
-	CFileMgr::SetDir("");
-
-#ifdef LOAD_INI_SETTINGS
 	if (LoadINISettings()) {
 		LoadINIControllerSettings();
 	}
-#endif
 
 #ifdef FIX_BUGS
 	TheCamera.m_fMouseAccelVertical = TheCamera.m_fMouseAccelHorzntl + 0.0005f;
