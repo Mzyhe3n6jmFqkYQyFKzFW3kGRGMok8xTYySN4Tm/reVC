@@ -125,12 +125,15 @@ CFileLoader::LoadLevel(const char *filename)
 		savedTxd = RwTexDictionaryCreate();
 		RwTexDictionarySetCurrent(savedTxd);
 	}
-	fd = CFileMgr::OpenFile(filename, "r");
-	assert(fd > 0);
-
 	// Only the main level file gets the mod data. LoadLevel also runs for
 	// DEFAULT.DAT, and merging there would load every map IDE a second time.
 	bool isMainLevel = CGeneral::faststricmp(GetFilename(filename), "GTA_VC.DAT") == 0;
+
+	// A mod can replace the whole level file in its override.toml; its file is
+	// then the base and the game's own gta_vc.dat is not read at all.
+	const char *replacedLevel = isMainLevel ? CModLoader::GetOverrideFile("data\\gta_vc.dat") : nil;
+	fd = CFileMgr::OpenFile(replacedLevel ? replacedLevel : filename, "r");
+	assert(fd > 0);
 
 	// The whole file is read first: the passes below need it, because the
 	// loose models of a mod are registered between the IDE and IPL lines.
