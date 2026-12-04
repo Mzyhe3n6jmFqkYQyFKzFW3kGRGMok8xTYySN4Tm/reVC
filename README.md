@@ -153,15 +153,19 @@ The folder layout is the one [Mod Loader](https://github.com/thelink2012/modload
 by LINK/2012 defined for GTA III, Vice City and San Andreas, and this loader is
 written to read it. It is not that plugin: it is compiled into the engine, so
 nothing is injected and no `.asi` is loaded, and no code from it is used here —
-the behaviour was written against the format, in this source tree. A mod that only
-ships game files (models, textures, map data, text, audio) works the same way it
-does with the plugin; a mod that ships a DLL/ASI, a CLEO script or a limit
-adjuster does not, because there is no plugin host to run it. When something in
-that format does not work here, the bug is in this loader.
+the behaviour was written against the format, in this source tree.
 
-The profile idea (including `include`/`exclude`, `parents` and `exclusive_mods`)
-follows the plugin's profiles, and `mods.toml` is this branch's own file format
-for them.
+A mod that only ships game files (models, textures, map data, text, audio) is
+installed the same way it is with the plugin. What does not work is what needs a
+program to run: a DLL/ASI, a CLEO script, a limit adjuster. The plugin also reads
+data lines out of a mod's readme on install; that is not done here, so a mod whose
+files are only described in its readme has to be put in place by hand first.
+When something in that format does not work here, the bug is in this loader.
+
+The profile keys follow the plugin's `Profiles.*` sections (`Parents`,
+`IncludeMods`, `IgnoreMods`, `ExclusiveMods`, `IgnoreFiles`, `Priority`), and
+`-modprof` is the same argument; `mods.toml` is this branch's file format for
+them, and `UseIfModule` is not implemented.
 
 Mods are found by scanning `mods/` at startup, which the game creates if it is
 missing. Each one has a priority and a switch, kept in `mods/mods.toml` (created
