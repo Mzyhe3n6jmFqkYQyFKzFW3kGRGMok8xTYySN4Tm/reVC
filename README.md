@@ -85,21 +85,27 @@ fixed; `FIX_BUGS_64` is always on.
 
 The original engine classifies water in a fixed grid tied to the 6000x6000
 world, which breaks as soon as the map is bigger. Water is now one world-space
-raster of land: `data/watermask.toml` places one or more pictures and names the
-water levels, and the pictures live in `data/waters/` (black land, white sea).
-The engine compiles each picture into a `.bin` next to it and recompiles that
-whenever the picture is newer, so the picture is the file to edit. A point
-outside every placement is open sea, so there is no grid size and no assumption
-that the map is a copy of Vice City: a custom map just paints its land.
+raster of land: `data/watermask.toml` places one or more pictures, and the
+pictures live in `data/water/` (black land, white sea). The engine compiles each
+picture into a `.bin` next to it and recompiles that whenever the picture is
+newer, so the picture is the file to edit. A point outside every placement is
+open sea, so there is no grid size and no assumption that the map is a copy of
+Vice City: a custom map just paints its land.
 
-    levels = [6.0]
+    levels = [6.0]                      # shared by every picture
 
     [[mask]]
-    image = "waters/defaultmask.png"
-    origin = [-2448.0, -2048.0]
+    image  = "water/defaultmask.png"    # relative to data/
+    origin = [-2448.0, -2048.0]         # world corner of the first cell
+    levels = [6.0, 0.0]                 # optional, this picture's own table
+    sea    = 6.0                        # optional, water around this picture
 
-The same picture can be listed several times at different origins (a copy of the
-map), and several pictures can be used; later entries win where they overlap.
+A picture colour is an index into its `levels`: white is 0, (255, 255-32i, 0)
+is i, black is land. `sea` is the height of the open water around the picture
+and defaults to `levels[0]`, so a copy of the map keeps its own sea all the way
+out; where two pictures are near, the nearest one owns the water. The same
+picture can be listed several times at different origins, and several pictures
+can be used; later entries win where they overlap.
 
 The converted files are required: the engine no longer reads `waterpro.dat`, and
 without `data/watermask.toml` and the picture every point is open sea. To convert

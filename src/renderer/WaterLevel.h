@@ -6,11 +6,12 @@
 #define WATER_Z_OFFSET (0.5f)
 
 #define NO_WATER -128
+// Inside the raster but not covered by any picture; the nearest picture's sea
+// answers for it. Distinct from NO_WATER, which is a cell that says "land".
+#define MASK_GAP (-2)
 
-// One water page is the original waterpro.dat mask: 128x128 cells of 32 units,
-// covering the whole original world. The world is made of map instances that
-// all share that page, and anything no page covers is open sea, so the water
-// has no extent of its own.
+// The classic waterpro.dat page: 128x128 cells of 32 units. Only the converter
+// uses it now; the game reads data/watermask.toml and the pictures it places.
 #define WATER_PAGE_SIZE       128
 
 #define MAX_SMALL_SECTORS      384
