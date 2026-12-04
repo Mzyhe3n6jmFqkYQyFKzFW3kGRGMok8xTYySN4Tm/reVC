@@ -195,10 +195,11 @@ CustomFrontendOptionsPopulate(void)
 #endif
 
 #ifdef LOAD_INI_SETTINGS
-#include "toml.h"
+#include "toml.hpp"
 
-// The settings file is TOML. A file written before the switch (reVC.ini) is
-// read once and rewritten in the new format on the next save.
+// The settings file is TOML, parsed with toml++. A file written before the
+// switch (reVC.ini) is read once by the small INI reader below and written
+// back out as TOML on the next save.
 #ifdef __APPLE__
 static const char *
 GetINIFilePath()
@@ -214,7 +215,7 @@ static const char kSettingsFile[] = "reVC.toml";
 static const char kLegacySettingsFile[] = "reVC.ini";
 #endif
 
-toml::Document cfg;
+toml::table cfg;
 
 #ifdef __APPLE__
 static const char *SettingsFile(void)
@@ -227,162 +228,301 @@ static const char *SettingsFile(void)
 static const char *SettingsFile(void) { return kSettingsFile; }
 #endif
 
+// The section a setting belongs to, created on first use. toml::table's
+// operator[] is a view, so growing the document goes through this.
+static toml::table &
+Section(const char *cat)
+{
+	if(toml::node *node = cfg.get(cat); node != nil && node->is_table())
+		return *node->as_table();
+	cfg.insert_or_assign(cat, toml::table{});
+	return *cfg.get(cat)->as_table();
+}
+
+// Puts a value read from the old INI into the document with the type the text
+// looks like. Keeping everything as a string would still work (the readers
+// convert from text) but it would write a file full of '640' strings.
+static void
+StoreLegacyValue(toml::table &section, const std::string &key, const std::string &value)
+{
+	if(value == "true" || value == "false"){
+		section.insert_or_assign(key, value == "true");
+		return;
+	}
+
+	if(!value.empty()){
+		size_t i = (value[0] == '-' || value[0] == '+') ? 1 : 0;
+		bool digits = i < value.size();
+		for(; digits && i < value.size(); i++)
+			if(!isdigit((unsigned char)value[i]))
+				digits = false;
+		if(digits){
+			section.insert_or_assign(key, (int64_t)strtoll(value.c_str(), nil, 10));
+			return;
+		}
+	}
+
+	char *end = nil;
+	double number = strtod(value.c_str(), &end);
+	if(end != nil && *end == '\0' && value.find_first_of(".eE") != std::string::npos){
+		section.insert_or_assign(key, number);
+		return;
+	}
+
+	section.insert_or_assign(key, value);
+}
+
+// The old settings file was INI: the same sections and keys, but values were
+// written without quotes, which is not valid TOML. This reads it once so that
+// switching formats does not throw away bindings and window mode.
+#ifndef __APPLE__
+static bool
+ReadLegacyIni(const char *path)
+{
+	FILE *f = fopen(path, "r");
+	if(f == nil)
+		return false;
+
+	std::string section;
+	char buf[4096];
+	while(fgets(buf, sizeof(buf), f)){
+		std::string line = buf;
+		while(!line.empty() && (line[line.size()-1] == '\n' || line[line.size()-1] == '\r'))
+			line.erase(line.size()-1);
+
+		size_t first = line.find_first_not_of(" \t");
+		if(first == std::string::npos || line[first] == '#' || line[first] == ';')
+			continue;
+		size_t last = line.find_last_not_of(" \t");
+		line = line.substr(first, last - first + 1);
+
+		if(line[0] == '['){
+			size_t close = line.find(']');
+			if(close == std::string::npos)
+				continue;
+			section = line.substr(1, close - 1);
+			continue;
+		}
+
+		size_t equals = line.find('=');
+		if(equals == std::string::npos)
+			continue;
+		std::string key = line.substr(0, equals);
+		std::string value = line.substr(equals + 1);
+		size_t end = key.find_last_not_of(" \t");
+		key = key.substr(0, end + 1);
+		size_t start = value.find_first_not_of(" \t");
+		value = start == std::string::npos ? "" : value.substr(start);
+		if(key.empty())
+			continue;
+
+		StoreLegacyValue(Section(section.c_str()), key, value);
+	}
+
+	fclose(f);
+	return true;
+}
+#endif
+
 // Reads the settings. Returns false when there is no settings file at all.
 static bool
 ReadSettings(void)
 {
-	if(toml::Read(SettingsFile(), cfg))
+	try {
+		cfg = toml::parse_file(SettingsFile());
 		return true;
+	}catch(const toml::parse_error &error){
+		debug("settings: %s: %s\n", SettingsFile(), error.description().data());
+	}
 #ifndef __APPLE__
-	if(toml::Read(kLegacySettingsFile, cfg))
-		return true;
-#endif
+	return ReadLegacyIni(kLegacySettingsFile);
+#else
 	return false;
+#endif
+}
+
+// One value straight from the file, for systems that start before the settings
+// are loaded (streaming picks its memory budget much earlier than the menu).
+bool
+ReadSettingFromFile(const char *file, const char *cat, const char *key, uint32 *out)
+{
+	try {
+		toml::table settings = toml::parse_file(file);
+		toml::node *section = settings.get(cat);
+		if(section == nil || !section->is_table())
+			return false;
+		toml::node *node = section->as_table()->get(key);
+		if(node == nil)
+			return false;
+		uint32 value = 0;
+		if(auto number = node->value<int64_t>())
+			value = (uint32)*number;
+		else if(auto text = node->value<std::string>())
+			value = strtoul(text->c_str(), nil, 0);
+		else if(auto number = node->value<double>())
+			value = (uint32)*number;
+		*out = value;
+		return true;
+	}catch(const toml::parse_error &){
+		return false;
+	}
 }
 
 #ifdef __APPLE__
 bool
 ReadGamePathFromINI(char *path, size_t pathSize)
 {
-	toml::Document settings;
-	if(!toml::Read(SettingsFile(), settings))
+	try {
+		toml::table settings = toml::parse_file(SettingsFile());
+		toml::node *gamePath = settings["General"]["GamePath"].node();
+		if(gamePath == nil)
+			return false;
+		auto text = gamePath->value<std::string>();
+		if(!text)
+			return false;
+		int length = snprintf(path, pathSize, "%s", text->c_str());
+		return length >= 0 && length < (int)pathSize;
+	}catch(const toml::parse_error &){
 		return false;
-
-	toml::Document::iterator general = settings.find("General");
-	if(general == settings.end())
-		return false;
-	toml::Table::iterator gamePath = general->second.find("GamePath");
-	if(gamePath == general->second.end())
-		return false;
-
-	int length = snprintf(path, pathSize, "%s", gamePath->second.text.c_str());
-	return length >= 0 && length < (int)pathSize;
+	}
 }
 
 void
 WriteGamePathToINI(const char *path)
 {
-	toml::Document settings;
-	toml::Read(SettingsFile(), settings);
-	settings["General"]["GamePath"] = toml::Value(toml::STRING, path);
-	toml::Write(SettingsFile(), settings);
+	toml::table settings;
+	try {
+		settings = toml::parse_file(SettingsFile());
+	}catch(const toml::parse_error &){
+	}
+	settings.insert_or_assign("General", toml::table{ { "GamePath", path } });
+	std::ofstream file(SettingsFile());
+	if(file)
+		file << settings;
 }
 #endif
 
-// One lookup for every type: the settings file holds text, the caller decides
-// what it means. Values written by the game are typed, but a hand edited file
-// or an older one may use any of the forms, so conversion is lenient.
-static const toml::Value *
+// One lookup for every type. Values written by the game are typed, but a hand
+// edited file may use a string where a number was expected, so everything is
+// turned back into text and converted the way the callers always did.
+static const toml::node *
 LookupIni(const char *cat, const char *key)
 {
-	toml::Document::const_iterator section = cfg.find(cat);
-	if(section == cfg.end())
+	toml::node *section = cfg.get(cat);
+	if(section == nil || !section->is_table())
 		return nil;
-	toml::Table::const_iterator entry = section->second.find(key);
-	return entry == section->second.end() ? nil : &entry->second;
+	return section->as_table()->get(key);
 }
 
-static bool
-IniIsTrue(const toml::Value *value)
+static std::string
+NodeText(const toml::node *node)
 {
-	return value->text == "true" || strtoul(value->text.c_str(), nil, 0) != 0;
+	if(node->is_string()){
+		if(auto text = node->value<std::string>())
+			return *text;
+	}else if(node->is_boolean()){
+		if(auto flag = node->value<bool>())
+			return *flag ? "true" : "false";
+	}else if(node->is_integer()){
+		if(auto number = node->value<int64_t>())
+			return std::to_string(*number);
+	}else if(node->is_floating_point()){
+		if(auto number = node->value<double>()){
+			char temp[64];
+			sprintf(temp, "%f", *number);
+			return temp;
+		}
+	}
+	return "";
 }
 
 bool ReadIniIfExists(const char *cat, const char *key, uint32 *out)
 {
-	const toml::Value *value = LookupIni(cat, key);
-	if(value == nil) return false;
-	*out = strtoul(value->text.c_str(), nil, 0);
+	const toml::node *node = LookupIni(cat, key);
+	if(node == nil) return false;
+	*out = strtoul(NodeText(node).c_str(), nil, 0);
 	return true;
 }
 
 bool ReadIniIfExists(const char *cat, const char *key, uint8 *out)
 {
-	const toml::Value *value = LookupIni(cat, key);
-	if(value == nil) return false;
-	*out = strtoul(value->text.c_str(), nil, 0);
+	const toml::node *node = LookupIni(cat, key);
+	if(node == nil) return false;
+	*out = strtoul(NodeText(node).c_str(), nil, 0);
 	return true;
 }
 
 bool ReadIniIfExists(const char *cat, const char *key, bool *out)
 {
-	const toml::Value *value = LookupIni(cat, key);
-	if(value == nil) return false;
-	*out = IniIsTrue(value);
+	const toml::node *node = LookupIni(cat, key);
+	if(node == nil) return false;
+	std::string text = NodeText(node);
+	*out = text == "true" || strtoul(text.c_str(), nil, 0) != 0;
 	return true;
 }
 
 bool ReadIniIfExists(const char *cat, const char *key, int32 *out)
 {
-	const toml::Value *value = LookupIni(cat, key);
-	if(value == nil) return false;
-	*out = strtol(value->text.c_str(), nil, 0);
+	const toml::node *node = LookupIni(cat, key);
+	if(node == nil) return false;
+	*out = strtol(NodeText(node).c_str(), nil, 0);
 	return true;
 }
 
 bool ReadIniIfExists(const char *cat, const char *key, int8 *out)
 {
-	const toml::Value *value = LookupIni(cat, key);
-	if(value == nil) return false;
-	*out = strtol(value->text.c_str(), nil, 0);
+	const toml::node *node = LookupIni(cat, key);
+	if(node == nil) return false;
+	*out = strtol(NodeText(node).c_str(), nil, 0);
 	return true;
 }
 
 bool ReadIniIfExists(const char *cat, const char *key, float *out)
 {
-	const toml::Value *value = LookupIni(cat, key);
-	if(value == nil) return false;
-	*out = strtof(value->text.c_str(), nil);
+	const toml::node *node = LookupIni(cat, key);
+	if(node == nil) return false;
+	*out = strtof(NodeText(node).c_str(), nil);
 	return true;
 }
 
 bool ReadIniIfExists(const char *cat, const char *key, char *out, int size)
 {
-	const toml::Value *value = LookupIni(cat, key);
-	if(value == nil) return false;
-	strncpy(out, value->text.c_str(), size - 1);
+	const toml::node *node = LookupIni(cat, key);
+	if(node == nil) return false;
+	std::string text = NodeText(node);
+	strncpy(out, text.c_str(), size - 1);
 	out[size - 1] = '\0';
 	return true;
 }
 
 void StoreIni(const char *cat, const char *key, uint32 val)
 {
-	char temp[11];
-	sprintf(temp, "%u", val);
-	cfg[cat][key] = toml::Value(toml::INTEGER, temp);
+	Section(cat).insert_or_assign(key, (int64_t)val);
 }
 
 void StoreIni(const char *cat, const char *key, uint8 val)
 {
-	char temp[11];
-	sprintf(temp, "%u", val);
-	cfg[cat][key] = toml::Value(toml::INTEGER, temp);
+	Section(cat).insert_or_assign(key, (int64_t)val);
 }
 
 void StoreIni(const char *cat, const char *key, int32 val)
 {
-	char temp[11];
-	sprintf(temp, "%d", val);
-	cfg[cat][key] = toml::Value(toml::INTEGER, temp);
+	Section(cat).insert_or_assign(key, (int64_t)val);
 }
 
 void StoreIni(const char *cat, const char *key, int8 val)
 {
-	char temp[11];
-	sprintf(temp, "%d", val);
-	cfg[cat][key] = toml::Value(toml::INTEGER, temp);
+	Section(cat).insert_or_assign(key, (int64_t)val);
 }
 
 void StoreIni(const char *cat, const char *key, float val)
 {
-	char temp[50];
-	sprintf(temp, "%f", val);
-	cfg[cat][key] = toml::Value(toml::FLOAT, temp);
+	Section(cat).insert_or_assign(key, (double)val);
 }
 
 void StoreIni(const char *cat, const char *key, char *val, int size)
 {
-	cfg[cat][key] = toml::Value(toml::STRING, val);
+	Section(cat).insert_or_assign(key, std::string(val));
 }
 
 const char *iniControllerActions[] = { "PED_FIREWEAPON", "PED_CYCLE_WEAPON_RIGHT", "PED_CYCLE_WEAPON_LEFT", "GO_FORWARD", "GO_BACK", "GO_LEFT", "GO_RIGHT", "PED_SNIPER_ZOOM_IN",
@@ -444,8 +584,9 @@ void LoadINIControllerSettings()
 #endif
 	// force to default GTA behaviour (never overwrite bindings on joy change/initialization) if user init'ed/set bindings before we introduced that
 	if (!ReadIniIfExists("Controller", "PadButtonsInited", &ControlsManager.ms_padButtonsInited)) {
-		toml::Document::iterator bindings = cfg.find("Bindings");
-		ControlsManager.ms_padButtonsInited = (bindings != cfg.end() && bindings->second.size() != 0) ? 16 : 0;
+		toml::node *bindings = cfg.get("Bindings");
+		bool hasBindings = bindings != nil && bindings->is_table() && !bindings->as_table()->empty();
+		ControlsManager.ms_padButtonsInited = hasBindings ? 16 : 0;
 	}
 
 	for (int32 i = 0; i < MAX_CONTROLLERACTIONS; i++) {
@@ -548,7 +689,12 @@ void SaveINIControllerSettings()
 #endif
 	StoreIni("Controller", "PadButtonsInited", ControlsManager.ms_padButtonsInited);
 
-	toml::Write(SettingsFile(), cfg);
+	// toml++ writes the document; the next read parses it the same way
+	std::ofstream file(SettingsFile());
+	if(file){
+		file << "# reVC settings. The game rewrites this file, so comments added by hand are lost.\n";
+		file << cfg;
+	}
 }
 
 bool LoadINISettings()
@@ -628,8 +774,10 @@ bool LoadINISettings()
 #endif
 
 #ifdef CUSTOM_FRONTEND_OPTIONS
-	toml::Document::iterator frontendOptions = cfg.find("FrontendOptions");
-	bool migrate = frontendOptions != cfg.end() && frontendOptions->second.size() != 0;
+	toml::table *frontendOptions = nil;
+	if(toml::node *node = cfg.get("FrontendOptions"); node != nil && node->is_table())
+		frontendOptions = node->as_table();
+	bool migrate = frontendOptions != nil && !frontendOptions->empty();
 	for (int i = 0; i < MENUPAGES; i++) {
 		for (int j = 0; j < NUM_MENUROWS; j++) {
 			CMenuScreenCustom::CMenuEntry &option = aScreens[i].m_aEntries[j];
@@ -641,7 +789,7 @@ bool LoadINISettings()
 				// Migrate from old .ini to new .ini
 				// Old values can only be int8, new ones can contain float if it is slider
 				if (migrate && ReadIniIfExists("FrontendOptions", option.m_CFO->save, (int8*)option.m_CFO->value))
-					frontendOptions->second.erase(option.m_CFO->save);
+					frontendOptions->erase(option.m_CFO->save);
 				else if (option.m_Action == MENUACTION_CFO_SLIDER)
 					ReadIniIfExists(option.m_CFO->saveCat, option.m_CFO->save, (float*)option.m_CFO->value);
 				else
@@ -754,7 +902,12 @@ void SaveINISettings()
 	}
 #endif
 
-	toml::Write(SettingsFile(), cfg);
+	// toml++ writes the document; the next read parses it the same way
+	std::ofstream file(SettingsFile());
+	if(file){
+		file << "# reVC settings. The game rewrites this file, so comments added by hand are lost.\n";
+		file << cfg;
+	}
 }
 
 #endif

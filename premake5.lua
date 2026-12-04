@@ -384,6 +384,9 @@ end
 project "reVC"
 	kind "WindowedApp"
 	targetname "reVC"
+	-- toml++ (the settings file) needs C++17. MSVC keeps the same ABI between
+	-- the two modes, and librw is C, so only this project moves.
+	cppdialect "C++17"
 	if _ACTION == "xcode4" then
 		targetdir "${BUILD_DIR}/%{cfg.buildcfg}"
 	else

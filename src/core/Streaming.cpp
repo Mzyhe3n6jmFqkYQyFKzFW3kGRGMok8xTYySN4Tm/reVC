@@ -44,9 +44,9 @@
 #include "Frontend.h"
 #include "VarConsole.h"
 
-#ifdef LOAD_INI_SETTINGS
-#include "toml.h"
-#endif
+// Reads one setting straight from the settings file. re3.cpp owns the TOML
+// parser, and streaming picks its budget before the settings are loaded.
+bool ReadSettingFromFile(const char *file, const char *cat, const char *key, uint32 *out);
 
 bool CStreaming::ms_disableStreaming;
 bool CStreaming::ms_bLoadingBigModel;
@@ -201,18 +201,9 @@ StreamingBudget(void)
 		// the file lives in the game root, and the streaming init can run with
 		// the working directory moved into a map folder
 		CFileMgr::SetDir("");
-		toml::Document settings;
-		if(toml::Read("reVC.toml", settings) || toml::Read("reVC.ini", settings)){
-			toml::Document::iterator section = settings.find("Streaming");
-			if(section != settings.end()){
-				toml::Table::iterator entry = section->second.find("MemoryMB");
-				if(entry != section->second.end()){
-					size_t mb = strtoul(entry->second.text.c_str(), nil, 0);
-					if(mb >= 128 && mb <= 8192)
-						return mb * MB;
-				}
-			}
-		}
+		uint32 mb = 0;
+		if(ReadSettingFromFile("reVC.toml", "Streaming", "MemoryMB", &mb) && mb >= 128 && mb <= 8192)
+			return mb * MB;
 	}
 #endif
 
