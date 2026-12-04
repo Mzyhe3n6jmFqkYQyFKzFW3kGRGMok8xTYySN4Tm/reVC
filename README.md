@@ -212,11 +212,11 @@ a complete file can say so in `override.toml`, in the mod root:
     ]
 
 A listed file is read as the game's own copy instead of being merged on top of
-it, so the game's original is not loaded at all. Only files under `data/` can be
-listed; `gta_vc.dat`/`gta_vc.dat.txt` cannot, because replacing the level file
-would remove the map. Other mods that still ship the same path keep adding to
-it, and if several mods replace the same file the one that applies later wins,
-like any other file conflict.
+it, so the game's original is not loaded at all. Any file can be listed,
+including `gta_vc.dat`/`gta_vc.dat.txt`: that mod's level file then becomes the
+base and the game's own level file is not read, while other mods' level files
+still add their lines. If several mods replace the same file the one that
+applies later wins, like any other file conflict.
 
 ### About the Mod Loader plugin
 

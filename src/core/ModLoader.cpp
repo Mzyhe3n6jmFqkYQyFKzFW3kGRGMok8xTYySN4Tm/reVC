@@ -469,14 +469,19 @@ LoadOverrideFile(const ModInfo &mod)
 		while(!relative.empty() && relative[0] == '\\')
 			relative.erase(0, 1);
 
+		// A level file is special only in that the mod may keep it at the root
+		// instead of data/, so look for the name the mod actually has and store
+		// it under the path the level loader opens.
 		if(IsLevelFileName(relative)){
-			debug("mods: %s: %s is a level file, it is merged, not replaced\n",
-			      mod.name.c_str(), relative.c_str());
-			continue;
-		}
-		if(relative.compare(0, 5, "data\\") != 0){
-			debug("mods: %s: %s is not under data/, it already replaces\n",
-			      mod.name.c_str(), relative.c_str());
+			for(size_t f = 0; f < sizeof(s_levelFileNames)/sizeof(s_levelFileNames[0]); f++){
+				std::string candidate = mod.path + "\\" + s_levelFileNames[f];
+				if(FileExists(candidate)){
+					s_override["data\\gta_vc.dat"] = candidate;
+					debug("mods: %s replaces data\\gta_vc.dat with %s\n",
+					      mod.name.c_str(), s_levelFileNames[f]);
+					break;
+				}
+			}
 			continue;
 		}
 
