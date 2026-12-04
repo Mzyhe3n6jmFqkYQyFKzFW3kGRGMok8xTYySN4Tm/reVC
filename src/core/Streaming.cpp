@@ -564,6 +564,8 @@ CStreaming::LoadCdDirectory(const char *dirname, int n)
 				debug("%s.%s appears more than once in %s\n", direntry.name, dot+1, dirname);
 				lastID = -1;
 			}else{
+				if(n != 0)
+					debug("cd image %d: %s.%s\n", n, direntry.name, dot+1);
 				direntry.offset |= imgSelector;
 				ms_aInfoForModel[modelId].SetCdPosnAndSize(direntry.offset, direntry.size);
 				if(lastID != -1)

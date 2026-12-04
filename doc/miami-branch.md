@@ -83,10 +83,29 @@ under the player, reload `waterfix.dat`.
     modloader/<mod>/data/gta_vc.dat   IDE/IPL/COLFILE lines are merged
     modloader/<mod>/data/...          same path overwrites a game file
     modloader/<mod>/models/...        dff/txd/col/ifp become loose streaming
+    modloader/<mod>/<name>.img        an extra archive, with its .dir next to it
 
-Mods are found by scanning `modloader/` at startup; folder order is priority,
-later wins. Nothing is ever written to the game files, and removing the folder
-uninstalls the mod. `modloader.off/` disables everything.
+Mods are found by scanning `modloader/` at startup. Each one has a priority and
+a switch, kept in `modloader.toml` (created on the first run):
+
+    [[mod]]
+    name = "tommys"
+    priority = 50
+    enabled = true
+
+Higher priority wins a file conflict; at equal priority the folder name decides,
+later winning. An `.img` inside a mod is opened next to `gta3.img` and its `.dir`
+is loaded into streaming, so a mod can ship new models without touching
+`gta3.img`; the models come from the mod's own IDE. The engine will not let a
+mod archive replace a model that `gta3.img` already provides.
+
+The debug menu has a `Mods` page with one submenu per mod (switch and priority)
+and a `Reload mods` command. Reload rescans the folder and re-reads the config,
+and changes to file overrides and loose models take effect immediately; new IDE
+or IPL data needs a level reload, because the map is already built.
+
+Nothing is ever written to the game files, and removing the folder uninstalls
+the mod. `modloader.off/` disables everything.
 
 Loose files are registered between the IDE pass and the IPL pass
 (`fa0decc8`), because a mod's map refers to models that only exist as files and

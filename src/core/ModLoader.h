@@ -9,13 +9,41 @@
 //                                        into the game's own list
 //   modloader/<mod>/data/...             replaces the game file of that path
 //   modloader/<mod>/models/...           dff/txd/col/ifp become loose models
+//   modloader/<mod>/<something>.img      an extra archive, streamed like
+//                                        gta3.img, with its .dir next to it
 //
-// Mods are applied in folder name order, so a later folder wins.
+// Each mod has a priority and an on/off switch, kept in modloader.toml:
+//
+//   [[mod]]
+//   name = "tommys"
+//   priority = 50
+//   enabled = true
+//
+// Higher priority wins a file conflict, and at equal priority the folder name
+// decides, later winning. The debug menu has a Mods page for both, and a
+// command that rescans the folder.
 class CModLoader
 {
 public:
+	enum {
+		MAX_MODS = 32,
+		MAX_IMAGES = 8,
+		DEFAULT_PRIORITY = 50
+	};
+
 	static void Initialise(void);
+
+	// Re-reads the mod folder and the config, and applies what can be applied
+	// without a level reload: file overrides and loose models.
+	static void Reload(void);
+
+	static void LoadConfig(void);
+	static void SaveConfig(void);
+
 	static int  GetModCount(void);
+	static const char *GetModName(int index);
+	static int32 GetModPriority(int index);
+	static bool  GetModEnabled(int index);
 
 	// True when a mod provides this game file; out receives its path.
 	static bool Resolve(const char *path, char *out, int outSize);
@@ -26,6 +54,14 @@ public:
 
 	// Register dff/txd/col/ifp from every mod as loose streaming files.
 	static void RegisterLooseFiles(void);
+
+	// Archives a mod ships, added next to gta3.img and read once streaming is
+	// ready for their directories.
+	static void AddImages(void);
+	static int  GetImageCount(void);
+
+	// Per mod switch and priority, plus a reload command.
+	static void AddDebugMenu(void);
 };
 
 #endif

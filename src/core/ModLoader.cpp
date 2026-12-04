@@ -5,25 +5,60 @@
 #include "common.h"
 #include "ModLoader.h"
 #include "Streaming.h"
+#include "CdStream.h"
+#include "FileMgr.h"
+#include "debugmenu.h"
+#include "toml.hpp"
+
+#include <fstream>
 #include <string>
 #include <vector>
+#include <map>
 #include <unordered_map>
 #include <algorithm>
 
 #define MODLOADER_DIR    "modloader"
-#define MAX_MODS         32
-#define MAX_SCAN_DEPTH   4
+#define MODLOADER_CONFIG "modloader.toml"
+#define MAX_SCAN_DEPTH   6
+
+struct ModImage
+{
+	std::string img;
+	std::string dir;
+	int32 index;	// cd image number, assigned when the archive is opened
+};
 
 struct ModInfo
 {
 	std::string name;
-	std::string dir;
+	std::string dir;		// relative to the game root, "modloader\name"
+	std::string path;		// absolute, for the file map
+	int32 priority;
+	int8 enabled;			// int8 so the debug menu can bind to it
+	std::string levelFile;
+	std::vector<ModImage> images;
 };
 
-static ModInfo s_mods[MAX_MODS];
+static ModInfo s_mods[CModLoader::MAX_MODS];
 static int32 s_numMods;
 static bool s_initialised;
 static std::string s_root;
+
+// The game moves the working directory around (into map folders, into the user
+// files folder), so nothing here may rely on a relative path.
+static std::string
+Rooted(const char *relative)
+{
+	if(s_root.empty())
+		return relative;
+	return s_root + "\\" + relative;
+}
+
+static std::string
+ConfigPath(void)
+{
+	return Rooted(MODLOADER_CONFIG);
+}
 
 // lowercased path relative to the mod folder -> full path
 static std::unordered_map<std::string, std::string> s_files;
@@ -45,17 +80,58 @@ NormalizePath(std::string &path)
 		path.pop_back();
 }
 
+static bool
+FileExists(const std::string &path)
+{
+	return GetFileAttributesA(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+// Index of the mod with this name, or -1.
+static int32
+FindMod(const std::string &name)
+{
+	for(int32 i = 0; i < s_numMods; i++)
+		if(s_mods[i].name == name)
+			return i;
+	return -1;
+}
+
+// Order the enabled mods get applied in: lowest priority first, so the highest
+// priority ends up on top of everything. Folder name breaks a tie.
 static void
-ScanDirectory(const ModInfo &mod, const std::string &relative, int depth)
+GetApplyOrder(std::vector<int32> &order)
+{
+	order.clear();
+	for(int32 i = 0; i < s_numMods; i++){
+		if(s_mods[i].enabled){
+			size_t at = order.size();
+			while(at > 0){
+				const ModInfo &prev = s_mods[order[at-1]];
+				bool later = prev.priority > s_mods[i].priority ||
+					(prev.priority == s_mods[i].priority && prev.name > s_mods[i].name);
+				if(!later)
+					break;
+				at--;
+			}
+			order.insert(order.begin() + at, i);
+		}
+	}
+}
+
+static void
+ScanDirectory(ModInfo &mod, const std::string &relative, int depth)
 {
 	WIN32_FIND_DATAA found;
-	std::string pattern = mod.dir + "\\" + (relative.empty() ? "*.*" : relative + "\\*.*");
+	std::string pattern = mod.path + "\\" + (relative.empty() ? "*.*" : relative + "\\*.*");
 	HANDLE h = FindFirstFileA(pattern.c_str(), &found);
 	if(h == INVALID_HANDLE_VALUE)
 		return;
 
 	do {
 		if(strcmp(found.cFileName, ".") == 0 || strcmp(found.cFileName, "..") == 0)
+			continue;
+		// dot files are the archive tool's index and friends, never game data
+		if(found.cFileName[0] == '.')
 			continue;
 
 		std::string child = relative.empty() ? found.cFileName : relative + "\\" + found.cFileName;
@@ -66,18 +142,162 @@ ScanDirectory(const ModInfo &mod, const std::string &relative, int depth)
 			continue;
 		}
 
+		std::string full = mod.path + "\\" + child;
 		std::string key = child;
 		NormalizePath(key);
 
-		// later mods win, so simply overwrite
-		s_files[key] = s_root + mod.dir + "\\" + child;
+		// the level file is merged, not opened through this map
+		if(key != "data\\gta_vc.dat"){
+			// later mods win, so simply overwrite
+			s_files[key] = full;
 
-		size_t slash = key.find_last_of('\\');
-		std::string name = slash == std::string::npos ? key : key.substr(slash + 1);
-		s_filesByName[name] = s_root + mod.dir + "\\" + child;
+			size_t slash = key.find_last_of('\\');
+			std::string name = slash == std::string::npos ? key : key.substr(slash + 1);
+			s_filesByName[name] = full;
+		}
+
+		size_t dot = child.find_last_of('.');
+		if(dot != std::string::npos){
+			std::string ext = child.substr(dot);
+			for(size_t i = 0; i < ext.size(); i++)
+				ext[i] = tolower(ext[i]);
+			if(ext == ".img"){
+				ModImage image;
+				image.img = full;
+				size_t fullDot = full.find_last_of('.');
+				image.dir = full.substr(0, fullDot) + ".dir";
+				image.index = -1;
+				if(FileExists(image.dir))
+					(mod.images.push_back(image));
+			}
+		}
 	} while(FindNextFileA(h, &found));
 
 	FindClose(h);
+}
+
+// Drops everything that came from the folder so a rescan starts clean.
+static void
+ClearModData(void)
+{
+	s_files.clear();
+	s_filesByName.clear();
+	s_levelFiles.clear();
+}
+
+static void
+ScanMods(void)
+{
+	WIN32_FIND_DATAA found;
+	std::string pattern = Rooted(MODLOADER_DIR "\\*");
+	HANDLE h = FindFirstFileA(pattern.c_str(), &found);
+	if(h == INVALID_HANDLE_VALUE)
+		return;
+
+	do {
+		if(!(found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+			continue;
+		if(strcmp(found.cFileName, ".") == 0 || strcmp(found.cFileName, "..") == 0)
+			continue;
+
+		int32 existing = FindMod(found.cFileName);
+		if(existing >= 0){
+			// a reload: keep the settings, drop what the folder told us
+			s_mods[existing].images.clear();
+			continue;
+		}
+
+		if(s_numMods >= CModLoader::MAX_MODS){
+			debug("modloader: too many mods, %s ignored\n", found.cFileName);
+			continue;
+		}
+
+		ModInfo &mod = s_mods[s_numMods++];
+		mod.name = found.cFileName;
+		mod.dir = std::string(MODLOADER_DIR) + "\\" + mod.name;
+		mod.path = s_root + "\\" + mod.dir;
+		mod.priority = CModLoader::DEFAULT_PRIORITY;
+		mod.enabled = 1;
+	} while(FindNextFileA(h, &found));
+
+	FindClose(h);
+
+	// folder name order, so the later folder wins at equal priority
+	std::sort(s_mods, s_mods + s_numMods, [](const ModInfo &a, const ModInfo &b){ return a.name < b.name; });
+}
+
+static void
+BuildModData(void)
+{
+	std::vector<int32> order;
+	GetApplyOrder(order);
+
+	for(size_t n = 0; n < order.size(); n++){
+		ModInfo &mod = s_mods[order[n]];
+		ScanDirectory(mod, "", 0);
+
+		std::string levelFile = mod.path + "\\data\\gta_vc.dat";
+		if(FileExists(levelFile))
+			s_levelFiles.push_back(levelFile);
+
+		// in apply order, so a log reader can see which mod sits on top
+		debug("modloader: applying %s, priority %d\n", mod.name.c_str(), mod.priority);
+	}
+}
+
+void
+CModLoader::LoadConfig(void)
+{
+	toml::table config;
+	try {
+		config = toml::parse_file(ConfigPath());
+	}catch(const toml::parse_error &){
+		return;	// no config yet, every mod keeps its default
+	}
+
+	toml::node *mods = config.get("mod");
+	if(mods == nil || !mods->is_array())
+		return;
+
+	for(toml::node &entry : *mods->as_array()){
+		toml::table *table = entry.as_table();
+		if(table == nil)
+			continue;
+		auto name = table->get("name")->value<std::string>();
+		if(!name)
+			continue;
+
+		int32 mod = FindMod(*name);
+		if(mod < 0)
+			continue;
+
+		if(auto priority = table->get("priority")->value<int64_t>())
+			s_mods[mod].priority = (int32)*priority;
+		if(auto enabled = table->get("enabled")->value<bool>())
+			s_mods[mod].enabled = *enabled ? 1 : 0;
+	}
+}
+
+void
+CModLoader::SaveConfig(void)
+{
+	toml::table config;
+	toml::array mods;
+
+	for(int32 i = 0; i < s_numMods; i++){
+		toml::table entry;
+		entry.insert_or_assign("name", s_mods[i].name);
+		entry.insert_or_assign("priority", (int64_t)s_mods[i].priority);
+		entry.insert_or_assign("enabled", s_mods[i].enabled != 0);
+		mods.push_back(std::move(entry));
+	}
+	config.insert_or_assign("mod", std::move(mods));
+
+	std::ofstream file(ConfigPath());
+	if(file){
+		file << "# Mod Loader. Higher priority wins a conflict; a disabled mod is not loaded.\n";
+		file << config;
+	}
 }
 
 void
@@ -88,46 +308,42 @@ CModLoader::Initialise(void)
 	s_initialised = true;
 
 	// the game changes the working directory, so mod paths are kept absolute
-	char cwd[260];
-	if(GetCurrentDirectoryA(sizeof(cwd), cwd) != 0)
-		s_root = std::string(cwd) + "\\";
+	s_root = CFileMgr::GetRootDirName();
+	// GetRootDirName ends with a backslash
+	if(!s_root.empty() && s_root.back() == '\\')
+		s_root.pop_back();
 
-	WIN32_FIND_DATAA found;
-	HANDLE h = FindFirstFileA(MODLOADER_DIR "\\*", &found);
-	if(h == INVALID_HANDLE_VALUE)
+	ScanMods();
+	LoadConfig();
+	BuildModData();
+
+	// leave the file behind the first time, so the format is discoverable
+	if(!FileExists(ConfigPath()))
+		SaveConfig();
+
+	debug("modloader: %d mods, %d files, %d level files, %d images\n",
+		s_numMods, (int)s_files.size(), (int)s_levelFiles.size(), (int)GetImageCount());
+
+}
+
+void
+CModLoader::Reload(void)
+{
+	if(!s_initialised)
 		return;
 
-	do {
-		if(!(found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
-			continue;
-		if(strcmp(found.cFileName, ".") == 0 || strcmp(found.cFileName, "..") == 0)
-			continue;
-		if(s_numMods >= MAX_MODS){
-			debug("modloader: too many mods, %s ignored\n", found.cFileName);
-			continue;
-		}
-		ModInfo &mod = s_mods[s_numMods++];
-		mod.name = found.cFileName;
-		mod.dir = MODLOADER_DIR "\\" + mod.name;
-	} while(FindNextFileA(h, &found));
+	SaveConfig();
+	ClearModData();
+	ScanMods();
+	LoadConfig();
+	BuildModData();
 
-	FindClose(h);
+	// models and map data that are already loaded keep their old state; the
+	// maps above decide what happens the next time something is opened
+	RegisterLooseFiles();
 
-	// folder name order, so the later folder wins a conflict
-	std::sort(s_mods, s_mods + s_numMods, [](const ModInfo &a, const ModInfo &b){ return a.name < b.name; });
-
-	for(int32 i = 0; i < s_numMods; i++){
-		ScanDirectory(s_mods[i], "", 0);
-
-		std::string levelFile = s_root + s_mods[i].dir + "\\data\\gta_vc.dat";
-		if(GetFileAttributesA(levelFile.c_str()) != INVALID_FILE_ATTRIBUTES)
-			s_levelFiles.push_back(levelFile);
-	}
-
-	debug("modloader: %d mods, %d files, %d level files\n",
+	debug("modloader: reloaded, %d mods, %d files, %d level files\n",
 		s_numMods, (int)s_files.size(), (int)s_levelFiles.size());
-	debug("modloader: privateisle.ide indexed: %d\n",
-		(int)(s_files.count("data\\maps\\privateisle\\privateisle.ide") != 0));
 }
 
 int
@@ -136,16 +352,34 @@ CModLoader::GetModCount(void)
 	return s_numMods;
 }
 
-static bool
-IsLevelFile(const std::string &key)
+const char *
+CModLoader::GetModName(int index)
 {
-	return key == "data\\gta_vc.dat";
+	if(index < 0 || index >= s_numMods)
+		return "";
+	return s_mods[index].name.c_str();
+}
+
+int32
+CModLoader::GetModPriority(int index)
+{
+	if(index < 0 || index >= s_numMods)
+		return 0;
+	return s_mods[index].priority;
+}
+
+bool
+CModLoader::GetModEnabled(int index)
+{
+	if(index < 0 || index >= s_numMods)
+		return false;
+	return s_mods[index].enabled != 0;
 }
 
 bool
 CModLoader::Resolve(const char *path, char *out, int outSize)
 {
-	if(!s_initialised || s_numMods == 0 || path == nil)
+	if(!s_initialised || s_files.empty() || path == nil)
 		return false;
 
 	std::string key = path;
@@ -153,7 +387,7 @@ CModLoader::Resolve(const char *path, char *out, int outSize)
 
 	// the level file is merged, never replaced, and mod files themselves are
 	// opened by their own path
-	if(IsLevelFile(key))
+	if(key == "data\\gta_vc.dat")
 		return false;
 	if(key.compare(0, sizeof(MODLOADER_DIR), MODLOADER_DIR "\\") == 0)
 		return false;
@@ -214,5 +448,53 @@ CModLoader::RegisterLooseFiles(void)
 			continue;
 
 		CStreaming::RegisterLooseFile(it->second.c_str());
+	}
+}
+
+void
+CModLoader::AddImages(void)
+{
+	std::vector<int32> order;
+	GetApplyOrder(order);
+
+	debug("modloader: AddImages, %d mods in order, %d images\n", (int)order.size(), GetImageCount());
+
+	for(size_t n = 0; n < order.size(); n++){
+		ModInfo &mod = s_mods[order[n]];
+		for(size_t i = 0; i < mod.images.size(); i++){
+			ModImage &image = mod.images[i];
+			if(CdStreamGetNumImages() >= MAX_CDIMAGES){
+				debug("modloader: no cd image slot left for %s\n", image.img.c_str());
+				continue;
+			}
+			if(!CdStreamAddImage(image.img.c_str())){
+				debug("modloader: could not open %s\n", image.img.c_str());
+				continue;
+			}
+			image.index = CdStreamGetNumImages() - 1;
+			debug("modloader: image %d is %s\n", image.index, image.img.c_str());
+		}
+	}
+}
+
+int
+CModLoader::GetImageCount(void)
+{
+	int count = 0;
+	for(int32 i = 0; i < s_numMods; i++)
+		count += (int)s_mods[i].images.size();
+	return count;
+}
+
+
+void
+CModLoader::AddDebugMenu(void)
+{
+	DebugMenuAddCmd("Mods", "Reload mods", [](){ CModLoader::Reload(); });
+
+	for(int32 i = 0; i < s_numMods; i++){
+		std::string path = std::string("Mods|") + s_mods[i].name;
+		DebugMenuAddVarBool8(path.c_str(), "Enabled", &s_mods[i].enabled, nil);
+		DebugMenuAddVar(path.c_str(), "Priority", &s_mods[i].priority, nil, 1, 0, 100, nil);
 	}
 }

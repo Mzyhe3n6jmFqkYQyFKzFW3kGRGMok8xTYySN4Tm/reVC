@@ -71,6 +71,7 @@
 #include "SpecialFX.h"
 #include "Stats.h"
 #include "Streaming.h"
+#include "ModLoader.h"
 #include "SurfaceTable.h"
 #include "TempColModels.h"
 #include "Timecycle.h"
@@ -487,6 +488,7 @@ bool CGame::Initialise(const char* datFile)
 	CTheCarGenerators::Init();
 
 	CdStreamAddImage("MODELS\\GTA3.IMG");
+	CModLoader::AddImages();
 
 	LoadPhase("models");
 
