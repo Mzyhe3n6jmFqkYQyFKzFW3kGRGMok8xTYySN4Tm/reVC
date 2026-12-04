@@ -43,6 +43,13 @@
 
 char CFileLoader::ms_line[256];
 
+// IDE and collision files that have been read already, so a reload only loads
+// the ones a mod has added since the world was built
+static std::unordered_set<std::string> s_runtimeIdes;
+static std::unordered_set<std::string> s_runtimeCols;
+
+static std::string SceneKey(const char *path);
+
 // Lowercases a level line and reports whether it is new. Used to merge the
 // gta_vc.dat of a mod without loading the lines the game already has.
 static bool
@@ -319,6 +326,7 @@ CFileLoader::LoadCollisionFile(const char *filename, uint8 colSlot)
 
 	PUSH_MEMID(MEMID_COLLISION);
 
+	s_runtimeCols.insert(SceneKey(filename));
 	debug("Loading collision file %s\n", filename);
 	fd = CFileMgr::OpenFile(filename, "rb");
 	assert(fd > 0);
@@ -817,6 +825,8 @@ LoadObjectTypesFile(int fd, ObjectTypesState &st)
 void
 CFileLoader::LoadObjectTypes(const char *filename)
 {
+	s_runtimeIdes.insert(SceneKey(filename));
+
 	ObjectTypesState st;
 	st.section = OT_NONE;
 	st.pathIndex = -1;
@@ -829,7 +839,17 @@ CFileLoader::LoadObjectTypes(const char *filename)
 
 	// The game's own file first, by absolute path: opening it by name would go
 	// through the modloader and hand us a mod's copy as if it were the original.
+	// A mod that lists this IDE in its override.toml replaces the file instead.
 	std::string base = std::string(CFileMgr::GetRootDirName()) + filename;
+	std::string key = filename;
+	for(size_t i = 0; i < key.size(); i++){
+		if(key[i] == '/')
+			key[i] = '\\';
+		key[i] = tolower(key[i]);
+	}
+	const char *replaced = CModLoader::GetOverrideFile(key.c_str());
+	if(replaced != nil)
+		base = replaced;
 	int fd = CFileMgr::OpenFile(base.c_str(), "rb");
 	if(fd > 0){
 		LoadObjectTypesFile(fd, st);
@@ -1289,6 +1309,7 @@ struct SceneRecord
 	std::string source;	// the mod file the entities came from, empty for the game's own
 	uint64 stamp;
 	bool reloadable;
+	bool loaded;		// the objects are in the world right now
 };
 
 static std::map<std::string, SceneRecord> s_scenes;
@@ -1388,49 +1409,71 @@ CFileLoader::ClearScenes(void)
 	s_recording = nil;
 }
 
+// Takes the objects of one scene out of the world. A mod that was switched off
+// can be undone now; objects the game replaced at runtime belong to it and are
+// left alone.
+static void
+RemoveSceneEntities(SceneRecord &scene)
+{
+	int kept = 0;
+
+	for(size_t i = 0; i < scene.entities.size(); i++){
+		CEntity *entity = scene.entities[i];
+		if(!SceneEntityPresent(entity)){
+			kept++;
+			continue;
+		}
+		CWorld::Remove(entity);
+		s_sceneEntityIndex.erase(entity);
+		delete entity;
+	}
+
+	if(kept > 0)
+		debug("mods: %d objects were replaced at runtime and are left\n", kept);
+
+	scene.entities.clear();
+}
+
 void
 CFileLoader::ReloadModScenes(void)
 {
+	int unloaded = 0;
 	int rebuilt = 0;
+	int added = 0;
+	int models = 0;
+	int collisions = 0;
 	int buildingsBefore = CPools::GetBuildingPool()->GetNoOfUsedSpaces();
 	int dummiesBefore = CPools::GetDummyPool()->GetNoOfUsedSpaces();
+	char resolved[260];
 
+	// a mod that was switched off takes its map with it, instead of leaving
+	// objects nothing can remove any more
 	for(std::map<std::string, SceneRecord>::iterator it = s_scenes.begin(); it != s_scenes.end(); ++it){
 		SceneRecord &scene = it->second;
-		if(!scene.reloadable || scene.source.empty())
+		if(!scene.reloadable || scene.source.empty() || !scene.loaded)
 			continue;
 
-		char resolved[260];
-		if(!CModLoader::Resolve(it->first.c_str(), resolved, sizeof(resolved)))
-			continue;	// no mod provides this IPL any more, leave the map alone
-		if(scene.source == resolved && scene.stamp == SceneStamp(resolved))
-			continue;	// unchanged
-
-		// still openable? a mod that was switched off may have taken it away
-		int fd = CFileMgr::OpenFile(it->first.c_str(), "rb");
-		if(fd <= 0){
-			debug("mods: %s is gone, leaving its objects\n", it->first.c_str());
+		if(CModLoader::Resolve(it->first.c_str(), resolved, sizeof(resolved)) &&
+		   scene.source == resolved)
 			continue;
-		}
-		CFileMgr::CloseFile(fd);
 
-		int count = (int)scene.entities.size();
-		int kept = 0;
-		for(int i = 0; i < count; i++){
-			CEntity *entity = scene.entities[i];
-			if(!SceneEntityPresent(entity)){
-				// promoted to a real object while the game ran; it owns itself now
-				kept++;
-				continue;
-			}
-			CWorld::Remove(entity);
-			s_sceneEntityIndex.erase(entity);
-			delete entity;
-		}
-		if(kept > 0)
-			debug("mods: %s: %d objects were replaced at runtime and kept\n", it->first.c_str(), kept);
-		scene.entities.clear();
+		RemoveSceneEntities(scene);
+		scene.source.clear();
+		scene.stamp = 0;
+		scene.loaded = false;
+		unloaded++;
+		debug("mods: %s taken out of the map\n", it->first.c_str());
+	}
 
+	// a map file that changed on disk while the game ran
+	for(std::map<std::string, SceneRecord>::iterator it = s_scenes.begin(); it != s_scenes.end(); ++it){
+		SceneRecord &scene = it->second;
+		if(!scene.reloadable || scene.source.empty() || !scene.loaded)
+			continue;
+		if(scene.stamp == SceneStamp(scene.source.c_str()))
+			continue;
+
+		RemoveSceneEntities(scene);
 		s_instancesOnly = true;
 		LoadScene(it->first.c_str());
 		s_instancesOnly = false;
@@ -1439,13 +1482,80 @@ CFileLoader::ReloadModScenes(void)
 		rebuilt++;
 	}
 
+	// map files a mod has now but did not have when the world was built: the
+	// models first, then their collision, then the instances
+	std::vector<std::string> newIpls;
+
+	for(int f = 0; f < CModLoader::GetLevelFileCount(); f++){
+		const char *file = CModLoader::GetLevelFile(f);
+		int fd = CFileMgr::OpenFile(file, "r");
+		if(fd <= 0)
+			continue;
+
+		for(char *line = LoadLine(fd); line; line = LoadLine(fd)){
+			if(strncmp(line, "IDE ", 4) == 0){
+				const char *path = line + 4;
+				if(s_runtimeIdes.count(SceneKey(path)) != 0)
+					continue;
+				if(!CModLoader::Resolve(path, resolved, sizeof(resolved)))
+					continue;	// the game's own IDE, already loaded
+				s_runtimeIdes.insert(SceneKey(path));
+				LoadObjectTypes(path);
+				models++;
+			}else if(strncmp(line, "COLFILE ", 8) == 0){
+				// COLFILE <level> <path>
+				const char *path = strchr(line + 8, ' ');
+				if(path == nil)
+					continue;
+				path++;
+				if(s_runtimeCols.count(SceneKey(path)) != 0)
+					continue;
+				if(!CModLoader::Resolve(path, resolved, sizeof(resolved)))
+					continue;
+				s_runtimeCols.insert(SceneKey(path));
+				LoadCollisionFile(path, 0);
+				collisions++;
+			}else if(strncmp(line, "IPL ", 4) == 0){
+				newIpls.push_back(line + 4);
+			}
+		}
+		CFileMgr::CloseFile(fd);
+	}
+
+	// the new models need their loose files bound before the instances ask for
+	// them
+	if(models > 0)
+		CModLoader::RegisterLooseFiles();
+
+	for(size_t i = 0; i < newIpls.size(); i++){
+		std::string key = SceneKey(newIpls[i].c_str());
+		std::map<std::string, SceneRecord>::iterator it = s_scenes.find(key);
+		if(it != s_scenes.end() && it->second.loaded)
+			continue;	// already there
+		if(!CModLoader::Resolve(key.c_str(), resolved, sizeof(resolved)))
+			continue;	// the game's own scene, loaded with the level
+
+		s_instancesOnly = true;
+		LoadScene(newIpls[i].c_str());
+		s_instancesOnly = false;
+
+		it = s_scenes.find(key);
+		if(it != s_scenes.end() && it->second.loaded){
+			added++;
+			debug("mods: %s added to the map, %d objects\n",
+			      key.c_str(), (int)it->second.entities.size());
+		}
+	}
+
 	// like the end of a level load: put the dynamic objects back on the ground
-	if(rebuilt > 0)
+	if(rebuilt > 0 || added > 0)
 		CWorld::RepositionCertainDynamicObjects();
 
-	debug("mods: %d mod map files rebuilt, buildings %d -> %d, dummies %d -> %d\n",
-		rebuilt, buildingsBefore, CPools::GetBuildingPool()->GetNoOfUsedSpaces(),
-		dummiesBefore, CPools::GetDummyPool()->GetNoOfUsedSpaces());
+	debug("mods: map %d removed, %d rebuilt, %d added (%d IDEs, %d col files), "
+	      "buildings %d -> %d, dummies %d -> %d\n",
+	      unloaded, rebuilt, added, models, collisions, buildingsBefore,
+	      CPools::GetBuildingPool()->GetNoOfUsedSpaces(), dummiesBefore,
+	      CPools::GetDummyPool()->GetNoOfUsedSpaces());
 }
 
 void
@@ -1473,6 +1583,7 @@ CFileLoader::LoadScene(const char *filename)
 		s_sceneEntityIndex.erase(scene.entities[i]);
 	scene.entities.clear();
 	scene.reloadable = true;
+	scene.loaded = false;
 	scene.source.clear();
 	scene.stamp = 0;
 
@@ -1543,6 +1654,7 @@ CFileLoader::LoadScene(const char *filename)
 	}
 	CFileMgr::CloseFile(fd);
 	s_recording = nil;
+	scene.loaded = true;
 
 	debug("Finished loading IPL\n");
 }

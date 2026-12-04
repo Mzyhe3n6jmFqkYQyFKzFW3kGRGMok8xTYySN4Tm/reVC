@@ -166,7 +166,10 @@ CObjectData::Initialise(const char *filename)
 	// the game's file first, by absolute path so the modloader cannot answer
 	// with a mod's copy as if it were the original
 	std::string root = CFileMgr::GetRootDirName();
-	LoadObjectDataFile((root + filename).c_str(), true, ms_aObjectInfo);
+	const char *replaced = CModLoader::GetOverrideFile("data\\object.dat");
+	LoadObjectDataFile(replaced ? replaced : (root + filename).c_str(), true, ms_aObjectInfo);
+	if(replaced)
+		debug("object data: the game's file is replaced by %s\n", replaced);
 
 	// then every mod's file, matched by object name against the ids the game's
 	// file just assigned

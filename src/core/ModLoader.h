@@ -79,6 +79,11 @@ public:
 	static int  GetProvidedFileCount(const char *relative);
 	static const char *GetProvidedFile(const char *relative, int index);
 
+	// A mod can list a file in its override.toml to have it parsed as the game's
+	// own copy instead of merged on top of it. Only data/ files; the level file
+	// is refused. Returns the winning mod's file, or nil.
+	static const char *GetOverrideFile(const char *relative);
+
 	// Level files (gta_vc.dat) that add to the game's own one.
 	static int  GetLevelFileCount(void);
 	static const char *GetLevelFile(int index);

@@ -213,7 +213,10 @@ CWeaponInfo::LoadWeaponData(void)
 	// winning mod file and every other weapon would keep its defaults.
 	size_t used = 0;
 	std::string base = std::string(CFileMgr::GetRootDirName()) + "DATA\\WEAPON.DAT";
-	used = AppendWeaponFile(base.c_str(), used);
+	const char *replaced = CModLoader::GetOverrideFile("data\\weapon.dat");
+	used = AppendWeaponFile(replaced ? replaced : base.c_str(), used);
+	if(replaced)
+		debug("weapon: the game's table is replaced by %s\n", replaced);
 
 	const char *relative = "data\\weapon.dat";
 	int modFiles = CModLoader::GetProvidedFileCount(relative);
