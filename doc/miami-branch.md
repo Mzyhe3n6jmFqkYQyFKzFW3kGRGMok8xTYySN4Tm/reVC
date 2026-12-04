@@ -134,7 +134,9 @@ Data files that the loader knows how to merge are not replaced wholesale.
 `data/handling.cfg` is read as the game's own file followed by every mod's file
 in apply order and parsed as one buffer; the parser looks a vehicle up by name,
 so a mod only has to ship the lines it changes and everything else keeps its
-original values. Any other data file is still an override.
+original values. `data/carcols.dat` is the same idea: a mod's `col` section adds
+colours to the end of the table and its `car` lines replace that car's colours.
+Any other data file is still an override.
 
 Loose files are registered between the IDE pass and the IPL pass
 (`fa0decc8`), because a mod's map refers to models that only exist as files and
