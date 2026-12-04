@@ -82,6 +82,17 @@ under the player, reload `waterfix.dat`.
 * `FARCLIP_SCALE` scales the camera far clip and the fog start, so a map this
   size is not cut off in front of the player.
 
+## Mouse
+
+The PC mouse is read through DirectInput, which talks to the device directly.
+That is what Deskflow/Synergy breaks: while the mouse is on another computer the
+device still reports movement here, although no other program sees it, because no
+window message is sent. The game warps the pointer to the middle of the window
+every frame, so a real movement leaves the pointer away from that middle; a
+movement that leaves it exactly there did not come from this machine and is
+dropped, together with its buttons and wheel, until the pointer moves again.
+Menus are exempt, since their cursor is allowed to sit anywhere.
+
 ## Mods
 
 `src/core/ModLoader.cpp` is a small native mod loader, not the ModLoader DLL:
