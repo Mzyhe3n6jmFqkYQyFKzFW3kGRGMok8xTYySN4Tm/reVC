@@ -195,165 +195,194 @@ CustomFrontendOptionsPopulate(void)
 #endif
 
 #ifdef LOAD_INI_SETTINGS
-#define MINI_CASE_SENSITIVE
-#include "ini.h"
+#include "toml.h"
 
+// The settings file is TOML. A file written before the switch (reVC.ini) is
+// read once and rewritten in the new format on the next save.
 #ifdef __APPLE__
 static const char *
 GetINIFilePath()
 {
 	static char path[PATH_MAX];
-	int length = snprintf(path, sizeof(path), "%s/reVC.ini", GetMacOSUserFilesFolder());
-	return length >= 0 && length < (int)sizeof(path) ? path : "reVC.ini";
+	int length = snprintf(path, sizeof(path), "%s/reVC.toml", GetMacOSUserFilesFolder());
+	return length >= 0 && length < (int)sizeof(path) ? path : "reVC.toml";
 }
 
-mINI::INIFile ini(GetINIFilePath());
+static const char *kSettingsFile = nil;	// filled in by the first call
 #else
-mINI::INIFile ini("reVC.ini");
+static const char kSettingsFile[] = "reVC.toml";
+static const char kLegacySettingsFile[] = "reVC.ini";
 #endif
-mINI::INIStructure cfg;
+
+toml::Document cfg;
+
+#ifdef __APPLE__
+static const char *SettingsFile(void)
+{
+	if(kSettingsFile == nil)
+		kSettingsFile = GetINIFilePath();
+	return kSettingsFile;
+}
+#else
+static const char *SettingsFile(void) { return kSettingsFile; }
+#endif
+
+// Reads the settings. Returns false when there is no settings file at all.
+static bool
+ReadSettings(void)
+{
+	if(toml::Read(SettingsFile(), cfg))
+		return true;
+#ifndef __APPLE__
+	if(toml::Read(kLegacySettingsFile, cfg))
+		return true;
+#endif
+	return false;
+}
 
 #ifdef __APPLE__
 bool
 ReadGamePathFromINI(char *path, size_t pathSize)
 {
-	mINI::INIStructure settings;
-	if(!ini.read(settings))
+	toml::Document settings;
+	if(!toml::Read(SettingsFile(), settings))
 		return false;
 
-	mINI::INIMap<std::string> general = settings.get("General");
-	if(!general.has("GamePath"))
+	toml::Document::iterator general = settings.find("General");
+	if(general == settings.end())
+		return false;
+	toml::Table::iterator gamePath = general->second.find("GamePath");
+	if(gamePath == general->second.end())
 		return false;
 
-	int length = snprintf(path, pathSize, "%s", general.get("GamePath").c_str());
+	int length = snprintf(path, pathSize, "%s", gamePath->second.text.c_str());
 	return length >= 0 && length < (int)pathSize;
 }
 
 void
 WriteGamePathToINI(const char *path)
 {
-	mINI::INIStructure settings;
-	ini.read(settings);
-	settings["General"]["GamePath"] = path;
-	ini.write(settings);
+	toml::Document settings;
+	toml::Read(SettingsFile(), settings);
+	settings["General"]["GamePath"] = toml::Value(toml::STRING, path);
+	toml::Write(SettingsFile(), settings);
 }
 #endif
 
+// One lookup for every type: the settings file holds text, the caller decides
+// what it means. Values written by the game are typed, but a hand edited file
+// or an older one may use any of the forms, so conversion is lenient.
+static const toml::Value *
+LookupIni(const char *cat, const char *key)
+{
+	toml::Document::const_iterator section = cfg.find(cat);
+	if(section == cfg.end())
+		return nil;
+	toml::Table::const_iterator entry = section->second.find(key);
+	return entry == section->second.end() ? nil : &entry->second;
+}
+
+static bool
+IniIsTrue(const toml::Value *value)
+{
+	return value->text == "true" || strtoul(value->text.c_str(), nil, 0) != 0;
+}
+
 bool ReadIniIfExists(const char *cat, const char *key, uint32 *out)
 {
-	mINI::INIMap<std::string> section = cfg.get(cat);
-	if (section.has(key)) {
-		char *endPtr;
-		*out = strtoul(section.get(key).c_str(), &endPtr, 0);
-		return true;
-	}
-	return false;
+	const toml::Value *value = LookupIni(cat, key);
+	if(value == nil) return false;
+	*out = strtoul(value->text.c_str(), nil, 0);
+	return true;
 }
 
 bool ReadIniIfExists(const char *cat, const char *key, uint8 *out)
 {
-	mINI::INIMap<std::string> section = cfg.get(cat);
-	if (section.has(key)) {
-		char *endPtr;
-		*out = strtoul(section.get(key).c_str(), &endPtr, 0);
-		return true;
-	}
-	return false;
+	const toml::Value *value = LookupIni(cat, key);
+	if(value == nil) return false;
+	*out = strtoul(value->text.c_str(), nil, 0);
+	return true;
 }
 
 bool ReadIniIfExists(const char *cat, const char *key, bool *out)
 {
-	mINI::INIMap<std::string> section = cfg.get(cat);
-	if (section.has(key)) {
-		char *endPtr;
-		*out = strtoul(section.get(key).c_str(), &endPtr, 0);
-		return true;
-	}
-	return false;
+	const toml::Value *value = LookupIni(cat, key);
+	if(value == nil) return false;
+	*out = IniIsTrue(value);
+	return true;
 }
 
 bool ReadIniIfExists(const char *cat, const char *key, int32 *out)
 {
-	mINI::INIMap<std::string> section = cfg.get(cat);
-	if (section.has(key)) {
-		char *endPtr;
-		*out = strtol(section.get(key).c_str(), &endPtr, 0);
-		return true;
-	}
-	return false;
+	const toml::Value *value = LookupIni(cat, key);
+	if(value == nil) return false;
+	*out = strtol(value->text.c_str(), nil, 0);
+	return true;
 }
 
 bool ReadIniIfExists(const char *cat, const char *key, int8 *out)
 {
-	mINI::INIMap<std::string> section = cfg.get(cat);
-	if (section.has(key)) {
-		char *endPtr;
-		*out = strtol(section.get(key).c_str(), &endPtr, 0);
-		return true;
-	}
-	return false;
+	const toml::Value *value = LookupIni(cat, key);
+	if(value == nil) return false;
+	*out = strtol(value->text.c_str(), nil, 0);
+	return true;
 }
 
 bool ReadIniIfExists(const char *cat, const char *key, float *out)
 {
-	mINI::INIMap<std::string> section = cfg.get(cat);
-	if (section.has(key)) {
-		char *endPtr;
-		*out = strtof(section.get(key).c_str(), &endPtr);
-		return true;
-	}
-	return false;
+	const toml::Value *value = LookupIni(cat, key);
+	if(value == nil) return false;
+	*out = strtof(value->text.c_str(), nil);
+	return true;
 }
 
 bool ReadIniIfExists(const char *cat, const char *key, char *out, int size)
 {
-	mINI::INIMap<std::string> section = cfg.get(cat);
-	if (section.has(key)) {
-		strncpy(out, section.get(key).c_str(), size - 1);
-		out[size - 1] = '\0';
-		return true;
-	}
-	return false;
+	const toml::Value *value = LookupIni(cat, key);
+	if(value == nil) return false;
+	strncpy(out, value->text.c_str(), size - 1);
+	out[size - 1] = '\0';
+	return true;
 }
 
 void StoreIni(const char *cat, const char *key, uint32 val)
 {
 	char temp[11];
 	sprintf(temp, "%u", val);
-	cfg[cat][key] = temp;
+	cfg[cat][key] = toml::Value(toml::INTEGER, temp);
 }
 
 void StoreIni(const char *cat, const char *key, uint8 val)
 {
 	char temp[11];
 	sprintf(temp, "%u", val);
-	cfg[cat][key] = temp;
+	cfg[cat][key] = toml::Value(toml::INTEGER, temp);
 }
 
 void StoreIni(const char *cat, const char *key, int32 val)
 {
 	char temp[11];
 	sprintf(temp, "%d", val);
-	cfg[cat][key] = temp;
+	cfg[cat][key] = toml::Value(toml::INTEGER, temp);
 }
 
 void StoreIni(const char *cat, const char *key, int8 val)
 {
 	char temp[11];
 	sprintf(temp, "%d", val);
-	cfg[cat][key] = temp;
+	cfg[cat][key] = toml::Value(toml::INTEGER, temp);
 }
 
 void StoreIni(const char *cat, const char *key, float val)
 {
 	char temp[50];
 	sprintf(temp, "%f", val);
-	cfg[cat][key] = temp;
+	cfg[cat][key] = toml::Value(toml::FLOAT, temp);
 }
 
 void StoreIni(const char *cat, const char *key, char *val, int size)
 {
-	cfg[cat][key] = val;
+	cfg[cat][key] = toml::Value(toml::STRING, val);
 }
 
 const char *iniControllerActions[] = { "PED_FIREWEAPON", "PED_CYCLE_WEAPON_RIGHT", "PED_CYCLE_WEAPON_LEFT", "GO_FORWARD", "GO_BACK", "GO_LEFT", "GO_RIGHT", "PED_SNIPER_ZOOM_IN",
@@ -415,7 +444,8 @@ void LoadINIControllerSettings()
 #endif
 	// force to default GTA behaviour (never overwrite bindings on joy change/initialization) if user init'ed/set bindings before we introduced that
 	if (!ReadIniIfExists("Controller", "PadButtonsInited", &ControlsManager.ms_padButtonsInited)) {
-		ControlsManager.ms_padButtonsInited = cfg.get("Bindings").size() != 0 ? 16 : 0;
+		toml::Document::iterator bindings = cfg.find("Bindings");
+		ControlsManager.ms_padButtonsInited = (bindings != cfg.end() && bindings->second.size() != 0) ? 16 : 0;
 	}
 
 	for (int32 i = 0; i < MAX_CONTROLLERACTIONS; i++) {
@@ -518,12 +548,12 @@ void SaveINIControllerSettings()
 #endif
 	StoreIni("Controller", "PadButtonsInited", ControlsManager.ms_padButtonsInited);
 
-	ini.write(cfg);
+	toml::Write(SettingsFile(), cfg);
 }
 
 bool LoadINISettings()
 {
-	if (!ini.read(cfg))
+	if (!ReadSettings())
 		return false;
 
 #ifdef IMPROVED_VIDEOMODE
@@ -598,7 +628,8 @@ bool LoadINISettings()
 #endif
 
 #ifdef CUSTOM_FRONTEND_OPTIONS
-	bool migrate = cfg.get("FrontendOptions").size() != 0;
+	toml::Document::iterator frontendOptions = cfg.find("FrontendOptions");
+	bool migrate = frontendOptions != cfg.end() && frontendOptions->second.size() != 0;
 	for (int i = 0; i < MENUPAGES; i++) {
 		for (int j = 0; j < NUM_MENUROWS; j++) {
 			CMenuScreenCustom::CMenuEntry &option = aScreens[i].m_aEntries[j];
@@ -610,7 +641,7 @@ bool LoadINISettings()
 				// Migrate from old .ini to new .ini
 				// Old values can only be int8, new ones can contain float if it is slider
 				if (migrate && ReadIniIfExists("FrontendOptions", option.m_CFO->save, (int8*)option.m_CFO->value))
-					cfg["FrontendOptions"].remove(option.m_CFO->save);
+					frontendOptions->second.erase(option.m_CFO->save);
 				else if (option.m_Action == MENUACTION_CFO_SLIDER)
 					ReadIniIfExists(option.m_CFO->saveCat, option.m_CFO->save, (float*)option.m_CFO->value);
 				else
@@ -723,7 +754,7 @@ void SaveINISettings()
 	}
 #endif
 
-	ini.write(cfg);
+	toml::Write(SettingsFile(), cfg);
 }
 
 #endif

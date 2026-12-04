@@ -45,8 +45,7 @@
 #include "VarConsole.h"
 
 #ifdef LOAD_INI_SETTINGS
-#define MINI_CASE_SENSITIVE
-#include "ini.h"
+#include "toml.h"
 #endif
 
 bool CStreaming::ms_disableStreaming;
@@ -202,14 +201,16 @@ StreamingBudget(void)
 		// the file lives in the game root, and the streaming init can run with
 		// the working directory moved into a map folder
 		CFileMgr::SetDir("");
-		mINI::INIFile file("reVC.ini");
-		mINI::INIStructure settings;
-		if(file.read(settings)){
-			mINI::INIMap<std::string> section = settings.get("Streaming");
-			if(section.has("MemoryMB")){
-				size_t mb = strtoul(section.get("MemoryMB").c_str(), nil, 0);
-				if(mb >= 128 && mb <= 8192)
-					return mb * MB;
+		toml::Document settings;
+		if(toml::Read("reVC.toml", settings) || toml::Read("reVC.ini", settings)){
+			toml::Document::iterator section = settings.find("Streaming");
+			if(section != settings.end()){
+				toml::Table::iterator entry = section->second.find("MemoryMB");
+				if(entry != section->second.end()){
+					size_t mb = strtoul(entry->second.text.c_str(), nil, 0);
+					if(mb >= 128 && mb <= 8192)
+						return mb * MB;
+				}
 			}
 		}
 	}
