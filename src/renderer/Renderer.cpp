@@ -1135,17 +1135,18 @@ CRenderer::ScanWorld(void)
 			}
 			
 #ifdef NO_ISLAND_LOADING
-			if (FrontEndMenuManager.m_PrefsIslandLoading == CMenuManager::ISLAND_LOADING_HIGH) {
-				ScanBigBuildingList(CWorld::GetBigBuildingList(LEVEL_BEACH));
-				ScanBigBuildingList(CWorld::GetBigBuildingList(LEVEL_MAINLAND));
-			} else 
-#endif
+			// Every island's big buildings: with the island LOD models gone,
+			// these are what the player sees across the water.
+			ScanBigBuildingList(CWorld::GetBigBuildingList(LEVEL_BEACH));
+			ScanBigBuildingList(CWorld::GetBigBuildingList(LEVEL_MAINLAND));
+#else
 			{
 #ifdef FIX_BUGS
 			if(CCollision::ms_collisionInMemory != LEVEL_GENERIC)
 #endif
 				ScanBigBuildingList(CWorld::GetBigBuildingList(CGame::currLevel));
 			}
+#endif
 			ScanBigBuildingList(CWorld::GetBigBuildingList(LEVEL_GENERIC));
 		}
 	}

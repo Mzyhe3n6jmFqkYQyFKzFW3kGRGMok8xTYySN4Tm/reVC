@@ -403,12 +403,9 @@ CreateTxdImageForVideoCard()
 #endif
 	
 #ifdef DISABLE_VSYNC_ON_TEXTURE_CONVERSION
-	// let's disable vsync and frame limiter to speed up texture conversion
-	// (actually we probably don't need to disable frame limiter in here, but let's do it just in case =P)
+	// let's disable vsync to speed up texture conversion
 	int8 vsyncState = FrontEndMenuManager.m_PrefsVsync;
-	int8 frameLimiterState = FrontEndMenuManager.m_PrefsFrameLimiter;
 	FrontEndMenuManager.m_PrefsVsync = 0;
-	FrontEndMenuManager.m_PrefsFrameLimiter = 0;
 #endif
 
 	int32 i;
@@ -465,9 +462,8 @@ CreateTxdImageForVideoCard()
 	}
 
 #ifdef DISABLE_VSYNC_ON_TEXTURE_CONVERSION
-	// restore vsync and frame limiter states
+	// restore vsync state
 	FrontEndMenuManager.m_PrefsVsync = vsyncState;
-	FrontEndMenuManager.m_PrefsFrameLimiter = frameLimiterState;
 #endif
 
 	RwStreamClose(img, nil);

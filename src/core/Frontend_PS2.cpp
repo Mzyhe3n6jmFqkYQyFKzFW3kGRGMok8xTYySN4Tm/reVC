@@ -227,7 +227,6 @@ bool CMenuManager::m_PrefsUseVibration = false;
 int32 CMenuManager::OS_Language = 0;
 int8 CMenuManager::m_PrefsVsync = 1;
 int8 CMenuManager::m_PrefsVsyncDisp = 1;
-int8 CMenuManager::m_PrefsFrameLimiter = 1;
 int8 CMenuManager::m_PrefsSpeakers;
 int32 CMenuManager::m_ControlMethod = CONTROL_CLASSIC;
 int8 CMenuManager::m_PrefsDMA = 1;
