@@ -2090,7 +2090,9 @@ CWaterLevel::RenderOneWavySector(float fX, float fY, float fZ, RwRGBA const &col
 
 			pos.x = fX;
 			pos.y = fY;
-			pos.z = fZ;
+			// the same small drop the flat polys use, so a wave never rises
+			// above the water level and covers a floor that sits at it
+			pos.z = fZ - _fWaterZOffset;
 	
 			RwFrameTranslate(RpAtomicGetFrame(ms_pWavyAtomic), &pos, rwCOMBINEREPLACE);
 		
