@@ -1120,7 +1120,7 @@ CModLoader::Resolve(const char *path, char *out, int outSize)
 		if(slash != std::string::npos)
 			key = key.substr(slash + 1);
 		it = s_filesByName.find(key);
-		if(it == s_files.end())
+		if(it == s_filesByName.end())
 			return false;
 	}
 

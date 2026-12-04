@@ -1463,7 +1463,43 @@ CWaterLevel::RenderWater()
 						
 						if ( fHugeSectorDistToCamSqr >= SQR(500.0f) )
 						{
-							RenderOneFlatHugeWaterPoly(fX, fY, fZ, color);
+							// One quad per cell unless the whole sector is the
+							// same level (the open sea). A single 128 unit quad
+							// decided by any of its 16 cells painted up to 128
+							// units of water over land: visible in a garage
+							// whose floor is below the sea, where it hangs over
+							// the floor and nothing in the game treats it as
+							// water.
+							int8 level = -1;
+							bool allWater = true;
+
+							for ( int32 cx = 0; cx < 4 && allWater; cx++ )
+								for ( int32 cy = 0; cy < 4; cy++ )
+								{
+									int8 v = GetBlock(4*x + cx, 4*y + cy);
+
+									if ( v < 0 ){ allWater = false; break; }
+									if ( level < 0 ) level = v;
+									else if ( level != v ){ allWater = false; break; }
+								}
+
+							if ( allWater )
+								RenderOneFlatHugeWaterPoly(fX, fY, ms_aWaterZs[level], color);
+							else
+								for ( int32 cx = 0; cx < 4; cx++ )
+									for ( int32 cy = 0; cy < 4; cy++ )
+									{
+										int8 v = GetBlock(4*x + cx, 4*y + cy);
+
+										if ( v >= 0 )
+											RenderOneFlatSmallWaterPoly
+											(
+												WaterCellWorldX(4*x + cx),
+												WaterCellWorldY(4*y + cy),
+												ms_aWaterZs[v],
+												color
+											);
+									}
 						}
 						else
 						{
@@ -1501,8 +1537,9 @@ CWaterLevel::RenderWater()
 
 	// Far sea plate. The near water only reaches the draw distance, so a ring
 	// of 256 unit quads follows the camera and fills the horizon instead of
-	// sitting at fixed coordinates around the original map. It is drawn at
-	// z=0, below every piece of land, so it cannot cover the map.
+	// sitting at fixed coordinates around the original map. It takes the sea
+	// height of the nearest picture, and a sector that is all land is left dry
+	// so a far away map is not covered by the horizon.
 	{
 		const float fRingStep = EXTRAHUGE_SECTOR_SIZE;
 		const int32 nRingInner = 8;
@@ -1525,8 +1562,18 @@ CWaterLevel::RenderWater()
 				if ( (vecCentre - camPos).MagnitudeSqr() > SQR(nRingOuter * fRingStep) )
 					continue;
 
-				if ( TheCamera.IsSphereVisible(CVector(vecCentre.x, vecCentre.y, 0.0f), SectorRadius(fRingStep)) )
-					RenderOneFlatExtraHugeWaterPoly(fX, fY, 0.0f, color);
+				float fSeaZ = ms_aWaterZs[OpenSeaAt(WaterCellX(vecCentre.x), WaterCellY(vecCentre.y))];
+
+				bool land = GetBlock(WaterCellX(fX), WaterCellY(fY)) < 0 &&
+				            GetBlock(WaterCellX(fX + fRingStep), WaterCellY(fY)) < 0 &&
+				            GetBlock(WaterCellX(fX), WaterCellY(fY + fRingStep)) < 0 &&
+				            GetBlock(WaterCellX(fX + fRingStep), WaterCellY(fY + fRingStep)) < 0;
+
+				if ( !land &&
+				     TheCamera.IsSphereVisible(CVector(vecCentre.x, vecCentre.y, fSeaZ), SectorRadius(fRingStep)) )
+					// half a unit under the near water: it only shows where the
+					// near water has ended, and never fights it for depth
+					RenderOneFlatExtraHugeWaterPoly(fX, fY, fSeaZ - 0.5f, color);
 			}
 		}
 	}
