@@ -38,6 +38,9 @@ public:
 	// without a level reload: file overrides and loose models.
 	static void Reload(void);
 
+	// Called once per frame: reloads when the folder changed and settled.
+	static void PollReload(void);
+
 	static void LoadConfig(void);
 	static void SaveConfig(void);
 

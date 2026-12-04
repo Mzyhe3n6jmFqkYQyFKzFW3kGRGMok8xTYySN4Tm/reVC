@@ -11,6 +11,8 @@
 #include "toml.hpp"
 
 #include <fstream>
+#include <sstream>
+#include <iterator>
 #include <string>
 #include <vector>
 #include <map>
@@ -72,6 +74,13 @@ static std::vector<std::string> s_loosePaths;
 static bool s_noMods;
 static std::string s_profile = "default";
 static bool s_profileFromCommandLine;
+
+// Watching the folder: a thread reports that something changed, the game picks
+// it up between frames and reloads once the changes have stopped arriving.
+static HANDLE s_watchThread;
+static volatile LONG s_watchDirty;
+static volatile LONG s_watchLastChange;
+static bool s_watchEnabled = true;
 static std::vector<std::string> s_onlyMods;
 static std::map<std::string, int32> s_commandPriority;
 
@@ -319,6 +328,8 @@ CModLoader::LoadConfig(void)
 	if(s_profileFromCommandLine == false && config.get("profile") != nil)
 		GetValue(&config, "profile", &s_profile);
 
+	GetValue(&config, "watch", &s_watchEnabled);
+
 	toml::node *mods = config.get("mod");
 	if(mods != nil && mods->is_array()){
 		for(toml::node &entry : *mods->as_array()){
@@ -413,12 +424,26 @@ CModLoader::SaveConfig(void)
 	config.insert_or_assign("mod", std::move(mods));
 	config.insert_or_assign("profile", s_profile);
 
-	std::ofstream file(ConfigPath());
-	if(file){
-		file << "# Mod Loader. Higher priority wins a conflict; a disabled mod is not loaded.\n";
-		file << "# [[mod]] is the base list, [profiles.<name>.mods.<mod>] overrides it.\n";
-		file << config;
+	std::ostringstream text;
+	text << "# Mod Loader. Higher priority wins a conflict; a disabled mod is not loaded.\n";
+	text << "# [[mod]] is the base list, [profiles.<name>.mods.<mod>] overrides it.\n";
+	text << config;
+
+	// Writing the same content again would be a change as far as the folder
+	// watcher is concerned, and a reload that rewrites the config would reload
+	// itself forever. Only write when something actually differs.
+	{
+		std::ifstream current(ConfigPath());
+		if(current){
+			std::string existing((std::istreambuf_iterator<char>(current)), std::istreambuf_iterator<char>());
+			if(existing == text.str())
+				return;
+		}
 	}
+
+	std::ofstream file(ConfigPath());
+	if(file)
+		file << text.str();
 }
 
 // -nomods turns the loader off, -mod <name> loads only the named mods (the
@@ -475,6 +500,53 @@ ParseCommandLine(void)
 			s_noMods ? "" : " list given");
 }
 
+// Reports changes under mods/ to the main thread. ReadDirectoryChangesW blocks
+// until something happens, which is fine on its own thread.
+static DWORD WINAPI
+ModsWatchThread(LPVOID)
+{
+	std::string path = Rooted(MODS_DIR);
+	HANDLE dir = CreateFileA(path.c_str(), FILE_LIST_DIRECTORY,
+		FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nil,
+		OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nil);
+	if(dir == INVALID_HANDLE_VALUE){
+		debug("mods: cannot watch %s\n", path.c_str());
+		return 0;
+	}
+
+	char buffer[4096];
+	DWORD returned;
+	while(ReadDirectoryChangesW(dir, buffer, sizeof(buffer), TRUE,
+		FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME |
+		FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE,
+		&returned, nil, nil)){
+		InterlockedExchange(&s_watchLastChange, (LONG)GetTickCount());
+		InterlockedExchange(&s_watchDirty, 1);
+	}
+
+	CloseHandle(dir);
+	return 0;
+}
+
+void
+CModLoader::PollReload(void)
+{
+	if(!s_initialised || !s_watchEnabled || s_watchThread == nil)
+		return;
+
+	if(InterlockedCompareExchange(&s_watchDirty, 0, 1) == 0)
+		return;
+
+	// wait for the writes to stop: a mod being copied in is not a reload yet
+	if(GetTickCount() - (DWORD)s_watchLastChange < 3000){
+		InterlockedExchange(&s_watchDirty, 1);
+		return;
+	}
+
+	debug("mods: the folder changed, reloading\n");
+	Reload();
+}
+
 void
 CModLoader::Initialise(void)
 {
@@ -501,6 +573,9 @@ CModLoader::Initialise(void)
 	// leave the file behind the first time, so the format is discoverable
 	if(!FileExists(ConfigPath()))
 		SaveConfig();
+
+	if(s_watchEnabled)
+		s_watchThread = CreateThread(nil, 0, ModsWatchThread, nil, 0, nil);
 
 
 	debug("mods: %d mods, %d files, %d level files, %d images\n",
