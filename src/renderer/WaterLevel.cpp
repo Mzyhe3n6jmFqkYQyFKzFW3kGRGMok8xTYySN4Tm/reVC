@@ -233,10 +233,6 @@ float fStartBlendDistanceAdd  = 64.0f;
 float fMinWaterAlphaMult      = -30.0f;
 
 
-// Size of the classic waterpro.dat: levels, zs, rects, 64x64 coarse grid and
-// the 128x128 fine grid that used to be the whole water mask.
-#define WATERPRO_SIZE (4 + 48*4 + 48*16 + 64*64 + 128*128)
-
 // The mask is world coordinates, one cell per SMALL_SECTOR_SIZE, laid out x
 // first like the classic page. -1 is land, anything else indexes ms_aWaterZs.
 static inline int8 &
@@ -271,35 +267,7 @@ FreeWaterMask(void)
 	CWaterLevel::ms_nWaterMaskHeight = 0;
 }
 
-// Reads the level table, and optionally the classic 128x128 page.
-static bool
-LoadWaterPro(int8 *page)
-{
-	int32 hFile = CFileMgr::OpenFile("DATA\\waterpro.dat", "rb");
-	if(hFile <= 0)
-		return false;
-
-	if(CFileMgr::GetFileLength(hFile) != WATERPRO_SIZE){
-		CFileMgr::CloseFile(hFile);
-		return false;
-	}
-
-	CFileMgr::Read(hFile, (char*)&CWaterLevel::ms_nNoOfWaterLevels, sizeof(CWaterLevel::ms_nNoOfWaterLevels));
-	CFileMgr::Read(hFile, (char*)CWaterLevel::ms_aWaterZs, sizeof(CWaterLevel::ms_aWaterZs));
-
-	bool ok = CWaterLevel::ms_nNoOfWaterLevels > 0 && CWaterLevel::ms_nNoOfWaterLevels <= 48;
-	if(ok && page != nil)
-		ok = CFileMgr::Seek(hFile, 48*16 + 64*64, SEEK_CUR) &&
-		     CFileMgr::Read(hFile, (char*)page, WATER_PAGE_SIZE*WATER_PAGE_SIZE) == WATER_PAGE_SIZE*WATER_PAGE_SIZE;
-
-	CFileMgr::CloseFile(hFile);
-
-	if(!ok)
-		CWaterLevel::ms_nNoOfWaterLevels = 0;
-	return ok;
-}
-
-// data/watermask.dat places the raster, data/watermask.bin carries it:
+// data/watermask.dat places the raster, data/waters/defaultmask.png carries it:
 //
 //     origin <world x> <world y>   corner of the mask's first cell
 //     size <width> <height>        in cells, for the .bin below
@@ -468,83 +436,6 @@ CompileMaskFromPNG(int32 width, int32 height)
 	return true;
 }
 
-// No mask yet: take the legacy page once and write it out as the mask, so
-// waterpro.dat is only ever an input and never a second water system.
-static bool
-ImportWaterPro(void)
-{
-	int8 *page = (int8*)malloc(WATER_PAGE_SIZE*WATER_PAGE_SIZE);
-	if(page == nil)
-		return false;
-
-	if(!LoadWaterPro(page)){
-		free(page);
-		return false;
-	}
-
-	if(!AllocWaterMask(WATER_PAGE_SIZE, WATER_PAGE_SIZE)){
-		free(page);
-		return false;
-	}
-	memcpy(CWaterLevel::ms_pWaterMask, page, WATER_PAGE_SIZE*WATER_PAGE_SIZE);
-	free(page);
-
-	CWaterLevel::ms_nWaterMaskX0 = 0;
-	CWaterLevel::ms_nWaterMaskY0 = 0;
-
-	char dir[FILEMGR_PATH_SIZE];
-	char dat[FILEMGR_PATH_SIZE];
-	char png[FILEMGR_PATH_SIZE];
-	char bin[FILEMGR_PATH_SIZE];
-
-	sprintf(dir, "%sdata\\waters", CFileMgr::GetRootDirName());
-	CreateDirectoryA(dir, nil);
-
-	ResolveWaterPath(MASK_IMAGE, png, sizeof(png));
-	ResolveWaterPath(MASK_BINARY, bin, sizeof(bin));
-	sprintf(dat, "%sdata\\watermask.dat", CFileMgr::GetRootDirName());
-
-	FILE *f = fopen(dat, "wb");
-	if(f != nil){
-		fprintf(f, "# Written from waterpro.dat. The picture is %s\n", MASK_IMAGE);
-		fprintf(f, "# and can be painted; the cells are rebuilt when it is newer.\n");
-		fprintf(f, "origin %.0f %.0f\n",
-		        WATER_START_X - WATER_X_OFFSET, WATER_START_Y);
-		fprintf(f, "size %d %d\n", WATER_PAGE_SIZE, WATER_PAGE_SIZE);
-		for(int32 i = 0; i < CWaterLevel::ms_nNoOfWaterLevels; i++)
-			fprintf(f, "level %g\n", CWaterLevel::ms_aWaterZs[i]);
-		fclose(f);
-	}
-
-	RwImage *image = RwImageCreate(WATER_PAGE_SIZE, WATER_PAGE_SIZE, 24);
-	if(image != nil){
-		image->allocate();
-		if(image->pixels != nil){
-			for(int x = 0; x < WATER_PAGE_SIZE; x++)
-				for(int y = 0; y < WATER_PAGE_SIZE; y++){
-					int8 v = MaskCell(x, y);
-					uint8 *p = image->pixels + (y*WATER_PAGE_SIZE + x) * 3;
-					if(v < 0)
-						p[0] = p[1] = p[2] = 0;
-					else if(v == 0)
-						p[0] = p[1] = p[2] = 255;
-					else {
-						p[0] = 255;
-						p[1] = Max(0, 255 - 32*v);
-						p[2] = 0;
-					}
-				}
-			rw::writePNG(image, png);
-		}
-		image->destroy();
-	}
-
-	WriteWaterMaskBinary(bin, WATER_PAGE_SIZE, WATER_PAGE_SIZE);
-
-	printf("water: converted waterpro.dat to %s, %d levels\n",
-	       MASK_IMAGE, CWaterLevel::ms_nNoOfWaterLevels);
-	return true;
-}
 
 static void
 InitialiseWaterMask(void)
@@ -552,20 +443,19 @@ InitialiseWaterMask(void)
 	float originX = 0.0f, originY = 0.0f;
 	int32 width = 0, height = 0;
 
-	if(LoadWaterMaskConfig(&originX, &originY, &width, &height)){
-		CWaterLevel::ms_nWaterMaskX0 = WaterCellX(originX);
-		CWaterLevel::ms_nWaterMaskY0 = WaterCellY(originY);
-
-		if(LoadMaskBinary(width, height) || CompileMaskFromPNG(width, height))
-			return;
-
-		printf("watermask: %s and %s are not usable\n", MASK_IMAGE, MASK_BINARY);
+	if(!LoadWaterMaskConfig(&originX, &originY, &width, &height)){
+		printf("watermask: data/watermask.dat is missing, everything is open sea\n");
+		return;
 	}
 
-	if(ImportWaterPro())
+	CWaterLevel::ms_nWaterMaskX0 = WaterCellX(originX);
+	CWaterLevel::ms_nWaterMaskY0 = WaterCellY(originY);
+
+	if(LoadMaskBinary(width, height) || CompileMaskFromPNG(width, height))
 		return;
 
-	printf("water: no mask and no waterpro.dat, everything is open sea\n");
+	printf("watermask: %s is missing or not usable, everything is open sea\n",
+	       MASK_IMAGE);
 }
 
 // data/watermask.dat places the mask and names its water levels:
@@ -649,6 +539,20 @@ CWaterLevel::Initialise(void)
 		ms_nOpenSeaLevel = 0;
 		ms_nNoOfWaterLevels = 1;
 		ms_aWaterZs[0] = 6.0f;
+	}
+
+	// the fixes file is part of the installation, so make sure it is there for
+	// the debug menu and for hand editing
+	{
+		char path[FILEMGR_PATH_SIZE];
+		sprintf(path, "%sdata\\waterfix.dat", CFileMgr::GetRootDirName());
+		if(GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES){
+			FILE *f = fopen(path, "wb");
+			if(f != nil){
+				fprintf(f, "; Water fixes: 'hole x y' removes water, 'water x y z' adds it.\n");
+				fclose(f);
+			}
+		}
 	}
 
 	LoadWaterFixes();
