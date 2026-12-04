@@ -80,13 +80,14 @@ under the player, reload `waterfix.dat`.
 
 `src/core/ModLoader.cpp` is a small native mod loader, not the ModLoader DLL:
 
-    modloader/<mod>/data/gta_vc.dat   IDE/IPL/COLFILE lines are merged
-    modloader/<mod>/data/...          same path overwrites a game file
-    modloader/<mod>/models/...        dff/txd/col/ifp become loose streaming
-    modloader/<mod>/<name>.img        an extra archive, with its .dir next to it
+    mods/<mod>/data/gta_vc.dat   IDE/IPL/COLFILE lines are merged
+    mods/<mod>/data/...          same path overwrites a game file
+    mods/<mod>/models/...        dff/txd/col/ifp become loose streaming
+    mods/<mod>/<name>.img        an extra archive, with its .dir next to it
 
-Mods are found by scanning `modloader/` at startup. Each one has a priority and
-a switch, kept in `modloader.toml` (created on the first run):
+Mods are found by scanning `mods/` at startup, which the game creates if it is missing.
+Each one has a priority and a switch, kept in `mods/mods.toml` (created on the
+first run):
 
     [[mod]]
     name = "tommys"
@@ -127,7 +128,7 @@ winning. Saving the config rewrites the mod table and the selected profile name
 and leaves the profile sections alone.
 
 Nothing is ever written to the game files, and removing the folder uninstalls
-the mod. `modloader.off/` disables everything.
+the mod. Renaming the folder disables everything.
 
 Data files that the loader knows how to merge are not replaced wholesale.
 `data/handling.cfg` is read as the game's own file followed by every mod's file
