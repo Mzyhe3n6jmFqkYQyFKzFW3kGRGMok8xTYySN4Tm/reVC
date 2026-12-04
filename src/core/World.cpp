@@ -1793,6 +1793,7 @@ CWorld::AddParticles(void)
 void
 CWorld::ShutDown(void)
 {
+	CFileLoader::ClearScenes();
 	for(int i = 0; i < GetSectorCount(); i++) {
 		CSector *pSector = GetSectorByIndex(i);
 		for(CPtrNode *pNode = pSector->m_lists[ENTITYLIST_BUILDINGS].first; pNode; pNode = pNode->next) {
@@ -1879,6 +1880,7 @@ CWorld::ShutDown(void)
 void
 CWorld::ClearForRestart(void)
 {
+	CFileLoader::ClearScenes();
 	if(CCutsceneMgr::HasLoaded()) CCutsceneMgr::DeleteCutsceneData();
 	CProjectileInfo::RemoveAllProjectiles();
 	CObject::DeleteAllTempObjects();

@@ -896,6 +896,7 @@ void CGame::InitialiseWhenRestarting(void)
 void CGame::Process(void) 
 {
 	CModLoader::PollReload();
+	CModLoader::ProcessMapReload();
 
 	CPad::UpdatePads();
 #ifdef USE_CUSTOM_ALLOCATOR

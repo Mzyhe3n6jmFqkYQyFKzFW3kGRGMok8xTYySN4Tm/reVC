@@ -6,6 +6,7 @@
 #include "ModLoader.h"
 #include "Streaming.h"
 #include "CdStream.h"
+#include "FileLoader.h"
 #include "FileMgr.h"
 #include "Frontend.h"
 #include "Text.h"
@@ -349,6 +350,8 @@ CollectTextFiles(const std::string &dir, std::vector<std::string> &out, int dept
 // on the next level load. The hash makes that worth a line in the log.
 static uint32 s_mapDataHash;
 static bool s_mapDataKnown;
+// a mod reload left map data to rebuild, done at the top of the next frame
+static bool s_mapReloadPending;
 
 static bool
 IsMapFile(const std::string &key)
@@ -434,7 +437,7 @@ BuildModData(void)
 
 	uint32 mapHash = MapDataHash();
 	if(s_mapDataKnown && mapHash != s_mapDataHash)
-		debug("mods: map files changed; IDE/IPL/COL changes wait for the next level load\n");
+		debug("mods: map files changed, rebuilding mod IPLs (IDE/COL wait for a level load)\n");
 	s_mapDataHash = mapHash;
 	s_mapDataKnown = true;
 }
@@ -987,9 +990,22 @@ CModLoader::Reload(void)
 	debug("mods: reloaded, %d mods, %d files, %d level files\n",
 		s_numMods, (int)s_files.size(), (int)s_levelFiles.size());
 
+	// the map is rebuilt at the top of the next frame, after the file map and
+	// the loose models are in place
+	s_mapReloadPending = true;
+
 #ifdef CUSTOM_FRONTEND_OPTIONS
 	ModsMenuRefresh();
 #endif
+}
+
+void
+CModLoader::ProcessMapReload(void)
+{
+	if(!s_mapReloadPending)
+		return;
+	s_mapReloadPending = false;
+	CFileLoader::ReloadModScenes();
 }
 
 int
