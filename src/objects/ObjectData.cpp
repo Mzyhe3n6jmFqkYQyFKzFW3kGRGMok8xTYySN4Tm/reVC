@@ -5,9 +5,107 @@
 #include "Object.h"
 #include "FileMgr.h"
 #include "ObjectData.h"
+#include <string>
+#include "ModLoader.h"
 
 CObjectInfo CObjectData::ms_aObjectInfo[NUMOBJECTINFO];
 
+// Reads one object.dat. The game's file is positional: every line takes the next
+// free object info id, and objects that look like the defaults share entry 0..3.
+// A mod's file is matched by object name instead and overwrites the entry its
+// model already has, so the ids the game's file assigned stay as they are.
+static void
+LoadObjectDataFile(const char *path, bool base, CObjectInfo *table)
+{
+	FILE *f = fopen(path, "r");
+	if(f == nil){
+		debug("object.dat: cannot open %s\n", path);
+		return;
+	}
+
+	int id = 4;
+	int lines = 0;
+	char line[1024];
+	char name[256];
+
+	while(fgets(line, sizeof(line), f)){
+		char *semi = strchr(line, ';');
+		if(semi != nil)
+			*semi = '\0';
+		if(line[0] == '*')
+			break;
+
+		for(char *c = line; *c != '\0'; c++)
+			if(*c == ',')
+				*c = ' ';
+
+		int lp = 0;
+		while(line[lp] != '\0' && line[lp] <= ' ')
+			lp++;
+		if(line[lp] == '\0')
+			continue;
+
+		float percentSubmerged;
+		int damageEffect, responseCase, camAvoid;
+		CObjectInfo info;
+		memset(&info, 0, sizeof(info));
+		if(sscanf(&line[lp], "%255s %f %f %f %f %f %f %f %d %d %d", name,
+			&info.m_fMass, &info.m_fTurnMass, &info.m_fAirResistance,
+			&info.m_fElasticity, &percentSubmerged, &info.m_fUprootLimit,
+			&info.m_fCollisionDamageMultiplier, &damageEffect, &responseCase,
+			&camAvoid) != 11){
+			debug("object.dat: malformed line in %s\n", path);
+			continue;
+		}
+
+		if(percentSubmerged == 0.0f)
+			percentSubmerged = 1.0f;
+		info.m_fBuoyancy = 100.0f/percentSubmerged * GRAVITY * info.m_fMass;
+		info.m_nCollisionDamageEffect = damageEffect;
+		info.m_nSpecialCollisionResponseCases = responseCase;
+		info.m_bCameraToAvoidThisObject = camAvoid;
+
+		CBaseModelInfo *mi = CModelInfo::GetModelInfo(name, nil);
+		if(mi == nil){
+			debug("CObjectData: Cannot find object %s\n", name);
+			continue;
+		}
+
+		if(!base){
+			int slot = mi->GetObjectID();
+			if(slot < 4){
+				debug("object.dat: %s shares a default entry, not merged\n", name);
+				continue;
+			}
+			table[slot] = info;
+			lines++;
+			continue;
+		}
+
+		if(id >= NUMOBJECTINFO)
+			break;
+		table[id] = info;
+		if(table[0].m_fMass != info.m_fMass
+			|| table[0].m_fCollisionDamageMultiplier != info.m_fCollisionDamageMultiplier
+			|| table[0].m_nCollisionDamageEffect != info.m_nCollisionDamageEffect
+			|| ((table[0].m_nSpecialCollisionResponseCases != info.m_nSpecialCollisionResponseCases)
+				&& (table[2].m_nSpecialCollisionResponseCases != info.m_nSpecialCollisionResponseCases))){
+			mi->SetObjectID(id++);
+		}else if(table[0].m_nSpecialCollisionResponseCases == info.m_nSpecialCollisionResponseCases){
+			if(table[0].m_bCameraToAvoidThisObject == info.m_bCameraToAvoidThisObject)
+				mi->SetObjectID(0);
+			else
+				mi->SetObjectID(1);
+		}else if(table[2].m_bCameraToAvoidThisObject == info.m_bCameraToAvoidThisObject)
+			mi->SetObjectID(2);
+		else
+			mi->SetObjectID(3);
+		lines++;
+	}
+
+	fclose(f);
+	debug("object.dat: %s, %d entries\n", path, lines);
+}
 // Another ugly file reader
 void
 CObjectData::Initialise(const char *filename)
@@ -64,72 +162,22 @@ CObjectData::Initialise(const char *filename)
 	ms_aObjectInfo[3].m_bCameraToAvoidThisObject = true;
 
 	CFileMgr::SetDir("");
-	CFileMgr::LoadFile(filename, work_buff, sizeof(work_buff), "r");
 
-	id = 4;
-	p = (char*)work_buff;
-	while(*p != '*'){
-		// skip over white space and comments
-		while(*p == ' ' || *p == '\n' || *p == '\r' || *p == ';')
-			if(*p == ';')
-				while(*p != '\n' && *p != '*')
-					p++;
-			else
-				p++;
+	// the game's file first, by absolute path so the modloader cannot answer
+	// with a mod's copy as if it were the original
+	std::string root = CFileMgr::GetRootDirName();
+	LoadObjectDataFile((root + filename).c_str(), true, ms_aObjectInfo);
 
-		if(*p == '*')
-			break;
-
-		// read one line
-		lp = line;
-		while(*p != '\n' && *p != '*'){
-			*lp++ = *p == ',' ? ' ' : *p;
-			p++;
-		}
-		if(*p == '\n')
-			p++;
-#ifdef FIX_BUGS
-		*lp = '\0';	// FIX: game wrote '\n' here
-#else
-		*lp = '\n';
-#endif
-
-		assert(id < NUMOBJECTINFO);
-		sscanf(line, "%s %f %f %f %f %f %f %f %d %d %d", name,
-			&ms_aObjectInfo[id].m_fMass,
-			&ms_aObjectInfo[id].m_fTurnMass,
-			&ms_aObjectInfo[id].m_fAirResistance,
-			&ms_aObjectInfo[id].m_fElasticity,
-			&percentSubmerged,
-			&ms_aObjectInfo[id].m_fUprootLimit,
-			&ms_aObjectInfo[id].m_fCollisionDamageMultiplier,
-			&damageEffect, &responseCase, &camAvoid);
-
-		ms_aObjectInfo[id].m_fBuoyancy = 100.0f/percentSubmerged * GRAVITY *ms_aObjectInfo[id].m_fMass;
-		ms_aObjectInfo[id].m_nCollisionDamageEffect = damageEffect;
-		ms_aObjectInfo[id].m_nSpecialCollisionResponseCases = responseCase;
-		ms_aObjectInfo[id].m_bCameraToAvoidThisObject = camAvoid;
-
-		mi = CModelInfo::GetModelInfo(name, nil);
-		if (mi) {
-			if (ms_aObjectInfo[0].m_fMass != ms_aObjectInfo[id].m_fMass
-				|| ms_aObjectInfo[0].m_fCollisionDamageMultiplier != ms_aObjectInfo[id].m_fCollisionDamageMultiplier
-				|| ms_aObjectInfo[0].m_nCollisionDamageEffect != ms_aObjectInfo[id].m_nCollisionDamageEffect
-				|| ((ms_aObjectInfo[0].m_nSpecialCollisionResponseCases != ms_aObjectInfo[id].m_nSpecialCollisionResponseCases)
-					&& (ms_aObjectInfo[2].m_nSpecialCollisionResponseCases != ms_aObjectInfo[id].m_nSpecialCollisionResponseCases))) {
-				mi->SetObjectID(id++);
-			} else if (ms_aObjectInfo[0].m_nSpecialCollisionResponseCases == ms_aObjectInfo[id].m_nSpecialCollisionResponseCases) {
-				if (ms_aObjectInfo[0].m_bCameraToAvoidThisObject == ms_aObjectInfo[id].m_bCameraToAvoidThisObject)
-					mi->SetObjectID(0);
-				else
-					mi->SetObjectID(1);
-			} else if (ms_aObjectInfo[2].m_bCameraToAvoidThisObject == ms_aObjectInfo[id].m_bCameraToAvoidThisObject)
-				mi->SetObjectID(2);
-			else 
-				mi->SetObjectID(3);
-		} else
-			debug("CObjectData: Cannot find object %s\n", name);
+	// then every mod's file, matched by object name against the ids the game's
+	// file just assigned
+	const char *relative = "data\\object.dat";
+	int modFiles = CModLoader::GetProvidedFileCount(relative);
+	for(int i = 0; i < modFiles; i++){
+		const char *modPath = CModLoader::GetProvidedFile(relative, i);
+		if(modPath != nil)
+			LoadObjectDataFile(modPath, false, ms_aObjectInfo);
 	}
+
 }
 
 void

@@ -142,8 +142,10 @@ copy of the same path are parsed one after the other, and since an entry is keye
 by model id, a mod can add or redefine entries without shipping the whole file.
 `data/pedstats.dat` is positional in the game's own parser (the name in the file
 is ignored, the line number is the type), so a mod's file is matched by name
-instead and only the entries it names are replaced. Any other data file is still
-an override.
+instead and only the entries it names are replaced. `data/object.dat` is the same
+situation for a different reason: the game assigns object info ids as it reads,
+so a mod's line is matched by object name and written into the entry that model
+already has. Any other data file is still an override.
 
 Loose files are registered between the IDE pass and the IPL pass
 (`fa0decc8`), because a mod's map refers to models that only exist as files and
