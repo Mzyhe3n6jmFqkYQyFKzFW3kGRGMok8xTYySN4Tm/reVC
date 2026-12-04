@@ -679,101 +679,149 @@ CFileLoader::AddTexDictionaries(RwTexDictionary *dst, RwTexDictionary *src)
 #define isLine3(l, a, b, c) ((l[0] == a) && (l[1] == b) && (l[2] == c))
 #define isLine4(l, a, b, c, d) ((l[0] == a) && (l[1] == b) && (l[2] == c) && (l[3] == d))
 
-void
-CFileLoader::LoadObjectTypes(const char *filename)
+enum {
+	OT_NONE,
+	OT_OBJS,
+	OT_MLO,	// unused but the parser still has it
+	OT_TOBJ,
+	OT_WEAP,
+	OT_HIER,
+	OT_CARS,
+	OT_PEDS,
+	OT_PATH,
+	OT_TWODFX
+};
+
+// State of an IDE parse. It lives outside the file loop so the game's file and
+// the copies from mods continue in the same section and big building range.
+struct ObjectTypesState
 {
-	enum {
-		NONE,
-		OBJS,
-		MLO,	// unused but enum still has it
-		TOBJ,
-		WEAP,
-		HIER,
-		CARS,
-		PEDS,
-		PATH,
-		TWODFX
-	};
-	char *line;
-	int fd;
 	int section;
 	int pathIndex;
-	int id, pathType;
-	int minID, maxID;
+	int id;
+	int pathType;
+	int minID;
+	int maxID;
+};
 
-	section = NONE;
-	minID = INT32_MAX;
-	maxID = -1;
-	pathIndex = -1;
-	debug("Loading object types from %s...\n", filename);
+static void
+LoadObjectTypesFile(int fd, ObjectTypesState &st)
+{
+	char *line;
 
-	fd = CFileMgr::OpenFile(filename, "rb");
-	assert(fd > 0);
 	for(line = CFileLoader::LoadLine(fd); line; line = CFileLoader::LoadLine(fd)){
 		if(*line == '\0' || *line == '#')
 			continue;
 
-		if(section == NONE){
-			if(isLine4(line, 'o','b','j','s')) section = OBJS;
-			else if(isLine4(line, 't','o','b','j')) section = TOBJ;
-			else if(isLine4(line, 'w','e','a','p')) section = WEAP;
-			else if(isLine4(line, 'h','i','e','r')) section = HIER;
-			else if(isLine4(line, 'c','a','r','s')) section = CARS;
-			else if(isLine4(line, 'p','e','d','s')) section = PEDS;
-			else if(isLine4(line, 'p','a','t','h')) section = PATH;
-			else if(isLine4(line, '2','d','f','x')) section = TWODFX;
+		if(st.section == OT_NONE){
+			if(isLine4(line, 'o','b','j','s')) st.section = OT_OBJS;
+			else if(isLine4(line, 't','o','b','j')) st.section = OT_TOBJ;
+			else if(isLine4(line, 'w','e','a','p')) st.section = OT_WEAP;
+			else if(isLine4(line, 'h','i','e','r')) st.section = OT_HIER;
+			else if(isLine4(line, 'c','a','r','s')) st.section = OT_CARS;
+			else if(isLine4(line, 'p','e','d','s')) st.section = OT_PEDS;
+			else if(isLine4(line, 'p','a','t','h')) st.section = OT_PATH;
+			else if(isLine4(line, '2','d','f','x')) st.section = OT_TWODFX;
 		}else if(isLine3(line, 'e','n','d')){
-			section = NONE;
-		}else switch(section){
-		case OBJS:
-			id = LoadObject(line);
-			if(id > maxID) maxID = id;
-			if(id < minID) minID = id;
+			st.section = OT_NONE;
+		}else switch(st.section){
+		case OT_OBJS:
+			st.id = CFileLoader::LoadObject(line);
+			if(st.id > st.maxID) st.maxID = st.id;
+			if(st.id < st.minID) st.minID = st.id;
 			break;
-		case TOBJ:
-			id = LoadTimeObject(line);
-			if(id > maxID) maxID = id;
-			if(id < minID) minID = id;
+		case OT_TOBJ:
+			st.id = CFileLoader::LoadTimeObject(line);
+			if(st.id > st.maxID) st.maxID = st.id;
+			if(st.id < st.minID) st.minID = st.id;
 			break;
-		case WEAP:
-			LoadWeaponObject(line);
+		case OT_WEAP:
+			CFileLoader::LoadWeaponObject(line);
 			break;
-		case HIER:
-			LoadClumpObject(line);
+		case OT_HIER:
+			CFileLoader::LoadClumpObject(line);
 			break;
-		case CARS:
-			LoadVehicleObject(line);
+		case OT_CARS:
+			CFileLoader::LoadVehicleObject(line);
 			break;
-		case PEDS:
-			LoadPedObject(line);
+		case OT_PEDS:
+			CFileLoader::LoadPedObject(line);
 			break;
-		case PATH:
-			if(pathIndex == -1){
-				id = LoadPathHeader(line, pathType);
-				pathIndex = 0;
+		case OT_PATH:
+			if(st.pathIndex == -1){
+				st.id = CFileLoader::LoadPathHeader(line, st.pathType);
+				st.pathIndex = 0;
 			}else{
-				if(pathType == 0)
-					LoadPedPathNode(line, id, pathIndex);
-				else if (pathType == 1)
-					LoadCarPathNode(line, id, pathIndex, false);
-				else if (pathType == 2)
-					LoadCarPathNode(line, id, pathIndex, true);
-				pathIndex++;
-				if(pathIndex == 12)
-					pathIndex = -1;
+				if(st.pathType == 0)
+					CFileLoader::LoadPedPathNode(line, st.id, st.pathIndex);
+				else if(st.pathType == 1)
+					CFileLoader::LoadCarPathNode(line, st.id, st.pathIndex, false);
+				else if(st.pathType == 2)
+					CFileLoader::LoadCarPathNode(line, st.id, st.pathIndex, true);
+				st.pathIndex++;
+				if(st.pathIndex == 12)
+					st.pathIndex = -1;
 			}
 			break;
-		case TWODFX:
-			Load2dEffect(line);
+		case OT_TWODFX:
+			CFileLoader::Load2dEffect(line);
 			break;
 		}
 	}
-	CFileMgr::CloseFile(fd);
+}
 
-	for(id = minID; id <= maxID; id++){
+void
+CFileLoader::LoadObjectTypes(const char *filename)
+{
+	ObjectTypesState st;
+	st.section = OT_NONE;
+	st.pathIndex = -1;
+	st.id = -1;
+	st.pathType = 0;
+	st.minID = INT32_MAX;
+	st.maxID = -1;
+
+	debug("Loading object types from %s...\n", filename);
+
+	// The game's own file first, by absolute path: opening it by name would go
+	// through the modloader and hand us a mod's copy as if it were the original.
+	std::string base = std::string(CFileMgr::GetRootDirName()) + filename;
+	int fd = CFileMgr::OpenFile(base.c_str(), "rb");
+	if(fd > 0){
+		LoadObjectTypesFile(fd, st);
+		CFileMgr::CloseFile(fd);
+	}else
+		debug("object types: cannot open %s\n", base.c_str());
+
+	// then every mod's copy of the same path, in apply order. Entries are keyed
+	// by model id and defining one again replaces it, which is the merge.
+	std::string relative = filename;
+	for(size_t i = 0; i < relative.size(); i++){
+		if(relative[i] == '/')
+			relative[i] = '\\';
+		relative[i] = tolower(relative[i]);
+	}
+
+	int modFiles = CModLoader::GetProvidedFileCount(relative.c_str());
+	for(int i = 0; i < modFiles; i++){
+		const char *path = CModLoader::GetProvidedFile(relative.c_str(), i);
+		if(path == nil)
+			continue;
+		fd = CFileMgr::OpenFile(path, "rb");
+		if(fd <= 0){
+			debug("object types: cannot open %s\n", path);
+			continue;
+		}
+		debug("object types: %s\n", path);
+		LoadObjectTypesFile(fd, st);
+		CFileMgr::CloseFile(fd);
+	}
+
+	// big building range over the whole file, mods included
+	for(int id = st.minID; id <= st.maxID; id++){
 		CSimpleModelInfo *mi = (CSimpleModelInfo*)CModelInfo::GetModelInfo(id);
 		if(mi && mi->IsBuilding())
-			mi->SetupBigBuilding(minID, maxID);
+			mi->SetupBigBuilding(st.minID, st.maxID);
 	}
 }
 

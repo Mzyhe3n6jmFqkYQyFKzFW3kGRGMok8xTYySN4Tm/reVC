@@ -137,7 +137,10 @@ so a mod only has to ship the lines it changes and everything else keeps its
 original values. `data/carcols.dat` is the same idea: a mod's `col` section adds
 colours to the end of the table and its `car` lines replace that car's colours.
 `data/weapon.dat` works like handling: one line is one weapon and the parser keys
-on the name. Any other data file is still an override.
+on the name. IDE files are merged too: the game's `generic.ide` and every mod's
+copy of the same path are parsed one after the other, and since an entry is keyed
+by model id, a mod can add or redefine entries without shipping the whole file.
+Any other data file is still an override.
 
 Loose files are registered between the IDE pass and the IPL pass
 (`fa0decc8`), because a mod's map refers to models that only exist as files and
