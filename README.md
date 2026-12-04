@@ -93,11 +93,16 @@ A point outside the raster is open sea, so there is no grid size and no
 assumption that the map is a copy of Vice City: a custom map just paints its
 land into the picture.
 
-On the first start without those files the engine converts `waterpro.dat` into
-them, once. For a map made of copies of Vice City the picture follows the same
-offsets as the IPLs:
+The converted files are required: the engine no longer reads `waterpro.dat`, and
+without `data/watermask.dat` and the picture every point is open sea. To convert
+the game's page once:
 
-    python utils/defaultmask.py --offset 0 0 --offset 8000 8000
+    python utils/waterpro.py --waterpro path/to/waterpro.dat
+
+For a map made of copies of Vice City the picture follows the same offsets as
+the IPLs:
+
+    python utils/waterpro.py --offset 0 0 --offset 8000 8000
 
 `data/waterfix.dat` holds the exceptions where the classification is wrong. The
 debug menu writes it (`hole x y`, `water x y z`) and it can be edited by hand.
