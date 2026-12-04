@@ -33,6 +33,7 @@
 #include "CutsceneMgr.h"
 #include "CdStream.h"
 #include "Streaming.h"
+#include "ModLoader.h"
 #include "Replay.h"
 #include "main.h"
 #include "ColStore.h"
@@ -141,13 +142,15 @@ static int32
 ScanLooseDirectories(void)
 {
 	int32 fd;
-	uint32 biggest = 0;
 	char line[256];
+
+	// a mod's loose files go through the same channel buffers
+	uint32 biggest = CModLoader::GetLargestLooseFileSectors() * 2;
 
 	CFileMgr::SetDir("");
 	fd = CFileMgr::OpenFile("DATA\\GTA_VC.DAT", "r");
 	if(fd <= 0)
-		return 0;
+		return (int32)biggest;
 
 	while(CFileMgr::ReadLine(fd, line, sizeof(line))){
 		if(strncmp(line, "DIR ", 4) != 0)
@@ -2387,8 +2390,17 @@ CStreaming::RequestModelStream(int32 ch)
 		ms_aInfoForModel[streamId].m_loadState = STREAMSTATE_READING;
 		ms_aInfoForModel[streamId].RemoveFromList();
 		DecrementRef(streamId);
-		if(!ReadLooseFile(streamId, (uint8*)ms_pStreamingBuffer[ch], size))
+		if(!ReadLooseFile(streamId, (uint8*)ms_pStreamingBuffer[ch], size)){
+			// Nothing was read, so there is nothing to convert. A channel that
+			// still looks busy would be retried every frame, which turns one
+			// unreadable file into a filled log and a stalled streamer.
 			debug("loose read failed: %s\n", GetObjectName(streamId));
+			ms_aInfoForModel[streamId].m_loadState = STREAMSTATE_NOTLOADED;
+			ms_aInfoForModel[streamId].SetCdPosnAndSize(0, 0);
+			ms_channel[ch].state = CHANNELSTATE_IDLE;
+			ms_channel[ch].streamIds[0] = -1;
+			return;
+		}
 		ms_channel[ch].state = CHANNELSTATE_READING;
 		ms_channel[ch].field24 = 0;
 		ms_channel[ch].size = size;
