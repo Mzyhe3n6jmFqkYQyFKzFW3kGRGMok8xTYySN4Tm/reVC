@@ -60,6 +60,12 @@ exceptions where the classification is wrong, and can be edited at runtime:
 
     python utils/wateroffset.py ...   # helper used to write the offsets
 
+The exceptions are merged like the other data files: the game's file is read
+first and then every mod's `data/waterfix.dat`, in apply order, with the last
+entry for a cell winning. A mod can therefore ship only the cells it changes, and
+it does not have to copy the fixes written by the debug menu. `hole` and `water`
+lines are the same as before.
+
 The debug menu has a `Water` page: toggle a hole at the player, dump the cell
 under the player, reload `waterfix.dat`.
 

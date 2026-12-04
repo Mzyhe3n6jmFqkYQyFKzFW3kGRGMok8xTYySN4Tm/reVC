@@ -144,6 +144,7 @@ public:
 
 	// Editable exceptions on top of the page, stored in data/waterfix.dat.
 	static void    LoadWaterFixes(void);
+	static void    LoadWaterFixFile(const char *path);
 	static void    ToggleWaterFixAtPlayer(void);
 	static void    DumpWaterAtPlayer(void);
 
