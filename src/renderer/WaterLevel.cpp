@@ -273,7 +273,7 @@ FreeWaterMask(void)
 	CWaterLevel::ms_nWaterMaskHeight = 0;
 }
 
-// data/watermask.dat places the raster, data/waters/defaultmask.png carries it:
+// data/watermask.toml places the raster, data/waters/defaultmask.png carries it:
 //
 //     origin <world x> <world y>   corner of the mask's first cell
 //     size <width> <height>        in cells, for the .bin below
@@ -414,7 +414,7 @@ CompileMaskFromPNG(int32 width, int32 height)
 	bool ok = false;
 
 	if(image->width != width || image->height != height)
-		printf("watermask: %s is %dx%d, watermask.dat says %dx%d\n",
+		printf("watermask: %s is %dx%d, watermask.toml says %dx%d\n",
 		       MASK_IMAGE, image->width, image->height, width, height);
 	else if(image->depth != 24 && image->depth != 32)
 		printf("watermask: %s has depth %d, need RGB or RGBA\n", MASK_IMAGE, image->depth);
@@ -450,7 +450,7 @@ InitialiseWaterMask(void)
 	int32 width = 0, height = 0;
 
 	if(!LoadWaterMaskConfig(&originX, &originY, &width, &height)){
-		printf("watermask: data/watermask.dat is missing, everything is open sea\n");
+		printf("watermask: data/watermask.toml is missing, everything is open sea\n");
 		return;
 	}
 
