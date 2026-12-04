@@ -2046,9 +2046,9 @@ WinMain(HINSTANCE instance,
 	RwChar **argv;
 	SystemParametersInfo(SPI_SETFOREGROUNDLOCKTIMEOUT, 0, nil, SPIF_SENDCHANGE);
 
-	setvbuf(stdout, nil, _IONBF, 0);
-
-	InstallCrashHandler();
+	// Diagnostics get their own folders, so the game directory keeps nothing
+	// but game files: logs\reVC.log for the debug output, dmps\ for crashes.
+	SetupDiagnostics();
 
 	if (getenv("REVC_TEST_CRASH"))
 		WriteCrashDumpNow("startup test requested by REVC_TEST_CRASH");

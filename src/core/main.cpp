@@ -76,6 +76,9 @@
 #include "custompipes.h"
 #include "screendroplets.h"
 #include "VarConsole.h"
+
+#include "win/crashdump.h"
+
 #ifdef USE_OUR_VERSIONING
 #include "GitSHA1.h"
 #endif
@@ -2417,6 +2420,9 @@ main(int argc, char *argv[])
 #ifdef __MWERKS__
 	mwInit(); // metrowerks initialisation
 #endif
+
+	// before anything can fail: logs/ and dmps/ exist from here on
+	SetupDiagnostics();
 
 	SystemInit();
 
