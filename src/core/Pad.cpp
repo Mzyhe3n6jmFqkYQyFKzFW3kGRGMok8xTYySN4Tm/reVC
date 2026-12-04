@@ -895,6 +895,53 @@ bool _InputMouseIsRelative(void);
 void _InputConsumeMouseRelative(int *dx, int *dy);
 #endif
 
+#ifdef _WIN32
+// Deskflow/Synergy forward the device to another computer without moving this
+// one's pointer, so no other program reacts: their input arrives as window
+// messages. DirectInput reads the device itself and keeps reporting movement.
+// The cursor is warped to the middle of the window every frame, so a real
+// movement leaves the pointer away from that middle; forwarded movement leaves
+// it exactly there. Once a frame looks forwarded, keep ignoring the device
+// until the pointer moves again, which also drops the buttons and wheel.
+static bool s_mouseForeign;
+
+static bool
+MouseDeviceNotLocal(DIMOUSESTATE2 &state)
+{
+	int dx = state.lX < 0 ? -state.lX : state.lX;
+	int dy = state.lY < 0 ? -state.lY : state.lY;
+	if(dx + dy == 0)
+		return s_mouseForeign;
+
+	POINT center;
+	RECT client;
+	GetClientRect(PSGLOBAL(window), &client);
+	center.x = (client.left + client.right) / 2;
+	center.y = (client.top + client.bottom) / 2;
+	ClientToScreen(PSGLOBAL(window), &center);
+
+	POINT cursor;
+	if(!GetCursorPos(&cursor))
+		return false;
+
+	int moved = cursor.x - center.x;
+	int movedY = cursor.y - center.y;
+	if(moved < 0) moved = -moved;
+	if(movedY < 0) movedY = -movedY;
+
+	if(moved + movedY > 1){
+		s_mouseForeign = false;
+		return false;
+	}
+
+	// a couple of units can be a slow real movement; anything more with the
+	// pointer still in the middle came from somewhere else
+	if(dx + dy >= 3)
+		s_mouseForeign = true;
+	return s_mouseForeign;
+}
+#endif
+
 void CPad::UpdateMouse()
 {
 #if defined RW_D3D9 || defined RWLIBS
@@ -907,6 +954,23 @@ void CPad::UpdateMouse()
 
 		if ( PSGLOBAL(mouse) != nil && SUCCEEDED(_InputGetMouseState(&state)) )
 		{
+#ifdef _WIN32
+			static bool told;
+			if ( !FrontEndMenuManager.m_bMenuActive && MouseDeviceNotLocal(state) )
+			{
+				if ( !told ) {
+					told = true;
+					debug("mouse: the device moved without the pointer, ignoring it\n");
+				}
+				ZeroMemory(&state, sizeof(state));
+			}
+			else if ( told )
+			{
+				told = false;
+				debug("mouse: the pointer moved, taking the device again\n");
+			}
+#endif
+
 			int32 signX = 1;
 			int32 signy = 1;
 
@@ -936,6 +1000,14 @@ void CPad::UpdateMouse()
 			OldMouseControllerState = NewMouseControllerState;
 			NewMouseControllerState = PCTempMouseControllerState;
 		}
+	}
+	else
+	{
+		// Not focused: drop the movement instead of repeating the last delta,
+		// which would keep turning the camera for as long as it stays away.
+		PCTempMouseControllerState.Clear();
+		OldMouseControllerState = NewMouseControllerState;
+		NewMouseControllerState = PCTempMouseControllerState;
 	}
 #else
 	if ( IsForegroundApp() && PSGLOBAL(cursorIsInWindow) )
