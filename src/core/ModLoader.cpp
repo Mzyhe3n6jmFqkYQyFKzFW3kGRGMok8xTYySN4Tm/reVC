@@ -76,6 +76,8 @@ static std::vector<std::string> s_loosePaths;
 // fake text files (.fxt), in apply order: the game's own folder first, then
 // each mod
 static std::vector<std::string> s_textFiles;
+// songs a mod adds to the user radio, in apply order
+static std::vector<std::string> s_musicFiles;
 // path relative to the mod -> the mod that provides it, for the conflict log
 static std::unordered_map<std::string, std::string> s_fileOwners;
 // file patterns the active profile keeps out of the mods
@@ -263,6 +265,7 @@ ClearModData(void)
 	s_fileOwners.clear();
 	s_levelFiles.clear();
 	s_textFiles.clear();
+	s_musicFiles.clear();
 	s_ignorePatterns.clear();
 }
 
@@ -448,6 +451,29 @@ BuildModData(void)
 		CollectTextFiles(s_mods[order[n]].path, files);
 		std::sort(files.begin(), files.end());
 		s_textFiles.insert(s_textFiles.end(), files.begin(), files.end());
+	}
+
+	// songs a mod adds to the user radio: the game's MP3 folder is scanned by
+	// the audio code, these are added to the same list
+	{
+		s_musicFiles.clear();
+		for(size_t n = 0; n < order.size(); n++){
+			WIN32_FIND_DATAA found;
+			std::string dir = s_mods[order[n]].path + "\\mp3";
+			HANDLE h = FindFirstFileA((dir + "\\*").c_str(), &found);
+			if(h == INVALID_HANDLE_VALUE)
+				continue;
+			do {
+				if(found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+					continue;
+				const char *dot = strrchr(found.cFileName, '.');
+				if(dot == nil || _stricmp(dot, ".mp3") != 0)
+					continue;
+				s_musicFiles.push_back(dir + "\\" + found.cFileName);
+				debug("mods: %s adds the song %s\n", s_mods[order[n]].name.c_str(), found.cFileName);
+			} while(FindNextFileA(h, &found));
+			FindClose(h);
+		}
 	}
 
 	s_loosePaths.clear();
@@ -978,8 +1004,9 @@ CModLoader::Initialise(void)
 		s_watchThread = CreateThread(nil, 0, ModsWatchThread, nil, 0, nil);
 
 
-	debug("mods: %d mods, %d files, %d level files, %d images\n",
-		s_numMods, (int)s_files.size(), (int)s_levelFiles.size(), (int)GetImageCount());
+	debug("mods: %d mods, %d files, %d level files, %d images, %d songs\n",
+		s_numMods, (int)s_files.size(), (int)s_levelFiles.size(), (int)GetImageCount(),
+		(int)s_musicFiles.size());
 
 #ifdef CUSTOM_FRONTEND_OPTIONS
 	ModsMenuRefresh();
@@ -1167,6 +1194,20 @@ CModLoader::GetTextFile(int index)
 	if(index < 0 || index >= (int)s_textFiles.size())
 		return nil;
 	return s_textFiles[index].c_str();
+}
+
+int
+CModLoader::GetMusicFileCount(void)
+{
+	return (int)s_musicFiles.size();
+}
+
+const char *
+CModLoader::GetMusicFile(int index)
+{
+	if(index < 0 || index >= (int)s_musicFiles.size())
+		return nil;
+	return s_musicFiles[index].c_str();
 }
 
 // One file's data lines, without comments, blank lines or the terminator.
