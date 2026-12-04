@@ -135,6 +135,7 @@ On top of the mod table there are profiles, which override it as a set:
     include = ["tommys", "hud_*"]
     exclude = ["hud_debug"]
     ignore_files = ["models/old/*.txd", "data/*.dat"]
+    exclusive_mods = ["secret"]
 
     [profiles.combo]
     parents = ["custom"]
@@ -151,6 +152,12 @@ followed recursively and stops at depth eight. `ignore_files` keeps files out of
 the mods the same way: the pattern is matched against the path inside the mod
 (`models/old/thing.txd`), with the same `*` and `?`, and the ignored file is
 never registered. It is how a profile disables part of a mod without editing it.
+
+`exclusive_mods` marks mods as belonging to the profiles that name them: a mod
+named by any profile is switched off under every other profile, even when the
+mod table turns it on. Naming the mod in a parent counts, so a child inherits the
+right to use it. This is how two profiles can ship conflicting alternatives
+without a priority fight.
 
 When two mods give the same file, the log says which one won:
 
@@ -176,13 +183,26 @@ plain text, one `KEY value` per line, `#` starting a comment:
     FEP_OPT SETTINGS
     FEP_STG NEW GAME
 
-Every `.fxt` in the game's `TEXT/` folder and anywhere inside a mod is read at
-startup, in apply order (the game folder first, then the mods), and a later line
-wins a key. They are looked up before the GXT, so a line overrides it, and a line
-with no value blanks the key out. Keys are the same seven characters the game
-uses. The lines are sorted once after loading and looked up with a binary search,
-so a lookup costs a couple of comparisons, the same as a GXT key: adding
-thousands of lines does not make drawing slower, it only makes startup read them.
+In a folder called `text`, a `.json` file does the same job as one flat object of
+strings (no comments, as JSON has none):
+
+    {
+      "FEP_OPT": "SETTINGS",
+      "FEP_STG": "NEW GAME"
+    }
+
+Only string values are read; a nested object or a number is rejected with a line
+in the log instead of being guessed at, and so is a file with trailing junk. The
+`.json` extension is only picked up inside a `text` folder, so a mod's own JSON
+data is not mistaken for a text table; `.fxt` is read anywhere.
+
+Every text file in the game's `TEXT/` folder and inside a mod is read at startup,
+in apply order (the game folder first, then the mods), and a later line wins a
+key. They are looked up before the GXT, so a line overrides it, and a line with
+no value blanks the key out. Keys are the same seven characters the game uses.
+The lines are sorted once after loading and looked up with a binary search, so a
+lookup costs a couple of comparisons, the same as a GXT key: adding thousands of
+lines does not make drawing slower, it only makes startup read them.
 
 The engine's own menu keys (`FET_MOD`, `FEO_MOD`, `MEN_MPF`, `MEN_MPG`, `MEN_MPR`)
 are checked first and cannot be overridden by a file.
@@ -202,7 +222,16 @@ is ignored, the line number is the type), so a mod's file is matched by name
 instead and only the entries it names are replaced. `data/object.dat` is the same
 situation for a different reason: the game assigns object info ids as it reads,
 so a mod's line is matched by object name and written into the entry that model
-already has. Any other data file is still an override.
+already has. `data/ped.dat` is keyed by ped type name, so a mod can change one
+type with one line and its `Threat`/`Avoid` lines; those lines replace the whole
+set, they do not add to it. Any other data file is still an override.
+
+IDE, IPL and COL files are the map itself: the level loader creates every entity
+while it reads them, so a change there is only picked up by the next level load.
+The folder watcher notices such a change and says so in the log, instead of
+pretending it was applied:
+
+    mods: map files changed; IDE/IPL/COL changes wait for the next level load
 
 Loose files are registered between the IDE pass and the IPL pass
 (`fa0decc8`), because a mod's map refers to models that only exist as files and

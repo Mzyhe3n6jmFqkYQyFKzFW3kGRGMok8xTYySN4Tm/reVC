@@ -42,87 +42,109 @@ CPedType::Shutdown(void)
 	debug("CPedType shut down\n");
 }
 
+// One ped.dat. The game's file is read the same way it always was, but the
+// merge makes a mod's file useful too: a line names its ped type, so a mod only
+// has to ship the types it changes. Threat/Avoid lines belong to the type above
+// them, and one that opens a file is ignored rather than indexing nothing.
 void
-CPedType::LoadPedData(void)
+CPedType::LoadPedTypeFile(const char *path)
 {
-	char *buf;
+	FILE *f = fopen(path, "r");
+	if(f == nil){
+		debug("ped.dat: cannot open %s\n", path);
+		return;
+	}
+
 	char line[256];
 	char word[32];
-	ssize_t bp, buflen;
-	int lp, linelen;
-	int type;
-	uint32 flags;
-	float f1, f2, f3, f4, f5;
+	int type = -1;
+	int lines = 0;
 
-	type = NUM_PEDTYPES;
-	buf = new char[16 * 1024];
+	while(fgets(line, sizeof(line), f)){
+		for(char *c = line; *c != '\0'; c++)
+			if(*c == '\r' || *c == ',' || *c == '\t')
+				*c = ' ';
 
-	CFileMgr::SetDir("DATA");
-	buflen = CFileMgr::LoadFile("PED.DAT", (uint8*)buf, 16 * 1024, "r");
-	CFileMgr::SetDir("");
-
-	for(bp = 0; bp < buflen; ){
-		// read file line by line
-		for(linelen = 0; buf[bp] != '\n' && bp < buflen; bp++){
-			if(buf[bp] == '\r' || buf[bp] == ',' || buf[bp] == '\t')
-				line[linelen++] = ' ';
-			else
-				line[linelen++] = buf[bp];
-		}
-		bp++;
-		line[linelen] = '\0';
-
-		// skip white space
-		for(lp = 0; line[lp] <= ' '; lp++);
-
-		if(lp >= linelen ||		// FIX: game uses == here, but this is safer if we have empty lines
-		   line[lp] == '#')
+		int lp = 0;
+		while(line[lp] == ' ')
+			lp++;
+		if(line[lp] == '\0' || line[lp] == '\n' || line[lp] == '#')
 			continue;
 
-		// Game uses just "line" here since sscanf already trims whitespace, but this is safer
-		sscanf(&line[lp], "%s", word);
+		if(sscanf(&line[lp], "%31s", word) != 1)
+			continue;
 
-		if(strcmp(word, "Threat") == 0){
-			flags = 0;
-			lp += 7;
-			while(sscanf(&line[lp], "%s", word) == 1 && lp <= linelen){
-				flags |= FindPedFlag(word);
-				// skip word
-				while(line[lp] != ' ' && line[lp] != '\n' && line[lp] != '\0')
-					lp++;
-				// skip white space
-				while(line[lp] == ' ')
-					lp++;
+		if(strcmp(word, "Threat") == 0 || strcmp(word, "Avoid") == 0){
+			if(type < 0 || type >= NUM_PEDTYPES){
+				debug("ped.dat: %s before a ped type in %s\n", word, path);
+				continue;
 			}
-			ms_apPedType[type]->m_threats = flags;
-		}else if(strcmp(word, "Avoid") == 0){
-			flags = 0;
-			lp += 6;
-			while(sscanf(&line[lp], "%s", word) == 1 && lp <= linelen){
-				flags |= FindPedFlag(word);
-				// skip word
-				while(line[lp] != ' ' && line[lp] != '\n' && line[lp] != '\0')
-					lp++;
-				// skip white space
-				while(line[lp] == ' ')
-					lp++;
+
+			uint32 flags = 0;
+			char *p = &line[lp];
+			while(*p != ' ' && *p != '\0')
+				p++;
+			while(*p == ' ')
+				p++;
+
+			char flag[32];
+			while(sscanf(p, "%31s", flag) == 1){
+				uint32 value = FindPedFlag(flag);
+				if(value == 0)
+					break;
+				flags |= value;
+				while(*p != ' ' && *p != '\0')
+					p++;
+				while(*p == ' ')
+					p++;
 			}
-			ms_apPedType[type]->m_avoid = flags;
+
+			if(word[0] == 'T')
+				ms_apPedType[type]->m_threats = flags;
+			else
+				ms_apPedType[type]->m_avoid = flags;
 		}else{
-			sscanf(line, "%s %f %f %f %f %f", word, &f1, &f2, &f3, &f4, &f5);
-			type = FindPedType(word);
+			float f1, f2, f3, f4, f5;
+			if(sscanf(line, "%31s %f %f %f %f %f", word, &f1, &f2, &f3, &f4, &f5) != 6){
+				debug("ped.dat: malformed line in %s\n", path);
+				continue;
+			}
+
+			int found = FindPedType(word);
+			if(found < 0 || found >= NUM_PEDTYPES){
+				debug("ped.dat: no ped type called %s\n", word);
+				continue;
+			}
+
+			type = found;
 			ms_apPedType[type]->m_flag = FindPedFlag(word);
-			// unknown values
 			ms_apPedType[type]->unknown1 = f1 / 50.0f;
 			ms_apPedType[type]->unknown2 = f2 / 50.0f;
 			ms_apPedType[type]->unknown3 = f3 / 50.0f;
 			ms_apPedType[type]->unknown4 = f4;
 			ms_apPedType[type]->unknown5 = f5;
-
 		}
+		lines++;
 	}
 
-	delete[] buf;
+	fclose(f);
+	debug("ped.dat: %s, %d lines\n", path, lines);
+}
+
+void
+CPedType::LoadPedData(void)
+{
+	// absolute, so the loader cannot answer with a mod's copy for the game file
+	std::string root = CFileMgr::GetRootDirName();
+	LoadPedTypeFile((root + "DATA\\PED.DAT").c_str());
+
+	const char *relative = "data\\ped.dat";
+	int modFiles = CModLoader::GetProvidedFileCount(relative);
+	for(int i = 0; i < modFiles; i++){
+		const char *path = CModLoader::GetProvidedFile(relative, i);
+		if(path != nil)
+			LoadPedTypeFile(path);
+	}
 }
 
 ePedType

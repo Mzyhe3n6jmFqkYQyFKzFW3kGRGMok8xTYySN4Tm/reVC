@@ -79,6 +79,8 @@ static std::vector<std::string> s_textFiles;
 static std::unordered_map<std::string, std::string> s_fileOwners;
 // file patterns the active profile keeps out of the mods
 static std::vector<std::string> s_ignorePatterns;
+// exclusive mod names the active profile chain owns
+static std::vector<std::string> s_exclusiveActive;
 
 // -nomods / -mod <name>[=<priority>] from the command line
 static bool s_noMods;
@@ -303,11 +305,16 @@ ScanMods(void)
 	std::sort(s_mods, s_mods + s_numMods, [](const ModInfo &a, const ModInfo &b){ return a.name < b.name; });
 }
 
-// Every .fxt under this folder, recursive. They are fake text, so unlike the
-// other files several of them add up instead of one winning.
+// Every text file under this folder, recursive. .fxt is fake text and can live
+// anywhere; .json is only read inside a folder called "text", so a mod's own
+// JSON data is not mistaken for a text table.
 static void
-CollectTextFiles(const std::string &dir, std::vector<std::string> &out, int depth = 0)
+CollectTextFiles(const std::string &dir, std::vector<std::string> &out, int depth = 0, bool inText = false)
 {
+	size_t slash = dir.find_last_of("\\/");
+	std::string base = slash == std::string::npos ? dir : dir.substr(slash + 1);
+	inText = inText || _stricmp(base.c_str(), "text") == 0;
+
 	WIN32_FIND_DATAA found;
 	HANDLE h = FindFirstFileA((dir + "\\*.*").c_str(), &found);
 	if(h == INVALID_HANDLE_VALUE)
@@ -322,16 +329,64 @@ CollectTextFiles(const std::string &dir, std::vector<std::string> &out, int dept
 		std::string path = dir + "\\" + found.cFileName;
 		if(found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY){
 			if(depth < MAX_SCAN_DEPTH)
-				CollectTextFiles(path, out, depth + 1);
+				CollectTextFiles(path, out, depth + 1, inText);
 			continue;
 		}
 
 		const char *dot = strrchr(found.cFileName, '.');
-		if(dot != nil && _stricmp(dot, ".fxt") == 0)
+		if(dot == nil)
+			continue;
+		if(_stricmp(dot, ".fxt") == 0)
+			out.push_back(path);
+		else if(_stricmp(dot, ".json") == 0 && inText)
 			out.push_back(path);
 	} while(FindNextFileA(h, &found));
 
 	FindClose(h);
+}
+
+// The map is built once from these files, so a change after that only shows up
+// on the next level load. The hash makes that worth a line in the log.
+static uint32 s_mapDataHash;
+static bool s_mapDataKnown;
+
+static bool
+IsMapFile(const std::string &key)
+{
+	if(key.size() < 4)
+		return false;
+	const char *ext = key.c_str() + key.size() - 4;
+	return strcmp(ext, ".ide") == 0 || strcmp(ext, ".ipl") == 0 || strcmp(ext, ".col") == 0;
+}
+
+static uint32
+MapDataHash(void)
+{
+	std::vector<std::string> paths;
+	for(std::unordered_map<std::string, std::string>::iterator it = s_files.begin(); it != s_files.end(); ++it)
+		if(IsMapFile(it->first))
+			paths.push_back(it->second);
+	for(size_t i = 0; i < s_levelFiles.size(); i++)
+		paths.push_back(s_levelFiles[i]);
+	std::sort(paths.begin(), paths.end());
+
+	uint32 hash = 2166136261u;
+	for(size_t i = 0; i < paths.size(); i++){
+		const std::string &path = paths[i];
+		for(size_t c = 0; c < path.size(); c++){
+			hash ^= (unsigned char)path[c];
+			hash *= 16777619u;
+		}
+
+		WIN32_FILE_ATTRIBUTE_DATA file;
+		if(GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &file)){
+			hash ^= file.nFileSizeLow;
+			hash *= 16777619u;
+			hash ^= file.ftLastWriteTime.dwLowDateTime;
+			hash *= 16777619u;
+		}
+	}
+	return hash;
 }
 
 static void
@@ -376,6 +431,12 @@ BuildModData(void)
 		   strcmp(ext, ".col") == 0 || strcmp(ext, ".ifp") == 0)
 			s_loosePaths.push_back(it->second);
 	}
+
+	uint32 mapHash = MapDataHash();
+	if(s_mapDataKnown && mapHash != s_mapDataHash)
+		debug("mods: map files changed; IDE/IPL/COL changes wait for the next level load\n");
+	s_mapDataHash = mapHash;
+	s_mapDataKnown = true;
 }
 
 // toml++ returns a null node for a missing key; every lookup has to go through
@@ -602,6 +663,15 @@ ApplyProfileTable(toml::table &config, const std::string &name, int depth)
 		}
 	}
 
+	toml::node *exclusive = profile->get("exclusive_mods");
+	if(exclusive != nil && exclusive->is_array()){
+		for(toml::node &entry : *exclusive->as_array()){
+			auto name = entry.value<std::string>();
+			if(name)
+				s_exclusiveActive.push_back(*name);
+		}
+	}
+
 	toml::node *modsNode = profile->get("mods");
 	if(modsNode == nil || !modsNode->is_table())
 		return;
@@ -622,11 +692,58 @@ ApplyProfileTable(toml::table &config, const std::string &name, int depth)
 	}
 }
 
+static bool
+MatchesAny(const std::vector<std::string> &patterns, const std::string &name)
+{
+	for(size_t i = 0; i < patterns.size(); i++)
+		if(WildcardMatch(patterns[i].c_str(), name.c_str()))
+			return true;
+	return false;
+}
+
+// A mod named as exclusive by any profile is only loaded by the profiles that
+// name it too, so the ones the active profile does not own are switched off.
+static void
+ApplyExclusive(toml::table &config)
+{
+	toml::node *profiles = config.get("profiles");
+	if(profiles == nil || !profiles->is_table())
+		return;
+
+	for(auto &entry : *profiles->as_table()){
+		toml::table *profile = entry.second.as_table();
+		if(profile == nil)
+			continue;
+		toml::node *list = profile->get("exclusive_mods");
+		if(list == nil || !list->is_array())
+			continue;
+
+		for(toml::node &nameNode : *list->as_array()){
+			auto pattern = nameNode.value<std::string>();
+			if(!pattern)
+				continue;
+			for(int32 i = 0; i < s_numMods; i++){
+				if(!WildcardMatch(pattern->c_str(), s_mods[i].name.c_str()))
+					continue;
+				if(MatchesAny(s_exclusiveActive, s_mods[i].name))
+					continue;
+				if(s_mods[i].enabled){
+					s_mods[i].enabled = 0;
+					debug("mods: %s is exclusive to %s, off for %s\n",
+						s_mods[i].name.c_str(), std::string(entry.first.str()).c_str(), s_profile.c_str());
+				}
+			}
+		}
+	}
+}
+
 static void
 ApplyProfile(toml::table &config)
 {
 	s_ignorePatterns.clear();
+	s_exclusiveActive.clear();
 	ApplyProfileTable(config, s_profile, 0);
+	ApplyExclusive(config);
 	debug("mods: profile %s applied\n", s_profile.c_str());
 }
 

@@ -112,6 +112,7 @@ class CText
 	void LoadExtraText(void);
 	void UnloadExtraText(void);
 	static int CompareKey(const char *a, const char *b);
+	static int ParseJsonText(CText &self, const char *data, size_t len);
 public:
 	CText(void);
 	void Load(void);
