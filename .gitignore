@@ -364,3 +364,6 @@ codewarrior/Release/
 codewarrior/Debug/
 
 src/extras/GitSHA1.cpp
+
+# archive tool index, rewritten every time the folder is browsed
+.yafm-index.db
