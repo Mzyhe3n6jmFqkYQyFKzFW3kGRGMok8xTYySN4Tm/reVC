@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <ctype.h>
+#include <string>
 #include "FileMgr.h"
 #ifdef MORE_LANGUAGES
 #include "Game.h"
@@ -205,22 +206,176 @@ CText::AddExtraText(const char *key, const char *value)
 	extraText.push_back(entry);
 }
 
-// Reads the fake text files: one "KEY value" per line, '#' starts a comment.
-// The game's own text table is untouched; these are checked before it.
+// A very small JSON reader, only enough for a flat object of strings:
+// { "KEY": "value", ... }. Anything else is rejected instead of guessed at.
+static void
+SkipJsonSpace(const char *&p, const char *end)
+{
+	while(p < end && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n'))
+		p++;
+}
+
+static bool
+ReadJsonString(const char *&p, const char *end, std::string &out)
+{
+	if(p >= end || *p != '"')
+		return false;
+	p++;
+	out.clear();
+
+	while(p < end){
+		unsigned char c = (unsigned char)*p++;
+		if(c == '"')
+			return true;
+
+		if(c == '\\'){
+			if(p >= end)
+				return false;
+			char escape = *p++;
+			switch(escape){
+			case '"': out += '"'; break;
+			case '\\': out += '\\'; break;
+			case '/': out += '/'; break;
+			case 'b': out += '\b'; break;
+			case 'f': out += '\f'; break;
+			case 'n': out += '\n'; break;
+			case 'r': out += '\r'; break;
+			case 't': out += '\t'; break;
+			case 'u': {
+				if(end - p < 4)
+					return false;
+				unsigned code = 0;
+				for(int i = 0; i < 4; i++){
+					char digit = *p++;
+					code <<= 4;
+					if(digit >= '0' && digit <= '9') code |= digit - '0';
+					else if(digit >= 'a' && digit <= 'f') code |= digit - 'a' + 10;
+					else if(digit >= 'A' && digit <= 'F') code |= digit - 'A' + 10;
+					else return false;
+				}
+				if(code > 0xFF){
+					debug("text: json code point %04X does not fit the font\n", code);
+					out += '?';
+				}else
+					out += (char)code;
+				break;
+			}
+			default:
+				return false;
+			}
+		}else if(c < 0x20){
+			return false;
+		}else
+			out += (char)c;
+	}
+	return false;
+}
+
+// Returns the number of keys read, or -1 when the file is not that shape.
+int
+CText::ParseJsonText(CText &self, const char *data, size_t len)
+{
+	const char *p = data, *end = data + len;
+	int keys = 0;
+
+	SkipJsonSpace(p, end);
+	if(p >= end || *p != '{')
+		return -1;
+	p++;
+
+	SkipJsonSpace(p, end);
+	if(p < end && *p == '}'){
+		p++;
+	}else{
+		for(;;){
+			std::string key, value;
+
+			SkipJsonSpace(p, end);
+			if(!ReadJsonString(p, end, key))
+				return -1;
+
+			SkipJsonSpace(p, end);
+			if(p >= end || *p != ':')
+				return -1;
+			p++;
+
+			SkipJsonSpace(p, end);
+			if(!ReadJsonString(p, end, value))
+				return -1;
+
+			self.AddExtraText(key.c_str(), value.c_str());
+			keys++;
+
+			SkipJsonSpace(p, end);
+			if(p < end && *p == ','){
+				p++;
+				continue;
+			}
+			if(p < end && *p == '}'){
+				p++;
+				break;
+			}
+			return -1;
+		}
+	}
+
+	SkipJsonSpace(p, end);
+	if(p != end)
+		return -1;
+
+	return keys;
+}
+
+// Reads the text files. A .fxt is one "KEY value" per line with '#' starting a
+// comment; a .json is one flat object of key/value strings (no comments, as
+// JSON has none). Both end up in the same table, checked before the GXT.
 void
 CText::LoadExtraText(void)
 {
 	UnloadExtraText();
 
 	int files = CModLoader::GetTextFileCount();
+	int used = 0;
 	for(int f = 0; f < files; f++){
 		const char *path = CModLoader::GetTextFile(f);
 		if(path == nil)
 			continue;
 
-		FILE *file = fopen(path, "r");
+		const char *dot = strrchr(path, '.');
+		bool json = dot != nil && _stricmp(dot, ".json") == 0;
+
+		FILE *file = fopen(path, "rb");
 		if(file == nil){
 			debug("text: cannot open %s\n", path);
+			continue;
+		}
+
+		if(json){
+			fseek(file, 0, SEEK_END);
+			long size = ftell(file);
+			fseek(file, 0, SEEK_SET);
+
+			std::string data;
+			if(size > 0){
+				data.resize((size_t)size);
+				if(fread(&data[0], 1, (size_t)size, file) != (size_t)size)
+					data.clear();
+			}
+			fclose(file);
+
+			// a file written by a Windows editor may open with a BOM
+			size_t start = 0;
+			if(data.size() >= 3 && (unsigned char)data[0] == 0xEF &&
+			   (unsigned char)data[1] == 0xBB && (unsigned char)data[2] == 0xBF)
+				start = 3;
+
+			int keys = ParseJsonText(*this, data.c_str() + start, data.size() - start);
+			if(keys < 0)
+				debug("text: %s is not a flat object of key/value strings\n", path);
+			else {
+				debug("text: %s, %d keys\n", path, keys);
+				used++;
+			}
 			continue;
 		}
 
@@ -255,6 +410,7 @@ CText::LoadExtraText(void)
 
 		fclose(file);
 		debug("text: %s, %d lines\n", path, lines);
+		used++;
 	}
 
 	// later files win, so a stable sort keeps the last of equal keys last
@@ -270,7 +426,7 @@ CText::LoadExtraText(void)
 	}
 	extraText.resize(out);
 
-	debug("text: %d fake text entries from %d files\n", (int)extraText.size(), files);
+	debug("text: %d fake text entries from %d files\n", (int)extraText.size(), used);
 }
 
 wchar*
