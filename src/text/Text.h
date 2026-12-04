@@ -1,6 +1,8 @@
 #ifndef __GTA_TEXT_H__
 #define __GTA_TEXT_H__
 
+#include <vector>
+
 char *UnicodeToAscii(wchar *src);
 char *UnicodeToAsciiForSaveLoad(wchar *src);
 char *UnicodeToAsciiForMemoryCard(wchar *src);
@@ -97,6 +99,19 @@ class CText
 	} customKeys[MAX_CUSTOM_KEYS];
 	int numCustomKeys;
 	static void CopyCustomText(wchar *dst, const wchar *src);
+
+	// Fake text: KEY value lines from .fxt files, checked after the engine keys
+	// and before the GXT. Kept sorted by key so a lookup costs the same binary
+	// search the GXT uses, however many lines the files have.
+	struct ExtraText {
+		char key[CUSTOM_KEY_LEN];
+		wchar *text;
+	};
+	std::vector<ExtraText> extraText;
+	void AddExtraText(const char *key, const char *value);
+	void LoadExtraText(void);
+	void UnloadExtraText(void);
+	static int CompareKey(const char *a, const char *b);
 public:
 	CText(void);
 	void Load(void);

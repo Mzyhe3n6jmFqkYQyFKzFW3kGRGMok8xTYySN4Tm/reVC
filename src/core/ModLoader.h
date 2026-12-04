@@ -76,6 +76,11 @@ public:
 	static int  GetLevelFileCount(void);
 	static const char *GetLevelFile(int index);
 
+	// Fake text files (.fxt) in apply order: the game's TEXT folder first, then
+	// every mod's. All of them add up, later ones winning a key.
+	static int  GetTextFileCount(void);
+	static const char *GetTextFile(int index);
+
 	// Register dff/txd/col/ifp from every mod as loose streaming files.
 	static void RegisterLooseFiles(void);
 

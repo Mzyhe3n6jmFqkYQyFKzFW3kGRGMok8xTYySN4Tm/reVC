@@ -1,11 +1,14 @@
 #include "common.h"
 
+#include <algorithm>
+#include <ctype.h>
 #include "FileMgr.h"
 #ifdef MORE_LANGUAGES
 #include "Game.h"
 #endif
 #include "Frontend.h"
 #include "Messages.h"
+#include "ModLoader.h"
 #include "Text.h"
 #include "Timer.h"
 
@@ -136,6 +139,9 @@ CText::Load(void)
 	keyArray.Update(data.chars);
 	CFileMgr::CloseFile(file);
 	CFileMgr::SetDir("");
+
+	// after the table, so a mod's fake text is on top of it
+	LoadExtraText();
 }
 
 void
@@ -146,8 +152,125 @@ CText::Unload(void)
 	data.Unload();
 	mission_keyArray.Unload();
 	mission_data.Unload();
+	UnloadExtraText();
 	bIsMissionTextLoaded = false;
 	memset(szMissionTableName, 0, sizeof(szMissionTableName));
+}
+
+void
+CText::UnloadExtraText(void)
+{
+	for(size_t i = 0; i < extraText.size(); i++)
+		delete[] extraText[i].text;
+	extraText.clear();
+}
+
+// Keys are at most seven characters in the game's lookups; comparing that far
+// and then stopping at the terminator gives a total order that sorting and the
+// binary search in Get can share.
+int
+CText::CompareKey(const char *a, const char *b)
+{
+	for(int i = 0; i < CUSTOM_KEY_LEN - 1; i++){
+		int ca = toupper((unsigned char)a[i]);
+		int cb = toupper((unsigned char)b[i]);
+		if(ca != cb)
+			return ca - cb;
+		if(ca == '\0')
+			return 0;
+	}
+	return 0;
+}
+
+void
+CText::AddExtraText(const char *key, const char *value)
+{
+	if(key == nil || *key == '\0')
+		return;
+
+	size_t len = strlen(value);
+	wchar *wide = new wchar[len + 1];
+	for(size_t i = 0; i < len; i++)
+		wide[i] = (unsigned char)value[i];
+	wide[len] = '\0';
+
+	ExtraText entry;
+	strncpy(entry.key, key, CUSTOM_KEY_LEN - 1);
+	entry.key[CUSTOM_KEY_LEN - 1] = '\0';
+	entry.text = wide;
+
+	if(strlen(key) > CUSTOM_KEY_LEN - 1)
+		debug("text: key %s is longer than %d characters, as %s\n", key, CUSTOM_KEY_LEN - 1, entry.key);
+
+	extraText.push_back(entry);
+}
+
+// Reads the fake text files: one "KEY value" per line, '#' starts a comment.
+// The game's own text table is untouched; these are checked before it.
+void
+CText::LoadExtraText(void)
+{
+	UnloadExtraText();
+
+	int files = CModLoader::GetTextFileCount();
+	for(int f = 0; f < files; f++){
+		const char *path = CModLoader::GetTextFile(f);
+		if(path == nil)
+			continue;
+
+		FILE *file = fopen(path, "r");
+		if(file == nil){
+			debug("text: cannot open %s\n", path);
+			continue;
+		}
+
+		char line[1024];
+		int lines = 0;
+		while(fgets(line, sizeof(line), file)){
+			char *comment = strchr(line, '#');
+			if(comment != nil)
+				*comment = '\0';
+
+			char *key = line;
+			while(*key == ' ' || *key == '\t')
+				key++;
+			char *value = key;
+			while(*value != '\0' && *value != ' ' && *value != '\t')
+				value++;
+			if(value == key)
+				continue;
+			if(*value != '\0')
+				*value++ = '\0';
+			while(*value == ' ' || *value == '\t')
+				value++;
+
+			size_t len = strlen(value);
+			while(len > 0 && (value[len-1] == '\r' || value[len-1] == '\n' ||
+			                  value[len-1] == ' ' || value[len-1] == '\t'))
+				value[--len] = '\0';
+
+			AddExtraText(key, value);
+			lines++;
+		}
+
+		fclose(file);
+		debug("text: %s, %d lines\n", path, lines);
+	}
+
+	// later files win, so a stable sort keeps the last of equal keys last
+	std::stable_sort(extraText.begin(), extraText.end(),
+		[](const ExtraText &a, const ExtraText &b){ return CompareKey(a.key, b.key) < 0; });
+
+	size_t out = 0;
+	for(size_t i = 0; i < extraText.size(); i++){
+		if(out > 0 && CompareKey(extraText[out-1].key, extraText[i].key) == 0)
+			delete[] extraText[out-1].text;
+		else
+			extraText[out++] = extraText[i];
+	}
+	extraText.resize(out);
+
+	debug("text: %d fake text entries from %d files\n", (int)extraText.size(), files);
 }
 
 wchar*
@@ -156,6 +279,20 @@ CText::Get(const char *key)
 	for(int i = 0; i < numCustomKeys; i++)
 		if(strncmp(customKeys[i].key, key, CUSTOM_KEY_LEN - 1) == 0)
 			return customKeys[i].text;
+
+	if(!extraText.empty()){
+		int lo = 0, hi = (int)extraText.size() - 1;
+		while(lo <= hi){
+			int mid = (lo + hi) / 2;
+			int cmp = CompareKey(extraText[mid].key, key);
+			if(cmp == 0)
+				return extraText[mid].text;
+			if(cmp < 0)
+				lo = mid + 1;
+			else
+				hi = mid - 1;
+		}
+	}
 
 	uint8 result = false;
 #if defined (FIX_BUGS) || defined(FIX_BUGS_64)
