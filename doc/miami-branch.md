@@ -111,6 +111,21 @@ map is already built.
 Two arguments from the original Mod Loader work: `-nomods` loads nothing, and
 `-mod <name>[=<priority>]` loads only the named mod (priority 20 unless given).
 
+On top of the mod table there are profiles, which override it as a set:
+
+    profile = "default"
+
+    [profiles.testing.mods.tommys]
+    priority = 99
+    enabled = false
+
+    [profiles.off]
+    ignore_all_mods = true
+
+Pick a profile with the `profile` key or `-modprof <name>`, the command line
+winning. Saving the config rewrites the mod table and the selected profile name
+and leaves the profile sections alone.
+
 Nothing is ever written to the game files, and removing the folder uninstalls
 the mod. `modloader.off/` disables everything.
 
