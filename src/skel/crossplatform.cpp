@@ -43,11 +43,7 @@ GetMacOSUserFilesFolder()
 	if(home == nil || home[0] == '\0')
 		return "userfiles";
 
-#ifdef USE_MY_DOCUMENTS
-	const char *relativePath = "Library/Application Support/Grand Theft Auto - Vice City/p_drive/Documents/GTA Vice City User Files";
-#else
 	const char *relativePath = "Library/Application Support/reVC";
-#endif
 	int length = snprintf(path, sizeof(path), "%s/%s", home, relativePath);
 	if(length < 0 || length >= (int)sizeof(path))
 		return "userfiles";

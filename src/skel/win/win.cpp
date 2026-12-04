@@ -174,43 +174,14 @@ void _psCreateFolder(LPCSTR path)
  */
 const char *_psGetUserFilesFolder()
 {
-#ifdef USE_MY_DOCUMENTS
-	HKEY hKey = NULL;
-
-	static CHAR szUserFiles[256];
-
-	if ( RegOpenKeyEx(HKEY_CURRENT_USER,
-						REGSTR_PATH_SPECIAL_FOLDERS,
-						REG_OPTION_RESERVED,
-						KEY_READ,
-						&hKey) == ERROR_SUCCESS )
-	{
-		DWORD KeyType;
-		DWORD KeycbData = sizeof(szUserFiles);
-		if ( RegQueryValueEx(hKey,
-							"Personal",
-							NULL,
-							&KeyType,
-							(LPBYTE)szUserFiles,
-							&KeycbData) == ERROR_SUCCESS )
-		{
-			RegCloseKey(hKey);
-			strcat(szUserFiles, "\\GTA Vice City User Files");
-			_psCreateFolder(szUserFiles);
-			return szUserFiles;
-		}	
-
-		RegCloseKey(hKey);		
-	}
-	
-	strcpy(szUserFiles, "data");
-	return szUserFiles;
-#else
+	// The user files (settings, saves) live next to the exe. They used to go to
+	// Documents\GTA Vice City User Files in the retail build; this one has
+	// nowhere else to be, and a folder in the game directory is easier to move,
+	// back up and inspect.
 	static CHAR szUserFiles[256];
 	strcpy(szUserFiles, "userfiles");
 	_psCreateFolder(szUserFiles);
 	return szUserFiles;
-#endif
 }
 
 /*
