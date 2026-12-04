@@ -86,23 +86,21 @@ fixed; `FIX_BUGS_64` is always on.
 The original engine classifies water in a fixed grid tied to the 6000x6000
 world, which breaks as soon as the map is bigger. Water is now one world-space
 raster of land: `data/watermask.dat` says where it sits and which water levels
-exist, `data/watermask.bin` carries one byte per cell (`NO_WATER`, or an index
-into the levels). A point outside the raster is open sea, so there is no grid
-size and no assumption that the map is a copy of Vice City: a custom map just
-paints its land into the raster.
+exist, and the raster itself is `data/waters/defaultmask.png` (black land, white
+sea). The engine compiles that picture into `data/waters/defaultmask.bin` and
+recompiles it whenever the picture is newer, so the picture is the file to edit.
+A point outside the raster is open sea, so there is no grid size and no
+assumption that the map is a copy of Vice City: a custom map just paints its
+land into the picture.
 
-For a map made of copies of Vice City the raster follows the same offsets as the
-IPLs:
+On the first start without those files the engine converts `waterpro.dat` into
+them, once. For a map made of copies of Vice City the picture follows the same
+offsets as the IPLs:
 
-    python utils/watermask.py --offset 0 0 --offset 8000 8000
+    python utils/defaultmask.py --offset 0 0 --offset 8000 8000
 
-Without the two files the engine falls back to the classic 128x128 page at the
-original grid (`waterpro.dat`), or to `water.dat` when that is missing too.
-
-`data/waterfix.dat` holds the exceptions where the classification is wrong, and
-can be edited at runtime:
-
-    python utils/wateroffset.py ...   # helper used to write the offsets
+`data/waterfix.dat` holds the exceptions where the classification is wrong. The
+debug menu writes it (`hole x y`, `water x y z`) and it can be edited by hand.
 
 The exceptions are merged like the other data files: the game's file is read
 first and then every mod's `data/waterfix.dat`, in apply order, with the last
