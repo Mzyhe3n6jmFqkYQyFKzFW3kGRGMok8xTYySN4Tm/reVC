@@ -1135,13 +1135,107 @@ CModLoader::GetTextFileCount(void)
 {
 	return (int)s_textFiles.size();
 }
-
 const char *
 CModLoader::GetTextFile(int index)
 {
 	if(index < 0 || index >= (int)s_textFiles.size())
 		return nil;
 	return s_textFiles[index].c_str();
+}
+
+// One file's data lines, without comments, blank lines or the terminator.
+static void
+ReadDataLines(const char *path, const char *commentChars, const char *stopLine,
+              std::vector<std::string> &lines)
+{
+	FILE *file = fopen(path, "r");
+	if(file == nil){
+		debug("mods: cannot read %s\n", path);
+		return;
+	}
+
+	char buffer[2048];
+	while(fgets(buffer, sizeof(buffer), file)){
+		std::string line = buffer;
+		while(!line.empty() && (line.back() == '\r' || line.back() == '\n'))
+			line.pop_back();
+		size_t start = line.find_first_not_of(" \t");
+		if(start == std::string::npos)
+			continue;
+		line = line.substr(start);
+
+		if(stopLine != nil && _stricmp(line.c_str(), stopLine) == 0)
+			break;
+		if(strchr(commentChars, line[0]) != nil)
+			continue;
+
+		lines.push_back(line);
+	}
+
+	fclose(file);
+}
+
+// The first word of a data line, lowercased; the name these files put in front
+// of the values, which is what a mod's line is matched by.
+static std::string
+DataLineName(const std::string &line)
+{
+	size_t end = line.find_first_of(" \t");
+	std::string name = end == std::string::npos ? line : line.substr(0, end);
+	for(size_t i = 0; i < name.size(); i++)
+		name[i] = tolower((unsigned char)name[i]);
+	return name;
+}
+
+bool
+CModLoader::MergeDataFile(const char *relative, const char *gamePath,
+                          const char *commentChars, const char *stopLine,
+                          bool nameKeyed, std::string &out)
+{
+	std::vector<std::string> merged;
+	ReadDataLines(gamePath, commentChars, stopLine, merged);
+	if(merged.empty())
+		return false;
+
+	// the game's file defines the numbers; a line is found again by the name in
+	// front of it, so a mod only has to ship the entries it changes
+	std::map<std::string, size_t> byName;
+	if(nameKeyed)
+		for(size_t i = 0; i < merged.size(); i++)
+			byName.insert(std::make_pair(DataLineName(merged[i]), i));
+
+	int count = GetProvidedFileCount(relative);
+	for(int i = 0; i < count; i++){
+		const char *path = GetProvidedFile(relative, i);
+		if(path == nil)
+			continue;
+
+		std::vector<std::string> lines;
+		ReadDataLines(path, commentChars, stopLine, lines);
+		for(size_t n = 0; n < lines.size(); n++){
+			if(nameKeyed){
+				std::map<std::string, size_t>::iterator it = byName.find(DataLineName(lines[n]));
+				if(it != byName.end()){
+					merged[it->second] = lines[n];
+					continue;
+				}
+			}
+
+			// a name the game does not have, or a file without names: a line in
+			// the same place replaces, one past the end is added
+			if(n < merged.size())
+				merged[n] = lines[n];
+			else
+				merged.push_back(lines[n]);
+		}
+	}
+
+	out.clear();
+	for(size_t i = 0; i < merged.size(); i++){
+		out += merged[i];
+		out += '\n';
+	}
+	return true;
 }
 
 void

@@ -2,6 +2,7 @@
 
 #include "main.h"
 #include "FileMgr.h"
+#include "ModLoader.h"
 #include "ParticleMgr.h"
 
 cParticleSystemMgr mod_ParticleSystemManager;
@@ -23,9 +24,18 @@ void cParticleSystemMgr::Initialise()
 
 void cParticleSystemMgr::LoadParticleData()
 {
-	CFileMgr::SetDir("DATA");
-	CFileMgr::LoadFile(ParticleFilename, work_buff, ARRAY_SIZE(work_buff), "r");
-	CFileMgr::SetDir("");
+	std::string merged;
+	std::string root = CFileMgr::GetRootDirName();
+	if(!CModLoader::MergeDataFile("data\\particle.cfg", (root + "DATA\\PARTICLE.CFG").c_str(), ";", nil, true, merged)){
+		debug("particle: the game file is missing\n");
+		return;
+	}
+	if(merged.size() > ARRAY_SIZE(work_buff) - 16){
+		debug("particle: merged data does not fit, cut\n");
+		merged.resize(ARRAY_SIZE(work_buff) - 16);
+	}
+	merged += ";the end\n";
+	memcpy(work_buff, merged.c_str(), merged.size());
 	
 	tParticleSystemData *entry = nil;
 	int32 type = PARTICLE_FIRST;
@@ -57,7 +67,10 @@ void cParticleSystemMgr::LoadParticleData()
 		line[lineLength] = '\0';
 		
 		if ( !strcmp(line, ";the end") )
+		{
+			debug("particle: %d types\n", type);
 			break;
+		}
 		
 		if ( *line != ';' )
 		{
@@ -74,7 +87,10 @@ void cParticleSystemMgr::LoadParticleData()
 				switch ( param )
 				{
 					case CFG_PARAM_PARTICLE_TYPE_NAME:
-						ASSERT(type < MAX_PARTICLES);
+						if (type >= MAX_PARTICLES) {
+							debug("particle: the game has %d types, rest ignored\n", MAX_PARTICLES);
+							return;
+						}
 						entry = &m_aParticles[type];
 						ASSERT(entry != nil);
 						entry->m_Type = (tParticleType)type++;
