@@ -111,8 +111,10 @@ CClumpModelInfo::SetAnimFile(const char *file)
 void
 CClumpModelInfo::ConvertAnimFileIndex(void)
 {
-	if(m_animFileIndex != -1){
-		// we have a string pointer in that union
+	// The union holds -1, a string pointer before the first conversion, or a
+	// small block index after it. A map that is loaded twice used to convert
+	// the index a second time and pass it to stricmp as if it were a string.
+	if(m_animFileIndex != -1 && (uintptr)m_animFileName > 0x10000){
 		int32 index = CAnimManager::GetAnimationBlockIndex(m_animFileName);
 		delete[] m_animFileName;
 		m_animFileIndex = index;
