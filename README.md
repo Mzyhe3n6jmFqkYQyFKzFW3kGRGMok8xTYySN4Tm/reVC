@@ -549,10 +549,8 @@ of retail Vice City (`gta_vc.set`) is neither read nor written any more;
 
 ## Known issues
 
-- Collision is kept in memory for a stretch ahead of the player: 150 units plus
-  two seconds of travel, capped at 500. A vehicle that outruns that, or a disk
-  too slow to read the file, can still reach a wall before its collision is
-  loaded.
+- Fast vehicles can pass through map objects at 30 Hz; the simulation tick is
+  a fixed step and collision is sampled once per tick.
 - `.asi` plugins and CLEO scripts are not loaded; code has to be built in.
 - `audio/` is not merged at the sample level: a mod replaces a whole streamed
   file or the whole sound bank, it cannot add one sound to a bank.

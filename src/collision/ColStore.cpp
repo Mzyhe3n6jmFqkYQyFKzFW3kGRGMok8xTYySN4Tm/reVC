@@ -13,7 +13,6 @@
 #include "ColStore.h"
 #include "VarConsole.h"
 #include "Pools.h"
-#include "PlayerInfo.h"
 
 CPool<ColDef,ColDef> *CColStore::ms_pColPool;
 #ifndef MASTER
@@ -188,32 +187,10 @@ ColSlotNeededAtExtraPositions(CRect &box, float margin)
 	return false;
 }
 
-// How far ahead of the player collision is kept in memory. A COL file's search
-// box starts at the models it belongs to, so without a reach the file is only
-// requested when the car is already at the wall, and a fast car arrives before
-// the file is read. The box is what LoadCollision tests, so widening it is also
-// what keeps the file loaded on the way out.
-static float
-CollisionReach(void)
-{
-	float reach = 150.0f;
-
-	CVehicle *veh = FindPlayerVehicle();
-	if(veh != nil){
-		// move speed is per 1/50 s step, so 50 is units per second
-		reach += veh->GetMoveSpeed().Magnitude() * 50.0f * 2.0f;
-		if(reach > 500.0f)
-			reach = 500.0f;
-	}
-
-	return reach;
-}
-
 void
 CColStore::LoadCollision(const CVector2D &pos)
 {
 	int i;
-	float reach = CollisionReach();
 
 	if(CStreaming::ms_disableStreaming)
 		return;
@@ -224,7 +201,7 @@ CColStore::LoadCollision(const CVector2D &pos)
 
 		bool wantThisOne = false;
 
-		if(GetBoundingBox(i).IsPointInside(pos, reach) ||
+		if(GetBoundingBox(i).IsPointInside(pos) ||
 		   ColSlotNeededAtExtraPositions(GetBoundingBox(i), -119.0f) ||
 		   strcmp(GetColName(i), "yacht") == 0){
 			wantThisOne = true;
