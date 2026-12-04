@@ -116,8 +116,5 @@ the model id only exists once the IDE has been read.
 
 ## Known issues
 
-* Tommy's Private Island, installed as a mod, empties the intro cutscene: the
-  stage renders as sky plus a T-pose player. The mod's models, script, text and
-  ped groups were all ruled out; what is left is `privateisle.IDE/IPL/COL`.
 * Fast vehicles can pass through map objects at 30 Hz; the simulation tick is
   a fixed step and collision is sampled once per tick.
