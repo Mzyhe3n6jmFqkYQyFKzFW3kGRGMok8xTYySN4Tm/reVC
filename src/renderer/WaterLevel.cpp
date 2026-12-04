@@ -2,6 +2,7 @@
 #include "main.h"
 #include "FileMgr.h"
 #include "FileLoader.h"
+#include "ModLoader.h"
 #include "TxdStore.h"
 #include "Timer.h"
 #include "Weather.h"
@@ -773,20 +774,20 @@ CWaterLevel::GetCoarseBlock(int x, int y)
 	return NO_WATER;
 }
 
+// One waterfix file. Entries are keyed by cell, so a later file (a mod) simply
+// wins over an earlier one for the same cell.
 void
-CWaterLevel::LoadWaterFixes(void)
+CWaterLevel::LoadWaterFixFile(const char *path)
 {
 	int32 hFile;
 	char *line;
+	int lines = 0;
 
-	if (!ms_pWaterFixes)
-		ms_pWaterFixes = new std::unordered_map<uint64, int8>;
-	else
-		ms_pWaterFixes->clear();
-
-	hFile = CFileMgr::OpenFile("data\\waterfix.dat", "r");
-	if (hFile <= 0)
+	hFile = CFileMgr::OpenFile(path, "r");
+	if (hFile <= 0) {
+		debug("waterfix: cannot open %s\n", path);
 		return;
+	}
 
 	while ((line = CFileLoader::LoadLine(hFile))) {
 		float x1, y1, x2, y2, z;
@@ -804,6 +805,7 @@ CWaterLevel::LoadWaterFixes(void)
 				continue;
 
 			AddWaterFixRect(NO_WATER, x1, y1, x2, y2);
+			lines++;
 		}
 		else if (strncmp(line, "water", 5) == 0) {
 			int8 level = ms_nOpenSeaLevel;
@@ -822,11 +824,36 @@ CWaterLevel::LoadWaterFixes(void)
 				continue;
 
 			AddWaterFixRect(level, x1, y1, x2, y2);
+			lines++;
 		}
 	}
 
 	CFileMgr::CloseFile(hFile);
-	printf("waterfix: %d cells\n", (int)ms_pWaterFixes->size());
+	debug("waterfix: %s, %d lines\n", path, lines);
+}
+
+void
+CWaterLevel::LoadWaterFixes(void)
+{
+	if (!ms_pWaterFixes)
+		ms_pWaterFixes = new std::unordered_map<uint64, int8>;
+	else
+		ms_pWaterFixes->clear();
+
+	// the game's file first, by absolute path so the modloader cannot answer
+	// with a mod's copy as if it were the original
+	std::string root = CFileMgr::GetRootDirName();
+	LoadWaterFixFile((root + "data\\waterfix.dat").c_str());
+
+	const char *relative = "data\\waterfix.dat";
+	int modFiles = CModLoader::GetProvidedFileCount(relative);
+	for (int i = 0; i < modFiles; i++) {
+		const char *path = CModLoader::GetProvidedFile(relative, i);
+		if (path != nil)
+			LoadWaterFixFile(path);
+	}
+
+	debug("waterfix: %d cells from %d mod files\n", (int)ms_pWaterFixes->size(), modFiles);
 }
 
 void
