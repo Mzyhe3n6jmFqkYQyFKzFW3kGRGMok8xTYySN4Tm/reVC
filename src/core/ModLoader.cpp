@@ -17,8 +17,8 @@
 #include <unordered_map>
 #include <algorithm>
 
-#define MODLOADER_DIR    "modloader"
-#define MODLOADER_CONFIG "modloader.toml"
+#define MODS_DIR    "mods"
+#define MODS_CONFIG "mods\\mods.toml"
 #define MAX_SCAN_DEPTH   6
 
 struct ModImage
@@ -31,7 +31,7 @@ struct ModImage
 struct ModInfo
 {
 	std::string name;
-	std::string dir;		// relative to the game root, "modloader\name"
+	std::string dir;		// relative to the game root, "mods\name"
 	std::string path;		// absolute, for the file map
 	int32 priority;
 	int8 enabled;			// int8 so the debug menu can bind to it
@@ -57,7 +57,7 @@ Rooted(const char *relative)
 static std::string
 ConfigPath(void)
 {
-	return Rooted(MODLOADER_CONFIG);
+	return Rooted(MODS_CONFIG);
 }
 
 // lowercased path relative to the mod folder -> full path
@@ -198,12 +198,12 @@ static void
 ScanMods(void)
 {
 	if(s_noMods){
-		debug("modloader: -nomods, nothing is loaded\n");
+		debug("mods: -nomods, nothing is loaded\n");
 		return;
 	}
 
 	WIN32_FIND_DATAA found;
-	std::string pattern = Rooted(MODLOADER_DIR "\\*");
+	std::string pattern = Rooted(MODS_DIR "\\*");
 	HANDLE h = FindFirstFileA(pattern.c_str(), &found);
 	if(h == INVALID_HANDLE_VALUE)
 		return;
@@ -232,13 +232,13 @@ ScanMods(void)
 		}
 
 		if(s_numMods >= CModLoader::MAX_MODS){
-			debug("modloader: too many mods, %s ignored\n", found.cFileName);
+			debug("mods: too many mods, %s ignored\n", found.cFileName);
 			continue;
 		}
 
 		ModInfo &mod = s_mods[s_numMods++];
 		mod.name = found.cFileName;
-		mod.dir = std::string(MODLOADER_DIR) + "\\" + mod.name;
+		mod.dir = std::string(MODS_DIR) + "\\" + mod.name;
 		mod.path = s_root + "\\" + mod.dir;
 		mod.priority = CModLoader::DEFAULT_PRIORITY;
 		mod.enabled = 1;
@@ -269,7 +269,7 @@ BuildModData(void)
 			s_levelFiles.push_back(levelFile);
 
 		// in apply order, so a log reader can see which mod sits on top
-		debug("modloader: applying %s, priority %d\n", mod.name.c_str(), mod.priority);
+		debug("mods: applying %s, priority %d\n", mod.name.c_str(), mod.priority);
 	}
 
 	s_loosePaths.clear();
@@ -357,7 +357,7 @@ ApplyProfile(toml::table &config)
 		return;
 	toml::node *node = profiles->as_table()->get(s_profile);
 	if(node == nil || !node->is_table()){
-		debug("modloader: no profile named %s, using the mod table as is\n", s_profile.c_str());
+		debug("mods: no profile named %s, using the mod table as is\n", s_profile.c_str());
 		return;
 	}
 	toml::table *profile = node->as_table();
@@ -366,7 +366,7 @@ ApplyProfile(toml::table &config)
 	if(GetValue(profile, "ignore_all_mods", &ignoreAll) && ignoreAll){
 		for(int32 i = 0; i < s_numMods; i++)
 			s_mods[i].enabled = 0;
-		debug("modloader: profile %s ignores every mod\n", s_profile.c_str());
+		debug("mods: profile %s ignores every mod\n", s_profile.c_str());
 		return;
 	}
 
@@ -388,7 +388,7 @@ ApplyProfile(toml::table &config)
 		if(GetValue(overrides, "enabled", &enabled))
 			s_mods[mod].enabled = enabled ? 1 : 0;
 	}
-	debug("modloader: profile %s applied\n", s_profile.c_str());
+	debug("mods: profile %s applied\n", s_profile.c_str());
 }
 
 void
@@ -471,7 +471,7 @@ ParseCommandLine(void)
 	}
 
 	if(s_noMods || !s_onlyMods.empty())
-		debug("modloader: command line %s%s\n", s_noMods ? "-nomods" : "-mod",
+		debug("mods: command line %s%s\n", s_noMods ? "-nomods" : "-mod",
 			s_noMods ? "" : " list given");
 }
 
@@ -488,6 +488,25 @@ CModLoader::Initialise(void)
 	if(!s_root.empty() && s_root.back() == '\\')
 		s_root.pop_back();
 
+	// The folder used to be called "modloader", and the config was next to the
+	// exe. Take both over so a rename does not lose what is already installed.
+	std::string mods = Rooted(MODS_DIR);
+	if(GetFileAttributesA(mods.c_str()) == INVALID_FILE_ATTRIBUTES){
+		std::string old = Rooted("modloader");
+		if(GetFileAttributesA(old.c_str()) != INVALID_FILE_ATTRIBUTES &&
+		   MoveFileA(old.c_str(), mods.c_str()))
+			debug("mods: renamed modloader to mods\n");
+	}
+	CreateDirectoryA(mods.c_str(), nil);
+
+	std::string config = Rooted(MODS_CONFIG);
+	if(GetFileAttributesA(config.c_str()) == INVALID_FILE_ATTRIBUTES){
+		std::string oldConfig = Rooted("modloader.toml");
+		if(GetFileAttributesA(oldConfig.c_str()) != INVALID_FILE_ATTRIBUTES &&
+		   MoveFileA(oldConfig.c_str(), config.c_str()))
+			debug("mods: moved modloader.toml into the mods folder\n");
+	}
+
 	ParseCommandLine();
 	ScanMods();
 	LoadConfig();
@@ -498,7 +517,7 @@ CModLoader::Initialise(void)
 		SaveConfig();
 
 
-	debug("modloader: %d mods, %d files, %d level files, %d images\n",
+	debug("mods: %d mods, %d files, %d level files, %d images\n",
 		s_numMods, (int)s_files.size(), (int)s_levelFiles.size(), (int)GetImageCount());
 
 }
@@ -530,7 +549,7 @@ CModLoader::Reload(void)
 	// alone by RegisterLooseFile
 	RegisterLooseFiles();
 
-	debug("modloader: reloaded, %d mods, %d files, %d level files\n",
+	debug("mods: reloaded, %d mods, %d files, %d level files\n",
 		s_numMods, (int)s_files.size(), (int)s_levelFiles.size());
 }
 
@@ -577,7 +596,7 @@ CModLoader::Resolve(const char *path, char *out, int outSize)
 	// opened by their own path
 	if(key == "data\\gta_vc.dat")
 		return false;
-	if(key.compare(0, sizeof(MODLOADER_DIR), MODLOADER_DIR "\\") == 0)
+	if(key.compare(0, sizeof(MODS_DIR), MODS_DIR "\\") == 0)
 		return false;
 
 	std::unordered_map<std::string, std::string>::iterator it = s_files.find(key);
@@ -683,22 +702,22 @@ CModLoader::AddImages(void)
 	std::vector<int32> order;
 	GetApplyOrder(order);
 
-	debug("modloader: AddImages, %d mods in order, %d images\n", (int)order.size(), GetImageCount());
+	debug("mods: AddImages, %d mods in order, %d images\n", (int)order.size(), GetImageCount());
 
 	for(size_t n = 0; n < order.size(); n++){
 		ModInfo &mod = s_mods[order[n]];
 		for(size_t i = 0; i < mod.images.size(); i++){
 			ModImage &image = mod.images[i];
 			if(CdStreamGetNumImages() >= MAX_CDIMAGES){
-				debug("modloader: no cd image slot left for %s\n", image.img.c_str());
+				debug("mods: no cd image slot left for %s\n", image.img.c_str());
 				continue;
 			}
 			if(!CdStreamAddImage(image.img.c_str())){
-				debug("modloader: could not open %s\n", image.img.c_str());
+				debug("mods: could not open %s\n", image.img.c_str());
 				continue;
 			}
 			image.index = CdStreamGetNumImages() - 1;
-			debug("modloader: image %d is %s\n", image.index, image.img.c_str());
+			debug("mods: image %d is %s\n", image.index, image.img.c_str());
 		}
 	}
 }

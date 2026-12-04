@@ -2,17 +2,18 @@
 #define __MODLOADER_H__
 
 // Folder based mod loading, in the spirit of the Mod Loader plugin but built
-// into the engine: everything under modloader/<mod>/ is applied on top of the
-// game without touching the original files.
+// into the engine: everything under mods/<mod>/ is applied on top of the game
+// without touching the original files. The folder is created on first run, and
+// an installation from when it was called "modloader" is taken over.
 //
-//   modloader/<mod>/data/gta_vc.dat      extra IDE/IPL/COLFILE lines are merged
-//                                        into the game's own list
-//   modloader/<mod>/data/...             replaces the game file of that path
-//   modloader/<mod>/models/...           dff/txd/col/ifp become loose models
-//   modloader/<mod>/<something>.img      an extra archive, streamed like
-//                                        gta3.img, with its .dir next to it
+//   mods/<mod>/data/gta_vc.dat      extra IDE/IPL/COLFILE lines are merged
+//                                   into the game's own list
+//   mods/<mod>/data/...             replaces the game file of that path
+//   mods/<mod>/models/...           dff/txd/col/ifp become loose models
+//   mods/<mod>/<something>.img      an extra archive, streamed like gta3.img,
+//                                   with its .dir next to it
 //
-// Each mod has a priority and an on/off switch, kept in modloader.toml:
+// Each mod has a priority and an on/off switch, kept in mods/mods.toml:
 //
 //   [[mod]]
 //   name = "tommys"
