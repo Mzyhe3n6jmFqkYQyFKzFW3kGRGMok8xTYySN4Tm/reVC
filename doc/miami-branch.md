@@ -116,10 +116,10 @@ the model id only exists once the IDE has been read.
 
 ## Settings
 
-Settings live in `reVC.toml` in the game directory. The format is TOML:
-sections of `key = value`, where strings are quoted, numbers are bare, and a
-comment runs to the end of the line. The file is rewritten by the game, so
-hand-written comments are lost.
+Settings live in `reVC.toml` in the game directory. The format is TOML, parsed
+with [toml++](https://github.com/marzer/tomlplusplus) (`src/extras/toml.hpp`),
+so the whole syntax is accepted. The game writes sections of `key = value`;
+the file is rewritten on save, so hand-written comments are lost.
 
     [VideoMode]
     Width = 2560
