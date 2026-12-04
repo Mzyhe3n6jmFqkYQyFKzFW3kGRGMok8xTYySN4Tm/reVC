@@ -598,6 +598,10 @@ CModLoader::Resolve(const char *path, char *out, int outSize)
 		return false;
 	if(key.compare(0, sizeof(MODS_DIR), MODS_DIR "\\") == 0)
 		return false;
+	// an absolute path is explicit. It is also what the merged data files open,
+	// so without this the game's own handling.cfg would resolve to a mod's.
+	if(strchr(path, ':') != nil || path[0] == '\\')
+		return false;
 
 	std::unordered_map<std::string, std::string>::iterator it = s_files.find(key);
 

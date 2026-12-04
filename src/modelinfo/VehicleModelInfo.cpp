@@ -1,4 +1,6 @@
 #include "common.h"
+#include <string>
+#include "ModLoader.h"
 #include <rpmatfx.h>
 
 #include "RwHelper.h"
@@ -973,14 +975,15 @@ CreateCarColourTexture(uint8 r, uint8 g, uint8 b)
 	return tex;
 }
 
-void
-CVehicleModelInfo::LoadVehicleColours(void)
+// Parses one carcols.dat through the same section state, so several files can be
+// read in a row: a later "col" section appends to the colour table (the counter
+// is not reset) and a later "car" line replaces that car's colours by name.
+static void
+LoadCarColsFile(int fd, RwRGBA *table, int &section, int &numCols)
 {
-	int fd;
 	int i;
 	char line[1024];
 	int start, end;
-	int section, numCols;
 	enum {
 		NONE,
 		COLOURS,
@@ -991,15 +994,6 @@ CVehicleModelInfo::LoadVehicleColours(void)
 	int colors[16];
 	int n;
 
-	CFileMgr::ChangeDir("\\DATA\\");
-	fd = CFileMgr::OpenFile("CARCOLS.DAT", "r");
-	CFileMgr::ChangeDir("\\");
-
-	for(i = 0; i < 256; i++)
-		ms_colourTextureTable[i] = nil;
-
-	section = 0;
-	numCols = 0;
 	while(CFileMgr::ReadLine(fd, line, sizeof(line))){
 		// find first valid character in line
 		for(start = 0; ; start++)
@@ -1028,10 +1022,10 @@ CVehicleModelInfo::LoadVehicleColours(void)
 		}else if(section == COLOURS){
 			sscanf(&line[start],	// BUG: games doesn't add start
 				"%d %d %d", &r, &g, &b);
-			ms_vehicleColourTable[numCols].red = r;
-			ms_vehicleColourTable[numCols].green = g;
-			ms_vehicleColourTable[numCols].blue = b;
-			ms_vehicleColourTable[numCols].alpha = 0xFF;
+			table[numCols].red = r;
+			table[numCols].green = g;
+			table[numCols].blue = b;
+			table[numCols].alpha = 0xFF;
 			numCols++;
 		}else if(section == CARS){
 			n = sscanf(&line[start],	// BUG: games doesn't add start
@@ -1046,7 +1040,10 @@ CVehicleModelInfo::LoadVehicleColours(void)
 				&colors[12], &colors[13],
 				&colors[14], &colors[15]);
 			CVehicleModelInfo *mi = (CVehicleModelInfo*)CModelInfo::GetModelInfo(name, nil);
-			assert(mi);
+			if(mi == nil){
+				debug("carcols: no model called %s\n", name);
+				continue;
+			}
 			mi->m_numColours = (n-1)/2;
 			for(i = 0; i < mi->m_numColours; i++){
 				mi->m_colours1[i] = colors[i*2 + 0];
@@ -1054,8 +1051,45 @@ CVehicleModelInfo::LoadVehicleColours(void)
 			}
 		}
 	}
+}
 
-	CFileMgr::CloseFile(fd);
+void
+CVehicleModelInfo::LoadVehicleColours(void)
+{
+	int fd;
+	int i;
+	int section = 0;
+	int numCols = 0;
+
+	for(i = 0; i < 256; i++)
+		ms_colourTextureTable[i] = nil;
+
+	// the game's own file by absolute path: opening it by name would go through
+	// the modloader and hand us a mod's copy instead
+	std::string base = std::string(CFileMgr::GetRootDirName()) + "DATA\\CARCOLS.DAT";
+	fd = CFileMgr::OpenFile(base.c_str(), "r");
+	if(fd > 0){
+		LoadCarColsFile(fd, ms_vehicleColourTable, section, numCols);
+		CFileMgr::CloseFile(fd);
+	}
+
+	// mods on top of the game's file, in apply order: adding colours extends
+	// the table, and a car line replaces the colours of that car
+	const char *relative = "data\\carcols.dat";
+	int modFiles = CModLoader::GetProvidedFileCount(relative);
+	for(i = 0; i < modFiles; i++){
+		const char *path = CModLoader::GetProvidedFile(relative, i);
+		if(path == nil)
+			continue;
+		fd = CFileMgr::OpenFile(path, "r");
+		if(fd <= 0){
+			debug("carcols: cannot open %s\n", path);
+			continue;
+		}
+		LoadCarColsFile(fd, ms_vehicleColourTable, section, numCols);
+		CFileMgr::CloseFile(fd);
+		debug("carcols: %s, %d colours in the table\n", path, numCols);
+	}
 }
 
 void
