@@ -384,9 +384,13 @@ end
 project "reVC"
 	kind "WindowedApp"
 	targetname "reVC"
-	-- toml++ (the settings file) needs C++17. MSVC keeps the same ABI between
-	-- the two modes, and librw is C, so only this project moves.
-	cppdialect "C++17"
+	-- toml++ (the settings file) needs C++17; the newest standard the toolset
+	-- and premake both name is C++23, so the project builds as that.
+	cppdialect "C++23"
+	-- /std:c++20 and later switch on /permissive- implicitly. This code base
+	-- was written against the older leniency (string literals into char*, in
+	-- about a hundred places), so keep it.
+	buildoptions { "/permissive" }
 	if _ACTION == "xcode4" then
 		targetdir "${BUILD_DIR}/%{cfg.buildcfg}"
 	else
