@@ -82,6 +82,9 @@ static std::vector<std::string> s_loosePaths;
 static std::vector<std::string> s_textFiles;
 // songs a mod adds to the user radio, in apply order
 static std::vector<std::string> s_musicFiles;
+// data/ file a mod replaces instead of adding to it: relative -> its file,
+// after the apply order, so the winning mod is the one kept
+static std::unordered_map<std::string, std::string> s_override;
 // path relative to the mod -> the mod that provides it, for the conflict log
 static std::unordered_map<std::string, std::string> s_fileOwners;
 // file patterns the active profile keeps out of the mods
@@ -271,6 +274,7 @@ ClearModData(void)
 	s_textFiles.clear();
 	s_musicFiles.clear();
 	s_readmes.clear();
+	s_override.clear();
 	s_ignorePatterns.clear();
 }
 
@@ -420,6 +424,74 @@ MapDataHash(void)
 	return hash;
 }
 
+// override.toml in a mod root:
+//
+//     replace = [
+//         "data/handling.cfg",
+//         "data/carcols.dat",
+//     ]
+//
+// A listed file is parsed as the game's own copy of that path instead of being
+// merged on top of it, which is what a mod means when it ships a whole data
+// file. Other mods that still list the path keep adding to it, and if several
+// mods replace the same file the later one in apply order wins.
+static void
+LoadOverrideFile(const ModInfo &mod)
+{
+	std::string path = mod.path + "\\override.toml";
+	if(!FileExists(path))
+		return;
+
+	toml::table config;
+	try {
+		config = toml::parse_file(path);
+	}catch(const toml::parse_error &){
+		debug("mods: %s: override.toml does not parse\n", mod.name.c_str());
+		return;
+	}
+
+	toml::array *list = config["replace"].as_array();
+	if(list == nil){
+		debug("mods: %s: override.toml has no replace list\n", mod.name.c_str());
+		return;
+	}
+
+	for(auto &entry : *list){
+		std::string relative = entry.value_or(std::string());
+		if(relative.empty())
+			continue;
+
+		for(size_t c = 0; c < relative.size(); c++){
+			if(relative[c] == '/')
+				relative[c] = '\\';
+			relative[c] = (char)tolower((unsigned char)relative[c]);
+		}
+		while(!relative.empty() && relative[0] == '\\')
+			relative.erase(0, 1);
+
+		if(IsLevelFileName(relative)){
+			debug("mods: %s: %s is a level file, it is merged, not replaced\n",
+			      mod.name.c_str(), relative.c_str());
+			continue;
+		}
+		if(relative.compare(0, 5, "data\\") != 0){
+			debug("mods: %s: %s is not under data/, it already replaces\n",
+			      mod.name.c_str(), relative.c_str());
+			continue;
+		}
+
+		std::string full = mod.path + "\\" + relative;
+		if(!FileExists(full)){
+			debug("mods: %s: override.toml lists %s, which the mod does not have\n",
+			      mod.name.c_str(), relative.c_str());
+			continue;
+		}
+
+		s_override[relative] = full;
+		debug("mods: %s replaces %s\n", mod.name.c_str(), relative.c_str());
+	}
+}
+
 static void
 BuildModData(void)
 {
@@ -475,6 +547,8 @@ BuildModData(void)
 			}
 		}
 
+		LoadOverrideFile(mod);
+
 		// in apply order, so a log reader can see which mod sits on top
 		debug("mods: applying %s, priority %d\n", mod.name.c_str(), mod.priority);
 	}
@@ -529,7 +603,7 @@ BuildModData(void)
 
 	uint32 mapHash = MapDataHash();
 	if(s_mapDataKnown && mapHash != s_mapDataHash)
-		debug("mods: map files changed, rebuilding mod IPLs (IDE/COL wait for a level load)\n");
+		debug("mods: map files changed, rebuilding the map\n");
 	s_mapDataHash = mapHash;
 	s_mapDataKnown = true;
 }
@@ -1177,6 +1251,29 @@ CModLoader::GetLevelFileCount(void)
 	return (int)s_levelFiles.size();
 }
 
+// The file a mod wants parsed as the game's own copy of a data file, already
+// resolved to its full path, or nil.
+const char *
+CModLoader::GetOverrideFile(const char *relative)
+{
+	static std::string normalised;
+
+	if(!s_initialised || relative == nil)
+		return nil;
+
+	normalised = relative;
+	for(size_t c = 0; c < normalised.size(); c++){
+		if(normalised[c] == '/')
+			normalised[c] = '\\';
+		normalised[c] = (char)tolower((unsigned char)normalised[c]);
+	}
+
+	std::unordered_map<std::string, std::string>::iterator it = s_override.find(normalised);
+	if(it == s_override.end())
+		return nil;
+	return it->second.c_str();
+}
+
 // Every mod file that provides this game path, in apply order. Data files that
 // know how to merge themselves (handling.cfg) ask for all of them instead of
 // taking the winning one.
@@ -1185,12 +1282,19 @@ CModLoader::GetProvidedFileCount(const char *relative)
 {
 	if(!s_initialised)
 		return 0;
+	const char *replaced = GetOverrideFile(relative);
 	std::vector<int32> order;
 	GetApplyOrder(order);
 	int count = 0;
-	for(size_t i = 0; i < order.size(); i++)
-		if(FileExists(s_mods[order[i]].path + "\\" + relative))
-			count++;
+	for(size_t i = 0; i < order.size(); i++){
+		std::string path = s_mods[order[i]].path + "\\" + relative;
+		if(!FileExists(path))
+			continue;
+		// the file that is used as the game's own copy does not also merge
+		if(replaced != nil && path == replaced)
+			continue;
+		count++;
+	}
 	return count;
 }
 
@@ -1201,11 +1305,14 @@ CModLoader::GetProvidedFile(const char *relative, int index)
 	if(!s_initialised || index < 0)
 		return nil;
 
+	const char *replaced = GetOverrideFile(relative);
 	std::vector<int32> order;
 	GetApplyOrder(order);
 	for(size_t i = 0; i < order.size(); i++){
 		std::string path = s_mods[order[i]].path + "\\" + relative;
 		if(!FileExists(path))
+			continue;
+		if(replaced != nil && path == replaced)
 			continue;
 		if(index-- == 0){
 			found = path;
@@ -1327,7 +1434,8 @@ CModLoader::MergeDataFile(const char *relative, const char *gamePath,
                           bool nameKeyed, std::string &out)
 {
 	std::vector<std::string> merged;
-	ReadDataLines(gamePath, commentChars, stopLine, merged);
+	const char *replaced = GetOverrideFile(relative);
+	ReadDataLines(replaced ? replaced : gamePath, commentChars, stopLine, merged);
 	if(merged.empty())
 		return false;
 

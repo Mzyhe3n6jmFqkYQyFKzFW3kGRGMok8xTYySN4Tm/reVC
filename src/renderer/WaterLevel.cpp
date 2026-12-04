@@ -1091,7 +1091,8 @@ CWaterLevel::LoadWaterFixes(void)
 	// the game's file first, by absolute path so the modloader cannot answer
 	// with a mod's copy as if it were the original
 	std::string root = CFileMgr::GetRootDirName();
-	LoadWaterFixFile((root + "data\\waterfix.toml").c_str());
+	const char *replaced = CModLoader::GetOverrideFile("data\\waterfix.toml");
+	LoadWaterFixFile(replaced ? replaced : (root + "data\\waterfix.toml").c_str());
 
 	const char *relative = "data\\waterfix.toml";
 	int modFiles = CModLoader::GetProvidedFileCount(relative);

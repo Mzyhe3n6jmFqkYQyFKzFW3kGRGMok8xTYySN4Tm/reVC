@@ -1110,6 +1110,11 @@ CVehicleModelInfo::LoadVehicleColours(void)
 	// the game's own file by absolute path: opening it by name would go through
 	// the modloader and hand us a mod's copy instead
 	std::string base = std::string(CFileMgr::GetRootDirName()) + "DATA\\CARCOLS.DAT";
+	const char *replaced = CModLoader::GetOverrideFile("data\\carcols.dat");
+	if(replaced){
+		debug("carcols: the game's table is replaced by %s\n", replaced);
+		base = replaced;
+	}
 	fd = CFileMgr::OpenFile(base.c_str(), "r");
 	if(fd > 0){
 		LoadCarColsFile(fd, ms_vehicleColourTable, section, numCols);

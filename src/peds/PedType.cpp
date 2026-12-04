@@ -136,7 +136,10 @@ CPedType::LoadPedData(void)
 {
 	// absolute, so the loader cannot answer with a mod's copy for the game file
 	std::string root = CFileMgr::GetRootDirName();
-	LoadPedTypeFile((root + "DATA\\PED.DAT").c_str());
+	const char *replaced = CModLoader::GetOverrideFile("data\\ped.dat");
+	LoadPedTypeFile(replaced ? replaced : (root + "DATA\\PED.DAT").c_str());
+	if(replaced)
+		debug("ped data: the game's file is replaced by %s\n", replaced);
 
 	const char *relative = "data\\ped.dat";
 	int modFiles = CModLoader::GetProvidedFileCount(relative);
@@ -337,7 +340,10 @@ CPedStats::LoadPedStats(void)
 	// the game's file first, by absolute path so the modloader does not answer
 	// with a mod's copy as if it were the original
 	std::string root = CFileMgr::GetRootDirName();
-	LoadPedStatsFile((root + "DATA\\PEDSTATS.DAT").c_str(), true);
+	const char *replaced = CModLoader::GetOverrideFile("data\\pedstats.dat");
+	LoadPedStatsFile(replaced ? replaced : (root + "DATA\\PEDSTATS.DAT").c_str(), true);
+	if(replaced)
+		debug("ped stats: the game's file is replaced by %s\n", replaced);
 
 	const char *relative = "data\\pedstats.dat";
 	int modFiles = CModLoader::GetProvidedFileCount(relative);

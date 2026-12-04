@@ -159,14 +159,18 @@ is somewhere else. Menus read their own pointer and are not affected.
 
 ## Mods
 
-`src/core/ModLoader.cpp` is a small native mod loader, not the ModLoader DLL:
+`src/core/ModLoader.cpp` is a small native mod loader, not the ModLoader DLL.
+Everything a mod ships goes under `mods/<mod>/`, and the folder either mirrors
+the game directory or uses the Mod Loader layout:
 
-    mods/<mod>/data/gta_vc.dat   IDE/IPL/COLFILE lines are merged
-    mods/<mod>/data/...          same path overwrites a game file
-    mods/<mod>/models/...        dff/txd/col/ifp become loose streaming
-    mods/<mod>/audio/...         stations, cutscene streams and the sound bank
-    mods/<mod>/mp3/...           songs added to the user radio
-    mods/<mod>/<name>.img        an extra archive, with its .dir next to it
+    data/gta_vc.dat        IDE/IPL/COLFILE lines are merged
+    data/...               same path replaces (or merges) a game file
+    models/...             dff/txd/col/ifp become loose streaming files
+    audio/...              stations, cutscene streams and the sound bank
+    mp3/...                songs added to the user radio
+    <name>.img             an extra archive, with its .dir next to it
+    <readme>.txt           the readme; data lines in it are read too
+    override.toml          the data files this mod replaces
 
 A mod that was packed for the Mod Loader plugin runs unchanged, because the
 folder does not have to mirror the game path exactly:
@@ -180,6 +184,39 @@ folder does not have to mirror the game path exactly:
 The lines a mod adds to `gta_vc.dat` name paths such as
 `DATA\MAPS\freeway\Expressway.IDE`; every file a mod provides is looked up by
 that same path, so its own IDE, IPL and COL files are the ones that open.
+
+What a mod can contain:
+
+| content | how |
+| --- | --- |
+| map | `gta_vc.dat` lines, IDE/IPL/COL files, models as loose dff/txd |
+| models and textures | `models/` or `gta3.img/`, plus the IDE that defines them |
+| data | a file at its game path; the ones with a parser merge, the rest replace |
+| text | `.fxt`/`.json` (the plugin's `.gxt` can be converted) |
+| radio | `mp3/`, added next to the game's MP3 folder |
+| audio | `audio/`, replacing a stream or a whole bank |
+
+Not loaded: `.asi` and DLL plugins, CLEO scripts, `.scm` missions and limit
+adjusters, because none of them is a file the engine reads.
+
+### Replacing a data file
+
+Most data files merge: a mod's `data/handling.cfg` is added to the game's table
+entry by entry, so it only has to ship the vehicles it changes. A mod that ships
+a complete file can say so in `override.toml`, in the mod root:
+
+    # mods/<mod>/override.toml
+    replace = [
+        "data/handling.cfg",
+        "data/carcols.dat",
+    ]
+
+A listed file is read as the game's own copy instead of being merged on top of
+it, so the game's original is not loaded at all. Only files under `data/` can be
+listed; `gta_vc.dat`/`gta_vc.dat.txt` cannot, because replacing the level file
+would remove the map. Other mods that still ship the same path keep adding to
+it, and if several mods replace the same file the one that applies later wins,
+like any other file conflict.
 
 ### About the Mod Loader plugin
 
@@ -432,18 +469,25 @@ shipped file for the same entry.
 ### Map files
 
 IDE, IPL and COL files are the map itself: the level loader creates every entity
-while it reads them. An IPL that only places objects is rebuilt in place when a
-mod changes it: the loader keeps the list of objects each IPL created, removes
-exactly those and reads the file again, without a level load. The dynamic props
-are put back on the ground like at the end of a level load, and an object the
-game itself replaced while playing (a dummy promoted to a real object when the
-player touched it) is removed too instead of being left behind.
+while it reads them. The mod part of the map can be changed while the game runs:
+switching a mod, changing its priority or pressing the reload row in the mods
+page rebuilds the scenes the mods provide.
 
-Only the `inst` section is rebuilt. Zones, cull zones, occlusion volumes, paths
-and pickups are global lists without an undo, so a change there, or an IDE or COL
-change, waits for a level load and the log says so:
+- a mod that was switched off has its objects removed from the world;
+- a map file that changed on disk is removed and read again;
+- a mod that was switched on has its IDE and COL read first, then its IPL, so a
+  map that was not there when the game started appears without a level load.
 
-    mods: map files changed, rebuilding mod IPLs (IDE/COL wait for a level load)
+The log reports what happened:
+
+    mods: map 1 removed, 0 rebuilt, 1 added (1 IDEs, 1 col files), buildings 6830 -> 6817
+
+Only the `inst` section is built this way. Zones, cull zones, occlusion volumes,
+paths and pickups are global lists without an undo, and an IDE that was already
+read is not read again at runtime, so a change to one still waits for the next
+level load. An object the game itself replaced while playing (a dummy promoted to
+a real object when the player touched it) is removed too instead of being left
+behind.
 
 A scene that uses a path-carrying model (`ThePaths.IsPathObject`) is left alone as
 well: path data is indexed by the order those objects were created in, so taking
