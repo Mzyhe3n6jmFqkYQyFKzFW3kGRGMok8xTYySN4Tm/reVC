@@ -140,7 +140,10 @@ colours to the end of the table and its `car` lines replace that car's colours.
 on the name. IDE files are merged too: the game's `generic.ide` and every mod's
 copy of the same path are parsed one after the other, and since an entry is keyed
 by model id, a mod can add or redefine entries without shipping the whole file.
-Any other data file is still an override.
+`data/pedstats.dat` is positional in the game's own parser (the name in the file
+is ignored, the line number is the type), so a mod's file is matched by name
+instead and only the entries it names are replaced. Any other data file is still
+an override.
 
 Loose files are registered between the IDE pass and the IPL pass
 (`fa0decc8`), because a mod's map refers to models that only exist as files and

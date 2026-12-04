@@ -3,6 +3,8 @@
 #include "General.h"
 #include "FileMgr.h"
 #include "PedType.h"
+#include <string>
+#include "ModLoader.h"
 #include "SaveBuf.h"
 
 CPedType *CPedType::ms_apPedType[NUM_PEDTYPES];
@@ -241,71 +243,88 @@ CPedStats::Shutdown(void)
 	debug("CPedStats shut down\n");
 }
 
+// Parses one pedstats file. The game's own file is positional, because the
+// format says the name is ignored and the line number is the type; a mod's file
+// is merged by name instead, which is what the name is good for.
+static bool
+LoadPedStatsFile(const char *path, bool base)
+{
+	FILE *f = fopen(path, "r");
+	if(f == nil){
+		debug("pedstats: cannot open %s\n", path);
+		return false;
+	}
+
+	char line[256];
+	char name[32];
+	int type = 0;
+	int lines = 0;
+
+	while(fgets(line, sizeof(line), f)){
+		for(char *c = line; *c != '\0'; c++)
+			if(*c == '\r' || *c == ',' || *c == '\t')
+				*c = ' ';
+
+		int lp = 0;
+		while(line[lp] != '\0' && line[lp] <= ' ')
+			lp++;
+		if(line[lp] == '\0' || line[lp] == '#')
+			continue;
+
+		float fleeDist, headingChangeRate, attackStrength, defendWeakness;
+		int fear, temper, lawfullness, sexiness, flags;
+		if(sscanf(&line[lp], "%31s %f %f %d %d %d %d %f %f %d",
+			name, &fleeDist, &headingChangeRate, &fear, &temper, &lawfullness,
+			&sexiness, &attackStrength, &defendWeakness, &flags) != 10){
+			debug("pedstats: malformed line in %s\n", path);
+			continue;
+		}
+
+		int id = base ? type : (int)CPedStats::GetPedStatType(name);
+		if(id < 0 || id >= NUM_PEDSTATS){
+			debug("pedstats: no entry called %s, line ignored\n", name);
+			continue;
+		}
+
+		CPedStats *stats = CPedStats::ms_apPedStats[id];
+		stats->m_type = (ePedStats)id;
+		strncpy(stats->m_name, name, 24);
+		stats->m_fleeDistance = fleeDist;
+		stats->m_headingChangeRate = headingChangeRate;
+		stats->m_fear = fear;
+		stats->m_temper = temper;
+		stats->m_lawfulness = lawfullness;
+		stats->m_sexiness = sexiness;
+		stats->m_attackStrength = attackStrength;
+		stats->m_defendWeakness = defendWeakness;
+		stats->m_flags = flags;
+
+		if(base)
+			type++;
+		lines++;
+	}
+
+	fclose(f);
+	debug("pedstats: %s, %d entries\n", path, lines);
+	return true;
+}
+
 void
 CPedStats::LoadPedStats(void)
 {
-	char *buf;
-	char line[256];
-	char name[32];
-	ssize_t bp, buflen;
-	int lp, linelen;
-	int type;
-	float fleeDist, headingChangeRate, attackStrength, defendWeakness;
-	int fear, temper, lawfullness, sexiness, flags;
+	// the game's file first, by absolute path so the modloader does not answer
+	// with a mod's copy as if it were the original
+	std::string root = CFileMgr::GetRootDirName();
+	LoadPedStatsFile((root + "DATA\\PEDSTATS.DAT").c_str(), true);
 
-	type = 0;
-	buf = new char[16 * 1024];
-
-	CFileMgr::SetDir("DATA");
-	buflen = CFileMgr::LoadFile("PEDSTATS.DAT", (uint8*)buf, 16 * 1024, "r");
-	CFileMgr::SetDir("");
-
-	for(bp = 0; bp < buflen; ){
-		// read file line by line
-		for(linelen = 0; buf[bp] != '\n' && bp < buflen; bp++){
-			if(buf[bp] == '\r' || buf[bp] == ',' || buf[bp] == '\t')
-				line[linelen++] = ' ';
-			else
-				line[linelen++] = buf[bp];
-		}
-		bp++;
-		line[linelen] = '\0';
-
-		// skip white space
-		for(lp = 0; line[lp] <= ' '; lp++);
-
-		if(lp >= linelen ||		// FIX: game uses == here, but this is safer if we have empty lines
-		   line[lp] == '#')
-			continue;
-
-		sscanf(&line[lp], "%s %f %f %d %d %d %d %f %f %d",
-			name,
-			&fleeDist,
-			&headingChangeRate,
-			&fear,
-			&temper,
-			&lawfullness,
-			&sexiness,
-			&attackStrength,
-			&defendWeakness,
-			&flags);
-		ms_apPedStats[type]->m_type = (ePedStats)type;
-		strncpy(ms_apPedStats[type]->m_name, name, 24);	// FIX: game uses strcpy
-		ms_apPedStats[type]->m_fleeDistance = fleeDist;
-		ms_apPedStats[type]->m_headingChangeRate = headingChangeRate;
-		ms_apPedStats[type]->m_fear = fear;
-		ms_apPedStats[type]->m_temper = temper;
-		ms_apPedStats[type]->m_lawfulness = lawfullness;
-		ms_apPedStats[type]->m_sexiness = sexiness;
-		ms_apPedStats[type]->m_attackStrength = attackStrength;
-		ms_apPedStats[type]->m_defendWeakness = defendWeakness;
-		ms_apPedStats[type]->m_flags = flags;
-		type++;
+	const char *relative = "data\\pedstats.dat";
+	int modFiles = CModLoader::GetProvidedFileCount(relative);
+	for(int i = 0; i < modFiles; i++){
+		const char *path = CModLoader::GetProvidedFile(relative, i);
+		if(path != nil)
+			LoadPedStatsFile(path, false);
 	}
-
-	delete[] buf;
 }
-
 ePedStats
 CPedStats::GetPedStatType(char *name)
 {
