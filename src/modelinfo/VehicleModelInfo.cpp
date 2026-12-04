@@ -975,26 +975,26 @@ CreateCarColourTexture(uint8 r, uint8 g, uint8 b)
 	return tex;
 }
 
-// Parses one carcols.dat through the same section state, so several files can be
+// Parses one carcols line through the section state, so several files can be
 // read in a row: a later "col" section appends to the colour table (the counter
 // is not reset) and a later "car" line replaces that car's colours by name.
+enum {
+	CARCOLS_NONE,
+	CARCOLS_COLOURS,
+	CARCOLS_CARS
+};
+
 static void
-LoadCarColsFile(int fd, RwRGBA *table, int &section, int &numCols)
+ProcessCarColsLine(char *line, RwRGBA *table, int &section, int &numCols)
 {
 	int i;
-	char line[1024];
 	int start, end;
-	enum {
-		NONE,
-		COLOURS,
-		CARS
-	};
 	int r, g, b;
 	char name[64];
 	int colors[16];
 	int n;
 
-	while(CFileMgr::ReadLine(fd, line, sizeof(line))){
+	{
 		// find first valid character in line
 		for(start = 0; ; start++)
 			if(line[start] > ' ' || line[start] == '\0' || line[start] == '\n')
@@ -1010,16 +1010,16 @@ LoadCarColsFile(int fd, RwRGBA *table, int &section, int &numCols)
 
 		// empty line
 		if(line[start] == '#' || line[start] == '\0')
-			continue;
+			return;
 
-		if(section == NONE){
+		if(section == CARCOLS_NONE){
 			if(line[start] == 'c' && line[start + 1] == 'o' && line[start + 2] == 'l')
-				section = COLOURS;
+				section = CARCOLS_COLOURS;
 			if(line[start] == 'c' && line[start + 1] == 'a' && line[start + 2] == 'r')
-				section = CARS;
+				section = CARCOLS_CARS;
 		}else if(line[start] == 'e' && line[start + 1] == 'n' && line[start + 2] == 'd'){
-			section = NONE;
-		}else if(section == COLOURS){
+			section = CARCOLS_NONE;
+		}else if(section == CARCOLS_COLOURS){
 			sscanf(&line[start],	// BUG: games doesn't add start
 				"%d %d %d", &r, &g, &b);
 			table[numCols].red = r;
@@ -1027,7 +1027,7 @@ LoadCarColsFile(int fd, RwRGBA *table, int &section, int &numCols)
 			table[numCols].blue = b;
 			table[numCols].alpha = 0xFF;
 			numCols++;
-		}else if(section == CARS){
+		}else if(section == CARCOLS_CARS){
 			n = sscanf(&line[start],	// BUG: games doesn't add start
 				"%s %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d",
 				name,
@@ -1042,7 +1042,7 @@ LoadCarColsFile(int fd, RwRGBA *table, int &section, int &numCols)
 			CVehicleModelInfo *mi = (CVehicleModelInfo*)CModelInfo::GetModelInfo(name, nil);
 			if(mi == nil){
 				debug("carcols: no model called %s\n", name);
-				continue;
+				return;
 			}
 			mi->m_numColours = (n-1)/2;
 			for(i = 0; i < mi->m_numColours; i++){
@@ -1051,6 +1051,49 @@ LoadCarColsFile(int fd, RwRGBA *table, int &section, int &numCols)
 			}
 		}
 	}
+}
+
+static void
+LoadCarColsFile(int fd, RwRGBA *table, int &section, int &numCols)
+{
+	char line[1024];
+
+	while(CFileMgr::ReadLine(fd, line, sizeof(line)))
+		ProcessCarColsLine(line, table, section, numCols);
+}
+
+// A readme line in the carcols format: a vehicle model then its colour pairs,
+// which is the same line a "car" section holds. A line whose first word is not
+// a vehicle, or whose values are not integers, is readme prose.
+static bool
+IsCarColsReadmeLine(const char *line)
+{
+	char name[64];
+	const char *p = line;
+
+	if(sscanf(p, "%63s", name) != 1)
+		return false;
+
+	CBaseModelInfo *mi = CModelInfo::GetModelInfo(name, nil);
+	if(mi == nil || mi->GetModelType() != MITYPE_VEHICLE)
+		return false;
+
+	p += strlen(name);
+	int count = 0;
+	while(*p){
+		while(*p == ' ' || *p == '\t' || *p == ',')
+			p++;
+		if(*p == '\0')
+			break;
+		char *end;
+		strtol(p, &end, 10);
+		if(end == p)
+			return false;
+		p = end;
+		count++;
+	}
+
+	return count >= 2 && count <= 16 && count % 2 == 0;
 }
 
 void
@@ -1090,6 +1133,22 @@ CVehicleModelInfo::LoadVehicleColours(void)
 		CFileMgr::CloseFile(fd);
 		debug("carcols: %s, %d colours in the table\n", path, numCols);
 	}
+
+	// car lines written in a readme instead of a carcols.dat
+	std::vector<std::string> readme = CModLoader::GetReadmeLines();
+	int fromReadme = 0;
+	for(size_t r = 0; r < readme.size(); r++){
+		if(!IsCarColsReadmeLine(readme[r].c_str()))
+			continue;
+		char line[1024];
+		snprintf(line, sizeof(line), "%s", readme[r].c_str());
+		// the readme line has no "car" keyword: read it as one
+		section = CARCOLS_CARS;
+		ProcessCarColsLine(line, ms_vehicleColourTable, section, numCols);
+		fromReadme++;
+	}
+	if(fromReadme)
+		debug("carcols: %d lines from readmes\n", fromReadme);
 }
 
 void

@@ -171,6 +171,60 @@ AppendHandlingFile(const char *path, size_t used)
 	return used;
 }
 
+// A readme line in the handling format: the identifier the parser looks up,
+// then a row of numbers. Prose that happens to start with a model name fails
+// the number check, so a readme can be read as text and as data at once.
+static bool
+IsHandlingReadmeLine(const char *line)
+{
+	const char *p = line;
+
+	// the parser's section characters: '!' bike, '%' boat, '$' plane
+	if(*p == '!' || *p == '%' || *p == '$')
+		p++;
+	while(*p == ' ' || *p == '\t')
+		p++;
+
+	char name[32];
+	size_t len = 0;
+	while(p[len] > ' ' && p[len] != '\0' && len < sizeof(name)-1)
+		len++;
+	if(len == 0)
+		return false;
+	memcpy(name, p, len);
+	name[len] = '\0';
+
+	bool known = false;
+	for(int i = 0; i < NUMHANDLINGS; i++)
+		if(strcmp(name, VehicleNames[i]) == 0){
+			known = true;
+			break;
+		}
+	if(!known)
+		return false;
+
+	p += len;
+	int numbers = 0;
+	while(*p){
+		while(*p == ' ' || *p == '\t')
+			p++;
+		if(*p == '\0')
+			break;
+		char *end;
+		strtod(p, &end);
+		if(end != p){
+			p = end;
+			numbers++;
+		}else{
+			// the row has words in it too (drive type, flags); skip them
+			while(*p > ' ' && *p != '\0')
+				p++;
+		}
+	}
+
+	return numbers >= 10;
+}
+
 void
 cHandlingDataMgr::LoadHandlingData(void)
 {
@@ -199,6 +253,24 @@ cHandlingDataMgr::LoadHandlingData(void)
 		if(path != nil)
 			used = AppendHandlingFile(path, used);
 	}
+
+	// handling lines written in a readme instead of a handling.cfg
+	std::vector<std::string> readme = CModLoader::GetReadmeLines();
+	int fromReadme = 0;
+	for(size_t i = 0; i < readme.size(); i++){
+		const char *line = readme[i].c_str();
+		size_t len = strlen(line);
+		if(!IsHandlingReadmeLine(line))
+			continue;
+		if(used + len + 2 >= sizeof(work_buff))
+			break;
+		memcpy(work_buff + used, line, len);
+		used += len;
+		work_buff[used++] = '\n';
+		fromReadme++;
+	}
+	if(fromReadme)
+		debug("handling: %d lines from readmes\n", fromReadme);
 
 	// the parser stops at this line, and a file that is only the marker leaves
 	// the table empty instead of walking off the buffer

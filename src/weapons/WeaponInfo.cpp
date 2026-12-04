@@ -171,6 +171,27 @@ AppendWeaponFile(const char *path, size_t used)
 	return used;
 }
 
+// A readme line in the weapon.dat format: the weapon name, then the fire type.
+// The parser below does the real validation; this only has to be sure enough
+// that a readme's prose is not taken for a weapon.
+static bool
+IsWeaponReadmeLine(const char *line)
+{
+	char name[64], fire[64];
+
+	if(sscanf(line, "%63s %63s", name, fire) != 2)
+		return false;
+
+	static const char *types[] = {
+		"MELEE", "INSTANT_HIT", "PROJECTILE", "AREA_EFFECT", "CAMERA", "USE"
+	};
+	for(size_t i = 0; i < sizeof(types)/sizeof(types[0]); i++)
+		if(strcmp(fire, types[i]) == 0)
+			return true;
+
+	return false;
+}
+
 void
 CWeaponInfo::LoadWeaponData(void)
 {
@@ -201,6 +222,24 @@ CWeaponInfo::LoadWeaponData(void)
 		if(path != nil)
 			used = AppendWeaponFile(path, used);
 	}
+
+	// weapon lines written in a readme instead of a weapon.dat
+	std::vector<std::string> readme = CModLoader::GetReadmeLines();
+	int fromReadme = 0;
+	for(size_t i = 0; i < readme.size(); i++){
+		const char *line = readme[i].c_str();
+		size_t len = strlen(line);
+		if(!IsWeaponReadmeLine(line))
+			continue;
+		if(used + len + 2 >= sizeof(work_buff))
+			break;
+		memcpy(work_buff + used, line, len);
+		used += len;
+		work_buff[used++] = '\n';
+		fromReadme++;
+	}
+	if(fromReadme)
+		debug("weapon: %d lines from readmes\n", fromReadme);
 
 	// the parser returns at this line, and the buffer has to end with a newline
 	// or the line reader walks past it

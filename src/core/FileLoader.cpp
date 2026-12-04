@@ -85,6 +85,24 @@ LoadingScreenLoadingFile(const char *filename)
 	LoadingScreen("Loading the Game", gString, nil);
 }
 
+// A readme line that the level loader understands: one of the sections it
+// parses, followed by a space and a path. The Mod Loader plugin reads these out
+// of a mod's readme; the rest of the text is left alone.
+static bool
+IsLevelReadmeLine(const char *line)
+{
+	static const char *sections[] = {
+		"IMAGEPATH", "TEXDICTION", "COLFILE", "MODELFILE", "HIERFILE",
+		"IDE", "IPL", "SPLASH", "CDIMAGE", "DIR"
+	};
+	for(size_t i = 0; i < sizeof(sections)/sizeof(sections[0]); i++){
+		size_t len = strlen(sections[i]);
+		if(strncmp(line, sections[i], len) == 0 && line[len] == ' ')
+			return true;
+	}
+	return false;
+}
+
 void
 CFileLoader::LoadLevel(const char *filename)
 {
@@ -133,6 +151,18 @@ CFileLoader::LoadLevel(const char *filename)
 			}
 			CFileMgr::CloseFile(mfd);
 		}
+
+		// level lines written in a mod's readme instead of a gta_vc.dat
+		std::vector<std::string> readme = CModLoader::GetReadmeLines();
+		int taken = 0;
+		for(size_t i = 0; i < readme.size(); i++){
+			if(IsLevelReadmeLine(readme[i].c_str())){
+				levelLines.push_back(readme[i]);
+				taken++;
+			}
+		}
+		if(taken)
+			debug("modloader: %d level lines from readmes\n", taken);
 	}
 
 	auto processLine = [&](char *line){
