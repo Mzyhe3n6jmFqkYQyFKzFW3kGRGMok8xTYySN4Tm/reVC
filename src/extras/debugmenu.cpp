@@ -81,8 +81,8 @@ createMenuFont(void)
 	fontStyles[MENUFONT_NORMAL] = RtCharsetCreate(&fg_normal, &bg_normal);
 	assert(fontStyles[MENUFONT_NORMAL]);
 
-	RwRGBA fg_sel_active = { 200, 200, 200, 255 };
-	RwRGBA bg_sel_active = { 132, 132, 132, 255 };
+	RwRGBA fg_sel_active = { 255, 255, 255, 255 };
+	RwRGBA bg_sel_active = { 52, 86, 128, 255 };
 	fontStyles[MENUFONT_SEL_ACTIVE] = RtCharsetCreate(&fg_sel_active, &bg_sel_active);
 	assert(fontStyles[MENUFONT_SEL_ACTIVE]);
 
@@ -92,7 +92,7 @@ createMenuFont(void)
 	assert(fontStyles[MENUFONT_SEL_INACTIVE]);
 
 	RwRGBA fg_mouse = { 255, 255, 255, 255 };
-	RwRGBA bg_mouse = { 132, 132, 132, 255 };
+	RwRGBA bg_mouse = { 80, 80, 80, 255 };
 	fontStyles[MENUFONT_MOUSE] = RtCharsetCreate(&fg_mouse, &bg_mouse);
 	assert(fontStyles[MENUFONT_MOUSE]);
 
@@ -1029,6 +1029,46 @@ DebugMenuProcess(void)
 
 }
 
+// The menu is drawn over the game, and white text disappears on a bright
+// scene. Everything sits on a dark strip so the text keeps its contrast; the
+// strip is translucent so the world stays visible while tweaking.
+static void
+drawPanel(float x, float y, float w, float h, uint8 alpha)
+{
+	static RwIm2DVertex verts[4];
+	static RwImVertexIndex indices[] = { 0, 1, 2, 2, 1, 3 };
+	RwCamera *cam = RwCameraGetCurrentCamera();
+	float recipz = 1.0f/RwCameraGetNearClipPlane(cam);
+
+	const float sx[4] = { x, x + w, x, x + w };
+	const float sy[4] = { y, y, y + h, y + h };
+
+	for(int i = 0; i < 4; i++){
+		RwIm2DVertexSetScreenX(&verts[i], sx[i]);
+		RwIm2DVertexSetScreenY(&verts[i], sy[i]);
+		RwIm2DVertexSetScreenZ(&verts[i], RwIm2DGetNearScreenZ());
+		RwIm2DVertexSetCameraZ(&verts[i], RwCameraGetNearClipPlane(cam));
+		RwIm2DVertexSetRecipCameraZ(&verts[i], recipz);
+		RwIm2DVertexSetIntRGBA(&verts[i], 0, 0, 0, alpha);
+	}
+
+	RwRenderStateSet(rwRENDERSTATETEXTURERASTER, nil);
+	RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void*)rwFILTERLINEAR);
+	RwIm2DRenderIndexedPrimitive(rwPRIMTYPETRILIST, verts, 4, indices, 6);
+}
+
+// Right edge of the open menu chain, so the strip covers the submenus too.
+static float
+menuRightEdge(Menu &menu)
+{
+	float right = menu.r.x + menu.r.w;
+
+	if(menu.selectedEntry != nil && menu.selectedEntry->type == MENUSUB)
+		right = Max(right, menuRightEdge(*((MenuEntry_Sub*)menu.selectedEntry)->submenu));
+
+	return right;
+}
+
 void
 DebugMenuRender(void)
 {
@@ -1069,6 +1109,10 @@ DebugMenuRender(void)
 	toplevel.r.w = minwidth;	// update menu will expand
 	toplevel.r.h = screenHeight - 10 - toplevel.r.y;
 	toplevel.update();
+
+	// under the text: RtCharset buffers its glyphs and they are flushed at the
+	// end of the tick, so the strip is behind them
+	drawPanel(0.0f, 0.0f, menuRightEdge(toplevel) + 8.0f, (float)screenHeight, 150);
 	toplevel.draw();
 	// input is only consumed on a simulation tick: the "just down" pad states
 	// stay set for every render frame in between, which made one click run the
