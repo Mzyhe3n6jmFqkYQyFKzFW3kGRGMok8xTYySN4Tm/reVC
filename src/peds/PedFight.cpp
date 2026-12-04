@@ -9,6 +9,7 @@
 #include "Darkel.h"
 #include "DMAudio.h"
 #include "FileMgr.h"
+#include "ModLoader.h"
 #include "General.h"
 #include "Object.h"
 #include "Pad.h"
@@ -2321,8 +2322,19 @@ CPed::LoadFightData(void)
 	size_t bp, buflen;
 	int lp, linelen;
 
-	buflen = CFileMgr::LoadFile("DATA\\fistfite.dat", work_buff, sizeof(work_buff), "r");
-
+	std::string merged;
+	std::string root = CFileMgr::GetRootDirName();
+	if(!CModLoader::MergeDataFile("data\\fistfite.dat", (root + "DATA\\fistfite.dat").c_str(), "#", "ENDWEAPONDATA", true, merged)){
+		debug("fistfite: the game file is missing\n");
+		return;
+	}
+	if(merged.size() > sizeof(work_buff) - 16){
+		debug("fistfite: merged data does not fit, cut\n");
+		merged.resize(sizeof(work_buff) - 16);
+	}
+	merged += "ENDWEAPONDATA\n";
+	memcpy(work_buff, merged.c_str(), merged.size());
+	buflen = merged.size();
 	for (bp = 0; bp < buflen; ) {
 		// read file line by line
 		for (linelen = 0; work_buff[bp] != '\n' && bp < buflen; bp++) {
@@ -2353,7 +2365,12 @@ CPed::LoadFightData(void)
 			&flags);
 
 		if (strncmp(moveName, "ENDWEAPONDATA", 13) == 0)
-			return;
+			break;
+
+		if (moveId >= NUM_FIGHTMOVES) {
+			debug("fistfite: the game has %d moves, %s ignored\n", NUM_FIGHTMOVES, moveName);
+			continue;
+		}
 
 		tFightMoves[moveId].startFireTime = startFireTime / 30.0f;
 		tFightMoves[moveId].endFireTime = endFireTime / 30.0f;
@@ -2393,6 +2410,8 @@ CPed::LoadFightData(void)
 		}
 		moveId++;
 	}
+
+	debug("fistfite: %d moves\n", moveId);
 }
 
 void

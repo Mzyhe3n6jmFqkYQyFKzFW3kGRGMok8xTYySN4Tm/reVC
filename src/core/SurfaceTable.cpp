@@ -2,6 +2,7 @@
 
 #include "main.h"
 #include "FileMgr.h"
+#include "ModLoader.h"
 #include "Weather.h"
 #include "Collision.h"
 #include "SurfaceTable.h"
@@ -16,8 +17,18 @@ CSurfaceTable::Initialise(Const char *filename)
 	char surfname[256];
 	float adhesiveLimit;
 
-	CFileMgr::SetDir("");
-	CFileMgr::LoadFile(filename, work_buff, sizeof(work_buff), "r");
+	std::string merged;
+	std::string root = CFileMgr::GetRootDirName();
+	if(!CModLoader::MergeDataFile("data\\surface.dat", (root + filename).c_str(), ";", nil, true, merged)){
+		debug("surface: the game file is missing\n");
+		return;
+	}
+	if(merged.size() >= sizeof(work_buff)){
+		debug("surface: merged data does not fit, cut\n");
+		merged.resize(sizeof(work_buff) - 1);
+	}
+	memcpy(work_buff, merged.c_str(), merged.size());
+	work_buff[merged.size()] = 0;
 
 	line = (char*)work_buff;
 	for(lineno = 0; lineno < NUMADHESIVEGROUPS; lineno++){
@@ -50,6 +61,8 @@ CSurfaceTable::Initialise(Const char *filename)
 			ms_aAdhesiveLimitTable[fieldno][lineno] = adhesiveLimit;
 		}
 	}
+
+	debug("surface: %d rows\n", lineno);
 }
 
 int

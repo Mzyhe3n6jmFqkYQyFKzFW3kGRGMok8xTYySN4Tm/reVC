@@ -1,6 +1,8 @@
 #ifndef __MODLOADER_H__
 #define __MODLOADER_H__
 
+#include <string>
+
 // Folder based mod loading, in the spirit of the Mod Loader plugin but built
 // into the engine: everything under mods/<mod>/ is applied on top of the game
 // without touching the original files. The folder is created on first run.
@@ -84,6 +86,16 @@ public:
 	// every mod's. All of them add up, later ones winning a key.
 	static int  GetTextFileCount(void);
 	static const char *GetTextFile(int index);
+
+	// Data files whose parser numbers its entries by position: the game file
+	// followed by every mod's copy. With nameKeyed, a mod's line is matched to
+	// the game's line by the name in front of it (a line the game does not have
+	// is added); without it, the lines are matched by position. commentChars is
+	// the set of characters that start a comment (for example "#;"), stopLine
+	// ends a file early (or nil), and the caller adds the parser's terminator.
+	static bool MergeDataFile(const char *relative, const char *gamePath,
+	                          const char *commentChars, const char *stopLine,
+	                          bool nameKeyed, std::string &out);
 
 	// Register dff/txd/col/ifp from every mod as loose streaming files.
 	static void RegisterLooseFiles(void);

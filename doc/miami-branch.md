@@ -225,7 +225,18 @@ situation for a different reason: the game assigns object info ids as it reads,
 so a mod's line is matched by object name and written into the entry that model
 already has. `data/ped.dat` is keyed by ped type name, so a mod can change one
 type with one line and its `Threat`/`Avoid` lines; those lines replace the whole
-set, they do not add to it. Any other data file is still an override.
+set, they do not add to it.
+
+`data/fistfite.dat`, `data/particle.cfg` and `data/surface.dat` also number their
+entries by line, and the game reads the first word of a line as a label it does
+not use. The loader reads the game's file, remembers which line belongs to which
+label, and a mod's line replaces the line with the same label, so one changed
+move, particle or surface is one line in the mod. A label the game does not have
+is added after the last entry, and a file with no labels falls back to matching
+by position. The counts are bounded by the game's own tables: extra fight moves
+or particles past `NUM_FIGHTMOVES` / `MAX_PARTICLES` are dropped with a log line.
+
+Any other data file is still an override.
 
 IDE, IPL and COL files are the map itself: the level loader creates every entity
 while it reads them. An IPL that only places objects is rebuilt in place when a
