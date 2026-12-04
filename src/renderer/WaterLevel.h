@@ -112,7 +112,6 @@ class CWaterLevel
 public:
 	static int32       ms_nNoOfWaterLevels;
 	static float       ms_aWaterZs[48];
-	static CRect       ms_aWaterRects[48];
 	// World-space land/water raster: NO_WATER is land, anything else is an index
 	// into ms_aWaterZs. Everything outside it is open sea. data/watermask.dat
 	// says where it sits and data/watermask.bin carries the cells.
@@ -133,15 +132,12 @@ public:
 	static RpAtomic    *ms_pWavyAtomic;
 	static RpAtomic    *ms_pMaskAtomic;
 
-	static void    Initialise(Const char *pWaterDat); // out of class in III PC and later because of SecuROM
+	static void    Initialise(void);
 	static void    Shutdown();
 
 	static void    CreateWavyAtomic();
 	static void    DestroyWavyAtomic();
 
-	static void    AddWaterLevel(float fXLeft, float fYBottom, float fXRight, float fYTop, float fLevel);
-	static bool    WaterLevelAccordingToRectangles(float fX, float fY, float *pfOutLevel = nil);
-	static bool    TestVisibilityForFineWaterBlocks(const CVector &worldPos);
 
 	// Water page lookups. GetBlock is the 32 unit cell grid used by every
 	// query, GetCoarseBlock the 64 unit one used when drawing huge sectors.

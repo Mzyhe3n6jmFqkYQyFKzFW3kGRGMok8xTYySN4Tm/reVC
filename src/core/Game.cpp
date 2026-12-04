@@ -513,7 +513,7 @@ bool CGame::Initialise(const char* datFile)
 	TestModelIndices();
 
 	LoadingScreen("Loading the Game", "Setup water", nil);
-	CWaterLevel::Initialise("DATA\\WATER.DAT");
+	CWaterLevel::Initialise();
 	LoadPhase("water");
 	TheConsole.Init();
 	CDraw::SetFOV(120.0f);
