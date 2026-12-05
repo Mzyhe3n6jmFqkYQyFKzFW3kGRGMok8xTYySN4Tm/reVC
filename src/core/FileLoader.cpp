@@ -341,12 +341,13 @@ CFileLoader::LoadCollisionFile(const char *filename, uint8 colSlot)
 
 		mi = CModelInfo::GetModelInfo(modelname, nil);
 		if(mi){
+			uint32 colSize = header.size > 24 ? header.size - 24 : 0;
 			if(mi->GetColModel() && mi->DoesOwnColModel()){
-				LoadCollisionModel(work_buff+24, *mi->GetColModel(), modelname);
+				LoadCollisionModel(work_buff+24, colSize, *mi->GetColModel(), modelname);
 			}else{
 				CColModel *model = new CColModel;
 				model->level = colSlot;
-				LoadCollisionModel(work_buff+24, *model, modelname);
+				LoadCollisionModel(work_buff+24, colSize, *model, modelname);
 				mi->SetColModel(model, true);
 			}
 		}else{
@@ -386,7 +387,7 @@ CFileLoader::LoadCollisionFileFirstTime(uint8 *buffer, uint32 size, uint8 colSlo
 			CColStore::IncludeModelIndex(colSlot, modelIndex);
 			CColModel *model = new CColModel;
 			model->level = colSlot;
-			LoadCollisionModel(work_buff, *model, modelname);
+			LoadCollisionModel(work_buff, modelsize > 24 ? modelsize - 24 : 0, *model, modelname);
 			mi->SetColModel(model, true);
 		}else{
 			debug("colmodel %s can't find a modelinfo\n", modelname);
@@ -418,11 +419,11 @@ CFileLoader::LoadCollisionFile(uint8 *buffer, uint32 size, uint8 colSlot)
 		mi = CModelInfo::GetModelInfo(modelname, CColStore::GetSlot(colSlot)->minIndex, CColStore::GetSlot(colSlot)->maxIndex);
 		if(mi){
 			if(mi->GetColModel()){
-				LoadCollisionModel(work_buff, *mi->GetColModel(), modelname);
+				LoadCollisionModel(work_buff, modelsize > 24 ? modelsize - 24 : 0, *mi->GetColModel(), modelname);
 			}else{
 				CColModel *model = new CColModel;
 				model->level = colSlot;
-				LoadCollisionModel(work_buff, *model, modelname);
+				LoadCollisionModel(work_buff, modelsize > 24 ? modelsize - 24 : 0, *model, modelname);
 				mi->SetColModel(model, true);
 			}
 		}else{
@@ -432,10 +433,48 @@ CFileLoader::LoadCollisionFile(uint8 *buffer, uint32 size, uint8 colSlot)
 	return true;
 }
 
+// True when the counts inside a COL block describe data that fits in the bytes
+// the block actually has. The layout is the one LoadCollisionModel walks below.
+static bool
+CollisionBlockFits(uint8 *buf, uint32 size)
+{
+	uint32 pos = 44;	// 40 header + the sphere count
+	if(size < 44)
+		return false;
+	pos += (uint32)Max(*(int16*)(buf+40), (int16)0) * 20;			// spheres
+	if(pos + 4 > size) return false;
+	pos += 4 + (uint32)Max(*(int16*)(buf+pos), (int16)0) * 24;		// lines
+	if(pos + 4 > size) return false;
+	pos += 4 + (uint32)Max(*(int16*)(buf+pos), (int16)0) * 28;		// boxes
+	if(pos + 4 > size) return false;
+	pos += 4 + (uint32)Max(*(int16*)(buf+pos), (int16)0) * 12;		// vertices
+	if(pos + 4 > size) return false;
+	pos += 4 + (uint32)Max(*(int16*)(buf+pos), (int16)0) * 16;		// triangles
+	return pos <= size;
+}
+
 void
-CFileLoader::LoadCollisionModel(uint8 *buf, CColModel &model, char *modelname)
+CFileLoader::LoadCollisionModel(uint8 *buf, uint32 size, CColModel &model, char *modelname)
 {
 	int i;
+
+	// Every count in a COL block sizes an allocation that is then walked. A
+	// block from another game, or one that was cut short, can hold a number
+	// that has nothing to do with the bytes behind it, and the walk then reads
+	// whatever follows in memory (a converted map produced a garbage triangle
+	// pointer that reached CalculateTrianglePlanes). Only a block whose data is
+	// actually there is trusted.
+	if(!CollisionBlockFits(buf, size)){
+		model.numSpheres = 0;
+		model.numBoxes = 0;
+		model.numTriangles = 0;
+		model.spheres = nil;
+		model.boxes = nil;
+		model.vertices = nil;
+		model.triangles = nil;
+		debug("colmodel %s: %u bytes do not hold what the counts say, kept empty\n", modelname, size);
+		return;
+	}
 
 	model.boundingSphere.radius = *(float*)(buf);
 	model.boundingSphere.center.x = *(float*)(buf+4);
@@ -508,10 +547,23 @@ CFileLoader::LoadCollisionModel(uint8 *buf, CColModel &model, char *modelname)
 	if(model.numTriangles > 0){
 		model.triangles = (CColTriangle*)RwMalloc(model.numTriangles*sizeof(CColTriangle));
 		REGISTER_MEMPTR(&model.triangles);
+		// A triangle names three vertices. A file written with another index
+		// width, or one that was patched, can name vertices that are not in the
+		// array the counts above describe, and CalculateTrianglePlanes would
+		// then read past it (crash_20261205_213346: index 81741 into a smaller
+		// array). Keep the triangles that are inside the array; a model with
+		// none keeps its boxes and spheres.
+		int kept = 0;
 		for(i = 0; i < model.numTriangles; i++){
-			model.triangles[i].Set(*(int32*)buf, *(int32*)(buf+4), *(int32*)(buf+8), buf[12]);
+			int32 a = *(int32*)buf, b = *(int32*)(buf+4), c = *(int32*)(buf+8);
+			if(a >= 0 && a < numVertices && b >= 0 && b < numVertices && c >= 0 && c < numVertices)
+				model.triangles[kept++].Set(a, b, c, buf[12]);
 			buf += 16;
 		}
+		if(kept != model.numTriangles)
+			debug("colmodel %s: %d of %d triangles name vertices outside the array\n",
+			      modelname, model.numTriangles - kept, model.numTriangles);
+		model.numTriangles = kept;
 	}else
 		model.triangles = nil;
 }

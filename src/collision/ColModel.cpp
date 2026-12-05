@@ -70,8 +70,14 @@ CColModel::CalculateTrianglePlanes(void)
 	// HACK: allocate space for one more element to stuff the link pointer into
 	trianglePlanes = (CColTrianglePlane*)RwMalloc(sizeof(CColTrianglePlane) * (numTriangles+1));
 	REGISTER_MEMPTR(&trianglePlanes);
-	for(int i = 0; i < numTriangles; i++)
-		trianglePlanes[i].Set(vertices, triangles[i]);
+	if(vertices == nil || triangles == nil){
+		// nothing to build planes from; the model keeps its box and spheres
+		// and drops the triangles instead of walking a pointer that is not
+		// there
+		numTriangles = 0;
+	}else
+		for(int i = 0; i < numTriangles; i++)
+			trianglePlanes[i].Set(vertices, triangles[i]);
 
 	POP_MEMID();
 }
