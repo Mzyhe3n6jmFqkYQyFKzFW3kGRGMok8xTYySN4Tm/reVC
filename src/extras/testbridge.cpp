@@ -13,6 +13,15 @@
 #include "main.h"
 #include "templates.h"
 #include "Script.h"
+#include "Ped.h"
+#include "Vehicle.h"
+#include "Automobile.h"
+#include "Bike.h"
+#include "Boat.h"
+#include "ModelInfo.h"
+#include "Clock.h"
+#include "Weather.h"
+#include "PlayerPed.h"
 #include "testbridge.h"
 
 extern float FramesPerSecond;
@@ -112,6 +121,63 @@ FindMod(const char *name)
 	return -1;
 }
 
+// A model by name or by id.
+static int
+FindModel(const char *name)
+{
+	int id = atoi(name);
+	if(id > 0 && id < MODELINFOSIZE && CModelInfo::GetModelInfo(id))
+		return id;
+
+	int index = -1;
+	if(CModelInfo::GetModelInfo(name, &index))
+		return index;
+	return -1;
+}
+
+// Puts a vehicle under the player. The road side of this is what the script
+// opcode does: choose the class from the model, add it to the world, then warp
+// the ped in.
+static void
+SpawnCar(const char *name)
+{
+	int model = FindModel(name);
+	if(model < 0){
+		debug("testbridge: no model called %s\n", name);
+		return;
+	}
+	CPed *ped = FindPlayerPed();
+	if(ped == nil)
+		return;
+
+	CStreaming::RequestModel(model, STREAMFLAGS_DONT_REMOVE);
+	CStreaming::LoadAllRequestedModels(false);
+	if(!CStreaming::HasModelLoaded(model)){
+		debug("testbridge: model %d did not load\n", model);
+		return;
+	}
+
+	CVector pos = ped->GetPosition();
+	float heading = atan2f(-ped->GetForward().x, ped->GetForward().y);
+
+	CVehicle *veh;
+	if(CModelInfo::IsBoatModel(model)){
+		veh = new CBoat(model, MISSION_VEHICLE);
+	}else if(CModelInfo::IsBikeModel(model)){
+		veh = new CBike(model, MISSION_VEHICLE);
+		((CBike*)veh)->bIsStanding = true;
+	}else
+		veh = new CAutomobile(model, MISSION_VEHICLE);
+
+	veh->SetPosition(pos);
+	veh->SetHeading(heading);
+	veh->SetStatus(STATUS_ABANDONED);
+	veh->bIsLocked = false;
+	CWorld::Add(veh);
+	ped->WarpPedIntoCar(veh);
+	debug("testbridge: %s spawned at %.1f %.1f %.1f\n", name, pos.x, pos.y, pos.z);
+}
+
 static void
 RunCommand(char *line)
 {
@@ -164,12 +230,30 @@ RunCommand(char *line)
 				debug("testbridge: no mod called %s\n", name);
 		}
 	}else if(strncmp(line, "tp ", 3) == 0){
-		float x, y, z;
-		if(sscanf(line + 3, "%f %f %f", &x, &y, &z) == 3){
+		float x, y, z, h;
+		int n = sscanf(line + 3, "%f %f %f %f", &x, &y, &z, &h);
+		if(n >= 3){
 			CPed *ped = FindPlayerPed();
-			if(ped)
+			if(ped){
 				ped->Teleport(CVector(x, y, z));
+				if(n == 4)
+					ped->SetHeading(h);
+			}
 		}
+	}else if(strncmp(line, "car ", 4) == 0){
+		char name[64];
+		if(sscanf(line + 4, "%63s", name) == 1)
+			SpawnCar(name);
+	}else if(strncmp(line, "time ", 5) == 0){
+		int h, m;
+		if(sscanf(line + 5, "%d %d", &h, &m) == 2)
+			CClock::SetGameClock((uint8)h, (uint8)m);
+	}else if(strncmp(line, "weather ", 8) == 0){
+		CWeather::ForceWeatherNow((int16)atoi(line + 8));
+	}else if(strncmp(line, "wanted ", 7) == 0){
+		CPlayerPed *pp = (CPlayerPed*)FindPlayerPed();
+		if(pp)
+			pp->SetWantedLevel(atoi(line + 7));
 	}else if(strcmp(line, "freemode") == 0){
 		// the R key on the start menu: load data/freeroam_miami.scm instead of
 		// main.scm, so the game comes up in free play without the intro
@@ -187,7 +271,7 @@ RunCommand(char *line)
 	}else if(strcmp(line, "quit") == 0){
 		RsGlobal.quit = true;
 	}else if(strcmp(line, "help") == 0){
-		debug("testbridge: state | shot | start | freemode | reload mods|level|restart | mod <name> on|off | tp x y z | quit\n");
+		debug("testbridge: state | shot | start | freemode | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | time <h> <m> | weather <n> | wanted <n> | quit\n");
 	}else{
 		debug("testbridge: unknown command\n");
 	}

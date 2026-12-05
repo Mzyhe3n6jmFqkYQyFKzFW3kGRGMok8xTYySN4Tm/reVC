@@ -85,6 +85,56 @@ TOOLS = [
         },
     },
     {
+        "name": "spawn_car",
+        "description": "Spawn a vehicle by model name (infernus, cheetah, police, ...) or id next to the player and put the player in the driver seat.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"model": {"type": "string"}},
+            "required": ["model"],
+        },
+    },
+    {
+        "name": "teleport",
+        "description": "Move the player to a position, optionally facing a heading.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "x": {"type": "number"},
+                "y": {"type": "number"},
+                "z": {"type": "number"},
+                "heading": {"type": "number"},
+            },
+            "required": ["x", "y", "z"],
+        },
+    },
+    {
+        "name": "set_time",
+        "description": "Set the in-game clock, useful for lighting in screenshots.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"hours": {"type": "number"}, "minutes": {"type": "number"}},
+            "required": ["hours", "minutes"],
+        },
+    },
+    {
+        "name": "set_weather",
+        "description": "Force a weather type (0 sunny ... 4 extrasunny).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"weather": {"type": "number"}},
+            "required": ["weather"],
+        },
+    },
+    {
+        "name": "set_wanted",
+        "description": "Set the player's wanted level, 0 to 6.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"level": {"type": "number"}},
+            "required": ["level"],
+        },
+    },
+    {
         "name": "screenshot",
         "description": "Take a screenshot from the game's own back buffer and return it as an image.",
         "inputSchema": {"type": "object", "properties": {}},
@@ -194,6 +244,29 @@ def call_tool(name, args):
     if name == "reload":
         send("reload " + args["what"])
         return text_result("reload " + args["what"] + " sent")
+
+    if name == "spawn_car":
+        send("car " + args["model"])
+        return text_result("spawned " + args["model"])
+
+    if name == "teleport":
+        cmd = "tp %s %s %s" % (args["x"], args["y"], args["z"])
+        if "heading" in args:
+            cmd += " %s" % args["heading"]
+        send(cmd)
+        return text_result(cmd)
+
+    if name == "set_time":
+        send("time %d %d" % (int(args["hours"]), int(args["minutes"])))
+        return text_result("time set")
+
+    if name == "set_weather":
+        send("weather %d" % int(args["weather"]))
+        return text_result("weather set")
+
+    if name == "set_wanted":
+        send("wanted %d" % int(args["level"]))
+        return text_result("wanted set")
 
     if name == "screenshot":
         return {
