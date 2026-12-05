@@ -43,6 +43,11 @@ public:
 	// follows reads both from scratch, so doing it again right after would only
 	// rebuild a map that was just built.
 	static void CancelPendingReload(void);
+	// Reloads the map in place: data files, every collision file from disk and
+	// the scenes, with the player, the script and the pools left alone. This is
+	// what "Reload level" does; a full restart is only needed when the IDE
+	// definitions changed.
+	static void RequestLevelReload(void);
 
 	// Called once per frame: reloads when the folder changed and settled.
 	static void PollReload(void);

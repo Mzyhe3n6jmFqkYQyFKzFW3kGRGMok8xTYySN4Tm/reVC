@@ -373,8 +373,14 @@ CFileLoader::LoadCollisionFileFirstTime(uint8 *buffer, uint32 size, uint8 colSlo
 	while(size > 8){
 		header = (ColHeader*)buffer;
 		modelsize = header->size;
-		if(header->ident != 'LLOC')
-			return size-8 < CDSTREAM_SECTOR_SIZE;
+		// The file is sector aligned, so the bytes after the last block are
+		// padding and can hold whatever the previous read left in the buffer.
+		// A stale header there made the walk subtract more than was left and
+		// reject a COL that was fine (nbeachw.col, on every level load). A
+		// leftover that is not a whole block is the end of the file, not a
+		// block to walk into.
+		if(header->ident != 'LLOC' || modelsize < 24 || modelsize + 8 > size)
+			return size <= CDSTREAM_SECTOR_SIZE;
 		memcpy(modelname, buffer+8, 24);
 		memcpy(work_buff, buffer+32, modelsize-24);
 		size -= 32 + (modelsize-24);
@@ -407,8 +413,14 @@ CFileLoader::LoadCollisionFile(uint8 *buffer, uint32 size, uint8 colSlot)
 	while(size > 8){
 		header = (ColHeader*)buffer;
 		modelsize = header->size;
-		if(header->ident != 'LLOC')
-			return size-8 < CDSTREAM_SECTOR_SIZE;
+		// The file is sector aligned, so the bytes after the last block are
+		// padding and can hold whatever the previous read left in the buffer.
+		// A stale header there made the walk subtract more than was left and
+		// reject a COL that was fine (nbeachw.col, on every level load). A
+		// leftover that is not a whole block is the end of the file, not a
+		// block to walk into.
+		if(header->ident != 'LLOC' || modelsize < 24 || modelsize + 8 > size)
+			return size <= CDSTREAM_SECTOR_SIZE;
 		memcpy(modelname, buffer+8, 24);
 		memcpy(work_buff, buffer+32, modelsize-24);
 		size -= 32 + (modelsize-24);

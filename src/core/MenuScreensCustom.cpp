@@ -352,7 +352,8 @@ void ControllerTypeAfterChange(int8 before, int8 after)
 #define MODS_ROW_PAGE	(MODS_ROW_FIRST + MODS_PAGE_ROWS)
 #define MODS_ROW_RELOAD	(MODS_ROW_PAGE + 1)
 #define MODS_ROW_LEVELRELOAD (MODS_ROW_RELOAD + 1)
-#define MODS_ROW_BACK	(MODS_ROW_LEVELRELOAD + 1)
+#define MODS_ROW_RESTART	(MODS_ROW_LEVELRELOAD + 1)
+#define MODS_ROW_BACK	(MODS_ROW_RESTART + 1)
 
 static int modsPage;
 static int modsPending[MODS_PAGE_ROWS];
@@ -440,7 +441,7 @@ ModsMenuRefresh(void)
 		rows[count++] = modsEntries[MODS_ROW_FIRST + slot];
 	}
 
-	static const int commands[] = { MODS_ROW_PAGE, MODS_ROW_RELOAD, MODS_ROW_LEVELRELOAD, MODS_ROW_BACK };
+	static const int commands[] = { MODS_ROW_PAGE, MODS_ROW_RELOAD, MODS_ROW_LEVELRELOAD, MODS_ROW_RESTART, MODS_ROW_BACK };
 	for(size_t i = 0; i < sizeof(commands)/sizeof(commands[0]); i++)
 		rows[count++] = modsEntries[commands[i]];
 
@@ -586,9 +587,27 @@ ModsLevelReloadPress(int8 action)
 {
 	if(action != FEOPTION_ACTION_SELECT)
 		return;
+	// In place: the collision is read again from the files and the scenes are
+	// rebuilt, with the player, the script and the pools untouched. Only a
+	// changed IDE (new models) needs the restart row below.
+	CModLoader::Reload();
+	if(!FrontEndMenuManager.m_bGameNotLoaded)
+		CModLoader::RequestLevelReload();
+	ModsMenuRefresh();
+}
+
+static wchar *
+ModsRestartDraw(bool *, bool) { return ModsWide(0, ""); }
+
+static void
+ModsRestartPress(int8 action)
+{
+	if(action != FEOPTION_ACTION_SELECT)
+		return;
+	// The full level load: everything is rebuilt from scratch and the script
+	// starts over, so this is not the row for a changed .col or .ipl.
 	CModLoader::Reload();
 	if(!FrontEndMenuManager.m_bGameNotLoaded){
-		// the level load that the restart starts does all of this again
 		CModLoader::CancelPendingReload();
 		// The menu is what holds the user pause, and the restart path never
 		// runs the code that closes it. Closing it here is what the Start key
@@ -1057,6 +1076,7 @@ CMenuScreenCustom aScreens[] = {
 		MENUACTION_CFO_DYNAMIC, "MEN_MPG", { new CCFODynamic(nil, nil, nil, ModsPageDraw, ModsPagePress) }, 0, 0, MENUALIGN_LEFT,
 		MENUACTION_CFO_DYNAMIC, "MEN_MPR", { new CCFODynamic(nil, nil, nil, ModsReloadDraw, ModsReloadPress) }, 0, 0, MENUALIGN_LEFT,
 		MENUACTION_CFO_DYNAMIC, "MEN_MRL", { new CCFODynamic(nil, nil, nil, ModsLevelReloadDraw, ModsLevelReloadPress) }, 0, 0, MENUALIGN_LEFT,
+		MENUACTION_CFO_DYNAMIC, "MEN_MRS", { new CCFODynamic(nil, nil, nil, ModsRestartDraw, ModsRestartPress) }, 0, 0, MENUALIGN_LEFT,
 		MENUACTION_GOBACK, "FEDS_TB", {nil, SAVESLOT_NONE, MENUPAGE_NONE}, 320, 0, MENUALIGN_CENTER,
 	},
 

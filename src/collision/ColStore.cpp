@@ -57,6 +57,7 @@ CColStore::AddColSlot(const char *name)
 		return -1;
 	}
 	def->isLoaded = false;
+	def->failed = false;
 	def->unused = 0;
 	def->bounds.left = 1000000.0f;
 	def->bounds.top = 1000000.0f;
@@ -135,10 +136,15 @@ CColStore::LoadCol(int32 slot, uint8 *buffer, int32 bufsize)
 		success = CFileLoader::LoadCollisionFileFirstTime(buffer, bufsize, slot);
 	else
 		success = CFileLoader::LoadCollisionFile(buffer, bufsize, slot);
-	if(success)
+	if(success){
 		def->isLoaded = true;
-	else
+		def->failed = false;
+	}else{
+		// no retry: the same bytes will not parse next time either, and a slot
+		// that keeps being requested blocks the game on its loading message
+		def->failed = true;
 		debug("Failed to load Collision\n");
+	}
 	return success;
 }
 
@@ -162,7 +168,7 @@ CColStore::LoadAllCollision(void)
 {
 	int i;
 	for(i = 1; i < GetNumSlots(); i++)
-		if(GetSlot(i))
+		if(GetSlot(i) && !GetSlot(i)->failed)
 			CStreaming::RequestCol(i, 0);
 
 	CStreaming::LoadAllRequestedModels(false);
@@ -180,6 +186,24 @@ CColStore::RemoveAllCollision(void)
 
 static CVector2D ms_aExtraCollisionPos[8];
 static int32 ms_nExtraCollisionPos;
+
+void
+CColStore::ReloadAll(void)
+{
+	int i;
+
+	// drop what is loaded so the streaming entry is gone, then ask for every
+	// slot again: a file that changed on disk is read again, and one that failed
+	// before gets another chance
+	for(i = 1; i < GetNumSlots(); i++){
+		if(GetSlot(i) == nil)
+			continue;
+		GetSlot(i)->failed = false;
+		if(GetSlot(i)->isLoaded)
+			CStreaming::RemoveCol(i);
+	}
+	LoadAllCollision();
+}
 
 void
 CColStore::AddCollisionNeededAtPosn(const CVector2D &pos)
@@ -219,7 +243,7 @@ CColStore::LoadCollision(const CVector2D &pos)
 		return;
 
 	for(i = 1; i < GetNumSlots(); i++){
-		if(GetSlot(i) == nil)
+		if(GetSlot(i) == nil || GetSlot(i)->failed)
 			continue;
 
 		bool wantThisOne = false;
@@ -262,7 +286,7 @@ CColStore::RequestCollision(const CVector2D &pos)
 	int i;
 
 	for(i = 1; i < GetNumSlots(); i++)
-		if(GetSlot(i) && GetBoundingBox(i).IsPointInside(pos, -115.0f))
+		if(GetSlot(i) && !GetSlot(i)->failed && GetBoundingBox(i).IsPointInside(pos, -115.0f))
 			CStreaming::RequestCol(i, STREAMFLAGS_PRIORITY);
 }
 
@@ -275,7 +299,7 @@ CColStore::EnsureCollisionIsInMemory(const CVector2D &pos)
 		return;
 
 	for(i = 1; i < GetNumSlots(); i++)
-		if(GetSlot(i) &&
+		if(GetSlot(i) && !GetSlot(i)->failed &&
 		   (GetBoundingBox(i).IsPointInside(pos, -110.0f) ||
 		    ColSlotNeededAtExtraPositions(GetBoundingBox(i), -110.0f)) &&
 		   !CStreaming::HasColLoaded(i)){
@@ -294,7 +318,7 @@ CColStore::HasCollisionLoaded(const CVector2D &pos)
 	int i;
 
 	for(i = 1; i < GetNumSlots(); i++)
-		if(GetSlot(i) && GetBoundingBox(i).IsPointInside(pos, -115.0f) &&
+		if(GetSlot(i) && !GetSlot(i)->failed && GetBoundingBox(i).IsPointInside(pos, -115.0f) &&
 		   !GetSlot(i)->isLoaded)
 			return false;
 	return true;

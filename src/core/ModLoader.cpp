@@ -10,6 +10,7 @@
 #include "FileMgr.h"
 #include "Frontend.h"
 #include "Pools.h"
+#include "ColStore.h"
 #include "Cranes.h"
 #include "Text.h"
 #include "HandlingMgr.h"
@@ -395,6 +396,7 @@ static uint32 s_mapDataHash;
 static bool s_mapDataKnown;
 // a mod reload left map data to rebuild, done at the top of the next frame
 static bool s_mapReloadPending;
+static bool s_levelReloadPending;
 // a mod reload left data files to read again, done with the map
 static bool s_dataReloadPending;
 
@@ -1207,6 +1209,14 @@ CModLoader::CancelPendingReload(void)
 	s_dataReloadPending = false;
 }
 
+void
+CModLoader::RequestLevelReload(void)
+{
+	s_mapReloadPending = true;
+	s_dataReloadPending = true;
+	s_levelReloadPending = true;
+}
+
 // The data files a mod can change are read again on a reload. They are parsed
 // once when the level loads, so without this an edit to handling.cfg or a .fxt
 // only shows up after a level load. The order is the level load's order: the
@@ -1252,6 +1262,12 @@ CModLoader::ProcessMapReload(void)
 	if(!s_mapReloadPending)
 		return;
 	s_mapReloadPending = false;
+	if(s_levelReloadPending){
+		// a level reload brings the collision back from the files as they are
+		// now; no restart, so the player, the script and the pools stay
+		s_levelReloadPending = false;
+		CColStore::ReloadAll();
+	}
 	CFileLoader::ReloadModScenes();
 	// cranes keep pointers into the map; the objects they pointed at may be
 	// gone now, so they are cleared instead of being left to dereference them
@@ -1747,6 +1763,7 @@ CModLoader::UpdateMenuText(int page)
 		{ "MEN_MPG", "PAGE" },
 		{ "MEN_MPR", "RELOAD MODS" },
 		{ "MEN_MRL", "RELOAD LEVEL" },
+		{ "MEN_MRS", "RESTART LEVEL (NEW GAME)" },
 	};
 
 	wchar wide[128];

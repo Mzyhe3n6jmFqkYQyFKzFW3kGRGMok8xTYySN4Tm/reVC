@@ -6,6 +6,8 @@
 struct ColDef {	// made up name
 	int32 unused;
 	bool isLoaded;
+	// the file does not parse, so asking for it again would only loop
+	bool failed;
 	CRect bounds;
 	char name[20];
 	int16 minIndex;
@@ -33,6 +35,10 @@ public:
 	static void AddCollisionNeededAtPosn(const CVector2D &pos);
 	static void ClearCollisionNeededAtPosn(void);
 	static void LoadAllCollision(void);
+	// Drops every loaded collision file and reads it again from disk. This is
+	// what a level reload uses: the map stays, the collision comes back from
+	// the files as they are now.
+	static void ReloadAll(void);
 	static void RemoveAllCollision(void);
 	static void LoadCollision(const CVector2D &pos);
 	static void RequestCollision(const CVector2D &pos);
