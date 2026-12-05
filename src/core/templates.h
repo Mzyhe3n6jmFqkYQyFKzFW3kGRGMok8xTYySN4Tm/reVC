@@ -115,10 +115,10 @@ class CPool
 	// pages, so a page that is entirely free can be decommitted and committed
 	// again later. This is what makes free space in the middle of a pool
 	// returnable.
-	int32  m_entriesPerPage;
-	int32  m_numPages;
-	uint16 *m_pageFree;
-	uint8  *m_pageCommitted;
+	int32  m_entriesPerPage = 0;
+	int32  m_numPages = 0;
+	uint16 *m_pageFree = nil;
+	uint8  *m_pageCommitted = nil;
 
 	// Commit [from, to) so the extra slots can be used. Memory is reserved up
 	// front and only becomes real when the pool actually grows into it.
