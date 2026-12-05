@@ -1236,6 +1236,7 @@ RenderMenuImGui(Menu &menu)
  * engine's budget keeps, drawn with ImGui so a bright scene cannot wash them
  * out. */
 bool gbShowMemoryInfo;
+bool gbShowDebugInfo;
 
 static void
 RenderMemoryInfo(void)
@@ -1285,7 +1286,7 @@ DebugMenuRender(void)
 {
 	// No frame, and therefore no ImGui cursor, unless something of ours is on
 	// screen.
-	if(!menuInitialized || (!menuOn && !gbShowMemoryInfo))
+	if(!menuInitialized || (!menuOn && !gbShowMemoryInfo && !gbShowDebugInfo))
 		return;
 
 	RwCamera *cam = RwCameraGetCurrentCamera();
@@ -1305,6 +1306,10 @@ DebugMenuRender(void)
 
 	if(gbShowMemoryInfo)
 		RenderMemoryInfo();
+	if(gbShowDebugInfo){
+		extern void RenderDebugInfoImGui(void);
+		RenderDebugInfoImGui();
+	}
 
 	if(menuOn){
 	char title[128];
