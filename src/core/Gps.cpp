@@ -6,6 +6,7 @@
 #include "Sprite2d.h"
 
 bool CGps::ms_bEnabled = true;
+bool CGps::ms_bHasTarget;
 CPathNode *CGps::ms_aNodes[GPS_MAX_POINTS];
 int16 CGps::ms_nNodes;
 CVector CGps::ms_vecTarget;
@@ -19,29 +20,26 @@ uint32 CGps::ms_nLastSearch;
 #define GPS_TARGET_CHANGE_DISTANCE 2.0f
 // How far from the route a place may be and still have one. The search snaps to
 // the closest node in the level, so without a limit a marker on an island with
-// no paths would draw a line from the mainland.
+// no paths would draw a road route from the mainland instead of a direct line.
 #define GPS_START_SNAP_DISTANCE 200.0f
 #define GPS_TARGET_SNAP_DISTANCE 300.0f
 
-#define GPS_LINE_WIDTH 5.0f
-#define GPS_LINE_COLOUR CRGBA(90, 205, 255, 220)
+#define GPS_LINE_WIDTH 6.0f
+#define GPS_ROUTE_COLOUR CRGBA(80, 200, 255, 235)
+#define GPS_DIRECT_COLOUR CRGBA(255, 190, 90, 235)
 
 void
 CGps::Clear(void)
 {
 	ms_nNodes = 0;
+	ms_bHasTarget = false;
 }
 
 void
 CGps::Update(void)
 {
 	if (!ms_bEnabled || CRadar::TargetMarkerId == -1) {
-		ms_nNodes = 0;
-		return;
-	}
-
-	if (ThePaths.m_numPathNodes <= 0) {
-		ms_nNodes = 0;
+		Clear();
 		return;
 	}
 
@@ -49,33 +47,44 @@ CGps::Update(void)
 	const CVector player = FindPlayerCentreOfWorld_NoSniperShift();
 	const uint32 now = CTimer::GetTimeInMilliseconds();
 
-	const bool targetChanged = ms_nNodes == 0 ||
+	const bool targetChanged = !ms_bHasTarget ||
 		(target - ms_vecTarget).MagnitudeSqr() > GPS_TARGET_CHANGE_DISTANCE * GPS_TARGET_CHANGE_DISTANCE;
 	const bool movedAway = (player - ms_vecStart).MagnitudeSqr() > GPS_REROUTE_DISTANCE * GPS_REROUTE_DISTANCE;
 	const bool due = now - ms_nLastSearch >= GPS_SEARCH_INTERVAL;
 
+	// a failed search is retried on the interval, not every frame
 	if (!targetChanged && (!due || (!movedAway && ms_nNodes > 0)))
 		return;
 
 	ms_nLastSearch = now;
 	ms_vecTarget = target;
 	ms_vecStart = player;
+	ms_bHasTarget = true;
+	ms_nNodes = 0;
+
+	if (ThePaths.m_numPathNodes <= 0) {
+		debug("gps: no path data in this level, drawing a direct line\n");
+		return;
+	}
 
 	CPathNode *nodes[GPS_MAX_POINTS];
 	int16 count = 0;
 	ThePaths.DoPathSearch(PATH_CAR, ms_vecStart, -1, ms_vecTarget, nodes, &count, GPS_MAX_POINTS,
 		FindPlayerVehicle(), nil, 999999.0f, -1);
 
-	if (count < 2 ||
+	const bool startOffRoad = count < 2 ||
 		(nodes[0]->GetPosition() - ms_vecStart).MagnitudeSqr() > GPS_START_SNAP_DISTANCE * GPS_START_SNAP_DISTANCE ||
-		(nodes[count - 1]->GetPosition() - ms_vecTarget).MagnitudeSqr() > GPS_TARGET_SNAP_DISTANCE * GPS_TARGET_SNAP_DISTANCE) {
-		ms_nNodes = 0;
+		(nodes[count - 1]->GetPosition() - ms_vecTarget).MagnitudeSqr() > GPS_TARGET_SNAP_DISTANCE * GPS_TARGET_SNAP_DISTANCE;
+
+	if (startOffRoad) {
+		debug("gps: no road route to %f %f, drawing a direct line\n", target.x, target.y);
 		return;
 	}
 
 	for (int16 i = 0; i < count; i++)
 		ms_aNodes[i] = nodes[i];
 	ms_nNodes = count;
+	debug("gps: route %d nodes\n", count);
 }
 
 static void
@@ -130,47 +139,61 @@ ClipToRadar(CVector2D &a, CVector2D &b)
 	return true;
 }
 
+static void
+DrawRadarSegment(const CVector &from, const CVector &to, const CRGBA &col, float width)
+{
+	CVector2D in1, in2;
+	CRadar::TransformRealWorldPointToRadarSpace(in1, CVector2D(from.x, from.y));
+	CRadar::TransformRealWorldPointToRadarSpace(in2, CVector2D(to.x, to.y));
+
+	if (!ClipToRadar(in1, in2))
+		return;
+
+	CVector2D screen1, screen2;
+	CRadar::TransformRadarPointToScreenSpace(screen1, in1);
+	CRadar::TransformRadarPointToScreenSpace(screen2, in2);
+	DrawRouteLine(screen1, screen2, col, width);
+}
+
 void
 CGps::DrawOnRadar(void)
 {
-	if (!ms_bEnabled || ms_nNodes < 2)
+	if (!ms_bEnabled || !ms_bHasTarget)
 		return;
 
-	// The nodes are the car paths, so on foot there is nothing to follow.
-	if (FindPlayerVehicle() == nil)
-		return;
-
-	const CRGBA col = GPS_LINE_COLOUR;
 	const float width = SCREEN_SCALE_X(GPS_LINE_WIDTH);
 
-	for (int16 i = 0; i < ms_nNodes - 1; i++) {
-		CVector2D radarA, radarB;
-		CRadar::TransformRealWorldPointToRadarSpace(radarA, CVector2D(ms_aNodes[i]->GetX(), ms_aNodes[i]->GetY()));
-		CRadar::TransformRealWorldPointToRadarSpace(radarB, CVector2D(ms_aNodes[i + 1]->GetX(), ms_aNodes[i + 1]->GetY()));
-
-		if (!ClipToRadar(radarA, radarB))
-			continue;
-
-		CVector2D screenA, screenB;
-		CRadar::TransformRadarPointToScreenSpace(screenA, radarA);
-		CRadar::TransformRadarPointToScreenSpace(screenB, radarB);
-		DrawRouteLine(screenA, screenB, col, width);
+	if (ms_nNodes >= 2) {
+		for (int16 i = 0; i < ms_nNodes - 1; i++)
+			DrawRadarSegment(ms_aNodes[i]->GetPosition(), ms_aNodes[i + 1]->GetPosition(), GPS_ROUTE_COLOUR, width);
+		return;
 	}
+
+	// no road route: the marker still gets a direction
+	DrawRadarSegment(FindPlayerCentreOfWorld_NoSniperShift(), ms_vecTarget, GPS_DIRECT_COLOUR, width);
 }
 
 void
 CGps::DrawOnMenuMap(void)
 {
-	if (!ms_bEnabled || ms_nNodes < 2)
+	if (!ms_bEnabled || !ms_bHasTarget)
 		return;
 
-	const CRGBA col = GPS_LINE_COLOUR;
 	const float width = SCREEN_SCALE_X(GPS_LINE_WIDTH);
+	CVector2D from, to;
 
-	for (int16 i = 0; i < ms_nNodes - 1; i++) {
-		CVector2D screenA, screenB;
-		CRadar::MenuMapWorldToScreen(screenA, CVector2D(ms_aNodes[i]->GetX(), ms_aNodes[i]->GetY()));
-		CRadar::MenuMapWorldToScreen(screenB, CVector2D(ms_aNodes[i + 1]->GetX(), ms_aNodes[i + 1]->GetY()));
-		DrawRouteLine(screenA, screenB, col, width);
+	if (ms_nNodes >= 2) {
+		for (int16 i = 0; i < ms_nNodes - 1; i++) {
+			CRadar::MenuMapWorldToScreen(from, CVector2D(ms_aNodes[i]->GetX(), ms_aNodes[i]->GetY()));
+			CRadar::MenuMapWorldToScreen(to, CVector2D(ms_aNodes[i + 1]->GetX(), ms_aNodes[i + 1]->GetY()));
+			DrawRouteLine(from, to, GPS_ROUTE_COLOUR, width);
+		}
+		return;
 	}
+
+	// no road route: the marker still gets a direction
+	const CVector &player = FindPlayerCentreOfWorld_NoSniperShift();
+	CRadar::MenuMapWorldToScreen(from, CVector2D(player.x, player.y));
+	CRadar::MenuMapWorldToScreen(to, CVector2D(ms_vecTarget.x, ms_vecTarget.y));
+	DrawRouteLine(from, to, GPS_DIRECT_COLOUR, width);
 }
