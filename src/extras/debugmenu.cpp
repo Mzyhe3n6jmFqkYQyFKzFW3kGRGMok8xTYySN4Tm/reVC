@@ -1099,6 +1099,13 @@ updateMouse(void)
 			menuWheel -= 1.0f;
 		pad->NewMouseControllerState.WHEELUP = false;
 		pad->NewMouseControllerState.WHEELDN = false;
+
+		// The cursor is on the menu: the game must not see this click or the
+		// keys either. Outside the window the player keeps full control.
+		pad->NewState.Clear();
+		pad->OldState.Clear();
+		pad->NewMouseControllerState.x = 0.0f;
+		pad->NewMouseControllerState.y = 0.0f;
 	}
 
 	button1justdown = pad->NewMouseControllerState.LMB && !pad->OldMouseControllerState.LMB;
@@ -1107,10 +1114,6 @@ updateMouse(void)
 	buttondown[0] = pad->NewMouseControllerState.LMB;
 	buttondown[1] = pad->NewMouseControllerState.MMB;
 	buttondown[2] = pad->NewMouseControllerState.RMB;
-
-	// Zero the mouse position so the camera won't move
-	pad->NewMouseControllerState.x = 0.0f;
-	pad->NewMouseControllerState.y = 0.0f;
 }
 
 void
@@ -1118,7 +1121,6 @@ DebugMenuProcess(void)
 {
 	// We only process some input here
 
-	CPad *pad = CPad::GetPad(0);
 	if(CTRLJUSTDOWN('M')){
 		menuOn = !menuOn;
 		if(menuOn){
@@ -1131,12 +1133,6 @@ DebugMenuProcess(void)
 	if(!menuOn)
 		return;
 
-	// Do not set DisablePlayerControls here. Every car, AI ones included, is
-	// driven through pad 0, and the car controller brakes when pad 0 reports
-	// that the player is not in control, which stopped all traffic. Clearing
-	// the pad state only stops the player from walking while the menu is open.
-	pad->NewState.Clear();
-	pad->OldState.Clear();
 	// TODO: this could happen earlier
 	if(!menuInitialized)
 		DebugMenuInit();
