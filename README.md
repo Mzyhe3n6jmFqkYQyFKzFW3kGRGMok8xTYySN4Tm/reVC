@@ -101,12 +101,6 @@ uncapped and positions are interpolated between the last two ticks.
 
 `Hz = 30` is the old 30 Hz world.
 
-## Mouse
-
-Movement is read through DirectInput; buttons come from the window message
-state. A click forwarded from another computer (Deskflow/Synergy) therefore does
-not fire the weapon while the pointer is elsewhere. Menus read their own pointer.
-
 ## Pause menu map and GPS
 
 The pause menu map is a window on the world. It opens on the player, the wheel
