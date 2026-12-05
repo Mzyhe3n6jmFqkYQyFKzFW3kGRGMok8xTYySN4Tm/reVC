@@ -19,6 +19,7 @@ public:
 	static void GameShutdown(void);
 	// The dictionaries that exist now; the pool grows past TXDSTORESIZE.
 	static int GetNumSlots(void) { return ms_pTxdPool ? ms_pTxdPool->GetSize() : 0; }
+	static int32 GetSlotCapacity(void) { return ms_pTxdPool ? ms_pTxdPool->GetCapacity() : TXDSTORESIZE; }
 	static int AddTxdSlot(const char *name);
 	static void RemoveTxdSlot(int slot);
 	static int FindTxdSlot(const char *name);

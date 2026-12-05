@@ -11,8 +11,10 @@
 #include "ZoneCull.h"
 #include "Zones.h"
 
+bool ReadSettingFromFile(const char *file, const char *cat, const char *key, uint32 *out);
+
 int32     CCullZones::NumAttributeZones;
-CAttributeZone CCullZones::aAttributeZones[NUMATTRIBZONES];
+CAttributeZone *CCullZones::aAttributeZones;
 
 int32 CCullZones::CurrentWantedLevelDrop_Player;
 int32 CCullZones::CurrentFlags_Camera;
@@ -150,6 +152,41 @@ CCullZones::MarkSubwayAsInvisible(bool visible)
 	}
 }
 
+static int32 CullZoneSlots;
+int32 CCullZones::ms_zoneLimit = NUMATTRIBZONES_RESERVE;
+
+void
+CCullZones::EnsureCullZones(int32 count)
+{
+	static bool limitRead;
+	if(!limitRead){
+		limitRead = true;
+		uint32 limit;
+		if(ReadSettingFromFile("revc.toml", "Limits", "CullZones", &limit)){
+			if(limit < NUMATTRIBZONES) limit = NUMATTRIBZONES;
+			if(limit > NUMATTRIBZONES_RESERVE) limit = NUMATTRIBZONES_RESERVE;
+			ms_zoneLimit = limit;
+		}
+	}
+
+	if(aAttributeZones == nil){
+		aAttributeZones = (CAttributeZone*)PoolReserve(sizeof(CAttributeZone) * NUMATTRIBZONES_RESERVE);
+		CullZoneSlots = 0;
+	}
+	if(count <= CullZoneSlots)
+		return;
+	if(count > ms_zoneLimit)
+		count = ms_zoneLimit;
+
+	int32 next = CullZoneSlots + 64;
+	if(next < count) next = count;
+	if(next > ms_zoneLimit) next = ms_zoneLimit;
+
+	PoolCommit(aAttributeZones, (size_t)CullZoneSlots * sizeof(CAttributeZone),
+	           (size_t)(next - CullZoneSlots) * sizeof(CAttributeZone));
+	CullZoneSlots = next;
+}
+
 void
 CCullZones::AddCullZone(CVector const &position,
                         float minx, float maxx,
@@ -159,7 +196,12 @@ CCullZones::AddCullZone(CVector const &position,
 {
 	CAttributeZone *attrib;
 
-	assert(NumAttributeZones < NUMATTRIBZONES);
+	if(NumAttributeZones >= NUMATTRIBZONES_RESERVE){
+		debug("cull: no zone slot left\n");
+		return;
+	}
+
+	EnsureCullZones(NumAttributeZones + 1);
 	attrib = &aAttributeZones[NumAttributeZones++];
 	attrib->minx = minx;
 	attrib->maxx = maxx;

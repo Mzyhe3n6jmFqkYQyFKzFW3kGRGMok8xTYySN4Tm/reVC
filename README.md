@@ -290,6 +290,18 @@ The game rewrites it, so hand-written comments are lost.
     [Physics]
     Hz = 120
 
+    [Limits]
+    ColSlots = 512
+    TexDictionaries = 2048
+    AnimBlocks = 128
+    Animations = 4096
+    CullZones = 4096
+
+`[Limits]` sizes the stores that grow on demand: COL files, texture
+dictionaries, animation blocks, animations and attribute zones. They are read at
+startup, the compiled reserve is the ceiling, and the game writes the values
+back. The defaults are what a plain Vice City install uses.
+
 `reVC.ini` is read once on the first start after the switch and written back as
 TOML. The retail `gta_vc.set` is not read or written any more.
 

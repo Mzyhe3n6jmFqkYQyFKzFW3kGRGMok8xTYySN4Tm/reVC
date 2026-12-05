@@ -14,15 +14,54 @@ eLevelName CTheZones::m_CurrLevel;
 int16 CTheZones::FindIndex;
 
 uint16 CTheZones::NumberOfAudioZones;
-int16 CTheZones::AudioZoneArray[NUMAUDIOZONES];
+int16 *CTheZones::AudioZoneArray;
 uint16 CTheZones::TotalNumberOfMapZones;
 uint16 CTheZones::TotalNumberOfInfoZones;
 uint16 CTheZones::TotalNumberOfNavigationZones;
-CZone CTheZones::InfoZoneArray[NUMINFOZONES];
-CZone CTheZones::MapZoneArray[NUMMAPZONES];
-CZone CTheZones::NavigationZoneArray[NUMNAVIGZONES];
+CZone *CTheZones::InfoZoneArray;
+CZone *CTheZones::MapZoneArray;
+CZone *CTheZones::NavigationZoneArray;
 uint16 CTheZones::TotalNumberOfZoneInfos;
-CZoneInfo CTheZones::ZoneInfoArray[2*NUMINFOZONES];
+CZoneInfo *CTheZones::ZoneInfoArray;
+
+// Committed entries of each reserved array.
+static int32 ZoneSlotsNav, ZoneSlotsInfo, ZoneSlotsMap, ZoneSlotsAudio, ZoneSlotsZoneInfo;
+
+static void
+CommitZoneArray(void **array, int32 *slots, int32 want, int32 reserve, size_t itemSize, int32 chunk)
+{
+	if(*array == nil){
+		*array = PoolReserve(itemSize * reserve);
+		*slots = 0;
+	}
+	if(want <= *slots)
+		return;
+	if(want > reserve)
+		want = reserve;
+
+	int32 next = *slots + chunk;
+	if(next < want) next = want;
+	if(next > reserve) next = reserve;
+
+	PoolCommit(*array, (size_t)*slots * itemSize, (size_t)(next - *slots) * itemSize);
+	*slots = next;
+}
+
+bool
+CTheZones::EnsureZones(int32 nav, int32 info, int32 map, int32 audio, int32 zoneInfos)
+{
+	if(nav > NUMNAVIGZONES_RESERVE || info > NUMINFOZONES_RESERVE ||
+	   map > NUMMAPZONES_RESERVE || audio > NUMAUDIOZONES_RESERVE ||
+	   zoneInfos > 2*NUMINFOZONES_RESERVE)
+		return false;
+
+	CommitZoneArray((void**)&NavigationZoneArray, &ZoneSlotsNav, nav, NUMNAVIGZONES_RESERVE, sizeof(CZone), 32);
+	CommitZoneArray((void**)&InfoZoneArray, &ZoneSlotsInfo, info, NUMINFOZONES_RESERVE, sizeof(CZone), 32);
+	CommitZoneArray((void**)&MapZoneArray, &ZoneSlotsMap, map, NUMMAPZONES_RESERVE, sizeof(CZone), 32);
+	CommitZoneArray((void**)&AudioZoneArray, &ZoneSlotsAudio, audio, NUMAUDIOZONES_RESERVE, sizeof(int16), 16);
+	CommitZoneArray((void**)&ZoneInfoArray, &ZoneSlotsZoneInfo, zoneInfos, 2*NUMINFOZONES_RESERVE, sizeof(CZoneInfo), 64);
+	return true;
+}
 
 
 #define SWAPF(a, b) { float t; t = a; a = b; b = t; }
@@ -37,6 +76,10 @@ void
 CTheZones::Init(void)
 {
 	int i, j;
+
+	if(!EnsureZones(NUMNAVIGZONES, NUMINFOZONES, NUMMAPZONES, NUMAUDIOZONES, 2*NUMINFOZONES))
+		debug("zones: the initial zone counts do not fit the reserves\n");
+
 	for(i = 0; i < NUMAUDIOZONES; i++)
 		AudioZoneArray[i] = -1;
 	NumberOfAudioZones = 0;
@@ -135,6 +178,40 @@ CTheZones::Update(void)
 	m_CurrLevel = GetLevelFromPosition(&pos);
 }
 
+// A zone created after Init does not run through the defaults loop there, and
+// an info zone with zeroed densities would have no traffic at all.
+static void
+InitZoneInfoDefaults(CZoneInfo &zi)
+{
+	int j;
+	const int x = 1000/9;
+
+	zi.carDensity = 10;
+	zi.carThreshold[0] = x;
+	zi.carThreshold[1] = zi.carThreshold[0] + x;
+	zi.carThreshold[2] = zi.carThreshold[1] + x;
+	zi.carThreshold[3] = zi.carThreshold[2] + x;
+	zi.carThreshold[4] = zi.carThreshold[3] + x;
+	zi.carThreshold[5] = zi.carThreshold[4] + x;
+	zi.carThreshold[6] = zi.carThreshold[5] + x;
+	zi.carThreshold[7] = zi.carThreshold[6] + x;
+	zi.carThreshold[8] = 1000;
+
+	zi.boatThreshold[0] = 500;
+	zi.boatThreshold[1] = 1000;
+
+	zi.copThreshold = 50;
+	for(j = 0; j < NUM_GANGS; j++)
+		zi.gangThreshold[j] = zi.copThreshold;
+
+	zi.pedDensity = 12;
+	zi.copPedThreshold = 50;
+	for(j = 0; j < NUM_GANGS; j++)
+		zi.gangPedThreshold[j] = zi.copPedThreshold;
+
+	zi.pedGroup = 0;
+}
+
 void
 CTheZones::CreateZone(char *name, eZoneType type,
 	              float minx, float miny, float minz,
@@ -158,7 +235,8 @@ CTheZones::CreateZone(char *name, eZoneType type,
 	switch(type){
 	case ZONE_DEFAULT:
 	case ZONE_NAVIG:
-		assert(TotalNumberOfNavigationZones < NUMNAVIGZONES);
+		if(!EnsureZones(TotalNumberOfNavigationZones + 1, TotalNumberOfInfoZones, TotalNumberOfMapZones, NumberOfAudioZones, TotalNumberOfZoneInfos))
+			return;
 		strcpy(NavigationZoneArray[TotalNumberOfNavigationZones].name, tmpname);
 		NavigationZoneArray[TotalNumberOfNavigationZones].type = type;
 		NavigationZoneArray[TotalNumberOfNavigationZones].minx = minx;
@@ -171,7 +249,8 @@ CTheZones::CreateZone(char *name, eZoneType type,
 		TotalNumberOfNavigationZones++;
 		break;
 	case ZONE_INFO:
-		assert(TotalNumberOfInfoZones < NUMINFOZONES);
+		if(!EnsureZones(TotalNumberOfNavigationZones, TotalNumberOfInfoZones + 1, TotalNumberOfMapZones, NumberOfAudioZones, TotalNumberOfZoneInfos + 2))
+			return;
 		strcpy(InfoZoneArray[TotalNumberOfInfoZones].name, tmpname);
 		InfoZoneArray[TotalNumberOfInfoZones].type = type;
 		InfoZoneArray[TotalNumberOfInfoZones].minx = minx;
@@ -183,10 +262,13 @@ CTheZones::CreateZone(char *name, eZoneType type,
 		InfoZoneArray[TotalNumberOfInfoZones].level = level;
 		InfoZoneArray[TotalNumberOfInfoZones].zoneinfoDay = TotalNumberOfZoneInfos++;
 		InfoZoneArray[TotalNumberOfInfoZones].zoneinfoNight = TotalNumberOfZoneInfos++;
+		InitZoneInfoDefaults(ZoneInfoArray[InfoZoneArray[TotalNumberOfInfoZones].zoneinfoDay]);
+		InitZoneInfoDefaults(ZoneInfoArray[InfoZoneArray[TotalNumberOfInfoZones].zoneinfoNight]);
 		TotalNumberOfInfoZones++;
 		break;
 	case ZONE_MAPZONE:
-		assert(TotalNumberOfMapZones < NUMMAPZONES);
+		if(!EnsureZones(TotalNumberOfNavigationZones, TotalNumberOfInfoZones, TotalNumberOfMapZones + 1, NumberOfAudioZones, TotalNumberOfZoneInfos))
+			return;
 		strcpy(MapZoneArray[TotalNumberOfMapZones].name, tmpname);
 		MapZoneArray[TotalNumberOfMapZones].type = type;
 		MapZoneArray[TotalNumberOfMapZones].minx = minx;

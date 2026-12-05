@@ -21,6 +21,7 @@ public:
 	static void Shutdown(void);
 	// The slots that exist now; the pool grows past COLSTORESIZE on demand.
 	static int GetNumSlots(void) { return ms_pColPool ? ms_pColPool->GetSize() : 0; }
+	static int32 GetSlotCapacity(void) { return ms_pColPool ? ms_pColPool->GetCapacity() : COLSTORESIZE; }
 	static int AddColSlot(const char *name);
 	static void RemoveColSlot(int32 slot);
 	static int FindColSlot(const char *name);

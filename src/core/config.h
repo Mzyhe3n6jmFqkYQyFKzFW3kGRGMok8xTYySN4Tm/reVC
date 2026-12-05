@@ -84,13 +84,20 @@ enum Config {
 	NUMREFERENCES = 800,
 
 	// Zones
+	// The initial counts are Vice City's; the arrays grow into the reserves
+	// when a mod or a copy of the map adds zones.
 	NUMAUDIOZONES = 14,
+	NUMAUDIOZONES_RESERVE = 64,
 	NUMINFOZONES = 169,
+	NUMINFOZONES_RESERVE = 768,
 	NUMMAPZONES = 39,
+	NUMMAPZONES_RESERVE = 192,
 	NUMNAVIGZONES = 20,
+	NUMNAVIGZONES_RESERVE = 96,
 
 	// Cull zones
 	NUMATTRIBZONES = 704,
+	NUMATTRIBZONES_RESERVE = 4096,
 
 	NUMOCCLUSIONVOLUMES = 350,
 	NUMACTIVEOCCLUDERS = 48,
