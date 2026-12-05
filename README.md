@@ -303,6 +303,16 @@ The game rewrites it, so hand-written comments are lost.
     MaxPathNodes = 9650
     MaxCarPathLinks = 3500
     MaxPathConnections = 20400
+    MaxPtrNodes = 800000
+    MaxEntryInfos = 51200
+    MaxPeds = 1120
+    MaxVehicles = 880
+    MaxBuildings = 112000
+    MaxTreadables = 128
+    MaxObjects = 7360
+    MaxDummies = 37440
+    MaxAudioScriptObjects = 1536
+    MaxColModels = 35200
 
 `[Limits]` is the ceiling each store may grow to, not an initial size: every
 store starts at the Vice City count and only allocates past it when a mod or a

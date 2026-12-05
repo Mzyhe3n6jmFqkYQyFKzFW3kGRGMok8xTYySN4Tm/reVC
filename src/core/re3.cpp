@@ -37,6 +37,7 @@
 #include "AnimManager.h"
 #include "ZoneCull.h"
 #include "PathFind.h"
+#include "Pools.h"
 #include "Gps.h"
 #include "debugmenu.h"
 #include "Frontend.h"
@@ -925,6 +926,16 @@ void SaveINISettings()
 	StoreIni("Limits", "MaxInfoZones", CTheZones::GetInfoZoneLimit());
 	StoreIni("Limits", "MaxMapZones", CTheZones::GetMapZoneLimit());
 	StoreIni("Limits", "MaxAudioZones", CTheZones::GetAudioZoneLimit());
+	StoreIni("Limits", "MaxPtrNodes", CPools::GetPtrNodePool()->GetCapacity());
+	StoreIni("Limits", "MaxEntryInfos", CPools::GetEntryInfoNodePool()->GetCapacity());
+	StoreIni("Limits", "MaxPeds", CPools::GetPedPool()->GetCapacity());
+	StoreIni("Limits", "MaxVehicles", CPools::GetVehiclePool()->GetCapacity());
+	StoreIni("Limits", "MaxBuildings", CPools::GetBuildingPool()->GetCapacity());
+	StoreIni("Limits", "MaxTreadables", CPools::GetTreadablePool()->GetCapacity());
+	StoreIni("Limits", "MaxObjects", CPools::GetObjectPool()->GetCapacity());
+	StoreIni("Limits", "MaxDummies", CPools::GetDummyPool()->GetCapacity());
+	StoreIni("Limits", "MaxAudioScriptObjects", CPools::GetAudioScriptObjectPool()->GetCapacity());
+	StoreIni("Limits", "MaxColModels", CPools::GetColModelPool()->GetCapacity());
 	StoreIni("Limits", "MaxPathNodes", ThePaths.m_pathNodeCapacity);
 	StoreIni("Limits", "MaxCarPathLinks", ThePaths.m_carPathLinkCapacity);
 	StoreIni("Limits", "MaxPathConnections", ThePaths.m_connectionCapacity);

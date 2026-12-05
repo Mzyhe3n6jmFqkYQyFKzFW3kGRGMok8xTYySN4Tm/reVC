@@ -37,30 +37,47 @@ CColModelPool *CPools::ms_pColModelPool;
 #define CHECKMEM(msg)
 #endif
 
+bool ReadSettingFromFile(const char *file, const char *cat, const char *key, uint32 *out);
+
+// The pools grow from their base size into a reserve. The reserve may be set in
+// revc.toml [Limits]; the fallback is what the game used before, and the value
+// is kept between the minimum and eight times the fallback.
+static int32
+PoolCapacity(const char *key, int32 fallback, int32 minimum)
+{
+	uint32 value;
+	if(ReadSettingFromFile("revc.toml", "Limits", key, &value)){
+		if((int32)value < minimum) return minimum;
+		if((int32)value > fallback * 8) return fallback * 8;
+		return (int32)value;
+	}
+	return fallback;
+}
+
 void
 CPools::Initialise(void)
 {
 	PUSH_MEMID(MEMID_POOLS);
 	CHECKMEM("before pools");
-	ms_pPtrNodePool = new CCPtrNodePool(NUMPTRNODES, "PtrNode", NUMPTRNODES*16);
+	ms_pPtrNodePool = new CCPtrNodePool(NUMPTRNODES, "PtrNode", PoolCapacity("MaxPtrNodes", NUMPTRNODES*16, NUMPTRNODES));
 	CHECKMEM("after CPtrNodePool");
-	ms_pEntryInfoNodePool = new CEntryInfoNodePool(NUMENTRYINFOS, "EntryInfoNode", NUMENTRYINFOS*16);
+	ms_pEntryInfoNodePool = new CEntryInfoNodePool(NUMENTRYINFOS, "EntryInfoNode", PoolCapacity("MaxEntryInfos", NUMENTRYINFOS*16, NUMENTRYINFOS));
 	CHECKMEM("after CEntryInfoNodePool");
-	ms_pPedPool = new CPedPool(NUMPEDS, "Peds", NUMPEDS*8);
+	ms_pPedPool = new CPedPool(NUMPEDS, "Peds", PoolCapacity("MaxPeds", NUMPEDS*8, NUMPEDS));
 	CHECKMEM("after CPedPool");
-	ms_pVehiclePool = new CVehiclePool(NUMVEHICLES, "Vehicles", NUMVEHICLES*8);
+	ms_pVehiclePool = new CVehiclePool(NUMVEHICLES, "Vehicles", PoolCapacity("MaxVehicles", NUMVEHICLES*8, NUMVEHICLES));
 	CHECKMEM("after CVehiclePool");
-	ms_pBuildingPool = new CBuildingPool(NUMBUILDINGS, "Buildings", NUMBUILDINGS*16);
+	ms_pBuildingPool = new CBuildingPool(NUMBUILDINGS, "Buildings", PoolCapacity("MaxBuildings", NUMBUILDINGS*16, NUMBUILDINGS));
 	CHECKMEM("after CBuildingPool");
-	ms_pTreadablePool = new CTreadablePool(NUMTREADABLES, "Treadables", 128);
+	ms_pTreadablePool = new CTreadablePool(NUMTREADABLES, "Treadables", PoolCapacity("MaxTreadables", 128, NUMTREADABLES));
 	CHECKMEM("after CTreadablePool");
-	ms_pObjectPool = new CObjectPool(NUMOBJECTS, "Objects", NUMOBJECTS*16);
+	ms_pObjectPool = new CObjectPool(NUMOBJECTS, "Objects", PoolCapacity("MaxObjects", NUMOBJECTS*16, NUMOBJECTS));
 	CHECKMEM("after CObjectPool");
-	ms_pDummyPool = new CDummyPool(NUMDUMMIES, "Dummys", NUMDUMMIES*16);
+	ms_pDummyPool = new CDummyPool(NUMDUMMIES, "Dummys", PoolCapacity("MaxDummies", NUMDUMMIES*16, NUMDUMMIES));
 	CHECKMEM("after CDummyPool");
-	ms_pAudioScriptObjectPool = new CAudioScriptObjectPool(NUMAUDIOSCRIPTOBJECTS, "AudioScriptObj", NUMAUDIOSCRIPTOBJECTS*8);
+	ms_pAudioScriptObjectPool = new CAudioScriptObjectPool(NUMAUDIOSCRIPTOBJECTS, "AudioScriptObj", PoolCapacity("MaxAudioScriptObjects", NUMAUDIOSCRIPTOBJECTS*8, NUMAUDIOSCRIPTOBJECTS));
 	CHECKMEM("after cAudioScriptObjectPool");
-	ms_pColModelPool = new CColModelPool(NUMCOLMODELS, "ColModel", NUMCOLMODELS*8);
+	ms_pColModelPool = new CColModelPool(NUMCOLMODELS, "ColModel", PoolCapacity("MaxColModels", NUMCOLMODELS*8, NUMCOLMODELS));
 	CHECKMEM("after pools");
 	POP_MEMID();
 }
