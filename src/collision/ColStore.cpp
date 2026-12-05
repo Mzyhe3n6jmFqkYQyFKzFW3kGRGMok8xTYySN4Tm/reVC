@@ -45,7 +45,10 @@ int
 CColStore::AddColSlot(const char *name)
 {
 	ColDef *def = ms_pColPool->New();
-	assert(def);
+	if(def == nil){
+		debug("colstore: no slot left for %s\n", name);
+		return -1;
+	}
 	def->isLoaded = false;
 	def->unused = 0;
 	def->bounds.left = 1000000.0f;
@@ -54,7 +57,10 @@ CColStore::AddColSlot(const char *name)
 	def->bounds.bottom = -1000000.0f;
 	def->minIndex = INT16_MAX;
 	def->maxIndex = INT16_MIN;
-	strcpy(def->name, name);
+	// the slot name is 20 bytes; a longer loose file name would run into the
+	// fields behind it
+	strncpy(def->name, name, sizeof(def->name)-1);
+	def->name[sizeof(def->name)-1] = '\0';
 	return ms_pColPool->GetJustIndex(def);
 }
 
@@ -73,9 +79,14 @@ CColStore::FindColSlot(const char *name)
 {
 	ColDef *def;
 	int size = ms_pColPool->GetSize();
+	// compare the name the slot could store, or a long loose file name never
+	// matches again and every reload adds another slot
+	char key[sizeof(def->name)];
+	strncpy(key, name, sizeof(key)-1);
+	key[sizeof(key)-1] = '\0';
 	for(int i = 0; i < size; i++){
 		def = GetSlot(i);
-		if(def && !CGeneral::faststricmp(def->name, name))
+		if(def && !CGeneral::faststricmp(def->name, key))
 			return i;
 	}
 	return -1;

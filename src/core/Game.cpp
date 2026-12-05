@@ -104,7 +104,7 @@
 
 // A level load is the slowest thing the game does, and this map is twice the
 // size of the original, so every phase reports how long it took. The numbers
-// end up in logs\revc.log and answer "why was that slow" without a profiler.
+// end up in logs\revc_<date>_<time>.log and answer "why was that slow" without a profiler.
 #ifndef MASTER
 static std::chrono::steady_clock::time_point s_loadMark;
 
