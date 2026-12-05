@@ -111,6 +111,26 @@ CPools::Initialise(void)
 }
 
 void
+CPools::TrimPools(void)
+{
+	int32 beforeBuildings = ms_pBuildingPool->GetSize();
+	int32 beforeDummies = ms_pDummyPool->GetSize();
+	int32 beforeObjects = ms_pObjectPool->GetSize();
+
+	// Only pools whose entries are created in load order can give whole tail
+	// chunks back; peds and vehicles are reused and would grow again at once.
+	ms_pBuildingPool->Trim();
+	ms_pDummyPool->Trim();
+	ms_pObjectPool->Trim();
+
+	int32 freed = (beforeBuildings - ms_pBuildingPool->GetSize()) * sizeof(CBuilding) +
+	              (beforeDummies - ms_pDummyPool->GetSize()) * sizeof(CDummy) +
+	              (beforeObjects - ms_pObjectPool->GetSize()) * sizeof(CObject);
+	if(freed > 0)
+		debug("pools: %d KB given back after the mod reload\n", freed / 1024);
+}
+
+void
 CPools::ShutDown(void)
 {
 	debug("PtrNodes left %d\n", ms_pPtrNodePool->GetNoOfUsedSpaces());
