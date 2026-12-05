@@ -70,6 +70,14 @@ void PoolBudgetAccount(int64 delta)
 static void (*s_evictHook)(size_t);
 static bool s_evicting;
 
+// Set while the map is being rebuilt: freed scene objects can still be reached
+// from sector lists until the sweep, and giving their pages back would turn
+// those reads into faults.
+static bool s_autoTrimAllowed = true;
+
+void PoolSuspendAutoTrim(bool suspend) { s_autoTrimAllowed = !suspend; }
+bool PoolAutoTrimAllowed(void) { return s_autoTrimAllowed; }
+
 void PoolBudgetSetEvict(void (*fn)(size_t))
 {
 	s_evictHook = fn;

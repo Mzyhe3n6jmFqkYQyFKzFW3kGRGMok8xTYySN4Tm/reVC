@@ -266,6 +266,19 @@ MenuKey(const char *name){
 	debug("testbridge: menu key %s\n", name);
 }
 
+// One line per pool: how much is in use, how far the pool has grown, what the
+// reserve allows, and how many fully free pages a trim could return right now.
+template<typename P>
+static void
+PrintPool(const char *name, P *pool)
+{
+	if(pool == nil)
+		return;
+	debug("pools: %-11s used %6d  size %6d  cap %7d  free pages %d\n",
+	      name, pool->GetNoOfUsedSpaces(), pool->GetSize(),
+	      pool->GetCapacity(), pool->GetNumFreePages());
+}
+
 static void
 RunCommand(char *line)
 {
@@ -403,13 +416,24 @@ RunCommand(char *line)
 			else debug("testbridge: no hold called %s\n", what);
 			debug("testbridge: hold %s %s\n", what, state);
 		}
+	}else if(strcmp(line, "pools") == 0){
+		PrintPool("PtrNode", CPools::GetPtrNodePool());
+		PrintPool("EntryInfo", CPools::GetEntryInfoNodePool());
+		PrintPool("Ped", CPools::GetPedPool());
+		PrintPool("Vehicle", CPools::GetVehiclePool());
+		PrintPool("Building", CPools::GetBuildingPool());
+		PrintPool("Treadable", CPools::GetTreadablePool());
+		PrintPool("Object", CPools::GetObjectPool());
+		PrintPool("Dummy", CPools::GetDummyPool());
+		PrintPool("AudioScript", CPools::GetAudioScriptObjectPool());
+		PrintPool("ColModel", CPools::GetColModelPool());
 	}else if(strcmp(line, "report") == 0){
 		// a report of the current state, without crashing the game
 		WriteCrashDumpNow("report from the test bridge");
 	}else if(strcmp(line, "quit") == 0){
 		RsGlobal.quit = true;
 	}else if(strcmp(line, "help") == 0){
-		debug("testbridge: state | shot | start | freemode | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | time <h> <m> | weather <n> | wanted <n> | hold forward|left|right on|off | report | menu [open|close|select n|page n|key k] | quit\n");
+		debug("testbridge: state | shot | start | freemode | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | time <h> <m> | weather <n> | wanted <n> | hold forward|left|right on|off | pools | report | menu [open|close|select n|page n|key k] | quit\n");
 	}else{
 		debug("testbridge: unknown command\n");
 	}

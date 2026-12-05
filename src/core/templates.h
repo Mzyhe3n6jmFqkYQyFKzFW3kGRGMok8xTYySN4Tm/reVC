@@ -79,6 +79,10 @@ void  *PoolReserve(size_t bytes);
 // Commits [offset, offset+bytes). Fails when the shared memory budget is used
 // up, so a pool that cannot grow reports it instead of handing out memory.
 bool   PoolCommit(void *base, size_t offset, size_t bytes);
+// While the map is being rebuilt, the world still holds pointers into slots it
+// just freed; the pools wait with their automatic trim until it is over.
+void   PoolSuspendAutoTrim(bool suspend);
+bool   PoolAutoTrimAllowed(void);
 bool   PoolDecommit(void *base, size_t offset, size_t bytes);
 void   PoolRelease(void *base, bool reserved);
 void   PoolBudgetSetTotal(size_t bytes);
@@ -121,6 +125,83 @@ class CPool
 	int32  m_numPages = 0;
 	uint16 *m_pageFree = nil;
 	uint8  *m_pageCommitted = nil;
+	// Committed pages above the base pool that are entirely free, so the check
+	// for "is there anything to give back" is a counter and not a scan.
+	int32  m_freePages = 0;
+	int32  m_deletesSinceTrim = 0;
+
+	// Pages are counted only above the base pool: the base is what the game
+	// starts with and is never given back.
+	int32 FirstPageAboveBase(void) const { return m_baseSize / m_entriesPerPage; }
+
+	void AddFreeToPage(int32 page){
+		int32 before = m_pageFree[page];
+		int32 after = before + 1;
+		if(after > m_entriesPerPage) after = m_entriesPerPage;
+		m_pageFree[page] = (uint16)after;
+		if(page >= FirstPageAboveBase() && m_pageCommitted[page] &&
+		   before < m_entriesPerPage && after == m_entriesPerPage)
+			m_freePages++;
+	}
+
+	void RemoveFreeFromPage(int32 page){
+		int32 before = m_pageFree[page];
+		int32 after = before > 0 ? before - 1 : 0;
+		m_pageFree[page] = (uint16)after;
+		if(page >= FirstPageAboveBase() && m_pageCommitted[page] &&
+		   before == m_entriesPerPage && after < m_entriesPerPage && m_freePages > 0)
+			m_freePages--;
+	}
+
+	// Give up to want wholly free pages above the base back to the system,
+	// highest first. Bounded so one call cannot turn into hundreds of syscalls
+	// inside a frame; the caller comes back with the next delete.
+	int32 ReleaseFreePages(int32 want){
+#ifdef _WIN32
+		if(!m_reserved || want <= 0)
+			return 0;
+		int32 released = 0;
+		int32 examined = 0;
+		int32 maxExamined = want * 8 + 64;
+		// The free pages are next to the used part of the pool, not next to the
+		// end of the reserve, which is mostly unused.
+		int32 lastPage = m_size > 0 ? (m_size-1) / m_entriesPerPage : 0;
+		for(int32 p = lastPage; p >= FirstPageAboveBase() && released < want && examined < maxExamined; p--){
+			examined++;
+			if(!m_pageCommitted[p] || m_pageFree[p] < m_entriesPerPage)
+				continue;
+			if(PoolDecommit(m_entries, (size_t)p*m_entriesPerPage*sizeof(U),
+			                (size_t)m_entriesPerPage*sizeof(U))){
+				m_pageCommitted[p] = 0;
+				if(m_freePages > 0)
+					m_freePages--;
+				released++;
+			}
+		}
+		return released;
+#else
+		(void)want;
+		return 0;
+#endif
+	}
+
+	// Rebuilds the page counters from the flags, after something replaced them.
+	void RecomputePages(void){
+		m_freePages = 0;
+		for(int32 p = 0; p < m_numPages; p++){
+			int32 used = 0;
+			int32 first = p * m_entriesPerPage;
+			int32 last = first + m_entriesPerPage;
+			if(last > m_size) last = m_size;
+			for(int32 i = first; i < last; i++)
+				if(!GetIsFree(i))
+					used++;
+			m_pageFree[p] = (uint16)((last - first) - used);
+			if(p >= FirstPageAboveBase() && m_pageCommitted[p] &&
+			   m_pageFree[p] >= m_entriesPerPage)
+				m_freePages++;
+		}
+	}
 
 	// Commit [from, to) so the extra slots can be used. Memory is reserved up
 	// front and only becomes real when the pool actually grows into it.
@@ -138,7 +219,7 @@ class CPool
 				int32 page = i / m_entriesPerPage;
 				if(!m_pageCommitted[page])
 					m_pageCommitted[page] = 1;
-				m_pageFree[page]++;
+				AddFreeToPage(page);
 			}
 		}
 		return true;
@@ -214,18 +295,44 @@ public:
 
 	int32 GetCapacity(void) const { return m_capacity; }
 
-	// Gives every wholly free page above the base pool back to the system.
+	// Automatic trim: when a grown pool has a good amount of wholly free pages,
+	// give all but a small reserve back. The reserve and the minimum size keep a
+	// pool that hovers around its high watermark from decommitting and committing
+	// the same pages every frame.
+	void MaybeTrim(void){
+#ifdef _WIN32
+		if(!m_reserved || m_size <= m_baseSize)
+			return;
+		if(!PoolAutoTrimAllowed())
+			return;
+		if(++m_deletesSinceTrim < 32)
+			return;
+		m_deletesSinceTrim = 0;
+		if(m_freePages <= 0)
+			return;
+
+		const int32 pageBytes = m_entriesPerPage * (int32)sizeof(U);
+		if((int64)m_freePages * pageBytes < 64*1024)
+			return;
+		int32 keep = (16*1024) / pageBytes;
+		if(keep < 1) keep = 1;
+		int32 want = m_freePages - keep;
+		if(want > 64) want = 64;	// a bounded number of syscalls per call
+		if(want <= 0)
+			return;
+
+		int32 released = ReleaseFreePages(want);
+		if(released > 0)
+			debug("%s: %d KB given back\n", m_name, released * pageBytes / 1024);
+#endif
+	}
+
+	// Gives every wholly free page above the base pool back to the system. Called
+	// when the map is rebuilt; during play the pool trims itself (MaybeTrim).
 	void Trim(void){
 		if(!m_reserved)
 			return;
-		int32 firstPage = m_baseSize / m_entriesPerPage;
-		for(int32 p = firstPage; p < m_numPages; p++){
-			if(m_pageCommitted[p] && m_pageFree[p] >= m_entriesPerPage){
-				if(PoolDecommit(m_entries, (size_t)p*m_entriesPerPage*sizeof(U),
-				                (size_t)m_entriesPerPage*sizeof(U)))
-					m_pageCommitted[p] = 0;
-			}
-		}
+		ReleaseFreePages(m_freePages);
 	}
 	int32 GetSoftCap(void) const { return m_softCap; }
 
@@ -278,9 +385,14 @@ public:
 			m_capacity = 0;
 			m_reserved = false;
 			m_allocPtr = 0;
+			m_freePages = 0;
+			m_deletesSinceTrim = 0;
 		}
 	}
 	int32 GetSize(void) const { return m_size; }
+	// wholly free committed pages above the base pool: what a trim would return
+	int32 GetNumFreePages(void) const { return m_freePages; }
+	const char *GetName(void) const { return m_name; }
 
 	// m_allocPtr is kept as a lower bound of the lowest free slot: New moves it
 	// to the slot it just took, Delete moves it down to a slot that became free,
@@ -321,8 +433,7 @@ public:
 		m_allocPtr = i;
 		SetIsFree(m_allocPtr, false);
 		m_used++;
-		if(m_pageFree[i / m_entriesPerPage] > 0)
-			m_pageFree[i / m_entriesPerPage]--;
+		RemoveFreeFromPage(i / m_entriesPerPage);
 		SetId(m_allocPtr, GetId(m_allocPtr)+1);
 		return (T*)&m_entries[m_allocPtr];
 	}
@@ -344,8 +455,7 @@ public:
 		int idx = handle>>8;
 		if(GetIsFree(idx)){
 			m_used++;
-			if(m_pageFree[idx / m_entriesPerPage] > 0)
-				m_pageFree[idx / m_entriesPerPage]--;
+			RemoveFreeFromPage(idx / m_entriesPerPage);
 		}
 		SetIsFree(idx, false);
 		SetId(idx, handle & POOLFLAG_ID);
@@ -358,13 +468,12 @@ public:
 		if(!GetIsFree(i)){
 			m_used--;
 			// only an entry that was in use makes one more free slot
-			m_pageFree[i / m_entriesPerPage]++;
+			AddFreeToPage(i / m_entriesPerPage);
 		}
 		SetIsFree(i, true);
 		if(i < m_allocPtr)
 			m_allocPtr = i;
-
-
+		MaybeTrim();
 	}
 	T *GetSlot(int i){
 		return GetIsFree(i) ? nil : (T*)&m_entries[i];
@@ -409,6 +518,7 @@ public:
 		memcpy(m_flags, flags, sizeof(uint8)*n);
 		memcpy(m_entries, entries, sizeof(U)*n);
 		debug("Size copied:%d (%d of %d)\n", sizeof(U)*n, n, m_size);
+		RecomputePages();
 		m_allocPtr = 0;
 		ClearStorage(flags, entries);
 		debug("CopyBack:%d (/%d)\n", GetNoOfUsedSpaces(), m_size); /* Assumed inlining */

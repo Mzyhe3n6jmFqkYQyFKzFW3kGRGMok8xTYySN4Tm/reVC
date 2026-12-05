@@ -1314,7 +1314,12 @@ CModLoader::ProcessMapReload(void)
 		// table. Drop the queue and let it fill again from the new state.
 		CStreaming::FlushRequestList();
 	}
+	// The scenes are taken out of the world first and the sector lists are only
+	// swept at the end of this; a pool giving pages back in between would pull
+	// the memory of a just freed object out from under that sweep.
+	PoolSuspendAutoTrim(true);
 	CFileLoader::ReloadModScenes(levelReload);
+	PoolSuspendAutoTrim(false);
 	CheckModelTables("after the scenes");
 	if(levelReload){
 		// a level reload brings the collision back from the files as they are
