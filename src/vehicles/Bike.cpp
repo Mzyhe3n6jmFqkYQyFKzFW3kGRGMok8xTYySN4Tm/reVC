@@ -862,7 +862,7 @@ CBike::ProcessControl(void)
 					WheelState[BIKEWHEEL_FRONT] = WHEEL_STATE_NORMAL;
 			}else{
 				// Wheel in the air
-				m_aWheelSpeed[BIKEWHEEL_FRONT] *= 0.95f;
+				m_aWheelSpeed[BIKEWHEEL_FRONT] *= Pow(0.95f, CTimer::GetTimeStep());
 				m_aWheelRotation[BIKEWHEEL_FRONT] += m_aWheelSpeed[BIKEWHEEL_FRONT];
 			}
 		}
@@ -1006,7 +1006,7 @@ CBike::ProcessControl(void)
 					WheelState[BIKEWHEEL_FRONT] = WHEEL_STATE_NORMAL;
 			}else{
 				// Wheel in the air
-				m_aWheelSpeed[BIKEWHEEL_FRONT] *= 0.95f;
+				m_aWheelSpeed[BIKEWHEEL_FRONT] *= Pow(0.95f, CTimer::GetTimeStep());
 				m_aWheelRotation[BIKEWHEEL_FRONT] += m_aWheelSpeed[BIKEWHEEL_FRONT];
 			}
 		}

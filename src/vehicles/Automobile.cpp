@@ -1034,7 +1034,7 @@ CAutomobile::ProcessControl(void)
 							m_aWheelSpeed[CARWHEEL_FRONT_LEFT] += 0.1f;
 					}
 				}else{
-					m_aWheelSpeed[CARWHEEL_FRONT_LEFT] *= 0.95f;
+					m_aWheelSpeed[CARWHEEL_FRONT_LEFT] *= Pow(0.95f, CTimer::GetTimeStep());
 				}
 				m_aWheelRotation[CARWHEEL_FRONT_LEFT] += m_aWheelSpeed[CARWHEEL_FRONT_LEFT];
 			}
@@ -1048,7 +1048,7 @@ CAutomobile::ProcessControl(void)
 							m_aWheelSpeed[CARWHEEL_FRONT_RIGHT] += 0.1f;
 					}
 				}else{
-					m_aWheelSpeed[CARWHEEL_FRONT_RIGHT] *= 0.95f;
+					m_aWheelSpeed[CARWHEEL_FRONT_RIGHT] *= Pow(0.95f, CTimer::GetTimeStep());
 				}
 				m_aWheelRotation[CARWHEEL_FRONT_RIGHT] += m_aWheelSpeed[CARWHEEL_FRONT_RIGHT];
 			}
@@ -1193,7 +1193,7 @@ CAutomobile::ProcessControl(void)
 							m_aWheelSpeed[CARWHEEL_REAR_LEFT] += 0.1f;
 					}
 				}else{
-					m_aWheelSpeed[CARWHEEL_REAR_LEFT] *= 0.95f;
+					m_aWheelSpeed[CARWHEEL_REAR_LEFT] *= Pow(0.95f, CTimer::GetTimeStep());
 				}
 				m_aWheelRotation[CARWHEEL_REAR_LEFT] += m_aWheelSpeed[CARWHEEL_REAR_LEFT];
 			}
@@ -1209,7 +1209,7 @@ CAutomobile::ProcessControl(void)
 							m_aWheelSpeed[CARWHEEL_REAR_RIGHT] += 0.1f;
 					}
 				}else{
-					m_aWheelSpeed[CARWHEEL_REAR_RIGHT] *= 0.95f;
+					m_aWheelSpeed[CARWHEEL_REAR_RIGHT] *= Pow(0.95f, CTimer::GetTimeStep());
 				}
 				m_aWheelRotation[CARWHEEL_REAR_RIGHT] += m_aWheelSpeed[CARWHEEL_REAR_RIGHT];
 			}
@@ -1324,7 +1324,7 @@ CAutomobile::ProcessControl(void)
 							m_aWheelSpeed[CARWHEEL_FRONT_LEFT] += 0.1f;
 					}
 				}else{
-					m_aWheelSpeed[CARWHEEL_FRONT_LEFT] *= 0.95f;
+					m_aWheelSpeed[CARWHEEL_FRONT_LEFT] *= Pow(0.95f, CTimer::GetTimeStep());
 				}
 				m_aWheelRotation[CARWHEEL_FRONT_LEFT] += m_aWheelSpeed[CARWHEEL_FRONT_LEFT];
 			}
@@ -1338,7 +1338,7 @@ CAutomobile::ProcessControl(void)
 							m_aWheelSpeed[CARWHEEL_FRONT_RIGHT] += 0.1f;
 					}
 				}else{
-					m_aWheelSpeed[CARWHEEL_FRONT_RIGHT] *= 0.95f;
+					m_aWheelSpeed[CARWHEEL_FRONT_RIGHT] *= Pow(0.95f, CTimer::GetTimeStep());
 				}
 				m_aWheelRotation[CARWHEEL_FRONT_RIGHT] += m_aWheelSpeed[CARWHEEL_FRONT_RIGHT];
 			}
