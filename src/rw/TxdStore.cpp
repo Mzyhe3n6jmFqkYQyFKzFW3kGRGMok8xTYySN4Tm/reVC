@@ -13,7 +13,7 @@ void
 CTxdStore::Initialise(void)
 {
 	if(ms_pTxdPool == nil)
-		ms_pTxdPool = new CPool<TxdDef,TxdDef>(TXDSTORESIZE, "TexDictionary");
+		ms_pTxdPool = new CPool<TxdDef,TxdDef>(TXDSTORESIZE, "TexDictionary", TXD_RESERVE, 16);
 }
 
 void
@@ -28,7 +28,7 @@ CTxdStore::GameShutdown(void)
 {
 	int i;
 
-	for(i = 0; i < TXDSTORESIZE; i++){
+	for(i = 0; i < GetNumSlots(); i++){
 		TxdDef *def = GetSlot(i);
 		if(def && GetNumRefs(i) == 0)
 			RemoveTxdSlot(i);
@@ -39,11 +39,22 @@ int
 CTxdStore::AddTxdSlot(const char *name)
 {
 	TxdDef *def = ms_pTxdPool->New();
-	assert(def);
+	if(def == nil){
+		debug("txdstore: no slot left for %s\n", name);
+		return -1;
+	}
 	def->texDict = nil;
 	def->refCount = 0;
-	strcpy(def->name, name);
-	return ms_pTxdPool->GetJustIndex(def);
+	// the slot name is 20 bytes; a longer loose file name would run into what
+	// follows it
+	strncpy(def->name, name, sizeof(def->name)-1);
+	def->name[sizeof(def->name)-1] = '\0';
+
+	const int slot = ms_pTxdPool->GetJustIndex(def);
+	// commit the streaming entry for the new id; before this the id could be
+	// requested but its entry did not exist
+	CStreaming::InitTxdInfo(slot);
+	return slot;
 }
 
 void

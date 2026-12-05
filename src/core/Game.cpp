@@ -1300,7 +1300,7 @@ void CGame::TidyUpMemory(bool moveTextures, bool flushDraw)
 			}
 		int fontSlot = CTxdStore::FindTxdSlot("fonts");
 
-		for (int i = 0; i < TXDSTORESIZE; i++) {
+		for (int i = 0; i < CTxdStore::GetNumSlots(); i++) {
 			if (i == fontSlot ||
 				CTxdStore::GetSlot(i) == nil)
 				continue;
@@ -1366,7 +1366,7 @@ void CGame::ProcessTidyUpMemory(void)
 			if (CTxdStore::GetSlot(txdIndex))
 				txd = CTxdStore::GetSlot(txdIndex)->texDict;
 			txdIndex++;
-			if (txdIndex >= TXDSTORESIZE)
+			if (txdIndex >= CTxdStore::GetNumSlots())
 				txdIndex = 0;
 		} while (txd == nil);
 

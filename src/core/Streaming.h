@@ -5,9 +5,9 @@
 
 enum {
 	STREAM_OFFSET_TXD = MODELINFOSIZE,
-	STREAM_OFFSET_COL = STREAM_OFFSET_TXD+TXDSTORESIZE,
-	// the COL range keeps the address space for the reserve, so a COL slot the
-	// pool grows into later does not move the animation ids
+	// the TXD and COL ranges keep the address space for their reserve, so a
+	// slot the pool grows into later does not move the ids after it
+	STREAM_OFFSET_COL = STREAM_OFFSET_TXD+TXD_RESERVE,
 	STREAM_OFFSET_ANIM = STREAM_OFFSET_COL+COLSTORE_RESERVE,
 	NUMSTREAMINFO = STREAM_OFFSET_ANIM+NUMANIMBLOCKS
 };
@@ -89,6 +89,8 @@ public:
 	static CStreamingInfo *ms_aInfoForModel;
 	// Commits and clears the info entry of a COL slot that was just created.
 	static void InitColInfo(int32 slot);
+	// The same for a texture dictionary slot.
+	static void InitTxdInfo(int32 slot);
 	static CStreamingInfo ms_startLoadedList;
 	static CStreamingInfo ms_endLoadedList;
 	static CStreamingInfo ms_startRequestedList;
