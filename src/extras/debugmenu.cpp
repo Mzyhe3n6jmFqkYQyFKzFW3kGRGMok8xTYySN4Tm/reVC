@@ -1249,6 +1249,11 @@ RenderMemoryInfo(void)
 	ImGui::Text("  stream  %u MB", (uint32)(CStreaming::ms_memoryUsed / MB));
 	ImGui::Text("arena     %u / %u MB", (uint32)(PoolArenaUsed() / MB), (uint32)(PoolArenaTotal() / MB));
 	ImGui::Separator();
+	CPed *player = FindPlayerPed();
+	if(player){
+		CVector pos = player->GetPosition();
+		ImGui::Text("pos       %.1f  %.1f  %.1f", pos.x, pos.y, pos.z);
+	}
 	if(CPools::GetPtrNodePool()){
 		ImGui::Text("PtrNode   %d / %d", CPools::GetPtrNodePool()->GetNoOfUsedSpaces(), CPools::GetPtrNodePool()->GetSize());
 		ImGui::Text("EntryInfo %d / %d", CPools::GetEntryInfoNodePool()->GetNoOfUsedSpaces(), CPools::GetEntryInfoNodePool()->GetSize());
