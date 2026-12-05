@@ -153,9 +153,13 @@ void DebugMenuInit(void);
 void DebugMenuShutdown(void);
 void DebugMenuProcess(void);
 void DebugMenuRender(void);
-// Shown on its own, even with the menu closed; toggled in Debug > Memory window.
+// Windows that stay on screen with the menu closed, toggled in the Debug page.
+// Their state and position are kept in [Debug] in revc.toml.
 extern bool gbShowMemoryInfo;
 extern bool gbShowDebugInfo;
+extern bool gbShowPlayerInfo;
+void DebugWindowsLoadSettings(void);
+void DebugWindowsSaveSettings(void);
 bool DebugMenuActive(void);
 
 

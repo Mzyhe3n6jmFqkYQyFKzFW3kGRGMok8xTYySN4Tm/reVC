@@ -32,10 +32,6 @@ extern bool gbShowTimebars;
 #define gbShowTimebars false
 #endif
 
-#ifndef FINAL
-extern bool gbPrintMemoryUsage;
-#endif
-
 class CSprite2d;
 
 bool DoRWStuffStartOfFrame(int16 TopRed, int16 TopGreen, int16 TopBlue, int16 BottomRed, int16 BottomGreen, int16 BottomBlue, int16 Alpha);
@@ -68,10 +64,10 @@ extern bool gbNewRenderer;
 bool FredIsInFirstPersonCam(void);
 #endif
 
-#ifdef DRAW_GAME_VERSION_TEXT
-extern bool gbDrawVersionText;
-extern bool bDisplayPosn;
-#endif
+// The Debug window. debugmenu.cpp saves the position with the other settings;
+// main.cpp draws it because the zone table lives there.
+extern int32 gDebugInfoWindowX;
+extern int32 gDebugInfoWindowY;
 
 #ifdef NO_MOVIES
 extern bool gbNoMovies;

@@ -322,9 +322,11 @@ The game rewrites it, so hand-written comments are lost.
 
 `[Limits]` is the ceiling each store may grow to, not an initial size: every
 store starts at the Vice City count and only allocates past it when a mod or a
-map copy actually needs the entries. The values are read at startup, clamped to
-at least the Vice City count, and written back. Nothing here needs a rebuild:
-the stream id layout is computed from these same numbers.
+map copy actually needs the entries. The values are read at startup, clamped, and
+written back. Nothing here needs a rebuild: the stream id layout is computed from
+these same numbers. The pool entries (`MaxPtrNodes` ... `MaxColModels`) are soft
+caps: a pool may borrow up to four times its value from the budget before it
+stops growing.
 
 `[Budgets] TotalMB` is the shared pot every pool, store and zone list commits
 from, every RenderWare allocation included: the librw allocator keeps the size in
@@ -336,6 +338,18 @@ which allocation was refused, instead of each class hitting a different cap.
 `ReserveMB` is the address range those buffers are carved from; it costs no
 memory, only address space, and a store that does not fit falls back to its own
 reserve with a log line. `Debug` > `Log memory budget` prints both numbers.
+
+    [Debug]
+    DebugWindow = 1
+    MemoryWindow = 0
+    PlayerWindow = 0
+
+`Ctrl-M` opens the menu; the three windows stay on screen while it is closed and
+are toggled on the `Debug` page. Which of them is open is kept here, together
+with where each window was left, so the layout survives a restart. `Memory` holds
+nothing but memory numbers (budget, arena, store occupancy); frame time, build,
+position and zone are in `Debug`; speed, wanted level and the cheat string being
+typed are in `Player`.
 
 `reVC.ini` is read once on the first start after the switch and written back as
 TOML. The retail `gta_vc.set` is not read or written any more.

@@ -15,6 +15,9 @@
 #include "Weather.h"
 #include "Wanted.h"
 #include "templates.h"
+#include "TxdStore.h"
+#include "ColStore.h"
+#include "main.h"
 #include "Timer.h"
 #include "Streaming.h"
 #include <new>
@@ -26,6 +29,11 @@
 
 #include "imgui.h"
 #include "imgui_rw.h"
+
+// re3.cpp owns the settings file and the TOML parser.
+bool ReadIniIfExists(const char *cat, const char *key, bool *out);
+bool ReadIniIfExists(const char *cat, const char *key, int32 *out);
+void StoreIni(const char *cat, const char *key, int32 val);
 
 // ImGui's scalar widgets need the matching data type enum for the C++ type the
 // menu entries store.
@@ -1238,18 +1246,80 @@ RenderMenuImGui(Menu &menu)
  * engine's budget keeps, drawn with ImGui so a bright scene cannot wash them
  * out. */
 bool gbShowMemoryInfo;
-bool gbShowDebugInfo;
+// On to begin with: it is what replaced the frame and position the game font
+// used to draw, so the information should not disappear on the first run after
+// that overlay was removed.
+bool gbShowDebugInfo = true;
+bool gbShowPlayerInfo;
 
+// Where each window was last left. They are written to [Debug] with the rest of
+// the settings, so a layout survives a restart. The Debug window's position is
+// in main.cpp, next to the zone table it prints.
+static int32 sMenuX = 12, sMenuY = 40;
+static int32 sMemoryX = 12, sMemoryY = 40;
+static int32 sPlayerX = 12, sPlayerY = 420;
+
+static void
+RememberPosition(int32 *x, int32 *y)
+{
+	ImVec2 pos = ImGui::GetWindowPos();
+	*x = (int32)pos.x;
+	*y = (int32)pos.y;
+}
+
+void
+DebugWindowsLoadSettings(void)
+{
+	ReadIniIfExists("Debug", "MenuX", &sMenuX);
+	ReadIniIfExists("Debug", "MenuY", &sMenuY);
+	ReadIniIfExists("Debug", "MemoryWindow", &gbShowMemoryInfo);
+	ReadIniIfExists("Debug", "MemoryX", &sMemoryX);
+	ReadIniIfExists("Debug", "MemoryY", &sMemoryY);
+	ReadIniIfExists("Debug", "DebugWindow", &gbShowDebugInfo);
+	ReadIniIfExists("Debug", "DebugX", &gDebugInfoWindowX);
+	ReadIniIfExists("Debug", "DebugY", &gDebugInfoWindowY);
+	ReadIniIfExists("Debug", "PlayerWindow", &gbShowPlayerInfo);
+	ReadIniIfExists("Debug", "PlayerX", &sPlayerX);
+	ReadIniIfExists("Debug", "PlayerY", &sPlayerY);
+}
+
+void
+DebugWindowsSaveSettings(void)
+{
+	StoreIni("Debug", "MenuX", sMenuX);
+	StoreIni("Debug", "MenuY", sMenuY);
+	StoreIni("Debug", "MemoryWindow", gbShowMemoryInfo);
+	StoreIni("Debug", "MemoryX", sMemoryX);
+	StoreIni("Debug", "MemoryY", sMemoryY);
+	StoreIni("Debug", "DebugWindow", gbShowDebugInfo);
+	StoreIni("Debug", "DebugX", gDebugInfoWindowX);
+	StoreIni("Debug", "DebugY", gDebugInfoWindowY);
+	StoreIni("Debug", "PlayerWindow", gbShowPlayerInfo);
+	StoreIni("Debug", "PlayerX", sPlayerX);
+	StoreIni("Debug", "PlayerY", sPlayerY);
+}
+
+template<typename P>
+static void
+PoolRow(const char *name, P *pool)
+{
+	if(pool == nil)
+		return;
+	ImGui::Text("%-10s %6d / %d", name, pool->GetNoOfUsedSpaces(), pool->GetSize());
+}
+
+// Memory only: what the budget has committed, where it went, and how full each
+// store is. Everything that is not a number about memory lives in the Debug and
+// Player windows.
 static void
 RenderMemoryInfo(void)
 {
-	ImGui::SetNextWindowPos(ImVec2(12.0f, 40.0f), ImGuiCond_FirstUseEver);
+	ImGui::SetNextWindowPos(ImVec2((float)sMemoryX, (float)sMemoryY), ImGuiCond_FirstUseEver);
 	ImGui::SetNextWindowBgAlpha(0.85f);
 	ImGui::Begin("Memory", nil, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
+	RememberPosition(&sMemoryX, &sMemoryY);
 
 	const uint32 MB = 1024 * 1024;
-	ImGui::Text("frame     %.1f ms", CTimer::GetFrameDelta() * 1000.0f);
-	ImGui::Separator();
 	ImGui::Text("budget    %u / %u MB", (uint32)(PoolBudgetUsed() / MB), (uint32)(PoolBudgetTotal() / MB));
 	ImGui::Text("  pools   %u MB", (uint32)((PoolBudgetUsed() - PoolBudgetRwUsed()) / MB));
 	ImGui::Text("  rw      %u MB", (uint32)(PoolBudgetRwUsed() / MB));
@@ -1272,30 +1342,40 @@ RenderMemoryInfo(void)
 	}
 #endif
 	ImGui::Separator();
+	PoolRow("PtrNode", CPools::GetPtrNodePool());
+	PoolRow("EntryInfo", CPools::GetEntryInfoNodePool());
+	PoolRow("Ped", CPools::GetPedPool());
+	PoolRow("Vehicle", CPools::GetVehiclePool());
+	PoolRow("Building", CPools::GetBuildingPool());
+	PoolRow("Treadable", CPools::GetTreadablePool());
+	PoolRow("Object", CPools::GetObjectPool());
+	PoolRow("Dummy", CPools::GetDummyPool());
+	PoolRow("AudioScript", CPools::GetAudioScriptObjectPool());
+	PoolRow("ColModel", CPools::GetColModelPool());
+	ImGui::Text("%-10s %6d / %d", "TXD", CTxdStore::GetNumSlots(), CTxdStore::GetSlotCapacity());
+	ImGui::Text("%-10s %6d / %d", "COL", CColStore::GetNumSlots(), CColStore::GetSlotCapacity());
+	ImGui::End();
+}
+
+// Player state, none of it memory.
+static void
+RenderPlayerInfo(void)
+{
+	ImGui::SetNextWindowPos(ImVec2((float)sPlayerX, (float)sPlayerY), ImGuiCond_FirstUseEver);
+	ImGui::SetNextWindowBgAlpha(0.85f);
+	ImGui::Begin("Player", nil, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
+	RememberPosition(&sPlayerX, &sPlayerY);
+
 	CPed *player = FindPlayerPed();
 	if(player){
-		CVector pos = player->GetPosition();
-		ImGui::Text("pos       %.1f  %.1f  %.1f", pos.x, pos.y, pos.z);
 		ImGui::Text("speed     %.1f", FindPlayerSpeed().Magnitude());
 		CPlayerPed *pp = static_cast<CPlayerPed*>(player);
 		if(pp->m_pWanted)
 			ImGui::Text("wanted    %d", pp->m_pWanted->GetWantedLevel());
 	}
-	ImGui::Text("time      %02d:%02d   weather %d", CClock::GetHours(), CClock::GetMinutes(), CWeather::NewWeatherType);
-
-	// The cheat string the user types on the keyboard, on the same screen.
+	// The cheat string the user types on the keyboard.
 	if(CPad::KeyBoardCheatString[0])
 		ImGui::Text("cheat     %s", CPad::KeyBoardCheatString);
-	if(CPools::GetPtrNodePool()){
-		ImGui::Text("PtrNode   %d / %d", CPools::GetPtrNodePool()->GetNoOfUsedSpaces(), CPools::GetPtrNodePool()->GetSize());
-		ImGui::Text("EntryInfo %d / %d", CPools::GetEntryInfoNodePool()->GetNoOfUsedSpaces(), CPools::GetEntryInfoNodePool()->GetSize());
-		ImGui::Text("Ped       %d / %d", CPools::GetPedPool()->GetNoOfUsedSpaces(), CPools::GetPedPool()->GetSize());
-		ImGui::Text("Vehicle   %d / %d", CPools::GetVehiclePool()->GetNoOfUsedSpaces(), CPools::GetVehiclePool()->GetSize());
-		ImGui::Text("Building  %d / %d", CPools::GetBuildingPool()->GetNoOfUsedSpaces(), CPools::GetBuildingPool()->GetSize());
-		ImGui::Text("Object    %d / %d", CPools::GetObjectPool()->GetNoOfUsedSpaces(), CPools::GetObjectPool()->GetSize());
-		ImGui::Text("Dummy     %d / %d", CPools::GetDummyPool()->GetNoOfUsedSpaces(), CPools::GetDummyPool()->GetSize());
-		ImGui::Text("ColModel  %d / %d", CPools::GetColModelPool()->GetNoOfUsedSpaces(), CPools::GetColModelPool()->GetSize());
-	}
 	ImGui::End();
 }
 
@@ -1304,7 +1384,7 @@ DebugMenuRender(void)
 {
 	// No frame, and therefore no ImGui cursor, unless something of ours is on
 	// screen.
-	if(!menuInitialized || (!menuOn && !gbShowMemoryInfo && !gbShowDebugInfo))
+	if(!menuInitialized || (!menuOn && !gbShowMemoryInfo && !gbShowDebugInfo && !gbShowPlayerInfo))
 		return;
 
 	RwCamera *cam = RwCameraGetCurrentCamera();
@@ -1328,6 +1408,8 @@ DebugMenuRender(void)
 		extern void RenderDebugInfoImGui(void);
 		RenderDebugInfoImGui();
 	}
+	if(gbShowPlayerInfo)
+		RenderPlayerInfo();
 
 	if(menuOn){
 	char title[128];
@@ -1338,13 +1420,14 @@ DebugMenuRender(void)
 	else
 		sprintf(title, "(no player yet)");
 
-	ImGui::SetNextWindowPos(ImVec2(12.0f, 40.0f), ImGuiCond_FirstUseEver);
+	ImGui::SetNextWindowPos(ImVec2((float)sMenuX, (float)sMenuY), ImGuiCond_FirstUseEver);
 	ImGui::SetNextWindowSizeConstraints(ImVec2(480.0f, 240.0f),
 	                                    ImVec2(900.0f, screenHeight - 80.0f));
 	// A fixed window name: the ID is derived from it, and a title that changes
 	// with the player position would reset the tree state (and the window
 	// position) every frame.
 	ImGui::Begin("Debug Menu", nil, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
+	RememberPosition(&sMenuX, &sMenuY);
 	ImGui::TextUnformatted(title);
 	ImGui::Separator();
 	RenderMenuImGui(toplevel);

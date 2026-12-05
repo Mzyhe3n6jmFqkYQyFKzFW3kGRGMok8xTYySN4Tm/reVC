@@ -779,10 +779,17 @@ bool LoadINISettings()
 #ifdef FIX_SPRITES
 	ReadIniIfExists("Draw", "FixSprites", &CDraw::ms_bFixSprites);	
 #endif
-#ifdef DRAW_GAME_VERSION_TEXT
-	ReadIniIfExists("General", "DrawVersionText", &gbDrawVersionText);
+#ifdef DEBUGMENU
+	// which debug windows are open, and where they were left
+	DebugWindowsLoadSettings();
 #endif
-	ReadIniIfExists("General", "ShowPosition", &bDisplayPosn);
+	// The font overlays these used to switch are gone (the ImGui windows show
+	// the same numbers). Dropping the keys means the next save, which writes the
+	// whole document back, does not keep writing settings nothing reads.
+	if(toml::node *general = cfg.get("General"); general != nil && general->is_table()){
+		general->as_table()->erase("DrawVersionText");
+		general->as_table()->erase("ShowPosition");
+	}
 #ifdef NO_MOVIES
 	ReadIniIfExists("General", "NoMovies", &gbNoMovies);
 #endif
@@ -891,9 +898,8 @@ void SaveINISettings()
 #ifdef FIX_SPRITES
 	StoreIni("Draw", "FixSprites", CDraw::ms_bFixSprites);	
 #endif
-#ifdef DRAW_GAME_VERSION_TEXT
-	StoreIni("General", "DrawVersionText", gbDrawVersionText);
-	StoreIni("General", "ShowPosition", bDisplayPosn);
+#ifdef DEBUGMENU
+	DebugWindowsSaveSettings();
 #endif
 #ifdef NO_MOVIES
 	StoreIni("General", "NoMovies", gbNoMovies);
@@ -1416,18 +1422,15 @@ extern bool gbRenderWorld2;
 		DebugMenuAddVarBool8("Debug Render", "Don't Render Water", &gbDontRenderWater, nil);
 		
 		
-#ifdef DRAW_GAME_VERSION_TEXT
-		DebugMenuAddVarBool8("Debug", "Version Text", &gbDrawVersionText, nil);
 		DebugMenuAddVarBool8("Debug", "Memory window", (int8*)&gbShowMemoryInfo, nil);
-		DebugMenuAddVarBool8("Debug", "Debug info window", (int8*)&gbShowDebugInfo, nil);
-#endif
+		DebugMenuAddVarBool8("Debug", "Debug window", (int8*)&gbShowDebugInfo, nil);
+		DebugMenuAddVarBool8("Debug", "Player window", (int8*)&gbShowPlayerInfo, nil);
 		DebugMenuAddVarBool8("Debug", "Show DebugStuffInRelease", &gbDebugStuffInRelease, nil);
 #ifdef TIMEBARS
 		DebugMenuAddVarBool8("Debug", "Show Timebars", &gbShowTimebars, nil);
 #endif
 #ifndef FINAL
 		DebugMenuAddVarBool8("Debug", "Use debug render groups", &bDebugRenderGroups, nil);
-		DebugMenuAddVarBool8("Debug", "Print Memory Usage", &gbPrintMemoryUsage, nil);
 #ifdef USE_CUSTOM_ALLOCATOR
 		DebugMenuAddCmd("Debug", "Parse Heap", ParseHeap);
 		DebugMenuAddCmd("Debug", "Log memory budget", []{
@@ -1451,7 +1454,6 @@ extern bool gbRenderWorld2;
 #endif
 
 		DebugMenuAddCmd("Game", "Teleport to map copy", TeleportToMapCopy);
-		DebugMenuAddVarBool8("Game", "Show position", (int8*)&bDisplayPosn, nil);
 #ifdef MAP_ENHANCEMENTS
 		DebugMenuAddCmd("Game", "Teleport to map waypoint", TeleportToWaypoint);
 #endif

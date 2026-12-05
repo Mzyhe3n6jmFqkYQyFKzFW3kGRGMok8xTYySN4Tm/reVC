@@ -101,9 +101,6 @@ bool gbModelViewer;
 #ifdef TIMEBARS
 bool gbShowTimebars;
 #endif
-#ifdef DRAW_GAME_VERSION_TEXT
-bool gbDrawVersionText; // Our addition, we think it was always enabled on !MASTER builds
-#endif
 #ifdef NO_MOVIES
 bool gbNoMovies;
 #endif
@@ -129,10 +126,6 @@ void TheGame(void);
 void DebugMenuPopulate(void);
 #endif
 
-#ifndef FINAL
-bool gbPrintMemoryUsage;
-#endif
-
 #ifdef GTA_PS2
 #define WANT_TO_LOAD TheMemoryCard.m_bWantToLoad
 #define FOUND_GAME_TO_LOAD TheMemoryCard.b_FoundRecentSavedGameWantToLoad
@@ -153,7 +146,12 @@ bool gbNewRenderer;
 #endif
 
 bool bDisplayNumOfAtomicsRendered = false;
-bool bDisplayPosn = false;
+
+// Where the Debug window was last left. debugmenu.cpp writes it to [Debug] with
+// the rest of the settings; main.cpp owns the window because the zone table
+// lives here.
+int32 gDebugInfoWindowX = 12;
+int32 gDebugInfoWindowY = 260;
 
 #ifdef __MWERKS__
 void
@@ -531,7 +529,6 @@ Initialise3D(void *param)
 
 #ifndef MASTER
 	VarConsole.Add("Display number of atomics rendered", &bDisplayNumOfAtomicsRendered, true);
-	VarConsole.Add("Display posn and framerate", &bDisplayPosn, true);
 #endif
 
 	if (RsRwInitialize(param))
@@ -892,167 +889,44 @@ tZonePrint ZonePrint[] =
 	{ "WASHINBTM", "AC", CRect(-255.0f, -1200.0f,  500.0f, -1690.0f)}
 };
 
-void
-PrintMemoryUsage(void)
-{
-	if(CPools::GetPtrNodePool() == nil)
-		return;
-
-	// Readable on any scene: a dark plate first, then bright text with a
-	// shadow. The old version drew at 0.4 scale in grey with no background.
-	const float left = 22.0f;
-	const float top = 22.0f;
-	const float line = 12.0f;
-	float y = top + 4.0f;
-
-	CSprite2d::DrawRect(CRect(left - 8.0f, top - 8.0f, 400.0f, top + 4.0f + 14*line + 8.0f), CRGBA(0, 0, 0, 190));
-
-	CFont::SetFontStyle(FONT_BANK);
-	CFont::SetBackgroundOff();
-	CFont::SetScale(0.45f, 0.8f);
-	CFont::SetCentreOff();
-	CFont::SetCentreSize(640.0f);
-	CFont::SetJustifyOff();
-	CFont::SetPropOn();
-	CFont::SetColor(CRGBA(235, 235, 235, 255));
-	CFont::SetDropColor(CRGBA(0, 0, 0, 255));
-	CFont::SetDropShadowPosition(1);
-	CFont::SetBackGroundOnlyTextOff();
-
-#define MEMLINE(...) do { sprintf(gString, __VA_ARGS__); AsciiToUnicode(gString, gUString); CFont::PrintString(left, y, gUString); y += line; } while(0)
-
-	MEMLINE("Memory: %u / %u MB committed", (uint32)(PoolBudgetUsed()/(1024*1024)), (uint32)(PoolBudgetTotal()/(1024*1024)));
-	MEMLINE("Arena: %u / %u MB reserved", (uint32)(PoolArenaUsed()/(1024*1024)), (uint32)(PoolArenaTotal()/(1024*1024)));
-	MEMLINE("PtrNode: %d / %d", CPools::GetPtrNodePool()->GetNoOfUsedSpaces(), CPools::GetPtrNodePool()->GetSize());
-	MEMLINE("EntryInfo: %d / %d", CPools::GetEntryInfoNodePool()->GetNoOfUsedSpaces(), CPools::GetEntryInfoNodePool()->GetSize());
-	MEMLINE("Ped: %d / %d", CPools::GetPedPool()->GetNoOfUsedSpaces(), CPools::GetPedPool()->GetSize());
-	MEMLINE("Vehicle: %d / %d", CPools::GetVehiclePool()->GetNoOfUsedSpaces(), CPools::GetVehiclePool()->GetSize());
-	MEMLINE("Building: %d / %d", CPools::GetBuildingPool()->GetNoOfUsedSpaces(), CPools::GetBuildingPool()->GetSize());
-	MEMLINE("Treadable: %d / %d", CPools::GetTreadablePool()->GetNoOfUsedSpaces(), CPools::GetTreadablePool()->GetSize());
-	MEMLINE("Object: %d / %d", CPools::GetObjectPool()->GetNoOfUsedSpaces(), CPools::GetObjectPool()->GetSize());
-	MEMLINE("Dummy: %d / %d", CPools::GetDummyPool()->GetNoOfUsedSpaces(), CPools::GetDummyPool()->GetSize());
-	MEMLINE("AudioScript: %d / %d", CPools::GetAudioScriptObjectPool()->GetNoOfUsedSpaces(), CPools::GetAudioScriptObjectPool()->GetSize());
-	MEMLINE("TXD slots: %d / %d", CTxdStore::GetNumSlots(), CTxdStore::GetSlotCapacity());
-	MEMLINE("COL slots: %d / %d", CColStore::GetNumSlots(), CColStore::GetSlotCapacity());
-
-#undef MEMLINE
-
-	CFont::SetDropShadowPosition(0);
-}
-
-// The same numbers the game-font overlay prints (FPS, position, zone), in an
-// ImGui window that stays readable on a bright scene.
+// The debug window: the frame time, the build it came from, and the position
+// and zone the game-font overlay used to print, in one place a bright scene
+// cannot wash out.
 void
 RenderDebugInfoImGui(void)
 {
-	if(CWorld::Players[CWorld::PlayerInFocus].m_pPed == nil)
-		return;
-
-	CVector pos = FindPlayerCoors();
-	int32 ZoneId = ARRAY_SIZE(ZonePrint)-1;
-	for(int32 i = 0; i < ARRAY_SIZE(ZonePrint)-1; i++){
-		if(pos.x > ZonePrint[i].rect.left && pos.x < ZonePrint[i].rect.right &&
-		   pos.y > ZonePrint[i].rect.bottom && pos.y < ZonePrint[i].rect.top)
-			ZoneId = i;
-	}
-
-	ImGui::SetNextWindowPos(ImVec2(12.0f, 200.0f), ImGuiCond_FirstUseEver);
+	ImGui::SetNextWindowPos(ImVec2((float)gDebugInfoWindowX, (float)gDebugInfoWindowY), ImGuiCond_FirstUseEver);
 	ImGui::SetNextWindowBgAlpha(0.85f);
 	ImGui::Begin("Debug", nil, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
-	ImGui::Text("FPS %3d   X %.0f  Y %.0f  Z %.0f", (int32)FramesPerSecond, pos.x, pos.y, pos.z);
-	ImGui::Text("zone %s-%s", ZonePrint[ZoneId].name, ZonePrint[ZoneId].area);
+
+	ImVec2 window = ImGui::GetWindowPos();
+	gDebugInfoWindowX = (int32)window.x;
+	gDebugInfoWindowY = (int32)window.y;
+
+	ImGui::Text("fps       %3d   %.1f ms", (int32)FramesPerSecond, CTimer::GetFrameDelta() * 1000.0f);
+	ImGui::Text("time      %02d:%02d   weather %d", CClock::GetHours(), CClock::GetMinutes(), CWeather::NewWeatherType);
+	ImGui::Text("build     %s", g_GIT_SHA1);
+
+	if(CWorld::Players[CWorld::PlayerInFocus].m_pPed != nil){
+		CVector pos = FindPlayerCoors();
+		int32 ZoneId = ARRAY_SIZE(ZonePrint)-1;	// no zone
+		for(int32 i = 0; i < ARRAY_SIZE(ZonePrint)-1; i++){
+			if(pos.x > ZonePrint[i].rect.left && pos.x < ZonePrint[i].rect.right &&
+			   pos.y > ZonePrint[i].rect.bottom && pos.y < ZonePrint[i].rect.top)
+				ZoneId = i;
+		}
+		ImGui::Text("pos       %.0f  %.0f  %.0f", pos.x, pos.y, pos.z);
+		ImGui::Text("zone      %s-%s", ZonePrint[ZoneId].name, ZonePrint[ZoneId].area);
+	}
+
 	ImGui::End();
 }
 
+// The frame counter the window shows. It lived inside the font overlay, so it
+// stays here now that the overlay is gone.
 void
-DisplayGameDebugText()
+UpdateFrameStatistics(void)
 {
-	static bool bDisplayCheatStr = false; // custom
-
-#ifndef FINAL
-	{
-		SETTWEAKPATH("Debug");
-		TWEAKBOOL(bDisplayPosn);
-		TWEAKBOOL(bDisplayCheatStr);
-	}
-
-	if(gbPrintMemoryUsage)
-		PrintMemoryUsage();
-#endif
-
-	char str[200];
-	wchar ustr[200];
-
-#ifdef DRAW_GAME_VERSION_TEXT
-	wchar ver[200];
-
-	if(gbDrawVersionText) // This realtime switch is our thing
-	{
-
-#ifdef USE_OUR_VERSIONING
-	char verA[200];
-	sprintf(verA,
-#if defined _WIN32
-			"Win "
-#elif defined __linux__ && !defined ANDROID
-		    "Linux "
-#elif defined(ANDROID)
-            "Android "
-#elif defined __APPLE__
-		    "Mac OS X "
-#elif defined __FreeBSD__
-		    "FreeBSD "
-#else
-		    "Posix-compliant "
-#endif
-#if defined __LP64__ || defined _WIN64 || defined __aarch64__
-#if defined ANDROID
-            "arm64-v8a "
-#else
-			"64-bit "
-#endif
-#elif defined ANDROID
-            "armeabi-v7a "
-#else
-			"32-bit "
-#endif
-#if defined RW_D3D9
-		    "D3D9 "
-#elif defined RWLIBS
-		    "D3D8 "
-#elif defined RW_GL3
-		    "OpenGL "
-#endif
-#if defined AUDIO_OAL
-		    "OAL "
-#elif defined AUDIO_MSS
-		    "MSS "
-#endif
-#if defined _DEBUG || defined DEBUG
-		    "DEBUG "
-#endif
-		    "%.8s",
-		    g_GIT_SHA1);
-	AsciiToUnicode(verA, ver);
-	CFont::SetScale(SCREEN_SCALE_X(0.5f), SCREEN_SCALE_Y(0.7f));
-#else
-	AsciiToUnicode(version_name, ver);
-	CFont::SetScale(SCREEN_SCALE_X(0.5f), SCREEN_SCALE_Y(0.5f));
-#endif
-
-	CFont::SetPropOn();
-	CFont::SetBackgroundOff();
-	CFont::SetFontStyle(FONT_STANDARD);
-	CFont::SetCentreOff();
-	CFont::SetRightJustifyOff();
-	CFont::SetWrapx(SCREEN_WIDTH);
-	CFont::SetJustifyOff();
-	CFont::SetBackGroundOnlyTextOff();
-	CFont::SetColor(CRGBA(255, 108, 0, 255));
-	CFont::PrintString(SCREEN_SCALE_X(10.0f), SCREEN_SCALE_Y(10.0f), ver);
-	}
-#endif // #ifdef DRAW_GAME_VERSION_TEXT
-
 	FrameSamples++;
 #ifdef FIX_BUGS
 	// this is inaccurate with over 1000 fps
@@ -1064,72 +938,11 @@ DisplayGameDebugText()
 	FramesPerSecondCounter += 1000.0f / CTimer::GetTimeStepNonClippedInMilliseconds();
 	FramesPerSecond = FramesPerSecondCounter / FrameSamples;
 #endif
-	
-	if ( FrameSamples > 30 )
+
+	if(FrameSamples > 30)
 	{
 		FramesPerSecondCounter = 0.0f;
 		FrameSamples = 0;
-	}
-
-	if ( bDisplayPosn && CWorld::Players[CWorld::PlayerInFocus].m_pPed != nil )
-	{
-		CVector pos = FindPlayerCoors();
-		int32 ZoneId = ARRAY_SIZE(ZonePrint)-1; // no zone
-		
-		for ( int32 i = 0; i < ARRAY_SIZE(ZonePrint)-1; i++ )
-		{
-			if ( pos.x > ZonePrint[i].rect.left
-				&& pos.x < ZonePrint[i].rect.right
-				&& pos.y > ZonePrint[i].rect.bottom
-				&& pos.y < ZonePrint[i].rect.top )
-			{
-				ZoneId = i;
-			}
-		}
-
-		//NOTE: fps should be 30, but its 29 due to different fp2int conversion 
-		sprintf(str, "FPS:%3d  X:%4.0f Y:%4.0f Z:%4.0f  %s-%s", (int32)FramesPerSecond, pos.x, pos.y, pos.z,
-			ZonePrint[ZoneId].name, ZonePrint[ZoneId].area);
-
-		AsciiToUnicode(str, ustr);
-		
-		CFont::SetPropOn();
-		CFont::SetBackgroundOff();
-		CFont::SetScale(SCREEN_SCALE_X(0.6f), SCREEN_SCALE_Y(0.8f));
-		CFont::SetCentreOff();
-		CFont::SetRightJustifyOff();
-		CFont::SetJustifyOff();
-		CFont::SetBackGroundOnlyTextOff();
-		CFont::SetWrapx(SCREEN_STRETCH_X(DEFAULT_SCREEN_WIDTH));
-		CFont::SetFontStyle(FONT_STANDARD);
-		CFont::SetDropColor(CRGBA(0, 0, 0, 255));
-		CFont::SetDropShadowPosition(2);
-		CFont::SetColor(CRGBA(0, 0, 0, 255));
-		CFont::PrintString(41.0f, 41.0f, ustr);
-		
-		CFont::SetColor(CRGBA(205, 205, 0, 255));
-		CFont::PrintString(40.0f, 40.0f, ustr);
-	}
-
-	// custom
-	if (bDisplayCheatStr)
-	{
-		sprintf(str, "%s", CPad::KeyBoardCheatString);
-		AsciiToUnicode(str, ustr);
-
-		CFont::SetPropOn();
-		CFont::SetBackgroundOff();
-		CFont::SetScale(SCREEN_SCALE_X(0.6f), SCREEN_SCALE_Y(0.8f));
-		CFont::SetCentreOn();
-		CFont::SetBackGroundOnlyTextOff();
-		CFont::SetWrapx(SCREEN_STRETCH_X(DEFAULT_SCREEN_WIDTH));
-		CFont::SetFontStyle(FONT_STANDARD);
-
-		CFont::SetColor(CRGBA(0, 0, 0, 255));
-		CFont::PrintString(SCREEN_SCALE_X(DEFAULT_SCREEN_WIDTH * 0.5f)+2.f, SCREEN_SCALE_FROM_BOTTOM(20.0f)+2.f, ustr);
-
-		CFont::SetColor(CRGBA(255, 150, 225, 255));
-		CFont::PrintString(SCREEN_SCALE_X(DEFAULT_SCREEN_WIDTH * 0.5f), SCREEN_SCALE_FROM_BOTTOM(20.0f), ustr);
 	}
 }
 #endif
@@ -1434,7 +1247,7 @@ Render2dStuffAfterFade(void)
 {
 	PUSH_RENDERGROUP("Render2dStuffAfterFade");
 #ifndef MASTER
-	DisplayGameDebugText();
+	UpdateFrameStatistics();
 #endif
 
 #ifdef MOBILE_IMPROVEMENTS
