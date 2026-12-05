@@ -118,6 +118,7 @@ static std::map<std::string, int32> s_commandPriority;
 // set when the frontend menu changed a mod, so a save also writes that change
 // into the active profile instead of letting the profile undo it
 static int32 s_menuEdited = -1;
+static bool s_configDirty;
 
 static void
 NormalizePath(std::string &path)
@@ -1153,7 +1154,14 @@ CModLoader::Reload(void)
 	// ReloadLooseFile, one that stayed is reloaded if it changed on disk
 	std::vector<std::string> before = s_loosePaths;
 
-	SaveConfig();
+	// Only write the file when something changed it in the menu or a profile
+	// was picked. Writing it on every reload made the folder watcher see its own
+	// write and reload again three seconds later, for ever, which rebuilt the
+	// map scenes every few seconds.
+	if(s_configDirty || s_menuEdited >= 0){
+		SaveConfig();
+		s_configDirty = false;
+	}
 	ClearModData();
 	ScanMods();
 	LoadConfig();
@@ -1635,6 +1643,7 @@ CModLoader::SetModEnabled(int index, bool enabled)
 
 	// the menu changed the set of files, so rebuild it and keep the change
 	s_menuEdited = index;
+	s_configDirty = true;
 	Reload();
 }
 
@@ -1655,6 +1664,7 @@ CModLoader::SetModPriority(int index, int32 priority)
 	debug("mods: %s priority %d\n", s_mods[index].name.c_str(), priority);
 
 	s_menuEdited = index;
+	s_configDirty = true;
 	Reload();
 }
 
@@ -1693,6 +1703,7 @@ CModLoader::SelectProfile(int index)
 
 	s_profile = s_profileNames[index];
 	debug("mods: profile %s selected\n", s_profile.c_str());
+	s_configDirty = true;
 	Reload();
 	return true;
 }
