@@ -39,9 +39,8 @@ CColModelPool *CPools::ms_pColModelPool;
 
 bool ReadSettingFromFile(const char *file, const char *cat, const char *key, uint32 *out);
 
-// The pools grow from their base size into a reserve. The reserve may be set in
-// revc.toml [Limits]; the fallback is what the game used before, and the value
-// is kept between the minimum and eight times the fallback.
+// The value in [Limits] is a soft cap: the pool may borrow up to four times it
+// while the shared budget has room. The fallback is what the game used before.
 static int32
 PoolCapacity(const char *key, int32 fallback, int32 minimum)
 {
@@ -52,6 +51,12 @@ PoolCapacity(const char *key, int32 fallback, int32 minimum)
 		return (int32)value;
 	}
 	return fallback;
+}
+
+static int32
+PoolBorrowCeiling(int32 soft)
+{
+	return soft * 4;
 }
 
 void
@@ -69,25 +74,38 @@ CPools::Initialise(void)
 	if(mb > 32768) mb = 32768;
 	PoolBudgetSetTotal((size_t)mb * 1024 * 1024);
 	debug("memory budget: %u MB\n", mb);
-	ms_pPtrNodePool = new CCPtrNodePool(NUMPTRNODES, "PtrNode", PoolCapacity("MaxPtrNodes", NUMPTRNODES*16, NUMPTRNODES));
+	// The [Limits] number is the soft cap: the pool starts there and may borrow
+	// up to four times it while the shared budget has room.
+	int32 s;
+	s = PoolCapacity("MaxPtrNodes", NUMPTRNODES*16, NUMPTRNODES);
+	ms_pPtrNodePool = new CCPtrNodePool(NUMPTRNODES, "PtrNode", PoolBorrowCeiling(s), 0, s);
 	CHECKMEM("after CPtrNodePool");
-	ms_pEntryInfoNodePool = new CEntryInfoNodePool(NUMENTRYINFOS, "EntryInfoNode", PoolCapacity("MaxEntryInfos", NUMENTRYINFOS*16, NUMENTRYINFOS));
+	s = PoolCapacity("MaxEntryInfos", NUMENTRYINFOS*16, NUMENTRYINFOS);
+	ms_pEntryInfoNodePool = new CEntryInfoNodePool(NUMENTRYINFOS, "EntryInfoNode", PoolBorrowCeiling(s), 0, s);
 	CHECKMEM("after CEntryInfoNodePool");
-	ms_pPedPool = new CPedPool(NUMPEDS, "Peds", PoolCapacity("MaxPeds", NUMPEDS*8, NUMPEDS));
+	s = PoolCapacity("MaxPeds", NUMPEDS*8, NUMPEDS);
+	ms_pPedPool = new CPedPool(NUMPEDS, "Peds", PoolBorrowCeiling(s), 0, s);
 	CHECKMEM("after CPedPool");
-	ms_pVehiclePool = new CVehiclePool(NUMVEHICLES, "Vehicles", PoolCapacity("MaxVehicles", NUMVEHICLES*8, NUMVEHICLES));
+	s = PoolCapacity("MaxVehicles", NUMVEHICLES*8, NUMVEHICLES);
+	ms_pVehiclePool = new CVehiclePool(NUMVEHICLES, "Vehicles", PoolBorrowCeiling(s), 0, s);
 	CHECKMEM("after CVehiclePool");
-	ms_pBuildingPool = new CBuildingPool(NUMBUILDINGS, "Buildings", PoolCapacity("MaxBuildings", NUMBUILDINGS*16, NUMBUILDINGS));
+	s = PoolCapacity("MaxBuildings", NUMBUILDINGS*16, NUMBUILDINGS);
+	ms_pBuildingPool = new CBuildingPool(NUMBUILDINGS, "Buildings", PoolBorrowCeiling(s), 0, s);
 	CHECKMEM("after CBuildingPool");
-	ms_pTreadablePool = new CTreadablePool(NUMTREADABLES, "Treadables", PoolCapacity("MaxTreadables", 128, NUMTREADABLES));
+	s = PoolCapacity("MaxTreadables", 128, NUMTREADABLES);
+	ms_pTreadablePool = new CTreadablePool(NUMTREADABLES, "Treadables", PoolBorrowCeiling(s), 0, s);
 	CHECKMEM("after CTreadablePool");
-	ms_pObjectPool = new CObjectPool(NUMOBJECTS, "Objects", PoolCapacity("MaxObjects", NUMOBJECTS*16, NUMOBJECTS));
+	s = PoolCapacity("MaxObjects", NUMOBJECTS*16, NUMOBJECTS);
+	ms_pObjectPool = new CObjectPool(NUMOBJECTS, "Objects", PoolBorrowCeiling(s), 0, s);
 	CHECKMEM("after CObjectPool");
-	ms_pDummyPool = new CDummyPool(NUMDUMMIES, "Dummys", PoolCapacity("MaxDummies", NUMDUMMIES*16, NUMDUMMIES));
+	s = PoolCapacity("MaxDummies", NUMDUMMIES*16, NUMDUMMIES);
+	ms_pDummyPool = new CDummyPool(NUMDUMMIES, "Dummys", PoolBorrowCeiling(s), 0, s);
 	CHECKMEM("after CDummyPool");
-	ms_pAudioScriptObjectPool = new CAudioScriptObjectPool(NUMAUDIOSCRIPTOBJECTS, "AudioScriptObj", PoolCapacity("MaxAudioScriptObjects", NUMAUDIOSCRIPTOBJECTS*8, NUMAUDIOSCRIPTOBJECTS));
+	s = PoolCapacity("MaxAudioScriptObjects", NUMAUDIOSCRIPTOBJECTS*8, NUMAUDIOSCRIPTOBJECTS);
+	ms_pAudioScriptObjectPool = new CAudioScriptObjectPool(NUMAUDIOSCRIPTOBJECTS, "AudioScriptObj", PoolBorrowCeiling(s), 0, s);
 	CHECKMEM("after cAudioScriptObjectPool");
-	ms_pColModelPool = new CColModelPool(NUMCOLMODELS, "ColModel", PoolCapacity("MaxColModels", NUMCOLMODELS*8, NUMCOLMODELS));
+	s = PoolCapacity("MaxColModels", NUMCOLMODELS*8, NUMCOLMODELS);
+	ms_pColModelPool = new CColModelPool(NUMCOLMODELS, "ColModel", PoolBorrowCeiling(s), 0, s);
 	CHECKMEM("after pools");
 	POP_MEMID();
 }

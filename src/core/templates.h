@@ -104,6 +104,11 @@ class CPool
 	int32  m_storedSize = 0;
 	bool   m_reserved;
 	int32  m_growChunk = GROW_CHUNK;
+	// The soft cap is what [Limits] asks for; the pool may grow past it into
+	// the capacity while the shared budget has room, and says so once.
+	int32  m_softCap;
+	bool   m_softLogged;
+	const char *m_name;
 
 	// Commit [from, to) so the extra slots can be used. Memory is reserved up
 	// front and only becomes real when the pool actually grows into it.
@@ -124,9 +129,12 @@ class CPool
 	static const int32 GROW_CHUNK = 2048;
 
 public:
-	CPool(int32 size, const char *name, int32 capacity = 0, int32 growChunk = 0){
+	CPool(int32 size, const char *name, int32 capacity = 0, int32 growChunk = 0, int32 softCap = 0){
 		if(capacity < size) capacity = size;
 		if(growChunk > 0) m_growChunk = growChunk;
+		m_name = name;
+		m_softCap = softCap > 0 ? softCap : capacity;
+		m_softLogged = false;
 		m_capacity = capacity;
 		m_size = size;
 		m_allocPtr = -1;
@@ -166,6 +174,7 @@ public:
 	}
 
 	int32 GetCapacity(void) const { return m_capacity; }
+	int32 GetSoftCap(void) const { return m_softCap; }
 
 	int GetId(int i) const
 	{
@@ -226,6 +235,10 @@ public:
 	T *New(void){
 		int32 i = FindFreeSlot();
 		if(i < 0){
+			if(m_size >= m_softCap && !m_softLogged){
+				debug("%s: past its soft cap of %d, borrowing from the budget\n", m_name, m_softCap);
+				m_softLogged = true;
+			}
 			if(!Grow())
 				return nil;
 			i = FindFreeSlot();

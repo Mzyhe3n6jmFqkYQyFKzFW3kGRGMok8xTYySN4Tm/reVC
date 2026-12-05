@@ -461,8 +461,16 @@ CStreaming::Init2(void)
 void
 CStreaming::Init(void)
 {
-	// a pool that runs out of budget asks streaming to drop what it can first
-	PoolBudgetSetEvict([](size_t bytes){ CStreaming::MakeSpaceFor((int32)bytes); });
+	// A pool that runs out of budget asks streaming to drop a few models first.
+	// Bounded on purpose: growing a pool should not stall the frame on a whole
+	// eviction sweep, so a later commit frees the next batch if this was not
+	// enough.
+	PoolBudgetSetEvict([](size_t bytes){
+		(void)bytes;
+		for(int32 i = 0; i < 8; i++)
+			if(!CStreaming::RemoveLeastUsedModel(0))
+				break;
+	});
 #ifdef USE_TXD_CDIMAGE
 	if(!CanVideoCardDoDXT()){
 		int txdHandle = CFileMgr::OpenFile("MODELS\\TXD.IMG", "r");
