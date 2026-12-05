@@ -27,6 +27,14 @@ void PoolBudgetSetTotal(size_t bytes)
 size_t PoolBudgetTotal(void) { return s_budgetTotal; }
 size_t PoolBudgetUsed(void) { return s_budgetUsed; }
 
+// librw calls this for every Rw allocation through the wrapper in engine.cpp.
+void PoolBudgetAccount(int64 delta);
+
+extern "C" void PoolBudgetAccountRw(long long delta)
+{
+	PoolBudgetAccount((int64)delta);
+}
+
 void PoolBudgetAccount(int64 delta)
 {
 	if (delta > 0)
