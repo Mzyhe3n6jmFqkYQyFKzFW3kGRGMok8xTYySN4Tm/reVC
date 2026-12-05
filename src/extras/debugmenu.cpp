@@ -1116,7 +1116,12 @@ DebugMenuProcess(void)
 	if(!menuOn)
 		return;
 
-	pad->DisablePlayerControls = 1;
+	// Do not set DisablePlayerControls here. Every car, AI ones included, is
+	// driven through pad 0, and the car controller brakes when pad 0 reports
+	// that the player is not in control, which stopped all traffic. Clearing
+	// the pad state only stops the player from walking while the menu is open.
+	pad->NewState.Clear();
+	pad->OldState.Clear();
 	// TODO: this could happen earlier
 	if(!menuInitialized)
 		DebugMenuInit();
