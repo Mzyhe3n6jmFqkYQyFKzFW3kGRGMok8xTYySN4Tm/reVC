@@ -35,6 +35,8 @@
 #include "FileLoader.h"
 #include "User.h"
 #include "sampman.h"
+#include "Gps.h"
+#include "toml.hpp"
 
 // Similar story to Hud.cpp:
 // Game has colors inlined in code.
@@ -55,6 +57,15 @@ const CRGBA SCROLLBAR_COLOR = LABEL_COLOR;
 
 #define MAP_MIN_SIZE 162.f
 #define MAP_SIZE_TO_ALLOW_X_MOVE 297.f
+// How small the picture may get when zoomed out; the world is much bigger than
+// Vice City, so the window has to be able to show a lot more than 4000 units.
+#define MAP_ZOOM_OUT_SIZE 20.f
+
+// The game's pause menu picture of Vice City covers this many world units, in
+// the same rectangle the radar tiles cover. A copy of the map is the same
+// picture at another offset.
+#define MENU_MAP_PICTURE_SIZE 4000.0f
+#define MENU_MAP_MAX_PICTURES 32
 
 #define MAX_VISIBLE_LIST_ROW 30
 #define SCROLLBAR_MAX_HEIGHT 263.0f // not in end result
@@ -459,6 +470,14 @@ CMenuManager::SwitchToNewScreen(int8 screen)
 
 	if (m_nCurrScreen == MENUPAGE_CHOOSE_SAVE_SLOT)
 		m_nCurrOption = 8;
+	if (m_nCurrScreen == MENUPAGE_MAP) {
+		// The map is a window on the world and the world is bigger than Vice
+		// City, so it opens where the player is instead of on the old picture.
+		const CVector &pos = FindPlayerCentreOfWorld_NoSniperShift();
+		m_fMapWorldX = pos.x;
+		m_fMapWorldY = pos.y;
+		m_fMapSize = MENU_Y(162.0f);
+	}
 	m_nMenuFadeAlpha = 0;
 	m_nOptionHighlightTransitionBlend = 0;
 	m_LastScreenSwitch = CTimer::GetTimeInMillisecondsPauseMode();
@@ -531,6 +550,8 @@ CMenuManager::CMenuManager()
 	m_fMapSize = MENU_Y(162.0f); // Y because of HOR+
 	m_fMapCenterX = MENU_X_LEFT_ALIGNED(320.0f);
 	m_fMapCenterY = MENU_Y(225.0f);
+	m_fMapWorldX = 0.0f;
+	m_fMapWorldY = 0.0f;
 	DMAudio.SetMusicMasterVolume(m_PrefsMusicVolume);
 	DMAudio.SetEffectsMasterVolume(m_PrefsSfxVolume);
 
@@ -578,6 +599,8 @@ CMenuManager::Initialise(void)
 	m_fMapSize = MENU_Y(162.0f); // Y because of HOR+
 	m_fMapCenterX = MENU_X_LEFT_ALIGNED(320.0f);
 	m_fMapCenterY = MENU_Y(225.0f);
+	m_fMapWorldX = 0.0f;
+	m_fMapWorldY = 0.0f;
 	CPad::StopPadsShaking();
 #ifdef MISSION_REPLAY
 	if (!m_OnlySaveMenu) {
@@ -3446,147 +3469,87 @@ CMenuManager::AdditionalOptionInput(bool &goBack)
 	switch (m_nCurrScreen) {
 		case MENUPAGE_MAP:
 		{
-			static uint32 lastMapTick = 0;
+			// The map is a window on the world, so the input moves the window and
+			// not a picture of Vice City around the screen.
+			const float zoomStep = 1.25f;
+			const float zoomLimit = MENU_Y(4000.0f);
 
-			// FIX: All those macros were hardcoded values originally.
+			static bool justResetPointer = false;
 
-#ifndef MAP_ENHANCEMENTS
-			if (CPad::GetPad(0)->GetMouseWheelUpJustDown() || CPad::GetPad(0)->GetMouseWheelUpJustUp() || CPad::GetPad(0)->GetPageUp() || CPad::GetPad(0)->GetRightShoulder1()) {
-				if (CTimer::GetTimeInMillisecondsPauseMode() - lastMapTick > 10) {
-					m_fMapSize = Min(MENU_Y(1000.0f), m_fMapSize + MENU_Y(15.f));
-				}
+			const float cursorX = m_bShowMouse ? (float)m_nMousePosX : SCREEN_WIDTH * 0.5f;
+			const float cursorY = m_bShowMouse ? (float)m_nMousePosY : SCREEN_HEIGHT * 0.5f;
+
+			float pixelsPerUnit = 2.0f * m_fMapSize / MENU_MAP_PICTURE_SIZE;
+
+			CVector2D worldAtCursor;
+			CRadar::MenuMapScreenToWorld(worldAtCursor, CVector2D(cursorX, cursorY));
+
+			const bool zoomIn = CPad::GetPad(0)->GetMouseWheelUpJustDown() || CPad::GetPad(0)->GetMouseWheelUpJustUp() ||
+				CPad::GetPad(0)->GetPageUp() || CPad::GetPad(0)->GetRightShoulder1();
+			const bool zoomOut = CPad::GetPad(0)->GetMouseWheelDownJustDown() || CPad::GetPad(0)->GetMouseWheelDownJustUp() ||
+				CPad::GetPad(0)->GetPageDown() || CPad::GetPad(0)->GetRightShoulder2();
+
+			if (zoomIn || zoomOut) {
+				m_fMapSize = Clamp(zoomIn ? m_fMapSize * zoomStep : m_fMapSize / zoomStep, MENU_Y(MAP_ZOOM_OUT_SIZE), zoomLimit);
+
+				// keep the place under the cursor under the cursor
+				const float newPixelsPerUnit = 2.0f * m_fMapSize / MENU_MAP_PICTURE_SIZE;
+				m_fMapWorldX = worldAtCursor.x - (cursorX - SCREEN_WIDTH * 0.5f) / newPixelsPerUnit;
+				m_fMapWorldY = worldAtCursor.y + (cursorY - SCREEN_HEIGHT * 0.5f) / newPixelsPerUnit;
 			}
-			if (CPad::GetPad(0)->GetMouseWheelDownJustDown() || CPad::GetPad(0)->GetMouseWheelDownJustUp() || CPad::GetPad(0)->GetPageDown() || CPad::GetPad(0)->GetRightShoulder2()) {
-				if (CTimer::GetTimeInMillisecondsPauseMode() - lastMapTick > 10) {
-					if (m_fMapSize > MENU_Y(MAP_MIN_SIZE)) {
-						if (m_fMapCenterY > SCREEN_HEIGHT/2)
-							m_fMapCenterY -= (m_fMapCenterY - SCREEN_HEIGHT/2) / ((m_fMapSize - MENU_Y(MAP_MIN_SIZE)) * 1/15.f);
 
-						if (m_fMapCenterY < SCREEN_HEIGHT/2)
-							m_fMapCenterY += (SCREEN_HEIGHT/2 - m_fMapCenterY) / ((m_fMapSize - MENU_Y(MAP_MIN_SIZE)) * 1/15.f);
-
-						if (m_fMapCenterX > SCREEN_WIDTH/2)
-							m_fMapCenterX -= (m_fMapCenterX - SCREEN_WIDTH/2) / ((m_fMapSize - MENU_X(MAP_MIN_SIZE)) * 1/15.f);
-
-						if (m_fMapCenterX < SCREEN_WIDTH/2)
-							m_fMapCenterX += (SCREEN_WIDTH/2 - m_fMapCenterX) / ((m_fMapSize - MENU_X(MAP_MIN_SIZE)) * 1/15.f);
-
-						m_fMapSize = Max(MENU_Y(MAP_MIN_SIZE), m_fMapSize - MENU_Y(15.f));
-						m_fMapCenterX = Clamp(m_fMapCenterX, SCREEN_WIDTH/2 - (m_fMapSize - MENU_X(MAP_MIN_SIZE)), m_fMapSize - MENU_X(MAP_MIN_SIZE) + SCREEN_WIDTH/2);
-						m_fMapCenterY = Clamp(m_fMapCenterY, SCREEN_HEIGHT/2 - (m_fMapSize - MENU_Y(MAP_MIN_SIZE)), m_fMapSize - MENU_Y(MAP_MIN_SIZE) + SCREEN_HEIGHT/2);
-					} else {
-						m_fMapSize = MENU_Y(MAP_MIN_SIZE);
-					}
-				}
-			}
-#else
-			// Adding marker
+			// Adding a marker: anywhere in the world, not just on Vice City.
 			if (m_nMenuFadeAlpha == 255) {
 				if (CPad::GetPad(0)->GetRightMouseJustDown() || CPad::GetPad(0)->GetCrossJustDown()) {
-					if (mapCrosshair.y > m_fMapCenterY - m_fMapSize && mapCrosshair.y < m_fMapCenterY + m_fMapSize &&
-						mapCrosshair.x > m_fMapCenterX - m_fMapSize && mapCrosshair.x < m_fMapCenterX + m_fMapSize) {
-
-						// Don't ask me the meanings, I don't know. Found them by trying
-						float diffX = m_fMapCenterX - m_fMapSize, diffY = m_fMapCenterY - m_fMapSize;
-						float x = ((mapCrosshair.x - diffX) / (m_fMapSize * 2)) * (WORLD_SIZE_X / MENU_MAP_WIDTH_SCALE) - (WORLD_SIZE_X / 2 + MENU_MAP_LEFT_OFFSET * MENU_MAP_LENGTH_UNIT);
-						float y = (WORLD_SIZE_Y / 2 - MENU_MAP_TOP_OFFSET * MENU_MAP_LENGTH_UNIT) - ((mapCrosshair.y - diffY) / (m_fMapSize * 2)) * (WORLD_SIZE_Y / MENU_MAP_HEIGHT_SCALE);
-						CRadar::ToggleTargetMarker(x, y);
-						DMAudio.PlayFrontEndSound(SOUND_FRONTEND_ENTER_OR_ADJUST, 0);
-					}
+					CVector2D world;
+					CRadar::MenuMapScreenToWorld(world, CVector2D(cursorX, cursorY));
+					CRadar::ToggleTargetMarker(world.x, world.y);
+					DMAudio.PlayFrontEndSound(SOUND_FRONTEND_ENTER_OR_ADJUST, 0);
 				}
 			}
 
-			if (CPad::GetPad(0)->GetMouseWheelDown() || CPad::GetPad(0)->GetPageDown() || CPad::GetPad(0)->GetRightShoulder2()) {
-				if (CPad::GetPad(0)->GetMouseWheelDown() && m_fMapSize > MENU_X(MAP_SIZE_TO_ALLOW_X_MOVE))
-					ZOOM(mapCrosshair.x, mapCrosshair.y, false);
-				else
-					ZOOM(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2, false);
-
-			} else if (CPad::GetPad(0)->GetMouseWheelUp() || CPad::GetPad(0)->GetPageUp() || CPad::GetPad(0)->GetRightShoulder1()) {
-				if (CPad::GetPad(0)->GetMouseWheelUp())
-					ZOOM(mapCrosshair.x, mapCrosshair.y, true);
-				else
-					ZOOM(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2, true);
-			}
-			
-			static bool justResetPointer = false;
 			if (CPad::GetPad(0)->GetLeftMouse()) {
 				if (!justResetPointer) {
-					m_fMapCenterX += m_nMousePosX - m_nMouseOldPosX;
-					m_fMapCenterY += m_nMousePosY - m_nMouseOldPosY;
-					m_fMapCenterX = Clamp(m_fMapCenterX, SCREEN_WIDTH/2 - (m_fMapSize - MENU_X(MAP_MIN_SIZE)), m_fMapSize - MENU_X(MAP_MIN_SIZE) + SCREEN_WIDTH/2);
-					m_fMapCenterY = Clamp(m_fMapCenterY, SCREEN_HEIGHT/2 - (m_fMapSize - MENU_Y(MAP_MIN_SIZE)), m_fMapSize - MENU_Y(MAP_MIN_SIZE) + SCREEN_HEIGHT/2);
+					m_fMapWorldX -= (m_nMousePosX - m_nMouseOldPosX) / pixelsPerUnit;
+					m_fMapWorldY += (m_nMousePosY - m_nMouseOldPosY) / pixelsPerUnit;
 				}
 				justResetPointer = false;
+			} else {
+				// Keys and pads pan a fixed number of screen pixels, so the speed
+				// does not change with the zoom.
+				const float pan = 12.0f / pixelsPerUnit;
 
-			} else
-#undef ZOOM
-#endif
-
-			{
-				// This is else block of GetLeftMouse() if MAP_ENHANCEMENTS defined, so all of GetLeftMouse() conditions below being rendered useless. 
-
-				if (CPad::GetPad(0)->GetLeftMouse() && m_nMousePosY < m_nMouseOldPosY || CPad::GetPad(0)->GetUp() ||
-					CPad::GetPad(0)->GetDPadUp() || CPad::GetPad(0)->GetAnalogueUpDown() < 0) {
-					if (CTimer::GetTimeInMillisecondsPauseMode() - lastMapTick > 10) {
-						if ((m_fMapSize - MENU_Y(MAP_MIN_SIZE)) + SCREEN_HEIGHT/2 > m_fMapCenterY)
-							m_fMapCenterY += MENU_Y(15.f);
-						m_bShowMouse = false;
-					}				
+				if (CPad::GetPad(0)->GetUp() || CPad::GetPad(0)->GetDPadUp() || CPad::GetPad(0)->GetAnalogueUpDown() < 0) {
+					m_fMapWorldY += pan;
+					m_bShowMouse = false;
 				}
-
-				if (CPad::GetPad(0)->GetLeftMouse() && m_nMousePosY > m_nMouseOldPosY || CPad::GetPad(0)->GetDown() ||
-					CPad::GetPad(0)->GetDPadDown() || CPad::GetPad(0)->GetAnalogueUpDown() > 0) {
-					if (CTimer::GetTimeInMillisecondsPauseMode() - lastMapTick > 10) {
-						if (SCREEN_HEIGHT/2 - (m_fMapSize - MENU_Y(MAP_MIN_SIZE)) < m_fMapCenterY)
-							m_fMapCenterY -= MENU_Y(15.f);
-						m_bShowMouse = false;
-					}				
+				if (CPad::GetPad(0)->GetDown() || CPad::GetPad(0)->GetDPadDown() || CPad::GetPad(0)->GetAnalogueUpDown() > 0) {
+					m_fMapWorldY -= pan;
+					m_bShowMouse = false;
 				}
-
-				if (CPad::GetPad(0)->GetLeftMouse() && m_nMousePosX < m_nMouseOldPosX || CPad::GetPad(0)->GetLeft() ||
-					CPad::GetPad(0)->GetDPadLeft() || CPad::GetPad(0)->GetAnalogueLeftRight() < 0) {
-					if (CTimer::GetTimeInMillisecondsPauseMode() - lastMapTick > 10) {
-						if (m_fMapSize > MENU_X(MAP_SIZE_TO_ALLOW_X_MOVE) && m_fMapSize - MENU_X(MAP_MIN_SIZE) + SCREEN_WIDTH/2 > m_fMapCenterX)
-							m_fMapCenterX += MENU_X(15.f);
-						m_bShowMouse = false;
-					}				
+				if (CPad::GetPad(0)->GetLeft() || CPad::GetPad(0)->GetDPadLeft() || CPad::GetPad(0)->GetAnalogueLeftRight() < 0) {
+					m_fMapWorldX -= pan;
+					m_bShowMouse = false;
 				}
-
-				if (CPad::GetPad(0)->GetLeftMouseJustUp()) {
-					// The coordinates in aScreens->MENUPAGE_MAP.
-					if (m_nMousePosX > MENU_X_LEFT_ALIGNED(60.0f) && m_nMousePosX < MENU_X_LEFT_ALIGNED(140.0f)) {
-						if (m_nMousePosY > MENU_Y(375.0f) && m_nMousePosY < MENU_Y(400.0f)) {
-								m_nHoverOption = HOVEROPTION_RANDOM_ITEM;
-								goBack = true;
-						}
-					}
-				}
-
-				if (CPad::GetPad(0)->GetLeftMouse() && m_nMousePosX > m_nMouseOldPosX || CPad::GetPad(0)->GetRight() ||
-					CPad::GetPad(0)->GetDPadRight() || CPad::GetPad(0)->GetAnalogueLeftRight() > 0) {
-					if (CTimer::GetTimeInMillisecondsPauseMode() - lastMapTick > 10) {
-						if (m_fMapSize > MENU_X(MAP_SIZE_TO_ALLOW_X_MOVE) && SCREEN_WIDTH/2 - (m_fMapSize - MENU_X(MAP_MIN_SIZE)) < m_fMapCenterX)
-							m_fMapCenterX -= MENU_X(15.f);
-						m_bShowMouse = false;
-					}				
+				if (CPad::GetPad(0)->GetRight() || CPad::GetPad(0)->GetDPadRight() || CPad::GetPad(0)->GetAnalogueLeftRight() > 0) {
+					m_fMapWorldX += pan;
+					m_bShowMouse = false;
 				}
 			}
 
-
-			if (CTimer::GetTimeInMillisecondsPauseMode() - lastMapTick > 10)
-				lastMapTick = CTimer::GetTimeInMillisecondsPauseMode();
-
-#ifndef MAP_ENHANCEMENTS
-			if (CPad::GetPad(0)->GetLeftMouseJustUp())
-				CentreMousePointer();
-#endif
+			if (CPad::GetPad(0)->GetLeftMouseJustUp()) {
+				// The coordinates in aScreens->MENUPAGE_MAP.
+				if (m_nMousePosX > MENU_X_LEFT_ALIGNED(60.0f) && m_nMousePosX < MENU_X_LEFT_ALIGNED(140.0f)) {
+					if (m_nMousePosY > MENU_Y(375.0f) && m_nMousePosY < MENU_Y(400.0f)) {
+						m_nHoverOption = HOVEROPTION_RANDOM_ITEM;
+						goBack = true;
+					}
+				}
+			}
 
 			if (CPad::GetPad(0)->GetLeftMouse()) {
 				if (m_nMousePosX < SCREEN_STRETCH_X(20.0f) || m_nMousePosX > SCREEN_STRETCH_X(620.0f) || m_nMousePosY < SCREEN_STRETCH_Y(20.0f) || m_nMousePosY > SCREEN_STRETCH_Y(428.0f)) {
-#ifdef MAP_ENHANCEMENTS
 					justResetPointer = true;
-#endif
 					CentreMousePointer();
 				}
 			}
@@ -5711,61 +5674,113 @@ CMenuManager::DrawQuitGameScreen(void)
 	m_AllowNavigation = false;
 }
 
+static CVector2D MenuMapPictures[MENU_MAP_MAX_PICTURES];
+static int32 MenuMapPictureCount;
+static bool MenuMapPicturesLoaded;
+
+static void
+AddMenuMapPicture(float x, float y)
+{
+	if (MenuMapPictureCount >= MENU_MAP_MAX_PICTURES) {
+		printf("menumap: only %d pictures are read, dropping %f %f\n", MENU_MAP_MAX_PICTURES, x, y);
+		return;
+	}
+
+	MenuMapPictures[MenuMapPictureCount++] = CVector2D(x, y);
+}
+
+// data/menumap.toml lists where else the pause menu picture goes. The Vice
+// City picture itself is always at the origin, because that is the world the
+// game's own art describes; a copy made with utils/iploffset.py adds one entry
+// at the same offset.
+static void
+LoadMenuMapPictures(void)
+{
+	MenuMapPicturesLoaded = true;
+	MenuMapPictureCount = 0;
+	AddMenuMapPicture(0.0f, 0.0f);
+
+	int fd = CFileMgr::OpenFile((std::string(CFileMgr::GetRootDirName()) + "data\\menumap.toml").c_str());
+	if (fd == 0)
+		return;
+
+	int32 length = CFileMgr::GetFileLength(fd);
+	std::string text;
+	if (length > 0) {
+		text.resize(length);
+		CFileMgr::Read(fd, &text[0], length);
+	}
+	CFileMgr::CloseFile(fd);
+
+	toml::table config;
+	try {
+		config = toml::parse(text);
+	}catch(const toml::parse_error &e){
+		printf("menumap: data/menumap.toml: %s\n", e.description().data());
+		return;
+	}
+
+	toml::array *pictures = config["picture"].as_array();
+	if (pictures == nil)
+		return;
+
+	for (auto &entry : *pictures) {
+		toml::table *picture = entry.as_table();
+		if (picture == nil)
+			continue;
+
+		AddMenuMapPicture((float)(*picture)["x"].value_or(0.0), (float)(*picture)["y"].value_or(0.0));
+	}
+
+	printf("menumap: %d map pictures\n", MenuMapPictureCount);
+}
+
+static void
+DrawMenuMapPicture(CSprite2d *sprites, float offsetX, float offsetY, uint8 alpha)
+{
+	// The art is one picture cut into a 3x3 grid of sprites.
+	const float cell = MENU_MAP_PICTURE_SIZE / 3.0f;
+	const float left = -MENU_MAP_PICTURE_SIZE * 0.5f + offsetX;
+	const float top = MENU_MAP_PICTURE_SIZE * 0.5f + offsetY;
+
+	for (int32 row = 0; row < 3; row++) {
+		for (int32 col = 0; col < 3; col++) {
+			CVector2D corner1, corner2;
+			CRadar::MenuMapWorldToScreen(corner1, CVector2D(left + col * cell, top - row * cell));
+			CRadar::MenuMapWorldToScreen(corner2, CVector2D(left + (col + 1) * cell, top - (row + 1) * cell));
+
+			if (corner2.x < 0.0f || corner1.x > SCREEN_WIDTH || corner2.y < 0.0f || corner1.y > SCREEN_HEIGHT)
+				continue;
+
+			sprites[row * 3 + col].Draw(CRect(corner1.x, corner1.y, corner2.x, corner2.y), CRGBA(255, 255, 255, alpha));
+		}
+	}
+}
+
 void
 CMenuManager::PrintMap(void)
 {
 	m_bMenuMapActive = true;
 	CRadar::InitFrontEndMap();
 
-	// Because m_fMapSize is half of the map length(hence * 2), and map consists of 3x3 tiles(hence / 3).
-	float halfTile = m_fMapSize * 2.f / 3.f / 2.f;
+	// m_fMapSize is half of the screen size the 4000 unit picture takes; that
+	// is the zoom the wheel changes.
+	const float pixelsPerUnit = 2.0f * m_fMapSize / MENU_MAP_PICTURE_SIZE;
+	CRadar::SetMenuMapView(CVector2D(m_fMapWorldX, m_fMapWorldY), pixelsPerUnit);
 
 	RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void*)rwFILTERLINEAR);
 
-	if (SCREEN_WIDTH >= m_fMapCenterX - m_fMapSize || SCREEN_HEIGHT >= m_fMapCenterY - m_fMapSize) {
-		m_aFrontEndSprites[MENUSPRITE_MAPTOP01].Draw(CRect(m_fMapCenterX - m_fMapSize, m_fMapCenterY - m_fMapSize,
-			m_fMapCenterX - halfTile, m_fMapCenterY - halfTile), CRGBA(255, 255, 255, FadeIn(255)));
-	}
+	// Anything no picture covers is sea.
+	CSprite2d::DrawRect(CRect(0.0f, 0.0f, SCREEN_WIDTH, SCREEN_HEIGHT), CRGBA(147, 202, 255, FadeIn(255)));
 
-	if (SCREEN_WIDTH >= m_fMapCenterX - halfTile || SCREEN_HEIGHT >= m_fMapCenterY - m_fMapSize) {
-		m_aFrontEndSprites[MENUSPRITE_MAPTOP02].Draw(CRect(m_fMapCenterX - halfTile, m_fMapCenterY - m_fMapSize,
-			m_fMapCenterX + halfTile, m_fMapCenterY - halfTile), CRGBA(255, 255, 255, FadeIn(255)));
-	}
+	if (!MenuMapPicturesLoaded)
+		LoadMenuMapPictures();
 
-	if (SCREEN_WIDTH >= m_fMapCenterX + halfTile || SCREEN_HEIGHT >= m_fMapCenterY - m_fMapSize) {
-		m_aFrontEndSprites[MENUSPRITE_MAPTOP03].Draw(CRect(m_fMapCenterX + halfTile, m_fMapCenterY - m_fMapSize,
-			m_fMapCenterX + m_fMapSize, m_fMapCenterY - halfTile), CRGBA(255, 255, 255, FadeIn(255)));
-	}
+	for (int32 i = 0; i < MenuMapPictureCount; i++)
+		DrawMenuMapPicture(&m_aFrontEndSprites[MENUSPRITE_MAPTOP01], MenuMapPictures[i].x, MenuMapPictures[i].y, FadeIn(255));
 
-	if (SCREEN_WIDTH >= m_fMapCenterX - m_fMapSize || SCREEN_HEIGHT >= m_fMapCenterY - halfTile) {
-		m_aFrontEndSprites[MENUSPRITE_MAPMID01].Draw(CRect(m_fMapCenterX - m_fMapSize, m_fMapCenterY - halfTile,
-			m_fMapCenterX - halfTile, m_fMapCenterY + halfTile), CRGBA(255, 255, 255, FadeIn(255)));
-	}
-
-	if (SCREEN_WIDTH >= m_fMapCenterX - halfTile || SCREEN_HEIGHT >= m_fMapCenterY - halfTile) {
-		m_aFrontEndSprites[MENUSPRITE_MAPMID02].Draw(CRect(m_fMapCenterX - halfTile, m_fMapCenterY - halfTile,
-			m_fMapCenterX + halfTile, m_fMapCenterY + halfTile), CRGBA(255, 255, 255, FadeIn(255)));
-	}
-
-	if (SCREEN_WIDTH >= m_fMapCenterX + halfTile || SCREEN_HEIGHT >= m_fMapCenterY - halfTile) {
-		m_aFrontEndSprites[MENUSPRITE_MAPMID03].Draw(CRect(m_fMapCenterX + halfTile, m_fMapCenterY - halfTile,
-			m_fMapCenterX + m_fMapSize, m_fMapCenterY + halfTile), CRGBA(255, 255, 255, FadeIn(255)));
-	}
-
-	if (SCREEN_WIDTH >= m_fMapCenterX - m_fMapSize || SCREEN_HEIGHT >= m_fMapCenterY + halfTile) {
-		m_aFrontEndSprites[MENUSPRITE_MAPBOT01].Draw(CRect(m_fMapCenterX - m_fMapSize, m_fMapCenterY + halfTile,
-			m_fMapCenterX - halfTile, m_fMapCenterY + m_fMapSize), CRGBA(255, 255, 255, FadeIn(255)));
-	}
-
-	if (SCREEN_WIDTH >= m_fMapCenterX - halfTile || SCREEN_HEIGHT >= m_fMapCenterY + halfTile) {
-		m_aFrontEndSprites[MENUSPRITE_MAPBOT02].Draw(CRect(m_fMapCenterX - halfTile, m_fMapCenterY + halfTile,
-			m_fMapCenterX + halfTile, m_fMapCenterY + m_fMapSize), CRGBA(255, 255, 255, FadeIn(255)));
-	}
-
-	if (SCREEN_WIDTH >= m_fMapCenterX + halfTile || SCREEN_HEIGHT >= m_fMapCenterY + halfTile) {
-		m_aFrontEndSprites[MENUSPRITE_MAPBOT03].Draw(CRect(m_fMapCenterX + halfTile, m_fMapCenterY + halfTile,
-			m_fMapCenterX + m_fMapSize, m_fMapCenterY + m_fMapSize), CRGBA(255, 255, 255, FadeIn(255)));
-	}
+	CGps::Update();
+	CGps::DrawOnMenuMap();
 
 	CRadar::DrawBlips();
 	if (m_PrefsShowLegends) {

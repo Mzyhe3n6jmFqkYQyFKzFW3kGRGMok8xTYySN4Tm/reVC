@@ -159,6 +159,41 @@ resolution. The buttons are taken from the window message state (`GetKeyState`),
 which a forwarded click never updates, so the game does not fire while the mouse
 is somewhere else. Menus read their own pointer and are not affected.
 
+## Pause menu map and GPS
+
+The pause menu map used to be the game's 3x3 picture of Vice City, drawn at a
+fixed place on the screen, so a marker could only be put on Vice City and
+anything outside it was clamped to the edge. The map is now a window on the
+world: it opens on the player, the wheel zooms around the cursor, dragging (or
+the arrow keys / pad) moves it, and the right mouse button puts the waypoint
+anywhere the map can show. Nobody needs the marker to be near a road for this
+part; the map simply goes where the world goes.
+
+The picture still only exists for Vice City, because that is the art the game
+ships. A map made of copies (`utils/iploffset.py`) lists the offsets of the
+copies, and every entry adds one more picture:
+
+    # data/menumap.toml
+    [[picture]]
+    x = 8000
+    y = 8000
+
+The Vice City picture itself is always at the origin, so a copy that was
+shifted by 8000/8000 is exactly one entry. Without the file there is only Vice
+City, which is also the correct answer for a normal installation. Anything no
+picture covers is drawn as sea, and the blips, the waypoint and the player arrow
+are drawn on top wherever they are.
+
+The GPS draws the route to the waypoint over the car path nodes, on the radar
+and on the pause menu map, which is the one thing the vanilla game never had
+(the marker existed, the route did not). The search is the same one the traffic
+and the cab mission use; it runs at most once a second, or immediately when the
+marker changes. It needs a road near the start and near the target: a marker on
+an island with no path data draws no route instead of a line to the mainland.
+On foot there is nothing to follow, so the radar only shows the route in a
+vehicle; the pause map always shows it. `Map` in the debug menu turns the route
+off, drops it, or puts a marker at the player.
+
 ## Mods
 
 `src/core/ModLoader.cpp` is a small native mod loader, not the ModLoader DLL.

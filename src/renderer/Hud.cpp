@@ -10,6 +10,7 @@
 #include "Font.h"
 #include "Pad.h"
 #include "Radar.h"
+#include "Gps.h"
 #include "Replay.h"
 #include "Wanted.h"
 #include "Sprite.h"
@@ -1065,6 +1066,7 @@ void CHud::Draw()
 			RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void*)rwFILTERNEAREST);
 			CRadar::DrawMap();
 			if (FrontEndMenuManager.m_PrefsRadarMode != 1) {
+				CGps::DrawOnRadar();
 				CRect rect(0.0f, 0.0f, SCREEN_SCALE_X(RADAR_WIDTH), SCREEN_SCALE_Y(RADAR_HEIGHT));
 				
 				rect.Translate(SCREEN_SCALE_X_FIX(RADAR_LEFT), SCREEN_SCALE_FROM_BOTTOM(RADAR_BOTTOM + RADAR_HEIGHT));

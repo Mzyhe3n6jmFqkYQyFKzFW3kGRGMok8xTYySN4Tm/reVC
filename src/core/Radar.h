@@ -246,6 +246,13 @@ public:
 	// Defines the world rectangle the radar map covers. Defaults to the Vice
 	// City extents; call this before the radar is used to describe a bigger map.
 	static void SetMapRect(float minX, float minY, float maxX, float maxY);
+	// The pause menu map is a window on the world, not a picture of Vice City:
+	// center is the world position in the middle of the screen and the scale is
+	// screen pixels per world unit. Everything that draws through the radar
+	// transforms (blips, the waypoint, the player arrow) follows this view.
+	static void SetMenuMapView(CVector2D center, float pixelsPerUnit);
+	static void MenuMapWorldToScreen(CVector2D &out, const CVector2D &in);
+	static void MenuMapScreenToWorld(CVector2D &out, const CVector2D &in);
 	static void DrawYouAreHereSprite(float, float);
 #ifdef MAP_ENHANCEMENTS
 	static void ToggleTargetMarker(float, float);

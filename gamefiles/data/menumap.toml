@@ -1,0 +1,9 @@
+# Where else the pause menu map picture goes. The game's own picture is always
+# at the Vice City origin; every [[picture]] adds one more copy of it, which is
+# what a map built from utils/iploffset.py needs:
+#
+# [[picture]]
+# x = 8000
+# y = 8000
+#
+# Anything no picture covers is drawn as sea.

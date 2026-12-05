@@ -56,6 +56,7 @@
 #include "PlayerSkin.h"
 #include "Population.h"
 #include "Radar.h"
+#include "Gps.h"
 #include "Record.h"
 #include "References.h"
 #include "Renderer.h"
@@ -1017,6 +1018,8 @@ void CGame::Process(void)
 			CCarCtrl::RemoveCarsIfThePoolGetsFull();
 			POP_MEMID();
 		}
+
+		CGps::Update();
 	}
 #ifdef GTA_PS2
 	CMemCheck::DoTest();
