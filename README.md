@@ -296,6 +296,10 @@ The game rewrites it, so hand-written comments are lost.
     MaxAnimBlocks = 128
     MaxAnimations = 4096
     MaxCullZones = 4096
+    MaxNavZones = 96
+    MaxInfoZones = 768
+    MaxMapZones = 192
+    MaxAudioZones = 64
     MaxPathNodes = 9650
     MaxCarPathLinks = 3500
     MaxPathConnections = 20400

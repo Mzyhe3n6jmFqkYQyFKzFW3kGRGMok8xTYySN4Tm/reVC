@@ -921,6 +921,10 @@ void SaveINISettings()
 	StoreIni("Limits", "MaxAnimBlocks", CAnimManager::GetBlockLimit());
 	StoreIni("Limits", "MaxAnimations", CAnimManager::GetAnimationLimit());
 	StoreIni("Limits", "MaxCullZones", CCullZones::GetZoneLimit());
+	StoreIni("Limits", "MaxNavZones", CTheZones::GetNavZoneLimit());
+	StoreIni("Limits", "MaxInfoZones", CTheZones::GetInfoZoneLimit());
+	StoreIni("Limits", "MaxMapZones", CTheZones::GetMapZoneLimit());
+	StoreIni("Limits", "MaxAudioZones", CTheZones::GetAudioZoneLimit());
 	StoreIni("Limits", "MaxPathNodes", ThePaths.m_pathNodeCapacity);
 	StoreIni("Limits", "MaxCarPathLinks", ThePaths.m_carPathLinkCapacity);
 	StoreIni("Limits", "MaxPathConnections", ThePaths.m_connectionCapacity);
