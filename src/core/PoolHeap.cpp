@@ -10,6 +10,7 @@
 
 static size_t s_budgetTotal;	// 0 = no budget
 static size_t s_budgetUsed;
+static size_t s_rwUsed;		// the part of s_budgetUsed that came from RenderWare
 
 // One address range every growable store is carved from. Reserving it once is
 // what makes the buffers share space instead of each reserving its own; the
@@ -46,7 +47,15 @@ void PoolBudgetAccount(int64 delta);
 extern "C" void PoolBudgetAccountRw(long long delta)
 {
 	PoolBudgetAccount((int64)delta);
+	if(delta > 0)
+		s_rwUsed += (size_t)delta;
+	else {
+		size_t back = (size_t)(-delta);
+		s_rwUsed = s_rwUsed > back ? s_rwUsed - back : 0;
+	}
 }
+
+size_t PoolBudgetRwUsed(void) { return s_rwUsed; }
 
 void PoolBudgetAccount(int64 delta)
 {
