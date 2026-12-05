@@ -1021,6 +1021,29 @@ void CGame::Process(void)
 
 		CGps::Update();
 	}
+
+	// Frame time, so a hitch can be told apart from a slow phase: one line
+	// every 300 frames with the average and the worst frame of the window.
+	{
+		static uint32 lastMs;
+		static uint32 worstMs;
+		static uint32 sumMs;
+		static int32 frames;
+		uint32 now = CTimer::GetTimeInMilliseconds();
+		uint32 dt = now - lastMs;
+		lastMs = now;
+		if(frames > 0){
+			sumMs += dt;
+			if(dt > worstMs)
+				worstMs = dt;
+		}
+		if(++frames >= 300){
+			debug("frame time: avg %u ms, worst %u ms\n", sumMs / (frames - 1), worstMs);
+			frames = 0;
+			sumMs = 0;
+			worstMs = 0;
+		}
+	}
 #ifdef GTA_PS2
 	CMemCheck::DoTest();
 #endif
