@@ -4,8 +4,14 @@
 #include "TempColModels.h"
 #include "ModelIndices.h"
 #include "ModelInfo.h"
+#include "templates.h"
+#include "FileMgr.h"
 
-CBaseModelInfo *CModelInfo::ms_modelInfoPtrs[MODELINFOSIZE];
+bool ReadSettingFromFile(const char *file, const char *cat, const char *key, uint32 *out);
+
+int gModelInfoSize = MODELINFOSIZE_DEFAULT;
+
+CBaseModelInfo **CModelInfo::ms_modelInfoPtrs;
 
 CStore<CSimpleModelInfo, SIMPLEMODELSIZE> CModelInfo::ms_simpleModelStore;
 CStore<CTimeModelInfo, TIMEMODELSIZE> CModelInfo::ms_timeModelStore;
@@ -28,6 +34,33 @@ CModelInfo::Initialise(void)
 	debug("sizeof VehicleModelStore %d\n", sizeof(ms_vehicleModelStore));
 	debug("sizeof PedModelStore %d\n", sizeof(ms_pedModelStore));
 	debug("sizeof 2deffectsModelStore %d\n", sizeof(ms_2dEffectStore));
+
+	if(ms_modelInfoPtrs == nil){
+		CFileMgr::SetDir("");
+		uint32 size = MODELINFOSIZE_DEFAULT;
+		if(ReadSettingFromFile("revc.toml", "Limits", "MaxModels", &size)){
+			if(size < MODELINFOSIZE_DEFAULT) size = MODELINFOSIZE_DEFAULT;
+			if(size > 200000) size = 200000;
+		}
+		gModelInfoSize = size;
+		ms_modelInfoPtrs = (CBaseModelInfo**)PoolReserve(sizeof(CBaseModelInfo*) * gModelInfoSize);
+		PoolCommit(ms_modelInfoPtrs, 0, sizeof(CBaseModelInfo*) * gModelInfoSize);
+		debug("modelinfo: room for %d ids\n", gModelInfoSize);
+	}
+
+	uint32 cap;
+#define CONFIGURE_STORE(store, key, fallback) \
+	cap = fallback; \
+	ReadSettingFromFile("revc.toml", "Limits", key, &cap); \
+	store.Configure((int32)cap)
+	CONFIGURE_STORE(ms_simpleModelStore, "MaxSimpleModels", SIMPLEMODELSIZE);
+	CONFIGURE_STORE(ms_timeModelStore, "MaxTimeModels", TIMEMODELSIZE);
+	CONFIGURE_STORE(ms_weaponModelStore, "MaxWeaponModels", WEAPONMODELSIZE);
+	CONFIGURE_STORE(ms_clumpModelStore, "MaxClumpModels", CLUMPMODELSIZE);
+	CONFIGURE_STORE(ms_pedModelStore, "MaxPedModels", PEDMODELSIZE);
+	CONFIGURE_STORE(ms_vehicleModelStore, "MaxVehicleModels", VEHICLEMODELSIZE);
+	CONFIGURE_STORE(ms_2dEffectStore, "Max2dEffects", TWODFXSIZE);
+#undef CONFIGURE_STORE
 
 	for(i = 0; i < MODELINFOSIZE; i++)
 		ms_modelInfoPtrs[i] = nil;

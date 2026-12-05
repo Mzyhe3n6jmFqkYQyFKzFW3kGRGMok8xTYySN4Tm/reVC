@@ -13,7 +13,9 @@
 
 class CModelInfo
 {
-	static CBaseModelInfo *ms_modelInfoPtrs[MODELINFOSIZE];
+	// Allocated at startup from [Limits] MaxModels, so the id space is not a
+	// build time decision.
+	static CBaseModelInfo **ms_modelInfoPtrs;
 	static CStore<CSimpleModelInfo, SIMPLEMODELSIZE> ms_simpleModelStore;
 	static CStore<CTimeModelInfo, TIMEMODELSIZE> ms_timeModelStore;
 	static CStore<CWeaponModelInfo, WEAPONMODELSIZE> ms_weaponModelStore;
@@ -25,6 +27,14 @@ class CModelInfo
 public:
 	static void Initialise(void);
 	static void ShutDown(void);
+	// The ceilings the stores were configured with, for the settings file.
+	static int32 GetSimpleModelCapacity(void) { return ms_simpleModelStore.GetCapacity(); }
+	static int32 GetTimeModelCapacity(void) { return ms_timeModelStore.GetCapacity(); }
+	static int32 GetWeaponModelCapacity(void) { return ms_weaponModelStore.GetCapacity(); }
+	static int32 GetClumpModelCapacity(void) { return ms_clumpModelStore.GetCapacity(); }
+	static int32 GetPedModelCapacity(void) { return ms_pedModelStore.GetCapacity(); }
+	static int32 GetVehicleModelCapacity(void) { return ms_vehicleModelStore.GetCapacity(); }
+	static int32 Get2dEffectCapacity(void) { return ms_2dEffectStore.GetCapacity(); }
 
 	static CSimpleModelInfo *AddSimpleModel(int id);
 	static CTimeModelInfo *AddTimeModel(int id);

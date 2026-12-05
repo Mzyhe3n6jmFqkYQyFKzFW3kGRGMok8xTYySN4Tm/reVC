@@ -1,20 +1,53 @@
 #ifndef __GTA_TEMPLATES_H__
 #define __GTA_TEMPLATES_H__
 
-template<typename T, int32 n>
+#include <new>
+
+// A store of model infos. The ceiling comes from [Limits]; the entries are
+// reserved as address space and constructed in chunks as the game needs them,
+// so a bigger ceiling costs nothing until it is used. Addresses stay stable
+// (the model info pointers are handed out), which is why this does not realloc.
+template<typename T, int32 defaultSize>
 class CStore
 {
 public:
 	int32 allocPtr;
-	T store[n];
+	int32 capacity;
+	int32 made;
+	T *store;
+
+	CStore(void) : allocPtr(0), capacity(0), made(0), store(nil) {}
+
+	void GrowTo(int32 want){
+		if(want <= made)
+			return;
+		int32 next = made + 256;
+		if(next < want) next = want;
+		if(next > capacity) next = capacity;
+		PoolCommit(store, (size_t)made*sizeof(T), (size_t)(next-made)*sizeof(T));
+		for(int32 i = made; i < next; i++)
+			new (&store[i]) T();
+		made = next;
+	}
+
+	void Configure(int32 ceiling){
+		if(store)
+			return;
+		if(ceiling < defaultSize) ceiling = defaultSize;
+		capacity = ceiling;
+		store = (T*)PoolReserve(sizeof(T) * capacity);
+		GrowTo(defaultSize < capacity ? defaultSize : capacity);
+	}
 
 	T *Alloc(void){
-		if(allocPtr >= n){
-			printf("Size of this thing:%d needs increasing\n", n);
+		if(store == nil) Configure(defaultSize);
+		if(allocPtr >= capacity){
+			printf("Store is full at %d entries\n", capacity);
 			assert(0);
 			// never hand out a slot past the end: the caller writes through it
-			return &store[n-1];
+			return &store[capacity-1];
 		}
+		if(allocPtr >= made) GrowTo(allocPtr + 1);
 		return &store[allocPtr++];
 	}
 	void Clear(void){
@@ -22,12 +55,13 @@ public:
 	}
 	int32 GetIndex(T *item){
 		assert(item >= &store[0]);
-		assert(item < &store[n]);
+		assert(item < &store[capacity]);
 		return item - store;
 	}
+	int32 GetCapacity(void) const { return capacity; }
 	T *GetItem(int32 index){
 		assert(index >= 0);
-		assert(index < n);
+		assert(index < made);
 		return &store[index];
 	}
 };
