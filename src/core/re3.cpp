@@ -916,7 +916,9 @@ void SaveINISettings()
 #endif
 
 	// the ceilings the slot stores were given; they are only read at startup,
-	// but keeping them in the file is what makes them tunable
+	// but keeping them in the file is what makes them tunable. SaveINISettings
+	// also runs before the pools exist, and then there is nothing to ask yet.
+	if(CPools::GetPtrNodePool() != nil){
 	StoreIni("Limits", "MaxColSlots", CColStore::GetSlotCapacity());
 	StoreIni("Limits", "MaxTexDictionaries", CTxdStore::GetSlotCapacity());
 	StoreIni("Limits", "MaxAnimBlocks", CAnimManager::GetBlockLimit());
@@ -949,6 +951,7 @@ void SaveINISettings()
 	StoreIni("Limits", "MaxPathNodes", ThePaths.m_pathNodeCapacity);
 	StoreIni("Limits", "MaxCarPathLinks", ThePaths.m_carPathLinkCapacity);
 	StoreIni("Limits", "MaxPathConnections", ThePaths.m_connectionCapacity);
+	}
 
 	// toml++ writes the document; the next read parses it the same way
 	std::ofstream file(SettingsFile());
