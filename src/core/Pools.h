@@ -48,6 +48,8 @@ public:
 
 	static void Initialise(void);
 	static void ShutDown(void);
+	// Gives pages back to the system after a mod removed its part of the map.
+	static void TrimPools(void);
 	static int32 GetPedRef(CPed *ped);
 	static CPed *GetPed(int32 handle);
 	static int32 GetVehicleRef(CVehicle *vehicle);

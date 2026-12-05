@@ -79,6 +79,7 @@ void  *PoolReserve(size_t bytes);
 // Commits [offset, offset+bytes). Fails when the shared memory budget is used
 // up, so a pool that cannot grow reports it instead of handing out memory.
 bool   PoolCommit(void *base, size_t offset, size_t bytes);
+bool   PoolDecommit(void *base, size_t offset, size_t bytes);
 void   PoolRelease(void *base, bool reserved);
 void   PoolBudgetSetTotal(size_t bytes);
 size_t PoolBudgetTotal(void);
@@ -107,6 +108,7 @@ class CPool
 	// The soft cap is what [Limits] asks for; the pool may grow past it into
 	// the capacity while the shared budget has room, and says so once.
 	int32  m_softCap;
+	int32  m_baseSize;
 	bool   m_softLogged;
 	const char *m_name;
 
@@ -133,6 +135,7 @@ public:
 		if(capacity < size) capacity = size;
 		if(growChunk > 0) m_growChunk = growChunk;
 		m_name = name;
+		m_baseSize = size;
 		m_softCap = softCap > 0 ? softCap : capacity;
 		m_softLogged = false;
 		m_capacity = capacity;
@@ -174,6 +177,27 @@ public:
 	}
 
 	int32 GetCapacity(void) const { return m_capacity; }
+
+	// Gives back whole wholly-free chunks at the end of the pool, if they line
+	// up with the page size. Free entries in the middle cannot be returned.
+	void Trim(void){
+		if(!m_reserved || m_growChunk <= 0)
+			return;
+		while(m_size - m_growChunk >= m_baseSize){
+			int32 from = m_size - m_growChunk;
+			bool allFree = true;
+			for(int32 i = from; i < m_size; i++)
+				if(!GetIsFree(i)){ allFree = false; break; }
+			if(!allFree)
+				break;
+			size_t bytes = (size_t)m_growChunk * sizeof(U);
+			if(((size_t)from * sizeof(U)) % 4096 != 0 || bytes % 4096 != 0)
+				break;
+			if(!PoolDecommit(m_entries, (size_t)from * sizeof(U), bytes))
+				break;
+			m_size = from;
+		}
+	}
 	int32 GetSoftCap(void) const { return m_softCap; }
 
 	int GetId(int i) const

@@ -28,6 +28,19 @@ size_t PoolBudgetTotal(void) { return s_budgetTotal; }
 size_t PoolBudgetUsed(void) { return s_budgetUsed; }
 
 // librw calls this for every Rw allocation through the wrapper in engine.cpp.
+bool PoolDecommit(void *base, size_t offset, size_t bytes)
+{
+	if (bytes == 0)
+		return false;
+	if (!VirtualFree((uint8*)base + offset, bytes, MEM_DECOMMIT))
+		return false;
+	if (s_budgetUsed > bytes)
+		s_budgetUsed -= bytes;
+	else
+		s_budgetUsed = 0;
+	return true;
+}
+
 void PoolBudgetAccount(int64 delta);
 
 extern "C" void PoolBudgetAccountRw(long long delta)

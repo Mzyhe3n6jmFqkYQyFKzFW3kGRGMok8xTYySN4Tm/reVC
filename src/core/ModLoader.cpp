@@ -9,6 +9,7 @@
 #include "FileLoader.h"
 #include "FileMgr.h"
 #include "Frontend.h"
+#include "Pools.h"
 #include "Text.h"
 #include "HandlingMgr.h"
 #include "VehicleModelInfo.h"
@@ -1230,6 +1231,9 @@ CModLoader::ProcessMapReload(void)
 		return;
 	s_mapReloadPending = false;
 	CFileLoader::ReloadModScenes();
+	// the map took its entities out of the pools; give whole free tail chunks
+	// back to the system instead of keeping them until the process ends
+	CPools::TrimPools();
 }
 
 int
