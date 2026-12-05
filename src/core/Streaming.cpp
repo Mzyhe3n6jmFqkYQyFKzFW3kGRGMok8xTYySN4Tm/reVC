@@ -826,13 +826,15 @@ CStreaming::RegisterLooseFile(const char *path)
 	if(dot == nil)
 		return;
 
-	int32 streamId = LooseStreamId(path, base, dot);
-	if(streamId < 0)
+	// The table is built by CStreaming::Init, which runs at the first IPL. A
+	// loose file registered before that is picked up by the call after it, and
+	// until then there is no id to give it: the mod menu can be opened from the
+	// main menu, before any of the stores exist.
+	if(ms_aInfoForModel == nil)
 		return;
 
-	// The table is built by CStreaming::Init, which runs at the first IPL. A
-	// loose file registered before that is picked up by the call after it.
-	if(ms_aInfoForModel == nil)
+	int32 streamId = LooseStreamId(path, base, dot);
+	if(streamId < 0)
 		return;
 
 	if(ms_aInfoForModel[streamId].GetCdSize()){

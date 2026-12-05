@@ -1182,12 +1182,18 @@ CModLoader::Reload(void)
 	debug("mods: reloaded, %d mods, %d files, %d level files\n",
 		s_numMods, (int)s_files.size(), (int)s_levelFiles.size());
 
-	// the map is rebuilt at the top of the next frame, after the file map and
-	// the loose models are in place
-	s_mapReloadPending = true;
-	// and the data files are read again, so a changed handling.cfg or .fxt does
-	// not wait for the next level load
-	s_dataReloadPending = true;
+	// With no level loaded there is nothing to rebuild: the level load that
+	// comes next reads the data files and the map itself. Setting the flags
+	// there makes them fire again right after that load, rebuilding a map that
+	// was just built.
+	if(CPools::GetPtrNodePool() != nil){
+		// the map is rebuilt at the top of the next frame, after the file map
+		// and the loose models are in place
+		s_mapReloadPending = true;
+		// and the data files are read again, so a changed handling.cfg or .fxt
+		// does not wait for the next level load
+		s_dataReloadPending = true;
+	}
 
 #ifdef CUSTOM_FRONTEND_OPTIONS
 	ModsMenuRefresh();

@@ -47,10 +47,14 @@ public:
 
 	static CBaseModelInfo *GetModelInfo(const char *name, int *id);
 	static CBaseModelInfo *GetModelInfo(int id){
-		return ms_modelInfoPtrs[id];
+		// the array exists from Initialise on; the mod menu is reachable before
+		// the first level load, and asking for a model then has to say nil
+		return ms_modelInfoPtrs ? ms_modelInfoPtrs[id] : nil;
 	}
 	static CBaseModelInfo *GetModelInfo(const char *name, int minIndex, int maxIndex);
 	static CColModel *GetColModel(int id){
+		if(ms_modelInfoPtrs == nil)
+			return nil;
 		CBaseModelInfo *mi = ms_modelInfoPtrs[id];
 		// a map can name a model whose info is gone, or one whose collision
 		// never loaded; the callers below check for nil
