@@ -1263,6 +1263,10 @@ RenderMemoryInfo(void)
 			ImGui::Text("wanted    %d", pp->m_pWanted->GetWantedLevel());
 	}
 	ImGui::Text("time      %02d:%02d   weather %d", CClock::GetHours(), CClock::GetMinutes(), CWeather::NewWeatherType);
+
+	// The cheat string the user types on the keyboard, on the same screen.
+	if(CPad::KeyBoardCheatString[0])
+		ImGui::Text("cheat     %s", CPad::KeyBoardCheatString);
 	if(CPools::GetPtrNodePool()){
 		ImGui::Text("PtrNode   %d / %d", CPools::GetPtrNodePool()->GetNoOfUsedSpaces(), CPools::GetPtrNodePool()->GetSize());
 		ImGui::Text("EntryInfo %d / %d", CPools::GetEntryInfoNodePool()->GetNoOfUsedSpaces(), CPools::GetEntryInfoNodePool()->GetSize());
