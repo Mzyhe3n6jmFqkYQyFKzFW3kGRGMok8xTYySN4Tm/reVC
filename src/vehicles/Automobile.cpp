@@ -681,8 +681,8 @@ CAutomobile::ProcessControl(void)
 					m_aWheelColPoints[2].point + 0.5f*GetUp() - GetForward(),
 					1.2f*m_vecMoveSpeed, nil, 2.0f);
 
-				ApplyMoveForce(CVector(0.0f, 0.0f, 1.0f)*m_fMass*0.4f);
-				ApplyTurnForce(GetUp()*m_fTurnMass*0.01f, GetForward()*1.0f);
+				ApplyMoveForce(CVector(0.0f, 0.0f, 1.0f)*m_fMass*0.4f*CTimer::GetTimeStepFix());
+				ApplyTurnForce(GetUp()*m_fTurnMass*0.01f*CTimer::GetTimeStepFix(), GetForward()*1.0f);
 			}
 		}
 		break;
@@ -861,7 +861,7 @@ CAutomobile::ProcessControl(void)
 
 			if((m_aSuspensionSpringRatio[0] < 1.0f || m_aSuspensionSpringRatio[2] < 1.0f) &&
 			   (m_aSuspensionSpringRatio[1] < 1.0f || m_aSuspensionSpringRatio[3] < 1.0f))
-				ApplyTurnForce(-GRAVITY*Min(m_fTurnMass, 2500.0f)*GetUp(), -1.0f*GetForward());
+				ApplyTurnForce(-GRAVITY*Min(m_fTurnMass, 2500.0f)*GetUp()*CTimer::GetTimeStepFix(), -1.0f*GetForward());
 		}
 
 		brake = m_fBrakePedal * pHandling->fBrakeDeceleration * CTimer::GetTimeStep();
@@ -1034,9 +1034,9 @@ CAutomobile::ProcessControl(void)
 							m_aWheelSpeed[CARWHEEL_FRONT_LEFT] += 0.1f;
 					}
 				}else{
-					m_aWheelSpeed[CARWHEEL_FRONT_LEFT] *= Pow(0.95f, CTimer::GetTimeStep());
+					m_aWheelSpeed[CARWHEEL_FRONT_LEFT] *= Pow(0.95f, CTimer::GetTimeStepFix());
 				}
-				m_aWheelRotation[CARWHEEL_FRONT_LEFT] += m_aWheelSpeed[CARWHEEL_FRONT_LEFT];
+				m_aWheelRotation[CARWHEEL_FRONT_LEFT] += m_aWheelSpeed[CARWHEEL_FRONT_LEFT]*CTimer::GetTimeStepFix();
 			}
 			if(m_aWheelTimer[CARWHEEL_FRONT_RIGHT] <= 0.0f){
 				if(mod_HandlingManager.HasFrontWheelDrive(pHandling->nIdentifier) && acceleration != 0.0f){
@@ -1048,9 +1048,9 @@ CAutomobile::ProcessControl(void)
 							m_aWheelSpeed[CARWHEEL_FRONT_RIGHT] += 0.1f;
 					}
 				}else{
-					m_aWheelSpeed[CARWHEEL_FRONT_RIGHT] *= Pow(0.95f, CTimer::GetTimeStep());
+					m_aWheelSpeed[CARWHEEL_FRONT_RIGHT] *= Pow(0.95f, CTimer::GetTimeStepFix());
 				}
-				m_aWheelRotation[CARWHEEL_FRONT_RIGHT] += m_aWheelSpeed[CARWHEEL_FRONT_RIGHT];
+				m_aWheelRotation[CARWHEEL_FRONT_RIGHT] += m_aWheelSpeed[CARWHEEL_FRONT_RIGHT]*CTimer::GetTimeStepFix();
 			}
 		}
 		}
@@ -1079,7 +1079,7 @@ CAutomobile::ProcessControl(void)
 				rearBrake = 0.0f;
 				rearTraction = 0.0f;
 				// BUG: missing timestep
-				ApplyTurnForce(contactPoints[CARWHEEL_REAR_LEFT], -0.001f*m_fTurnMass*m_fSteerAngle*GetRight());
+				ApplyTurnForce(contactPoints[CARWHEEL_REAR_LEFT], -0.001f*m_fTurnMass*m_fSteerAngle*GetRight()*CTimer::GetTimeStepFix());
 			}else if(m_fTireTemperature > 1.0f){
 				rearTraction *= m_fTireTemperature;
 			}
@@ -1193,9 +1193,9 @@ CAutomobile::ProcessControl(void)
 							m_aWheelSpeed[CARWHEEL_REAR_LEFT] += 0.1f;
 					}
 				}else{
-					m_aWheelSpeed[CARWHEEL_REAR_LEFT] *= Pow(0.95f, CTimer::GetTimeStep());
+					m_aWheelSpeed[CARWHEEL_REAR_LEFT] *= Pow(0.95f, CTimer::GetTimeStepFix());
 				}
-				m_aWheelRotation[CARWHEEL_REAR_LEFT] += m_aWheelSpeed[CARWHEEL_REAR_LEFT];
+				m_aWheelRotation[CARWHEEL_REAR_LEFT] += m_aWheelSpeed[CARWHEEL_REAR_LEFT]*CTimer::GetTimeStepFix();
 			}
 			if(m_aWheelTimer[CARWHEEL_REAR_RIGHT] <= 0.0f){
 				if(bIsHandbrakeOn)
@@ -1209,9 +1209,9 @@ CAutomobile::ProcessControl(void)
 							m_aWheelSpeed[CARWHEEL_REAR_RIGHT] += 0.1f;
 					}
 				}else{
-					m_aWheelSpeed[CARWHEEL_REAR_RIGHT] *= Pow(0.95f, CTimer::GetTimeStep());
+					m_aWheelSpeed[CARWHEEL_REAR_RIGHT] *= Pow(0.95f, CTimer::GetTimeStepFix());
 				}
-				m_aWheelRotation[CARWHEEL_REAR_RIGHT] += m_aWheelSpeed[CARWHEEL_REAR_RIGHT];
+				m_aWheelRotation[CARWHEEL_REAR_RIGHT] += m_aWheelSpeed[CARWHEEL_REAR_RIGHT]*CTimer::GetTimeStepFix();
 			}
 		}
 
@@ -1324,9 +1324,9 @@ CAutomobile::ProcessControl(void)
 							m_aWheelSpeed[CARWHEEL_FRONT_LEFT] += 0.1f;
 					}
 				}else{
-					m_aWheelSpeed[CARWHEEL_FRONT_LEFT] *= Pow(0.95f, CTimer::GetTimeStep());
+					m_aWheelSpeed[CARWHEEL_FRONT_LEFT] *= Pow(0.95f, CTimer::GetTimeStepFix());
 				}
-				m_aWheelRotation[CARWHEEL_FRONT_LEFT] += m_aWheelSpeed[CARWHEEL_FRONT_LEFT];
+				m_aWheelRotation[CARWHEEL_FRONT_LEFT] += m_aWheelSpeed[CARWHEEL_FRONT_LEFT]*CTimer::GetTimeStepFix();
 			}
 			if(m_aWheelTimer[CARWHEEL_FRONT_RIGHT] <= 0.0f){
 				if(mod_HandlingManager.HasFrontWheelDrive(pHandling->nIdentifier) && acceleration != 0.0f){
@@ -1338,9 +1338,9 @@ CAutomobile::ProcessControl(void)
 							m_aWheelSpeed[CARWHEEL_FRONT_RIGHT] += 0.1f;
 					}
 				}else{
-					m_aWheelSpeed[CARWHEEL_FRONT_RIGHT] *= Pow(0.95f, CTimer::GetTimeStep());
+					m_aWheelSpeed[CARWHEEL_FRONT_RIGHT] *= Pow(0.95f, CTimer::GetTimeStepFix());
 				}
-				m_aWheelRotation[CARWHEEL_FRONT_RIGHT] += m_aWheelSpeed[CARWHEEL_FRONT_RIGHT];
+				m_aWheelRotation[CARWHEEL_FRONT_RIGHT] += m_aWheelSpeed[CARWHEEL_FRONT_RIGHT]*CTimer::GetTimeStepFix();
 			}
 		}
 		}

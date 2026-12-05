@@ -569,7 +569,7 @@ CPhysical::ApplyAirResistance(void)
 	}else if(GetStatus() != STATUS_GHOST){ 
 		float f = Pow(1.0f/Abs(1.0f + m_fAirResistance*0.5f*m_vecMoveSpeed.MagnitudeSqr()), CTimer::GetTimeStep());
 		m_vecMoveSpeed *= f;
-		m_vecTurnSpeed *= Pow(0.99f, CTimer::GetTimeStep());
+		m_vecTurnSpeed *= Pow(0.99f, CTimer::GetTimeStepFix());
 	}
 }
 
