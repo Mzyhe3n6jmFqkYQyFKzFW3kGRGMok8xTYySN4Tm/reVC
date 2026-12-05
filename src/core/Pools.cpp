@@ -68,7 +68,7 @@ CPools::Initialise(void)
 	// One committed-memory budget for every pool and store that grows: when it
 	// is used up, growth fails and the caller reports it, instead of each class
 	// hitting its own cap at a different time.
-	uint32 mb = 1536;
+	uint32 mb = 4096;
 	ReadSettingFromFile("revc.toml", "Budgets", "TotalMB", &mb);
 	if(mb < 256) mb = 256;
 	if(mb > 32768) mb = 32768;
