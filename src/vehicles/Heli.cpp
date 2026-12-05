@@ -928,7 +928,7 @@ CHeli::UpdateHelis(void)
 				CVector pos = pHelis[i]->GetPosition() - 2.5f*pHelis[i]->GetForward();
 				CExplosion::AddExplosion(nil, nil, EXPLOSION_HELI2, pos, 0);
 			}else
-				pHelis[i]->m_fAngularSpeed *= Pow(1.03f, CTimer::GetTimeStep());
+				pHelis[i]->m_fAngularSpeed *= Pow(1.03f, CTimer::GetTimeStepFix());
 		}
 	}
 

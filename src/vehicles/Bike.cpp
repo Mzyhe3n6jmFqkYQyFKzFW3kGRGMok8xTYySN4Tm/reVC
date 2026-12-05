@@ -862,8 +862,8 @@ CBike::ProcessControl(void)
 					WheelState[BIKEWHEEL_FRONT] = WHEEL_STATE_NORMAL;
 			}else{
 				// Wheel in the air
-				m_aWheelSpeed[BIKEWHEEL_FRONT] *= Pow(0.95f, CTimer::GetTimeStep());
-				m_aWheelRotation[BIKEWHEEL_FRONT] += m_aWheelSpeed[BIKEWHEEL_FRONT];
+				m_aWheelSpeed[BIKEWHEEL_FRONT] *= Pow(0.95f, CTimer::GetTimeStepFix());
+				m_aWheelRotation[BIKEWHEEL_FRONT] += m_aWheelSpeed[BIKEWHEEL_FRONT]*CTimer::GetTimeStepFix();
 			}
 		}
 
@@ -945,7 +945,7 @@ CBike::ProcessControl(void)
 						m_aWheelSpeed[BIKEWHEEL_REAR] += 0.1f;
 				}
 			}
-			m_aWheelRotation[BIKEWHEEL_REAR] += m_aWheelSpeed[BIKEWHEEL_REAR];
+			m_aWheelRotation[BIKEWHEEL_REAR] += m_aWheelSpeed[BIKEWHEEL_REAR]*CTimer::GetTimeStepFix();
 		}
 
 		if(m_doingBurnout && m_aWheelState[BIKEWHEEL_REAR] == WHEEL_STATE_SPINNING){
@@ -1006,8 +1006,8 @@ CBike::ProcessControl(void)
 					WheelState[BIKEWHEEL_FRONT] = WHEEL_STATE_NORMAL;
 			}else{
 				// Wheel in the air
-				m_aWheelSpeed[BIKEWHEEL_FRONT] *= Pow(0.95f, CTimer::GetTimeStep());
-				m_aWheelRotation[BIKEWHEEL_FRONT] += m_aWheelSpeed[BIKEWHEEL_FRONT];
+				m_aWheelSpeed[BIKEWHEEL_FRONT] *= Pow(0.95f, CTimer::GetTimeStepFix());
+				m_aWheelRotation[BIKEWHEEL_FRONT] += m_aWheelSpeed[BIKEWHEEL_FRONT]*CTimer::GetTimeStepFix();
 			}
 		}
 
@@ -1577,7 +1577,7 @@ CBike::PreRender(void)
 		CVector contactSpeed = GetSpeed(contactPoint);
 		// Why is wheel state always normal?
 		m_aWheelSpeed[BIKEWHEEL_FRONT] = ProcessWheelRotation(WHEEL_STATE_NORMAL, frontWheelFwd, contactSpeed, 0.5f*mi->m_wheelScale);
-		m_aWheelRotation[BIKEWHEEL_FRONT] += m_aWheelSpeed[BIKEWHEEL_FRONT];
+		m_aWheelRotation[BIKEWHEEL_FRONT] += m_aWheelSpeed[BIKEWHEEL_FRONT]*CTimer::GetTimeStepFix();
 	}
 	if(m_aWheelTimer[BIKESUSP_R1] > 0.0f || m_aWheelTimer[BIKESUSP_R2] > 0.0f){
 		float springRatio = Min(m_aSuspensionSpringRatioPrev[BIKESUSP_R1], m_aSuspensionSpringRatioPrev[BIKESUSP_R2]);
@@ -1586,7 +1586,7 @@ CBike::PreRender(void)
 			colModel->lines[BIKESUSP_R1].p0.z - m_aSuspensionSpringLength[BIKESUSP_R1]*springRatio - 0.5f*mi->m_wheelScale);
 		CVector contactSpeed = GetSpeed(contactPoint);
 		m_aWheelSpeed[BIKEWHEEL_REAR] = ProcessWheelRotation(m_aWheelState[BIKEWHEEL_REAR], rearWheelFwd, contactSpeed, 0.5f*mi->m_wheelScale);
-		m_aWheelRotation[BIKEWHEEL_REAR] += m_aWheelSpeed[BIKEWHEEL_REAR];
+		m_aWheelRotation[BIKEWHEEL_REAR] += m_aWheelSpeed[BIKEWHEEL_REAR]*CTimer::GetTimeStepFix();
 	}
 
 	// Front fork

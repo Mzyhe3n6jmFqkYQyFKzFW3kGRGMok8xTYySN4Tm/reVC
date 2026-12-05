@@ -132,7 +132,7 @@ CBoat::ProcessControl(void)
 	PruneWakeTrail();
 
 	if(bRenderScorched)
-		m_fBuoyancy *= Pow(0.99f, CTimer::GetTimeStep());
+		m_fBuoyancy *= Pow(0.99f, CTimer::GetTimeStepFix());
 
 #ifdef FIX_BUGS
 	if(FindPlayerPed() && FindPlayerPed()->m_pWanted->GetWantedLevel() > 0 && GetModelIndex() == MI_PREDATOR && pDriver && IsPolicePedModel(pDriver->GetModelIndex())) {
