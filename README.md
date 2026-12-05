@@ -291,7 +291,7 @@ The game rewrites it, so hand-written comments are lost.
     Hz = 120
 
     [Budgets]
-    TotalMB = 1536
+    TotalMB = 4096
     ReserveMB = 4096
 
     [Limits]
