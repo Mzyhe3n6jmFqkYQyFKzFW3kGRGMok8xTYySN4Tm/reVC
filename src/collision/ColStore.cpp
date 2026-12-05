@@ -23,7 +23,7 @@ void
 CColStore::Initialise(void)
 {
 	if(ms_pColPool == nil)
-		ms_pColPool = new CPool<ColDef,ColDef>(COLSTORESIZE, "CollisionFiles");
+		ms_pColPool = new CPool<ColDef,ColDef>(COLSTORESIZE, "CollisionFiles", COLSTORE_RESERVE, 16);
 	AddColSlot("generic");	// slot 0. not streamed
 #ifndef MASTER
 	VarConsole.Add("Display collision in memory", &bDispColInMem, true);
@@ -34,7 +34,7 @@ void
 CColStore::Shutdown(void)
 {
 	int i;
-	for(i = 0; i < COLSTORESIZE; i++)
+	for(i = 0; i < GetNumSlots(); i++)
 		RemoveColSlot(i);
 	if(ms_pColPool)
 		delete ms_pColPool;
@@ -61,7 +61,12 @@ CColStore::AddColSlot(const char *name)
 	// fields behind it
 	strncpy(def->name, name, sizeof(def->name)-1);
 	def->name[sizeof(def->name)-1] = '\0';
-	return ms_pColPool->GetJustIndex(def);
+
+	const int slot = ms_pColPool->GetJustIndex(def);
+	// the streaming entry for the new id is committed and cleared here; before
+	// this the id could be requested but its entry did not exist
+	CStreaming::InitColInfo(slot);
+	return slot;
 }
 
 void
@@ -149,7 +154,7 @@ void
 CColStore::LoadAllCollision(void)
 {
 	int i;
-	for(i = 1; i < COLSTORESIZE; i++)
+	for(i = 1; i < GetNumSlots(); i++)
 		if(GetSlot(i))
 			CStreaming::RequestCol(i, 0);
 
@@ -160,7 +165,7 @@ void
 CColStore::RemoveAllCollision(void)
 {
 	int i;
-	for(i = 1; i < COLSTORESIZE; i++)
+	for(i = 1; i < GetNumSlots(); i++)
 		if(GetSlot(i))
 			if(CStreaming::CanRemoveCol(i))
 				CStreaming::RemoveCol(i);
@@ -206,7 +211,7 @@ CColStore::LoadCollision(const CVector2D &pos)
 	if(CStreaming::ms_disableStreaming)
 		return;
 
-	for(i = 1; i < COLSTORESIZE; i++){
+	for(i = 1; i < GetNumSlots(); i++){
 		if(GetSlot(i) == nil)
 			continue;
 
@@ -249,7 +254,7 @@ CColStore::RequestCollision(const CVector2D &pos)
 {
 	int i;
 
-	for(i = 1; i < COLSTORESIZE; i++)
+	for(i = 1; i < GetNumSlots(); i++)
 		if(GetSlot(i) && GetBoundingBox(i).IsPointInside(pos, -115.0f))
 			CStreaming::RequestCol(i, STREAMFLAGS_PRIORITY);
 }
@@ -262,7 +267,7 @@ CColStore::EnsureCollisionIsInMemory(const CVector2D &pos)
 	if(CStreaming::ms_disableStreaming)
 		return;
 
-	for(i = 1; i < COLSTORESIZE; i++)
+	for(i = 1; i < GetNumSlots(); i++)
 		if(GetSlot(i) &&
 		   (GetBoundingBox(i).IsPointInside(pos, -110.0f) ||
 		    ColSlotNeededAtExtraPositions(GetBoundingBox(i), -110.0f)) &&
@@ -281,7 +286,7 @@ CColStore::HasCollisionLoaded(const CVector2D &pos)
 {
 	int i;
 
-	for(i = 1; i < COLSTORESIZE; i++)
+	for(i = 1; i < GetNumSlots(); i++)
 		if(GetSlot(i) && GetBoundingBox(i).IsPointInside(pos, -115.0f) &&
 		   !GetSlot(i)->isLoaded)
 			return false;

@@ -6,7 +6,9 @@
 enum {
 	STREAM_OFFSET_TXD = MODELINFOSIZE,
 	STREAM_OFFSET_COL = STREAM_OFFSET_TXD+TXDSTORESIZE,
-	STREAM_OFFSET_ANIM = STREAM_OFFSET_COL+COLSTORESIZE,
+	// the COL range keeps the address space for the reserve, so a COL slot the
+	// pool grows into later does not move the animation ids
+	STREAM_OFFSET_ANIM = STREAM_OFFSET_COL+COLSTORE_RESERVE,
 	NUMSTREAMINFO = STREAM_OFFSET_ANIM+NUMANIMBLOCKS
 };
 
@@ -81,7 +83,12 @@ public:
 	static bool ms_disableStreaming;
 	static bool ms_bLoadingBigModel;
 	static int32 ms_numModelsRequested;
-	static CStreamingInfo ms_aInfoForModel[NUMSTREAMINFO];
+	// Reserved address space, committed as ids are created. The COL range can
+	// be much larger than the slots that exist, so the entries for the unused
+	// ones are not committed until a COL slot is added.
+	static CStreamingInfo *ms_aInfoForModel;
+	// Commits and clears the info entry of a COL slot that was just created.
+	static void InitColInfo(int32 slot);
 	static CStreamingInfo ms_startLoadedList;
 	static CStreamingInfo ms_endLoadedList;
 	static CStreamingInfo ms_startRequestedList;

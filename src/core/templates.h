@@ -50,6 +50,7 @@ class CPool
 	int32  m_allocPtr;
 	int32  m_storedSize = 0;
 	bool   m_reserved;
+	int32  m_growChunk = GROW_CHUNK;
 
 	// Commit [from, to) so the extra slots can be used. Memory is reserved up
 	// front and only becomes real when the pool actually grows into it.
@@ -66,8 +67,9 @@ class CPool
 	static const int32 GROW_CHUNK = 2048;
 
 public:
-	CPool(int32 size, const char *name, int32 capacity = 0){
+	CPool(int32 size, const char *name, int32 capacity = 0, int32 growChunk = 0){
 		if(capacity < size) capacity = size;
+		if(growChunk > 0) m_growChunk = growChunk;
 		m_capacity = capacity;
 		m_size = size;
 		m_allocPtr = -1;
@@ -94,7 +96,7 @@ public:
 	// Grow the usable part of the pool. Returns false when the reserve is used up.
 	bool Grow(void){
 		if(m_size >= m_capacity) return false;
-		int32 next = m_size + GROW_CHUNK;
+		int32 next = m_size + m_growChunk;
 		if(next > m_capacity) next = m_capacity;
 		CommitRange(m_size, next);
 		for(int32 i = m_size; i < next; i++){

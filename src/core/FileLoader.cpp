@@ -272,7 +272,7 @@ CFileLoader::LoadLevel(const char *filename)
 	RwTexDictionarySetCurrent(savedTxd);
 
 	int i;
-	for(i = 1; i < COLSTORESIZE; i++)
+	for(i = 1; i < CColStore::GetNumSlots(); i++)
 		if(CColStore::GetSlot(i))
 			CColStore::GetBoundingBox(i).Grow(120.0f);
 	CWorld::RepositionCertainDynamicObjects();
