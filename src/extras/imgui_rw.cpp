@@ -67,10 +67,10 @@ ImGuiRW_Shutdown(void)
 	if(ImGui::GetCurrentContext() != nil)
 		ImGui::DestroyContext();
 	if(g_fontTexture){
-		RwRaster *raster = RwTextureGetRaster(g_fontTexture);
+		// The texture owns its raster and destroys it: destroying the raster
+		// again here freed it twice, which crashed on exit once the freed block
+		// had been reused.
 		RwTextureDestroy(g_fontTexture);
-		if(raster)
-			RwRasterDestroy(raster);
 		g_fontTexture = nil;
 	}
 }
