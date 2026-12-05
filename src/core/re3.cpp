@@ -936,6 +936,14 @@ void SaveINISettings()
 	StoreIni("Limits", "MaxDummies", CPools::GetDummyPool()->GetCapacity());
 	StoreIni("Limits", "MaxAudioScriptObjects", CPools::GetAudioScriptObjectPool()->GetCapacity());
 	StoreIni("Limits", "MaxColModels", CPools::GetColModelPool()->GetCapacity());
+	StoreIni("Limits", "MaxModels", gModelInfoSize);
+	StoreIni("Limits", "MaxSimpleModels", CModelInfo::GetSimpleModelCapacity());
+	StoreIni("Limits", "MaxTimeModels", CModelInfo::GetTimeModelCapacity());
+	StoreIni("Limits", "MaxWeaponModels", CModelInfo::GetWeaponModelCapacity());
+	StoreIni("Limits", "MaxClumpModels", CModelInfo::GetClumpModelCapacity());
+	StoreIni("Limits", "MaxPedModels", CModelInfo::GetPedModelCapacity());
+	StoreIni("Limits", "MaxVehicleModels", CModelInfo::GetVehicleModelCapacity());
+	StoreIni("Limits", "Max2dEffects", CModelInfo::Get2dEffectCapacity());
 	StoreIni("Limits", "MaxPathNodes", ThePaths.m_pathNodeCapacity);
 	StoreIni("Limits", "MaxCarPathLinks", ThePaths.m_carPathLinkCapacity);
 	StoreIni("Limits", "MaxPathConnections", ThePaths.m_connectionCapacity);

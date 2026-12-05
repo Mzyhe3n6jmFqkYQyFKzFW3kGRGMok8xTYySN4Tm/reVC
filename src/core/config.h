@@ -10,6 +10,11 @@
 // starts. The vanilla map does not need this; a map several times bigger does.
 #define FARCLIP_SCALE 4.0f
 
+// The model id space is allocated at startup from [Limits] MaxModels; this
+// macro makes every existing MODELINFOSIZE use read the runtime size.
+extern int gModelInfoSize;
+#define MODELINFOSIZE gModelInfoSize
+
 enum Config {
 	NUMPLAYERS = 1,
 
@@ -17,7 +22,7 @@ enum Config {
 	MAX_CDIMAGES = 8, // additional cdimages
 	MAX_CDCHANNELS = 5,
 
-	MODELINFOSIZE = 8000,	// 4900 on PS2
+	MODELINFOSIZE_DEFAULT = 8000,	// 4900 on PS2
 	// What a plain Vice City needs; the tex dictionary pool grows past it on
 	// demand, because every mod texture is another dictionary.
 	TXDSTORESIZE = 1385,

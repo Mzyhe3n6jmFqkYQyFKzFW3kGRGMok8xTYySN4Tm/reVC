@@ -303,6 +303,14 @@ The game rewrites it, so hand-written comments are lost.
     MaxPathNodes = 9650
     MaxCarPathLinks = 3500
     MaxPathConnections = 20400
+    MaxModels = 8000
+    MaxSimpleModels = 12000
+    MaxTimeModels = 1200
+    MaxWeaponModels = 64
+    MaxClumpModels = 32
+    MaxPedModels = 256
+    MaxVehicleModels = 160
+    Max2dEffects = 3000
     MaxPtrNodes = 800000
     MaxEntryInfos = 51200
     MaxPeds = 1120
