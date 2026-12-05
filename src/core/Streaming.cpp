@@ -1069,9 +1069,16 @@ CStreaming::ConvertBufferToObject(int8 *buf, int32 streamId)
 		bool success = CColStore::LoadCol(streamId-STREAM_OFFSET_COL, mem.start, mem.length);
 		POP_MEMID();
 		if(!success){
-			debug("Failed to load %s.col\n", CColStore::GetColName(streamId - STREAM_OFFSET_COL));
+			// A COL that is not a COL will not parse on the next try either.
+			// Re-requesting it turned one bad file into a request loop that
+			// filled the log and stalled the level load; the models in it keep
+			// no collision, which the entity code tolerates now.
+			uint32 posn, cdSize;
+			ms_aInfoForModel[streamId].GetCdPosnAndSize(posn, cdSize);
+			debug("Failed to load %s.col (id %d, posn %u, %u sectors, first %02X %02X %02X %02X), giving up on it\n",
+			      CColStore::GetColName(streamId - STREAM_OFFSET_COL), streamId, posn, cdSize,
+			      mem.start[0], mem.start[1], mem.start[2], mem.start[3]);
 			RemoveModel(streamId);
-			ReRequestModel(streamId);
 			RwStreamClose(stream, &mem);
 			return false;
 		}

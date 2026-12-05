@@ -51,7 +51,10 @@ public:
 	}
 	static CBaseModelInfo *GetModelInfo(const char *name, int minIndex, int maxIndex);
 	static CColModel *GetColModel(int id){
-		return ms_modelInfoPtrs[id]->GetColModel();
+		CBaseModelInfo *mi = ms_modelInfoPtrs[id];
+		// a map can name a model whose info is gone, or one whose collision
+		// never loaded; the callers below check for nil
+		return mi ? mi->GetColModel() : nil;
 	}
 
 	static bool IsBoatModel(int32 id);

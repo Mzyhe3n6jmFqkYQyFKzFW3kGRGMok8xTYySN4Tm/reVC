@@ -207,6 +207,15 @@ CEntity::GetBoundRect(void)
 	CVector v;
 	CColModel *col = CModelInfo::GetColModel(m_modelIndex);
 
+	// A map object can name a model whose collision did not load (a COL file
+	// that failed, or an IPL that points at a model with none). It still has to
+	// go into a sector, so it falls back to its own position instead of
+	// dereferencing nothing.
+	if(col == nil){
+		rect.ContainPoint(GetPosition());
+		return rect;
+	}
+
 	rect.ContainPoint(GetMatrix() * col->boundingBox.min);
 	rect.ContainPoint(GetMatrix() * col->boundingBox.max);
 
@@ -224,7 +233,10 @@ CEntity::GetBoundRect(void)
 CVector
 CEntity::GetBoundCentre(void)
 {
-	return GetMatrix() * CModelInfo::GetColModel(m_modelIndex)->boundingSphere.center;
+	CColModel *col = CModelInfo::GetColModel(m_modelIndex);
+	if(col == nil)
+		return GetPosition();
+	return GetMatrix() * col->boundingSphere.center;
 }
 
 #ifdef GTA_PS2
@@ -237,14 +249,16 @@ CEntity::GetBoundCentre(CVuVector &out)
 void
 CEntity::GetBoundCentre(CVector &out)
 {
-	out = GetMatrix() * CModelInfo::GetColModel(m_modelIndex)->boundingSphere.center;
+	CColModel *col = CModelInfo::GetColModel(m_modelIndex);
+	out = col ? GetMatrix() * col->boundingSphere.center : GetPosition();
 }
 #endif
 
 float
 CEntity::GetBoundRadius(void)
 {
-	return CModelInfo::GetColModel(m_modelIndex)->boundingSphere.radius;
+	CColModel *col = CModelInfo::GetColModel(m_modelIndex);
+	return col ? col->boundingSphere.radius : 0.0f;
 }
 
 void
@@ -471,6 +485,9 @@ CEntity::GetIsOnScreenComplex(void)
 
 	CRect rect = GetBoundRect();
 	CColModel *colmodel = CModelInfo::GetColModel(m_modelIndex);
+	if(colmodel == nil)
+		// nothing to build a box from; the point test above is all there is
+		return TheCamera.IsPointVisible(GetBoundCentre(), &TheCamera.GetCameraMatrix());
 	float z = GetPosition().z;
 	float minz = z + colmodel->boundingBox.min.z;
 	float maxz = z + colmodel->boundingBox.max.z;
@@ -621,7 +638,10 @@ CEntity::Remove(void)
 float
 CEntity::GetDistanceFromCentreOfMassToBaseOfModel(void)
 {
-	return -CModelInfo::GetColModel(m_modelIndex)->boundingBox.min.z;
+	CColModel *col = CModelInfo::GetColModel(m_modelIndex);
+	if(col == nil)
+		return 0.0f;
+	return -col->boundingBox.min.z;
 }
 
 void

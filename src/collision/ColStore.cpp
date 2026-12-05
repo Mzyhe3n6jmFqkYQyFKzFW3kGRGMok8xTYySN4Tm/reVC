@@ -28,7 +28,10 @@ CColStore::Initialise(void)
 		// the same number the streaming table reserved room for
 		ms_pColPool = new CPool<ColDef,ColDef>(COLSTORESIZE, "CollisionFiles", CStreaming::GetMaxColSlots(), 16);
 	}
-	AddColSlot("generic");	// slot 0. not streamed
+	// slot 0, the one collision no file owns. Initialise runs again for every
+	// level load, and adding it each time left a new unused slot behind.
+	if(FindColSlot("generic") < 0)
+		AddColSlot("generic");
 #ifndef MASTER
 	VarConsole.Add("Display collision in memory", &bDispColInMem, true);
 #endif
