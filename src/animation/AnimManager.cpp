@@ -18,8 +18,8 @@ CAnimBlock *CAnimManager::ms_aAnimBlocks;
 CAnimBlendHierarchy *CAnimManager::ms_aAnimations;
 int32 CAnimManager::ms_animBlockSlots;
 int32 CAnimManager::ms_animationSlots;
-int32 CAnimManager::ms_animBlockLimit = ANIMBLOCK_RESERVE;
-int32 CAnimManager::ms_animationLimit = ANIMATION_RESERVE;
+int32 CAnimManager::ms_animBlockLimit = DEFAULT_ANIM_BLOCKS;
+int32 CAnimManager::ms_animationLimit = DEFAULT_ANIMATIONS;
 int32 CAnimManager::ms_numAnimBlocks;
 int32 CAnimManager::ms_numAnimations;
 CAnimBlendAssocGroup *CAnimManager::ms_aAnimAssocGroups;
@@ -34,8 +34,8 @@ CAnimManager::EnsureAnimBlocks(int32 count)
 	}
 	if(count <= ms_animBlockSlots)
 		return;
-	if(count > ANIMBLOCK_RESERVE)
-		count = ANIMBLOCK_RESERVE;
+	if(count > DEFAULT_ANIM_BLOCKS)
+		count = DEFAULT_ANIM_BLOCKS;
 
 	int32 next = ms_animBlockSlots + 16;
 	if(next < count) next = count;
@@ -56,8 +56,8 @@ CAnimManager::EnsureAnimations(int32 count)
 	}
 	if(count <= ms_animationSlots)
 		return;
-	if(count > ANIMATION_RESERVE)
-		count = ANIMATION_RESERVE;
+	if(count > DEFAULT_ANIMATIONS)
+		count = DEFAULT_ANIMATIONS;
 
 	int32 next = ms_animationSlots + 256;
 	if(next < count) next = count;

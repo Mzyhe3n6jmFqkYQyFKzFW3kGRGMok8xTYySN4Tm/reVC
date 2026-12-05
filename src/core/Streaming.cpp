@@ -86,9 +86,9 @@ CStreaming::InitialiseStreamLimits(void)
 	// the working directory can be a map folder by the time streaming starts
 	CFileMgr::SetDir("");
 
-	ms_maxTxdSlots = StreamLimit("MaxTexDictionaries", TXD_RESERVE, TXDSTORESIZE);
-	ms_maxColSlots = StreamLimit("MaxColSlots", COLSTORE_RESERVE, COLSTORESIZE);
-	ms_maxAnimBlocks = StreamLimit("MaxAnimBlocks", ANIMBLOCK_RESERVE, NUMANIMBLOCKS);
+	ms_maxTxdSlots = StreamLimit("MaxTexDictionaries", DEFAULT_TXD_SLOTS, TXDSTORESIZE);
+	ms_maxColSlots = StreamLimit("MaxColSlots", DEFAULT_COL_SLOTS, COLSTORESIZE);
+	ms_maxAnimBlocks = StreamLimit("MaxAnimBlocks", DEFAULT_ANIM_BLOCKS, NUMANIMBLOCKS);
 
 	ms_streamOffsetTxd = MODELINFOSIZE;
 	ms_streamOffsetCol = ms_streamOffsetTxd + ms_maxTxdSlots;
