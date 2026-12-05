@@ -16,4 +16,8 @@ void SetupDiagnostics(void);
 void InstallCrashHandler(void);
 void WriteCrashDumpNow(const char *reason);
 
+// Writes the caller's stack into the log, for a guard that caught something
+// wrong but did not crash yet.
+void LogStack(const char *reason);
+
 #endif

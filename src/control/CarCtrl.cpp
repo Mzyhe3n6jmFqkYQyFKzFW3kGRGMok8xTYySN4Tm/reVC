@@ -834,7 +834,18 @@ CCarCtrl::RemoveFromLoadedVehicleArray(int mi, int32 rating)
 int32
 CCarCtrl::ChooseCarModelToLoad(int rating)
 {
-	return CarArrays[rating][CGeneral::GetRandomNumberInRange(0, TotalNumOfCarsOfRating[rating])];
+	if(rating < 0 || rating >= TOTAL_CUSTOM_CLASSES || TotalNumOfCarsOfRating[rating] <= 0)
+		return -1;
+
+	int32 total = TotalNumOfCarsOfRating[rating];
+	int32 index = CGeneral::GetRandomNumberInRange(0, total);
+	int32 model = CarArrays[rating][index];
+	if(model < 0 || model >= MODELINFOSIZE || CModelInfo::GetModelInfo(model) == nil){
+		debug("car class %d holds %d models, picked %d = %d\n", rating, total, index, model);
+		for(int k = 0; k < total && k < MAX_CAR_MODELS_IN_ARRAY; k++)
+			debug("car class %d [%d] = %d\n", rating, k, CarArrays[rating][k]);
+	}
+	return model;
 }
 
 int32
@@ -895,7 +906,14 @@ CCarCtrl::ChooseGangCarModel(int32 gang)
 void
 CCarCtrl::AddToCarArray(int32 id, int32 vehclass)
 {
+	// An unknown class, or one that already holds every slot, used to write
+	// past its row and into whatever table follows.
+	assert(vehclass >= 0 && vehclass < TOTAL_CUSTOM_CLASSES);
 	assert(TotalNumOfCarsOfRating[vehclass] < MAX_CAR_MODELS_IN_ARRAY);
+	if(vehclass < 0 || vehclass >= TOTAL_CUSTOM_CLASSES)
+		return;
+	if(TotalNumOfCarsOfRating[vehclass] >= MAX_CAR_MODELS_IN_ARRAY)
+		return;
 	CarArrays[vehclass][TotalNumOfCarsOfRating[vehclass]++] = id;
 }
 
@@ -2178,6 +2196,14 @@ bool CCarCtrl::PickNextNodeToFollowPath(CVehicle* pVehicle)
 	) * (1000.0f / pVehicle->AutoPilot.m_fMaxTrafficSpeed);
 	pVehicle->AutoPilot.m_nTimeToSpendOnCurrentCurve = Max(10, pVehicle->AutoPilot.m_nTimeToSpendOnCurrentCurve);
 	return false;
+}
+
+void CCarCtrl::ResetCarClassTables(void)
+{
+	// Only the entries the CARS sections fill. What is already loaded stays
+	// listed in LoadedCarsArray: the streamer still holds those models.
+	for (int i = 0; i < TOTAL_CUSTOM_CLASSES; i++)
+		TotalNumOfCarsOfRating[i] = 0;
 }
 
 void CCarCtrl::Init(void)

@@ -47,7 +47,9 @@ public:
 	virtual void SetClump(RpClump *);
 	virtual void SetAnimFile(const char *file);
 	virtual void ConvertAnimFileIndex(void);
-	virtual int GetAnimFileIndex(void) { return m_animFileIndex; }
+	virtual int GetAnimFileIndex(void);
+	// no anim file: what an earlier definition of the same id left is dropped
+	void ClearAnimFile(void) { m_animFileIndex = -1; }
 
 	static RpAtomic *SetAtomicRendererCB(RpAtomic *atomic, void *data);
 	void SetFrameIds(RwObjectNameIdAssocation *assocs);

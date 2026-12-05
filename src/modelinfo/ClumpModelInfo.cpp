@@ -101,8 +101,11 @@ CClumpModelInfo::SetClump(RpClump *clump)
 void
 CClumpModelInfo::SetAnimFile(const char *file)
 {
-	if(strcasecmp(file, "null") == 0)
+	if(strcasecmp(file, "null") == 0){
+		// no anim file for this definition, and no name from an earlier one
+		m_animFileIndex = -1;
 		return;
+	}
 
 	m_animFileName = new char[strlen(file)+1];
 	strcpy(m_animFileName, file);
@@ -111,14 +114,24 @@ CClumpModelInfo::SetAnimFile(const char *file)
 void
 CClumpModelInfo::ConvertAnimFileIndex(void)
 {
-	// The union holds -1, a string pointer before the first conversion, or a
-	// small block index after it. A map that is loaded twice used to convert
-	// the index a second time and pass it to stricmp as if it were a string.
+	// The union holds -1, a string pointer before the conversion, or a small
+	// block index after it. Reading the IDEs again writes the names again, so
+	// this runs after every pass that read them; nothing would be converted
+	// twice because the index is below the pointer test.
 	if(m_animFileIndex != -1 && (uintptr)m_animFileName > 0x10000){
 		int32 index = CAnimManager::GetAnimationBlockIndex(m_animFileName);
 		delete[] m_animFileName;
 		m_animFileIndex = index;
 	}
+}
+
+int
+CClumpModelInfo::GetAnimFileIndex(void)
+{
+	// A name that has not been converted yet is not an index. Reporting no
+	// block keeps a pointer out of the animation manager, which would index
+	// its blocks with it.
+	return (uintptr)m_animFileName > 0x10000 ? -1 : m_animFileIndex;
 }
 
 void

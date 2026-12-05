@@ -260,6 +260,16 @@ CFileLoader::LoadLevel(const char *filename)
 		processLine(text);
 	}
 
+	// Every IDE of the level is read now, the game's own and the ones a mod
+	// brought, and none of the IPLs below has asked for a model yet. The anim
+	// file names in them become block indexes here, so the request of a model
+	// also asks for its animation block. A model whose IDE came after the first
+	// pass above used to keep a name pointer, which the animation manager then
+	// used as a block index.
+	for(int32 i = 0; i < MODELINFOSIZE; i++)
+		if(CBaseModelInfo *mi = CModelInfo::GetModelInfo(i))
+			mi->ConvertAnimFileIndex();
+
 	// the main level: models come from loose mod files once the IDEs defined
 	// them (the IPL pass below registers them again, because CStreaming::Init
 	// clears every model's position and size)
@@ -1590,12 +1600,29 @@ CFileLoader::ReloadModScenes(bool reloadDefinitions)
 	// pick the new definition up. This runs after the scenes were taken out,
 	// because removing them uses the bounds they were added with.
 	if(reloadDefinitions){
+		// The CARS sections are added to per-class tables and the 2DFX sections
+		// to a shared effect store; both only grow. Reading the IDEs again
+		// without clearing them first adds every car a second time, fills the
+		// class rows past their end and corrupts whatever table follows.
+		int carsBefore = 0;
+		for(int i = 0; i < CCarCtrl::TOTAL_CUSTOM_CLASSES; i++)
+			carsBefore += CCarCtrl::TotalNumOfCarsOfRating[i];
+		CCarCtrl::ResetCarClassTables();
+		CModelInfo::ReInit2dEffects();
+
 		std::unordered_set<std::string> ides = s_runtimeIdes;
 		s_runtimeIdes.clear();
 		for(std::unordered_set<std::string>::iterator it = ides.begin(); it != ides.end(); ++it){
 			LoadObjectTypes(it->c_str());
 			models++;
 		}
+
+		// The same tables, refilled from the same IDEs, must hold the same
+		// number of cars. A second read that did not clear them would double it.
+		int carsAfter = 0;
+		for(int i = 0; i < CCarCtrl::TOTAL_CUSTOM_CLASSES; i++)
+			carsAfter += CCarCtrl::TotalNumOfCarsOfRating[i];
+		debug("mods: car classes %d entries, re-read to %d\n", carsBefore, carsAfter);
 	}
 
 	// map files a mod has now but did not have when the world was built: the
@@ -1642,6 +1669,14 @@ CFileLoader::ReloadModScenes(bool reloadDefinitions)
 	// them
 	if(models > 0)
 		CModLoader::RegisterLooseFiles();
+
+	// The IDE lines were read again, so the anim file names in them are names
+	// again and have to become block indexes before a model is requested, just
+	// like at the end of a level load.
+	if(reloadDefinitions)
+		for(int32 i = 0; i < MODELINFOSIZE; i++)
+			if(CBaseModelInfo *mi = CModelInfo::GetModelInfo(i))
+				mi->ConvertAnimFileIndex();
 
 	for(size_t i = 0; i < newIpls.size(); i++){
 		std::string key = SceneKey(newIpls[i].c_str());

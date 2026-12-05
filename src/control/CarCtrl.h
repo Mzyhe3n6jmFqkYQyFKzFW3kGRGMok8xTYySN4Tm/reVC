@@ -104,6 +104,9 @@ public:
 	static uint8 FindPathDirection(int32, int32, int32);
 	static void Init(void);
 	static void ReInit(void);
+	// Back to an empty class table, so the CARS sections can fill it again
+	// without adding every car a second time.
+	static void ResetCarClassTables(void);
 	static float FindSpeedMultiplier(float, float, float, float);
 	static void SteerAICarWithPhysics(CVehicle*);
 	static void SteerAICarWithPhysics_OnlyMission(CVehicle*, float*, float*, float*, bool*);

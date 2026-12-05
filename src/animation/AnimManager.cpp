@@ -1,4 +1,8 @@
 #include "common.h"
+#ifdef _WIN32
+#define NOMINMAX
+#include <windows.h>
+#endif
 
 #include "General.h"
 #include "RwHelper.h"
@@ -1098,10 +1102,31 @@ CAnimManager::GetAnimationBlock(const char *name)
 	return nil;
 }
 
+// A model info can keep a name its definition no longer owns - the slot is
+// reused, the string was freed - and comparing it would read a page the heap
+// already gave back. A name is only compared when it can be read at all.
+static bool
+IsReadableString(const char *text)
+{
+	if(text == nil || (uintptr)text <= 0x10000)
+		return false;
+#ifdef _WIN32
+	MEMORY_BASIC_INFORMATION mem;
+	if(VirtualQuery(text, &mem, sizeof(mem)) == 0)
+		return false;
+	if(mem.State != MEM_COMMIT || (mem.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
+		return false;
+#endif
+	return text[0] >= ' ' && text[0] < 127;
+}
+
 int32
 CAnimManager::GetAnimationBlockIndex(const char *name)
 {
 	int i;
+
+	if(!IsReadableString(name))
+		return -1;
 
 	for(i = 0; i < ms_numAnimBlocks; i++)
 		if(strcasecmp(ms_aAnimBlocks[i].name, name) == 0)

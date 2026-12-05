@@ -194,8 +194,11 @@ CWeaponModelInfo*
 CModelInfo::AddWeaponModel(int id)
 {
 	CWeaponModelInfo *modelinfo;
-	if(ReuseModelInfo(id, MITYPE_WEAPON))
-		return (CWeaponModelInfo*)CModelInfo::ms_modelInfoPtrs[id];
+	if(ReuseModelInfo(id, MITYPE_WEAPON)){
+		modelinfo = (CWeaponModelInfo*)CModelInfo::ms_modelInfoPtrs[id];
+		modelinfo->ClearAnimFile();
+		return modelinfo;
+	}
 	modelinfo = CModelInfo::ms_weaponModelStore.Alloc();
 	CModelInfo::ms_modelInfoPtrs[id] = modelinfo;
 	modelinfo->Init();
@@ -206,8 +209,11 @@ CClumpModelInfo*
 CModelInfo::AddClumpModel(int id)
 {
 	CClumpModelInfo *modelinfo;
-	if(ReuseModelInfo(id, MITYPE_CLUMP))
-		return (CClumpModelInfo*)CModelInfo::ms_modelInfoPtrs[id];
+	if(ReuseModelInfo(id, MITYPE_CLUMP)){
+		modelinfo = (CClumpModelInfo*)CModelInfo::ms_modelInfoPtrs[id];
+		modelinfo->ClearAnimFile();
+		return modelinfo;
+	}
 	modelinfo = CModelInfo::ms_clumpModelStore.Alloc();
 	CModelInfo::ms_modelInfoPtrs[id] = modelinfo;
 	modelinfo->m_clump = nil;
@@ -218,8 +224,11 @@ CPedModelInfo*
 CModelInfo::AddPedModel(int id)
 {
 	CPedModelInfo *modelinfo;
-	if(ReuseModelInfo(id, MITYPE_PED))
-		return (CPedModelInfo*)CModelInfo::ms_modelInfoPtrs[id];
+	if(ReuseModelInfo(id, MITYPE_PED)){
+		modelinfo = (CPedModelInfo*)CModelInfo::ms_modelInfoPtrs[id];
+		modelinfo->ClearAnimFile();
+		return modelinfo;
+	}
 	modelinfo = CModelInfo::ms_pedModelStore.Alloc();
 	CModelInfo::ms_modelInfoPtrs[id] = modelinfo;
 	modelinfo->m_clump = nil;
@@ -230,8 +239,11 @@ CVehicleModelInfo*
 CModelInfo::AddVehicleModel(int id)
 {
 	CVehicleModelInfo *modelinfo;
-	if(ReuseModelInfo(id, MITYPE_VEHICLE))
-		return (CVehicleModelInfo*)CModelInfo::ms_modelInfoPtrs[id];
+	if(ReuseModelInfo(id, MITYPE_VEHICLE)){
+		modelinfo = (CVehicleModelInfo*)CModelInfo::ms_modelInfoPtrs[id];
+		modelinfo->ClearAnimFile();
+		return modelinfo;
+	}
 	modelinfo = CModelInfo::ms_vehicleModelStore.Alloc();
 	CModelInfo::ms_modelInfoPtrs[id] = modelinfo;
 	modelinfo->m_clump = nil;

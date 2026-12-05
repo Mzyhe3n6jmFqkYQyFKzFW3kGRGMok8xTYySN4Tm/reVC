@@ -117,7 +117,9 @@ public:
 	void SetClump(RpClump *);
 	void SetAnimFile(const char *file);
 	void ConvertAnimFileIndex(void);
-	int GetAnimFileIndex(void) { return m_animFileIndex; }
+	int GetAnimFileIndex(void);
+	// no anim file: what an earlier definition of the same id left is dropped
+	void ClearAnimFile(void) { m_animFileIndex = -1; }
 
 	static RwFrame *CollapseFramesCB(RwFrame *frame, void *data);
 	static RwObject *MoveObjectsCB(RwObject *object, void *data);

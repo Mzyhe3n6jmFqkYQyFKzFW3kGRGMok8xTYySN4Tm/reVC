@@ -171,10 +171,20 @@ void WriteCrashDumpNow(const char *reason)
 	WriteDump(nil, reason);
 }
 
+void LogStack(const char *reason)
+{
+	CONTEXT ctx;
+	RtlCaptureContext(&ctx);
+	fprintf(stdout, "[DBG]: stack: %s\n", reason ? reason : "(none)");
+	WriteStack(stdout, GetCurrentProcess(), &ctx);
+	fflush(stdout);
+}
+
 #else
 
 void SetupDiagnostics(void) {}
 void InstallCrashHandler(void) {}
 void WriteCrashDumpNow(const char *reason) { (void)reason; }
+void LogStack(const char *reason) { (void)reason; }
 
 #endif

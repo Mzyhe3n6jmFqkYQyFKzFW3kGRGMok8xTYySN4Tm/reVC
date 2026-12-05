@@ -38,6 +38,7 @@
 #include "Replay.h"
 #include "main.h"
 #include "ColStore.h"
+#include "../skel/win/crashdump.h"
 #include "DMAudio.h"
 #include "Script.h"
 #include "MemoryMgr.h"
@@ -1225,6 +1226,7 @@ CStreaming::RequestModel(int32 id, int32 flags)
 	// a garbage model index, and reading the table with it walks off the end.
 	if(id < 0 || id >= NUMSTREAMINFO){
 		debug("streaming: request for model id %d ignored\n", id);
+		LogStack("garbage model id");
 		return;
 	}
 
@@ -2167,7 +2169,7 @@ CStreaming::StreamVehiclesAndPeds(void)
 			}
 		}
 		model = CCarCtrl::ChooseCarModelToLoad(mostRequestedRating);
-		if(!HasModelLoaded(model)){
+		if(model != -1 && !HasModelLoaded(model)){
 			RequestModel(model, STREAMFLAGS_DEPENDENCY);
 			timeBeforeNextLoad = 350;
 		}
@@ -2185,7 +2187,21 @@ CStreaming::StreamZoneModels(const CVector &pos)
 
 	CTheZones::GetZoneInfoForTimeOfDay(&pos, &info);
 
-	if(info.pedGroup != ms_currentPedGrp){
+	// The ped group comes out of the zone data as an unsigned number, and only
+	// the first NUMPEDGROUPS of them exist. A zone that carries anything else
+	// would index past the table and hand the streamer pointers instead of
+	// model ids, so the group in use is kept instead.
+	{
+		static int reportedPedGroup = -1;
+		if(info.pedGroup != ms_currentPedGrp && info.pedGroup >= NUMPEDGROUPS &&
+		   (int)info.pedGroup != reportedPedGroup){
+			reportedPedGroup = info.pedGroup;
+			debug("streaming: zone ped group %d is outside the %d groups\n",
+			      info.pedGroup, NUMPEDGROUPS);
+		}
+	}
+
+	if(info.pedGroup != ms_currentPedGrp && info.pedGroup < NUMPEDGROUPS){
 
 		// unload pevious group
 		if(ms_currentPedGrp != -1)
@@ -2398,6 +2414,8 @@ CStreaming::GetCdImageOffset(int32 lastPosn)
 inline bool
 ModelNotLoaded(int32 modelId)
 {
+	if(modelId < 0 || modelId >= NUMSTREAMINFO)
+		return true;	// nothing can be read for an index this far out
 	CStreamingInfo *si = &CStreaming::ms_aInfoForModel[modelId];
 	return si->m_loadState != STREAMSTATE_LOADED && si->m_loadState != STREAMSTATE_READING;
 }
@@ -2424,18 +2442,34 @@ CStreaming::GetNextFileOnCd(int32 lastPosn, bool priority)
 		next = si->m_next;
 		streamId = si - ms_aInfoForModel;
 
+		// A reload can leave a node in this list that no longer maps to the
+		// table. Indexing with it would read far outside the array, and the
+		// node cannot be unlinked because its own links are debris: stop here
+		// and let the next request rebuild the list instead.
+		if(streamId < 0 || streamId >= NUMSTREAMINFO){
+			debug("streaming: request list is stale, stopped walking it\n");
+			LogStack("stale request list");
+			break;
+		}
+
 		// only priority requests if there are any
 		if(priority && ms_numPriorityRequests != 0 && !si->IsPriority())
 			continue;
 
 		// request Txds or anims if necessary
 		if(streamId < STREAM_OFFSET_TXD){
-			int txdId = CModelInfo::GetModelInfo(streamId)->GetTxdSlot();
-			if(TxdNotLoaded(txdId)){
+			CBaseModelInfo *mi = CModelInfo::GetModelInfo(streamId);
+			if(mi == nil)
+				continue;
+			int txdId = mi->GetTxdSlot();
+			if(txdId >= 0 && TxdNotLoaded(txdId)){
 				ReRequestTxd(txdId);
 				continue;
 			}
-			int animId = CModelInfo::GetModelInfo(streamId)->GetAnimFileIndex();
+			int animId = mi->GetAnimFileIndex();
+			// a model can carry a block number that is not one of the table's
+			if(animId < -1 || animId >= ms_maxAnimBlocks)
+				continue;
 			if(AnimNotLoaded(animId)){
 				ReRequestAnim(animId);
 				continue;

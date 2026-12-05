@@ -256,8 +256,11 @@ CVehicleModelInfo::SetClump(RpClump *clump)
 void
 CVehicleModelInfo::SetAnimFile(const char *file)
 {
-	if(strcasecmp(file, "null") == 0)
+	if(strcasecmp(file, "null") == 0){
+		// no anim file for this definition, and no name from an earlier one
+		m_animFileIndex = -1;
 		return;
+	}
 
 	m_animFileName = new char[strlen(file)+1];
 	strcpy(m_animFileName, file);
@@ -266,12 +269,20 @@ CVehicleModelInfo::SetAnimFile(const char *file)
 void
 CVehicleModelInfo::ConvertAnimFileIndex(void)
 {
-	if(m_animFileIndex != -1){
+	// see CClumpModelInfo::ConvertAnimFileIndex
+	if(m_animFileIndex != -1 && (uintptr)m_animFileName > 0x10000){
 		// we have a string pointer in that union
 		int32 index = CAnimManager::GetAnimationBlockIndex(m_animFileName);
 		delete[] m_animFileName;
 		m_animFileIndex = index;
 	}
+}
+
+int
+CVehicleModelInfo::GetAnimFileIndex(void)
+{
+	// see CClumpModelInfo::GetAnimFileIndex
+	return (uintptr)m_animFileName > 0x10000 ? -1 : m_animFileIndex;
 }
 
 RwFrame*

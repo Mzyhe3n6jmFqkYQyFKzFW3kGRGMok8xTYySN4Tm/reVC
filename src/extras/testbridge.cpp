@@ -105,6 +105,18 @@ WriteState(void)
 		fprintf(f, "  \"player\": null,\n");
 	(void)player;
 
+	// What the pad and the vehicle say, so a run can tell "the key did not
+	// reach the game" from "the car did not move".
+	{
+		CPad *pad = CPad::GetPad(0);
+		CVehicle *veh = ped && ped->bInVehicle ? ped->m_pMyVehicle : nil;
+		CVector speed = veh ? veh->GetSpeed() : CVector(0.0f, 0.0f, 0.0f);
+		fprintf(f, "  \"input\": {\"controlsDisabled\": %s, \"accelerate\": %d, \"steer\": %d, \"speed\": %.1f, \"mode\": %d, \"cross\": %d, \"tempCross\": %d},\n",
+		        pad->ArePlayerControlsDisabled() ? "true" : "false",
+		        pad->GetAccelerate(), pad->GetSteeringLeftRight(), speed.Magnitude(),
+		        pad->GetMode(), pad->NewState.Cross, pad->PCTempKeyState.Cross);
+	}
+
 	fprintf(f, "  \"mods\": [");
 	for(int i = 0; i < CModLoader::GetModCount(); i++)
 		fprintf(f, "%s{\"name\": \"%s\", \"on\": %s}", i ? ", " : "",
@@ -174,9 +186,11 @@ SpawnCar(const char *name)
 
 	veh->SetPosition(pos);
 	veh->SetHeading(heading);
-	veh->SetStatus(STATUS_ABANDONED);
 	veh->bIsLocked = false;
 	CWorld::Add(veh);
+	// WarpPedIntoCar only takes the driver seat when the objective says so;
+	// without it the ped sits in a car that has no driver and never moves.
+	ped->SetObjective(OBJECTIVE_ENTER_CAR_AS_DRIVER, veh);
 	ped->WarpPedIntoCar(veh);
 	debug("testbridge: %s spawned at %.1f %.1f %.1f\n", name, pos.x, pos.y, pos.z);
 }
@@ -216,12 +230,26 @@ MenuDump(void)
 #endif
 }
 
+// Held buttons: a command sets one of these, and every frame it is written to
+// PCTempKeyState again. That is how the game is driven somewhere without a
+// keyboard on the other end - PCTempKeyState is cleared by every UpdatePads, so
+// a single press only moves for one frame.
+static bool s_holdForward, s_holdLeft, s_holdRight;
+
+static void
+ApplyHeldInput(void)
+{
+	CPad *pad = CPad::GetPad(0);
+	if(s_holdForward) pad->PCTempKeyState.Cross = 255;
+	if(s_holdLeft) pad->PCTempKeyState.LeftStickX = -32767;
+	if(s_holdRight) pad->PCTempKeyState.LeftStickX = 32767;
+}
+
 // One frame of a virtual button. CPad::UpdatePads folds PCTempKeyState into
 // NewState and clears it again, so the frontend sees a clean just-down and the
 // press does not repeat.
 static void
-MenuKey(const char *name)
-{
+MenuKey(const char *name){
 	CPad *pad = CPad::GetPad(0);
 	if(strcmp(name, "down") == 0) pad->PCTempKeyState.DPadDown = 255;
 	else if(strcmp(name, "up") == 0) pad->PCTempKeyState.DPadUp = 255;
@@ -364,10 +392,20 @@ RunCommand(char *line)
 		FrontEndMenuManager.m_bMenuActive = false;
 		CTimer::EndUserPause();
 		FrontEndMenuManager.m_bWantToRestart = true;
+	}else if(strncmp(line, "hold ", 5) == 0){
+		char what[16], state[8];
+		if(sscanf(line + 5, "%15s %7s", what, state) == 2){
+			bool on = strcmp(state, "on") == 0;
+			if(strcmp(what, "forward") == 0) s_holdForward = on;
+			else if(strcmp(what, "left") == 0) s_holdLeft = on;
+			else if(strcmp(what, "right") == 0) s_holdRight = on;
+			else debug("testbridge: no hold called %s\n", what);
+			debug("testbridge: hold %s %s\n", what, state);
+		}
 	}else if(strcmp(line, "quit") == 0){
 		RsGlobal.quit = true;
 	}else if(strcmp(line, "help") == 0){
-		debug("testbridge: state | shot | start | freemode | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | time <h> <m> | weather <n> | wanted <n> | menu [open|close|select n|page n|key k] | quit\n");
+		debug("testbridge: state | shot | start | freemode | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | time <h> <m> | weather <n> | wanted <n> | hold forward|left|right on|off | menu [open|close|select n|page n|key k] | quit\n");
 	}else{
 		debug("testbridge: unknown command\n");
 	}
@@ -379,6 +417,8 @@ TestBridgeProcess(void)
 	Init();
 	if(!s_enabled)
 		return;
+
+	ApplyHeldInput();
 
 	char path[FILEMGR_PATH_SIZE];
 	snprintf(path, sizeof(path), "%sopencode-cmd.txt", CFileMgr::GetRootDirName());

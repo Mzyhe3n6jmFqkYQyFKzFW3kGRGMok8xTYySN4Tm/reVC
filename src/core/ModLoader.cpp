@@ -21,6 +21,9 @@
 #include "Ped.h"
 #include "ParticleMgr.h"
 #include "SurfaceTable.h"
+#include "Population.h"
+#include "CarCtrl.h"
+#include "ModelInfo.h"
 #include "toml.hpp"
 
 #include <fstream>
@@ -1246,6 +1249,43 @@ ReloadModData(void)
 	debug("mods: data files reloaded\n");
 }
 
+// Both tables hold model ids and are filled from files. An entry that is not a
+// model means something wrote over the table, and logging it after every step
+// of a reload says which step did it.
+static const char *
+FindBadModelTableEntry(void)
+{
+	static char buf[96];
+
+	for(int c = 0; c < CCarCtrl::TOTAL_CUSTOM_CLASSES; c++)
+		for(int i = 0; i < CCarCtrl::TotalNumOfCarsOfRating[c]; i++){
+			int32 id = CCarCtrl::CarArrays[c][i];
+			if(id < 0 || id >= MODELINFOSIZE || CModelInfo::GetModelInfo(id) == nil){
+				snprintf(buf, sizeof(buf), "car class %d slot %d holds %d", c, i, id);
+				return buf;
+			}
+		}
+
+	for(int g = 0; g < NUMPEDGROUPS; g++)
+		for(int i = 0; i < NUMMODELSPERPEDGROUP; i++){
+			int32 id = CPopulation::ms_pPedGroups[g].models[i];
+			if(id != -1 && (id < 0 || id >= MODELINFOSIZE || CModelInfo::GetModelInfo(id) == nil)){
+				snprintf(buf, sizeof(buf), "ped group %d slot %d holds %d", g, i, id);
+				return buf;
+			}
+		}
+
+	return nil;
+}
+
+static void
+CheckModelTables(const char *step)
+{
+	const char *bad = FindBadModelTableEntry();
+	if(bad != nil)
+		debug("mods: %s: %s\n", step, bad);
+}
+
 void
 CModLoader::ProcessMapReload(void)
 {
@@ -1257,6 +1297,7 @@ CModLoader::ProcessMapReload(void)
 	if(s_dataReloadPending){
 		s_dataReloadPending = false;
 		ReloadModData();
+		CheckModelTables("after the data files");
 	}
 
 	if(!s_mapReloadPending)
@@ -1265,20 +1306,32 @@ CModLoader::ProcessMapReload(void)
 	bool levelReload = s_levelReloadPending;
 	debug("mods: pending reload, level=%d\n", (int)levelReload);
 	s_levelReloadPending = false;
+	CheckModelTables("before the map");
+	if(levelReload){
+		// Nothing may be half way through the streamer while the definitions
+		// and the collision are replaced: a request that spans a re-read model
+		// is what leaves the list holding an entry that no longer maps to the
+		// table. Drop the queue and let it fill again from the new state.
+		CStreaming::FlushRequestList();
+	}
 	CFileLoader::ReloadModScenes(levelReload);
+	CheckModelTables("after the scenes");
 	if(levelReload){
 		// a level reload brings the collision back from the files as they are
 		// now; no restart, so the player, the script and the pools stay. It runs
 		// after the scenes were taken out: a scene is removed with the collision
 		// it was added with, so it leaves its sectors cleanly.
 		CColStore::ReloadAll();
+		CheckModelTables("after the collision");
 	}
 	// cranes keep pointers into the map; the objects they pointed at may be
 	// gone now, so they are cleared instead of being left to dereference them
 	CCranes::InitCranes();
+	CheckModelTables("after the cranes");
 	// the map took its entities out of the pools; give whole free tail chunks
 	// back to the system instead of keeping them until the process ends
 	CPools::TrimPools();
+	CheckModelTables("after the pools");
 }
 
 int

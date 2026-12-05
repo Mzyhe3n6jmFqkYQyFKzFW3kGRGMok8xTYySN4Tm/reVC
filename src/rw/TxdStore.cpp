@@ -63,7 +63,13 @@ CTxdStore::AddTxdSlot(const char *name)
 void
 CTxdStore::RemoveTxdSlot(int slot)
 {
+	// The game's own slot can already be gone by the time shutdown removes it,
+	// and the pool can be released when there is nothing to remove from.
+	if(ms_pTxdPool == nil || slot < 0 || slot >= GetNumSlots())
+		return;
 	TxdDef *def = GetSlot(slot);
+	if(def == nil)
+		return;
 	if(def->texDict)
 		RwTexDictionaryDestroy(def->texDict);
 	ms_pTxdPool->Delete(def);
