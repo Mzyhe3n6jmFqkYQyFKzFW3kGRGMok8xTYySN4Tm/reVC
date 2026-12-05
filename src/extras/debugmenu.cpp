@@ -48,6 +48,8 @@ IMGUI_TYPE(double, ImGuiDataType_Double);
 
 #define strdup _strdup
 #include <windows.h>
+#include <psapi.h>
+#pragma comment(lib, "psapi.lib")
 #endif
 
 
@@ -1251,8 +1253,24 @@ RenderMemoryInfo(void)
 	ImGui::Text("budget    %u / %u MB", (uint32)(PoolBudgetUsed() / MB), (uint32)(PoolBudgetTotal() / MB));
 	ImGui::Text("  pools   %u MB", (uint32)((PoolBudgetUsed() - PoolBudgetRwUsed()) / MB));
 	ImGui::Text("  rw      %u MB", (uint32)(PoolBudgetRwUsed() / MB));
-	ImGui::Text("  stream  %u MB", (uint32)(CStreaming::ms_memoryUsed / MB));
+	// the sector size of the files that are loaded, not their heap size; the
+	// geometry and textures built from them take a good deal more
+	ImGui::Text("  files   %u MB  (cd size)", (uint32)(CStreaming::ms_memoryUsed / MB));
 	ImGui::Text("arena     %u / %u MB", (uint32)(PoolArenaUsed() / MB), (uint32)(PoolArenaTotal() / MB));
+#ifdef _WIN32
+	{
+		// what the process really costs, so the numbers above can be compared
+		// with something outside the engine
+		PROCESS_MEMORY_COUNTERS_EX pmc;
+		memset(&pmc, 0, sizeof(pmc));
+		if(GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&pmc, sizeof(pmc))){
+			ImGui::Text("private   %u MB", (uint32)(pmc.PrivateUsage / MB));
+			ImGui::Text("ws        %u MB   peak %u MB",
+			            (uint32)(pmc.WorkingSetSize / MB),
+			            (uint32)(pmc.PeakWorkingSetSize / MB));
+		}
+	}
+#endif
 	ImGui::Separator();
 	CPed *player = FindPlayerPed();
 	if(player){
