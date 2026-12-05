@@ -1260,7 +1260,9 @@ RenderMemoryInfo(void)
 void
 DebugMenuRender(void)
 {
-	if(!menuInitialized)
+	// No frame, and therefore no ImGui cursor, unless something of ours is on
+	// screen.
+	if(!menuInitialized || (!menuOn && !gbShowMemoryInfo))
 		return;
 
 	RwCamera *cam = RwCameraGetCurrentCamera();
@@ -1275,6 +1277,8 @@ DebugMenuRender(void)
 
 	ImGuiRW_NewFrame(CTimer::GetFrameDelta(), (float)screenWidth, (float)screenHeight,
 	                 mouseX, mouseY, buttondown[0], buttondown[2], buttondown[1], wheel);
+	// the game draws its own pointer while it is playing
+	ImGui::GetIO().MouseDrawCursor = menuOn;
 
 	if(gbShowMemoryInfo)
 		RenderMemoryInfo();
