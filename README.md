@@ -291,7 +291,7 @@ The game rewrites it, so hand-written comments are lost.
     Hz = 120
 
     [Budgets]
-    TotalMB = 1024
+    TotalMB = 1536
     ReserveMB = 4096
 
     [Limits]
@@ -333,7 +333,9 @@ at least the Vice City count, and written back. Nothing here needs a rebuild:
 the stream id layout is computed from these same numbers.
 
 `[Budgets] TotalMB` is the shared pot every pool, store and zone list commits
-from. Per-store ceilings still stop one class from eating everything, but the
+from, streamed models included: loading one debits it, removing one credits it
+back. A commit that runs out first asks streaming to drop its least used models
+and retries, so the cache gives memory back before anything fails. Per-store ceilings still stop one class from eating everything, but the
 total is what actually runs out: when it does, growth fails and the log says
 which allocation was refused, instead of each class hitting a different cap.
 `ReserveMB` is the address range those buffers are carved from; it costs no

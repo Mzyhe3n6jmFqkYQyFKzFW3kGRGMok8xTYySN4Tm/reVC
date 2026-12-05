@@ -85,6 +85,10 @@ size_t PoolBudgetTotal(void);
 size_t PoolBudgetUsed(void);
 size_t PoolArenaTotal(void);
 size_t PoolArenaUsed(void);
+// Streaming memory goes through the same account, and freeing it before a
+// commit fails is what the evict hook is for.
+void   PoolBudgetAccount(int64 delta);
+void   PoolBudgetSetEvict(void (*fn)(size_t bytes));
 
 #define POOLFLAG_ID     0x7f
 #define POOLFLAG_ISFREE 0x80

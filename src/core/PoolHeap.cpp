@@ -27,10 +27,37 @@ void PoolBudgetSetTotal(size_t bytes)
 size_t PoolBudgetTotal(void) { return s_budgetTotal; }
 size_t PoolBudgetUsed(void) { return s_budgetUsed; }
 
+void PoolBudgetAccount(int64 delta)
+{
+	if (delta > 0)
+		s_budgetUsed += (size_t)delta;
+	else {
+		size_t back = (size_t)(-delta);
+		s_budgetUsed = s_budgetUsed > back ? s_budgetUsed - back : 0;
+	}
+}
+
+static void (*s_evictHook)(size_t);
+static bool s_evicting;
+
+void PoolBudgetSetEvict(void (*fn)(size_t))
+{
+	s_evictHook = fn;
+}
+
 bool PoolCommit(void *base, size_t offset, size_t bytes)
 {
 	if (bytes == 0)
 		return true;
+	if (s_budgetTotal && s_budgetUsed + bytes > s_budgetTotal){
+		// let the cache give memory back before refusing: freeing a streamed
+		// model drops it from the same budget
+		if (s_evictHook && !s_evicting){
+			s_evicting = true;
+			s_evictHook(bytes);
+			s_evicting = false;
+		}
+	}
 	if (s_budgetTotal && s_budgetUsed + bytes > s_budgetTotal){
 		debug("memory budget: %u of %u MB used, %u KB refused\n",
 		      (uint32)(s_budgetUsed / (1024*1024)), (uint32)(s_budgetTotal / (1024*1024)),
