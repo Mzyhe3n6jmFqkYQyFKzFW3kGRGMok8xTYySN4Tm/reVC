@@ -270,19 +270,25 @@ void
 CVehicleModelInfo::ConvertAnimFileIndex(void)
 {
 	// see CClumpModelInfo::ConvertAnimFileIndex
-	if(m_animFileIndex != -1 && (uintptr)m_animFileName > 0x10000){
-		// we have a string pointer in that union
-		int32 index = CAnimManager::GetAnimationBlockIndex(m_animFileName);
-		delete[] m_animFileName;
-		m_animFileIndex = index;
+	if(m_animFileIndex == -1 || (uintptr)m_animFileName <= 0x10000)
+		return;
+
+	if(!CAnimManager::IsReadableString(m_animFileName)){
+		m_animFileIndex = -1;
+		return;
 	}
+	int32 index = CAnimManager::GetAnimationBlockIndex(m_animFileName);
+	delete[] m_animFileName;
+	m_animFileIndex = index;
 }
 
 int
 CVehicleModelInfo::GetAnimFileIndex(void)
 {
 	// see CClumpModelInfo::GetAnimFileIndex
-	return (uintptr)m_animFileName > 0x10000 ? -1 : m_animFileIndex;
+	if(m_animFileIndex != -1 && (uintptr)m_animFileName > 0x10000)
+		ConvertAnimFileIndex();
+	return m_animFileIndex;
 }
 
 RwFrame*

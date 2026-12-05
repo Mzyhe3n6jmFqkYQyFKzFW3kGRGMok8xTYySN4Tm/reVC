@@ -4040,16 +4040,24 @@ CPed::DriveVehicle(void)
 			if (!backAssoc)
 				backAssoc = CAnimManager::AddAnimation(GetClump(), bike->m_bikeAnimType, ANIM_BIKE_LEANB);
 
+			// A bike whose animation block is missing has no connection at all,
+			// so both of these can be nil; the lean is skipped then.
 			if (bike->m_fPedLeanAmountUD < 0.0f) {
-				backAssoc->blendAmount = fwdBackBlend;
-				backAssoc->SetCurrentTime(-(bike->m_fPedLeanAmountUD * backAssoc->hierarchy->totalLength));
-				backAssoc->flags &= ~ASSOC_RUNNING;
-				fwdAssoc->blendAmount = 0.0f;
+				if (backAssoc) {
+					backAssoc->blendAmount = fwdBackBlend;
+					backAssoc->SetCurrentTime(-(bike->m_fPedLeanAmountUD * backAssoc->hierarchy->totalLength));
+					backAssoc->flags &= ~ASSOC_RUNNING;
+				}
+				if (fwdAssoc)
+					fwdAssoc->blendAmount = 0.0f;
 			} else {
-				fwdAssoc->blendAmount = fwdBackBlend;
-				fwdAssoc->SetCurrentTime(bike->m_fPedLeanAmountUD* fwdAssoc->hierarchy->totalLength);
-				fwdAssoc->flags &= ~ASSOC_RUNNING;
-				backAssoc->blendAmount = 0.0f;
+				if (fwdAssoc) {
+					fwdAssoc->blendAmount = fwdBackBlend;
+					fwdAssoc->SetCurrentTime(bike->m_fPedLeanAmountUD* fwdAssoc->hierarchy->totalLength);
+					fwdAssoc->flags &= ~ASSOC_RUNNING;
+				}
+				if (backAssoc)
+					backAssoc->blendAmount = 0.0f;
 			}
 		}
 		if (!leftAssoc)
@@ -4058,15 +4066,21 @@ CPed::DriveVehicle(void)
 			rightAssoc = CAnimManager::AddAnimation(GetClump(), bike->m_bikeAnimType, ANIM_BIKE_RIGHT);
 
 		if (bike->m_fPedLeanAmountLR < 0.0f) {
-			leftAssoc->blendAmount = leftRightBlend;
-			leftAssoc->SetCurrentTime(-(bike->m_fPedLeanAmountLR * leftAssoc->hierarchy->totalLength));
-			leftAssoc->flags &= ~ASSOC_RUNNING;
-			rightAssoc->blendAmount = 0.0f;
+			if (leftAssoc) {
+				leftAssoc->blendAmount = leftRightBlend;
+				leftAssoc->SetCurrentTime(-(bike->m_fPedLeanAmountLR * leftAssoc->hierarchy->totalLength));
+				leftAssoc->flags &= ~ASSOC_RUNNING;
+			}
+			if (rightAssoc)
+				rightAssoc->blendAmount = 0.0f;
 		} else {
-			rightAssoc->blendAmount = leftRightBlend;
-			rightAssoc->SetCurrentTime(bike->m_fPedLeanAmountLR* rightAssoc->hierarchy->totalLength);
-			rightAssoc->flags &= ~ASSOC_RUNNING;
-			leftAssoc->blendAmount = 0.0f;
+			if (rightAssoc) {
+				rightAssoc->blendAmount = leftRightBlend;
+				rightAssoc->SetCurrentTime(bike->m_fPedLeanAmountLR* rightAssoc->hierarchy->totalLength);
+				rightAssoc->flags &= ~ASSOC_RUNNING;
+			}
+			if (leftAssoc)
+				leftAssoc->blendAmount = 0.0f;
 		}
 		if (velocityFwdDotProd > 0.3f) {
 			RwV3d Xaxis = { 1.0f, 0.0f, 0.0f };

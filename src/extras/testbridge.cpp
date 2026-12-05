@@ -26,6 +26,7 @@
 #include "Pad.h"
 
 #include "testbridge.h"
+#include "../skel/win/crashdump.h"
 
 extern float FramesPerSecond;
 
@@ -402,10 +403,13 @@ RunCommand(char *line)
 			else debug("testbridge: no hold called %s\n", what);
 			debug("testbridge: hold %s %s\n", what, state);
 		}
+	}else if(strcmp(line, "report") == 0){
+		// a report of the current state, without crashing the game
+		WriteCrashDumpNow("report from the test bridge");
 	}else if(strcmp(line, "quit") == 0){
 		RsGlobal.quit = true;
 	}else if(strcmp(line, "help") == 0){
-		debug("testbridge: state | shot | start | freemode | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | time <h> <m> | weather <n> | wanted <n> | hold forward|left|right on|off | menu [open|close|select n|page n|key k] | quit\n");
+		debug("testbridge: state | shot | start | freemode | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | time <h> <m> | weather <n> | wanted <n> | hold forward|left|right on|off | report | menu [open|close|select n|page n|key k] | quit\n");
 	}else{
 		debug("testbridge: unknown command\n");
 	}

@@ -67,6 +67,19 @@ EnsureDumpFolder(void)
 	CreateDirectoryA(REVC_DUMP_DIR, nil);
 }
 
+// The game state is read inside a guard of its own: a crash can leave the pools
+// or the player in a state that faults again, and the report must still be
+// written.
+static void
+WriteGameState(FILE *f)
+{
+	__try {
+		WriteGameStateForCrash(f);
+	} __except(EXCEPTION_EXECUTE_HANDLER) {
+		fprintf(f, "game: the state could not be read\n");
+	}
+}
+
 static void
 WriteDump(EXCEPTION_POINTERS *info, const char *reason)
 {
@@ -123,6 +136,8 @@ WriteDump(EXCEPTION_POINTERS *info, const char *reason)
 			fprintf(f, "rva: 0x%llx\n",
 			        (unsigned long long)((DWORD_PTR)e->ExceptionAddress - (DWORD_PTR)GetModuleHandleA(nil)));
 		}
+		fprintf(f, "\n");
+		WriteGameState(f);
 		fprintf(f, "\nstack:\n");
 		WriteStack(f, GetCurrentProcess(), &ctx);
 		fclose(f);
@@ -176,6 +191,7 @@ void LogStack(const char *reason)
 	CONTEXT ctx;
 	RtlCaptureContext(&ctx);
 	fprintf(stdout, "[DBG]: stack: %s\n", reason ? reason : "(none)");
+	WriteGameState(stdout);
 	WriteStack(stdout, GetCurrentProcess(), &ctx);
 	fflush(stdout);
 }

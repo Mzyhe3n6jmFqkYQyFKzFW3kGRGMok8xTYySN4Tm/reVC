@@ -1275,6 +1275,18 @@ CStreaming::RequestModel(int32 id, int32 flags)
 
 		ms_aInfoForModel[id].m_loadState = STREAMSTATE_INQUEUE;
 		ms_aInfoForModel[id].m_flags = flags;
+	}else if(ms_aInfoForModel[id].m_loadState == STREAMSTATE_LOADED && id < STREAM_OFFSET_TXD){
+		// A model can gain its anim file after it was first loaded - the IDE that
+		// defines it is read again on a reload, and a name only becomes a block
+		// index once the blocks are registered. Asking for the model again has to
+		// bring the block in, or a ped whose model is already there would drive
+		// with animations that were never loaded.
+		CBaseModelInfo *mi = CModelInfo::GetModelInfo(id);
+		if(mi != nil){
+			int32 anim = mi->GetAnimFileIndex();
+			if(anim != -1 && !HasAnimLoaded(anim))
+				RequestAnim(anim, STREAMFLAGS_DEPENDENCY);
+		}
 	}
 }
 

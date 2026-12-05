@@ -46,7 +46,12 @@ CAnimBlendAssocGroup::DestroyAssociations(void)
 CAnimBlendAssociation*
 CAnimBlendAssocGroup::GetAnimation(uint32 id)
 {
-	return &assocList[id - firstAnimId];
+	// A group that was never built has no list, and an id outside the block it
+	// was built from has no entry; both used to be read as if they were there.
+	int32 index = (int32)id - firstAnimId;
+	if(assocList == nil || index < 0 || index >= numAssociations)
+		return nil;
+	return &assocList[index];
 }
 
 CAnimBlendAssociation*

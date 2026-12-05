@@ -1105,8 +1105,8 @@ CAnimManager::GetAnimationBlock(const char *name)
 // A model info can keep a name its definition no longer owns - the slot is
 // reused, the string was freed - and comparing it would read a page the heap
 // already gave back. A name is only compared when it can be read at all.
-static bool
-IsReadableString(const char *text)
+bool
+CAnimManager::IsReadableString(const char *text)
 {
 	if(text == nil || (uintptr)text <= 0x10000)
 		return false;
@@ -1240,6 +1240,8 @@ CAnimBlendAssociation*
 CAnimManager::AddAnimation(RpClump *clump, AssocGroupId groupId, AnimationId animId)
 {
 	CAnimBlendAssociation *anim = CreateAnimAssociation(groupId, animId);
+	if(anim == nil)
+		return nil;
 	CAnimBlendClumpData *clumpData = *RPANIMBLENDCLUMPDATA(clump);
 	if(anim->IsMovement()){
 		CAnimBlendAssociation *syncanim = nil;
@@ -1265,6 +1267,8 @@ CAnimBlendAssociation*
 CAnimManager::AddAnimationAndSync(RpClump *clump, CAnimBlendAssociation *syncanim, AssocGroupId groupId, AnimationId animId)
 {
 	CAnimBlendAssociation *anim = CreateAnimAssociation(groupId, animId);
+	if(anim == nil)
+		return nil;
 	CAnimBlendClumpData *clumpData = *RPANIMBLENDCLUMPDATA(clump);
 	if (anim->IsMovement() && syncanim){
 		anim->SyncAnimation(syncanim);
@@ -1282,6 +1286,19 @@ CAnimManager::BlendAnimation(RpClump *clump, AssocGroupId groupId, AnimationId a
 	int removePrevAnim = 0;
 	CAnimBlendClumpData *clumpData = *RPANIMBLENDCLUMPDATA(clump);
 	CAnimBlendAssociation *anim = GetAnimAssociation(groupId, animId);
+	if(anim == nil){
+		// the block that holds this animation is not loaded (yet): the clump
+		// runs without it instead of being read through a nil association
+		static int32 reported[2];
+		if(reported[0] != groupId || reported[1] != animId){
+			reported[0] = groupId;
+			reported[1] = animId;
+			debug("anims: no association for group %d animation %d (list %p count %d first %d)\n",
+			      groupId, animId, (void*)ms_aAnimAssocGroups[groupId].assocList,
+			      ms_aAnimAssocGroups[groupId].numAssociations, ms_aAnimAssocGroups[groupId].firstAnimId);
+		}
+		return nil;
+	}
 	bool isMovement = anim->IsMovement();
 	bool isPartial = anim->IsPartial();
 	CAnimBlendLink *link;

@@ -115,23 +115,29 @@ void
 CClumpModelInfo::ConvertAnimFileIndex(void)
 {
 	// The union holds -1, a string pointer before the conversion, or a small
-	// block index after it. Reading the IDEs again writes the names again, so
-	// this runs after every pass that read them; nothing would be converted
-	// twice because the index is below the pointer test.
-	if(m_animFileIndex != -1 && (uintptr)m_animFileName > 0x10000){
-		int32 index = CAnimManager::GetAnimationBlockIndex(m_animFileName);
-		delete[] m_animFileName;
-		m_animFileIndex = index;
+	// block index after it. A slot that was reused can hold something that is
+	// not a string at all: only a readable name is resolved and freed.
+	if(m_animFileIndex == -1 || (uintptr)m_animFileName <= 0x10000)
+		return;
+
+	if(!CAnimManager::IsReadableString(m_animFileName)){
+		m_animFileIndex = -1;
+		return;
 	}
+	int32 index = CAnimManager::GetAnimationBlockIndex(m_animFileName);
+	delete[] m_animFileName;
+	m_animFileIndex = index;
 }
 
 int
 CClumpModelInfo::GetAnimFileIndex(void)
 {
-	// A name that has not been converted yet is not an index. Reporting no
-	// block keeps a pointer out of the animation manager, which would index
-	// its blocks with it.
-	return (uintptr)m_animFileName > 0x10000 ? -1 : m_animFileIndex;
+	// Reading the IDEs writes the anim file names again, and a model can be
+	// asked for its block before the pass that converts them: resolve it now.
+	// The test keeps a small index from being read as a pointer.
+	if(m_animFileIndex != -1 && (uintptr)m_animFileName > 0x10000)
+		ConvertAnimFileIndex();
+	return m_animFileIndex;
 }
 
 void

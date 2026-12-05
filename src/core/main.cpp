@@ -72,6 +72,7 @@
 #include "MemoryHeap.h"
 #include "SceneEdit.h"
 #include "debugmenu.h"
+#include "../skel/win/crashdump.h"
 #include "Clock.h"
 #include "Occlusion.h"
 #include "Ropes.h"
@@ -891,6 +892,56 @@ tZonePrint ZonePrint[] =
 	{ "WASHINBTM", "AC", CRect(-255.0f, -1200.0f,  500.0f, -1690.0f)}
 };
 
+static tZonePrint *
+FindZonePrint(const CVector &pos)
+{
+	int32 id = ARRAY_SIZE(ZonePrint)-1;	// no zone
+	for(int32 i = 0; i < ARRAY_SIZE(ZonePrint)-1; i++){
+		if(pos.x > ZonePrint[i].rect.left && pos.x < ZonePrint[i].rect.right &&
+		   pos.y > ZonePrint[i].rect.bottom && pos.y < ZonePrint[i].rect.top)
+			id = i;
+	}
+	return &ZonePrint[id];
+}
+
+// What a report has to say about the running game. The position is the first
+// thing a crash is judged by, and the level, the clock and the vehicle say what
+// was going on. It only reads, so the exception filter can call it.
+void
+WriteGameStateForCrash(FILE *f)
+{
+	if(CWorld::Players[CWorld::PlayerInFocus].m_pPed == nil){
+		fprintf(f, "game: no level loaded\n");
+		return;
+	}
+
+	CVector pos = FindPlayerCoors();
+	CPed *ped = CWorld::Players[CWorld::PlayerInFocus].m_pPed;
+	tZonePrint *zone = FindZonePrint(pos);
+
+	fprintf(f, "game: level %d area %d  clock %02d:%02d  frame %u  fps %.1f\n",
+	        (int)CGame::currLevel, CGame::currArea,
+	        CClock::GetHours(), CClock::GetMinutes(),
+	        CTimer::GetFrameCounter(), FramesPerSecond);
+	fprintf(f, "game: player %.1f %.1f %.1f  zone %s-%s  health %.0f  armour %.0f\n",
+	        pos.x, pos.y, pos.z, zone->name, zone->area,
+	        ped->m_fHealth, ped->m_fArmour);
+
+	CVehicle *veh = FindPlayerVehicle();
+	if(veh != nil){
+		CVector vpos = veh->GetPosition();
+		CVector fwd = veh->GetForward();
+		fprintf(f, "game: vehicle %d at %.1f %.1f %.1f  speed %.1f  heading %.0f\n",
+		        veh->GetModelIndex(), vpos.x, vpos.y, vpos.z,
+		        veh->GetSpeed().Magnitude(),
+		        atan2f(-fwd.x, fwd.y) * 180.0f / 3.14159265f);
+	}else
+		fprintf(f, "game: on foot\n");
+
+	CVector cam = TheCamera.GetGameCamPosition();
+	fprintf(f, "game: camera %.1f %.1f %.1f\n", cam.x, cam.y, cam.z);
+}
+
 // The debug window: the frame time, the build it came from, and the position
 // and zone the game-font overlay used to print, in one place a bright scene
 // cannot wash out.
@@ -911,14 +962,9 @@ RenderDebugInfoImGui(void)
 
 	if(CWorld::Players[CWorld::PlayerInFocus].m_pPed != nil){
 		CVector pos = FindPlayerCoors();
-		int32 ZoneId = ARRAY_SIZE(ZonePrint)-1;	// no zone
-		for(int32 i = 0; i < ARRAY_SIZE(ZonePrint)-1; i++){
-			if(pos.x > ZonePrint[i].rect.left && pos.x < ZonePrint[i].rect.right &&
-			   pos.y > ZonePrint[i].rect.bottom && pos.y < ZonePrint[i].rect.top)
-				ZoneId = i;
-		}
+		tZonePrint *zone = FindZonePrint(pos);
 		ImGui::Text("pos       %.0f  %.0f  %.0f", pos.x, pos.y, pos.z);
-		ImGui::Text("zone      %s-%s", ZonePrint[ZoneId].name, ZonePrint[ZoneId].area);
+		ImGui::Text("zone      %s-%s", zone->name, zone->area);
 	}
 
 	ImGui::End();

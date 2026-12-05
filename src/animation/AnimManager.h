@@ -127,6 +127,9 @@ public:
 	static int32 GetBlockLimit(void) { return ms_animBlockLimit; }
 	static int32 GetAnimationLimit(void) { return ms_animationLimit; }
 	static void Initialise(void);
+	// true when text points at a readable, printable string: a field that once
+	// held an anim file name can hold anything
+	static bool IsReadableString(const char *text);
 	static void Shutdown(void);
 	static void UncompressAnimation(CAnimBlendHierarchy *anim);
 	static void RemoveFromUncompressedCache(CAnimBlendHierarchy *hier);
