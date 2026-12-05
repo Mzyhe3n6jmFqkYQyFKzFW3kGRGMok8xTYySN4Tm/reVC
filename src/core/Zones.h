@@ -66,6 +66,8 @@ class CTheZones
 	static CZone *NavigationZoneArray;
 	static uint16 TotalNumberOfZoneInfos;
 	static CZoneInfo *ZoneInfoArray;
+	// Ceilings from [Limits]; the compiled reserves are the hard limits.
+	static int32 ms_maxNavZones, ms_maxInfoZones, ms_maxMapZones, ms_maxAudioZones;
 public:
 	static eLevelName m_CurrLevel;
 
@@ -78,6 +80,10 @@ public:
 	// Commits room for `nav` navigation zones and so on. Returns false when a
 	// count does not fit the reserve.
 	static bool EnsureZones(int32 nav, int32 info, int32 map, int32 audio, int32 zoneInfos);
+	static int32 GetNavZoneLimit(void) { return ms_maxNavZones; }
+	static int32 GetInfoZoneLimit(void) { return ms_maxInfoZones; }
+	static int32 GetMapZoneLimit(void) { return ms_maxMapZones; }
+	static int32 GetAudioZoneLimit(void) { return ms_maxAudioZones; }
 	static CZone *GetInfoZone(uint16 i) { return &InfoZoneArray[i]; }
 	static CZone *GetNavigationZone(uint16 i) { return &NavigationZoneArray[i]; }
 	static CZone *GetMapZone(uint16 i) { return &MapZoneArray[i]; }

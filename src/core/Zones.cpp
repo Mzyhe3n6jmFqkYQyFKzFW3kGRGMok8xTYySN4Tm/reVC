@@ -4,6 +4,8 @@
 
 #include "Zones.h"
 
+bool ReadSettingFromFile(const char *file, const char *cat, const char *key, uint32 *out);
+
 #include "Clock.h"
 #include "Text.h"
 #include "World.h"
@@ -23,6 +25,10 @@ CZone *CTheZones::MapZoneArray;
 CZone *CTheZones::NavigationZoneArray;
 uint16 CTheZones::TotalNumberOfZoneInfos;
 CZoneInfo *CTheZones::ZoneInfoArray;
+int32 CTheZones::ms_maxNavZones = NUMNAVIGZONES_RESERVE;
+int32 CTheZones::ms_maxInfoZones = NUMINFOZONES_RESERVE;
+int32 CTheZones::ms_maxMapZones = NUMMAPZONES_RESERVE;
+int32 CTheZones::ms_maxAudioZones = NUMAUDIOZONES_RESERVE;
 
 // Committed entries of each reserved array.
 static int32 ZoneSlotsNav, ZoneSlotsInfo, ZoneSlotsMap, ZoneSlotsAudio, ZoneSlotsZoneInfo;
@@ -50,9 +56,39 @@ CommitZoneArray(void **array, int32 *slots, int32 want, int32 reserve, size_t it
 bool
 CTheZones::EnsureZones(int32 nav, int32 info, int32 map, int32 audio, int32 zoneInfos)
 {
-	if(nav > NUMNAVIGZONES_RESERVE || info > NUMINFOZONES_RESERVE ||
-	   map > NUMMAPZONES_RESERVE || audio > NUMAUDIOZONES_RESERVE ||
-	   zoneInfos > 2*NUMINFOZONES_RESERVE)
+	static bool limitsRead;
+	if(!limitsRead){
+		limitsRead = true;
+		uint32 v;
+		ms_maxNavZones = NUMNAVIGZONES_RESERVE;
+		ms_maxInfoZones = NUMINFOZONES_RESERVE;
+		ms_maxMapZones = NUMMAPZONES_RESERVE;
+		ms_maxAudioZones = NUMAUDIOZONES_RESERVE;
+		if(ReadSettingFromFile("revc.toml", "Limits", "MaxNavZones", &v)){
+			if(v < NUMNAVIGZONES) v = NUMNAVIGZONES;
+			if(v > NUMNAVIGZONES_RESERVE) v = NUMNAVIGZONES_RESERVE;
+			ms_maxNavZones = v;
+		}
+		if(ReadSettingFromFile("revc.toml", "Limits", "MaxInfoZones", &v)){
+			if(v < NUMINFOZONES) v = NUMINFOZONES;
+			if(v > NUMINFOZONES_RESERVE) v = NUMINFOZONES_RESERVE;
+			ms_maxInfoZones = v;
+		}
+		if(ReadSettingFromFile("revc.toml", "Limits", "MaxMapZones", &v)){
+			if(v < NUMMAPZONES) v = NUMMAPZONES;
+			if(v > NUMMAPZONES_RESERVE) v = NUMMAPZONES_RESERVE;
+			ms_maxMapZones = v;
+		}
+		if(ReadSettingFromFile("revc.toml", "Limits", "MaxAudioZones", &v)){
+			if(v < NUMAUDIOZONES) v = NUMAUDIOZONES;
+			if(v > NUMAUDIOZONES_RESERVE) v = NUMAUDIOZONES_RESERVE;
+			ms_maxAudioZones = v;
+		}
+	}
+
+	if(nav > ms_maxNavZones || info > ms_maxInfoZones ||
+	   map > ms_maxMapZones || audio > ms_maxAudioZones ||
+	   zoneInfos > 2*ms_maxInfoZones)
 		return false;
 
 	CommitZoneArray((void**)&NavigationZoneArray, &ZoneSlotsNav, nav, NUMNAVIGZONES_RESERVE, sizeof(CZone), 32);
