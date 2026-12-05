@@ -1221,6 +1221,13 @@ CStreaming::RequestModel(int32 id, int32 flags)
 {
 	CSimpleModelInfo *mi;
 
+	// An id this far out cannot come from an IDE; it means something handed us
+	// a garbage model index, and reading the table with it walks off the end.
+	if(id < 0 || id >= NUMSTREAMINFO){
+		debug("streaming: request for model id %d ignored\n", id);
+		return;
+	}
+
 	if(ms_aInfoForModel[id].m_loadState == STREAMSTATE_INQUEUE){
 		// updgrade to priority
 		if(flags & STREAMFLAGS_PRIORITY && !ms_aInfoForModel[id].IsPriority()){
@@ -3093,6 +3100,10 @@ CStreaming::ProcessEntitiesInSectorList(CPtrList &list, float x, float y, float 
 
 	for(node = list.first; node; node = node->next){
 		e = (CEntity*)node->item;
+		if(e->GetModelIndex() < 0 || e->GetModelIndex() >= MODELINFOSIZE){
+			debug("streaming: sector entity %p has model index %d, skipped\n", e, e->GetModelIndex());
+			continue;
+		}
 
 		if(e->m_scanCode == CWorld::GetCurrentScanCode())
 			continue;
@@ -3121,6 +3132,10 @@ CStreaming::ProcessEntitiesInSectorList(CPtrList &list, int32 flags)
 
 	for(node = list.first; node; node = node->next){
 		e = (CEntity*)node->item;
+		if(e->GetModelIndex() < 0 || e->GetModelIndex() >= MODELINFOSIZE){
+			debug("streaming: sector entity %p has model index %d, skipped\n", e, e->GetModelIndex());
+			continue;
+		}
 
 		if(e->m_scanCode == CWorld::GetCurrentScanCode())
 			continue;
@@ -3431,6 +3446,10 @@ CStreaming::DeleteRwObjectsInSectorList(CPtrList &list)
 
 	for(node = list.first; node; node = node->next){
 		e = (CEntity*)node->item;
+		if(e->GetModelIndex() < 0 || e->GetModelIndex() >= MODELINFOSIZE){
+			debug("streaming: sector entity %p has model index %d, skipped\n", e, e->GetModelIndex());
+			continue;
+		}
 		if(!e->bStreamingDontDelete && !e->bImBeingRendered)
 			e->DeleteRwObject();
 	}
@@ -3444,6 +3463,10 @@ CStreaming::DeleteRwObjectsInOverlapSectorList(CPtrList &list, int32 x, int32 y)
 
 	for(node = list.first; node; node = node->next){
 		e = (CEntity*)node->item;
+		if(e->GetModelIndex() < 0 || e->GetModelIndex() >= MODELINFOSIZE){
+			debug("streaming: sector entity %p has model index %d, skipped\n", e, e->GetModelIndex());
+			continue;
+		}
 		if(e->m_rwObject && !e->bStreamingDontDelete && !e->bImBeingRendered){
 			// Now this is pretty weird...
 			if(Abs(CWorld::GetSectorIndexX(e->GetPosition().x) - x) >= 1.6f)
@@ -3466,6 +3489,10 @@ CStreaming::DeleteRwObjectsBehindCameraInSectorList(CPtrList &list, size_t mem)
 
 	for(node = list.first; node; node = node->next){
 		e = (CEntity*)node->item;
+		if(e->GetModelIndex() < 0 || e->GetModelIndex() >= MODELINFOSIZE){
+			debug("streaming: sector entity %p has model index %d, skipped\n", e, e->GetModelIndex());
+			continue;
+		}
 		if(!e->bStreamingDontDelete && !e->bImBeingRendered &&
 		   e->m_rwObject && ms_aInfoForModel[e->GetModelIndex()].m_next &&
 		   FindPlayerPed()->m_pCurSurface != e){
@@ -3488,6 +3515,10 @@ CStreaming::DeleteRwObjectsNotInFrustumInSectorList(CPtrList &list, size_t mem)
 
 	for(node = list.first; node; node = node->next){
 		e = (CEntity*)node->item;
+		if(e->GetModelIndex() < 0 || e->GetModelIndex() >= MODELINFOSIZE){
+			debug("streaming: sector entity %p has model index %d, skipped\n", e, e->GetModelIndex());
+			continue;
+		}
 		if(!e->bStreamingDontDelete && !e->bImBeingRendered &&
 		   e->m_rwObject && (!e->IsVisible() || e->bOffscreen) && ms_aInfoForModel[e->GetModelIndex()].m_next){
 			e->DeleteRwObject();

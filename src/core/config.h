@@ -1,6 +1,10 @@
 #ifndef __GTA_CONFIG_H__
 #define __GTA_CONFIG_H__
 
+// A file the test harness writes commands to; off unless [Debug] TestBridge
+// is set in revc.toml.
+#define TESTBRIDGE
+
 // disables (most) stuff that wasn't in original gta-vc.exe
 #ifdef __MWERKS__
 #define VANILLA_DEFINES

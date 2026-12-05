@@ -84,6 +84,7 @@
 
 #ifdef USE_OUR_VERSIONING
 #include "GitSHA1.h"
+#include "testbridge.h"
 #endif
 
 GlobalScene Scene;
@@ -394,6 +395,7 @@ DoRWStuffEndOfFrame(void)
 	}
 #endif
 #endif // !MASTER
+	TestBridgeEndOfFrame();
 }
 
 static RwBool 
@@ -1264,6 +1266,8 @@ Idle(void *arg)
 {
 	CTimer::Update();
 
+	TestBridgeProcess();
+
 	tbInit();
 
 	CSprite2d::InitPerFrame();
@@ -1449,6 +1453,8 @@ FrontendIdle(void)
 {
 	CDraw::CalculateAspectRatio();
 	CTimer::Update();
+
+	TestBridgeProcess();
 	CSprite2d::SetRecipNearClip(); // this should be on InitialiseRenderWare according to PS2 asm. seems like a bug fix
 	CSprite2d::InitPerFrame();
 	CFont::InitPerFrame();
