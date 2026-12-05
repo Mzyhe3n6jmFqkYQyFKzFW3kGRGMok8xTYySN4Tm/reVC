@@ -1606,10 +1606,14 @@ Idle(void *arg)
 	{
 		// This is from SA, but it's nice for windowed mode
 #if defined(GTA_PC) && !defined(RW_GL3)
-		RwV2d pos;
-		pos.x = SCREEN_WIDTH / 2.0f;
-		pos.y = SCREEN_HEIGHT / 2.0f;
-		RsMouseSetPos(&pos);
+		// Keep the cursor where the debug menu can read it, instead of
+		// pulling it back to the middle of the screen every frame.
+		if(!DebugMenuActive()){
+			RwV2d pos;
+			pos.x = SCREEN_WIDTH / 2.0f;
+			pos.y = SCREEN_HEIGHT / 2.0f;
+			RsMouseSetPos(&pos);
+		}
 #endif
 
 		tbStartTimer(0, "CnstrRenderList");

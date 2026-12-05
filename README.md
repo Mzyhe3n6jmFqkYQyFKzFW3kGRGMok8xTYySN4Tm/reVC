@@ -54,7 +54,9 @@ next to it, and diagnostics to `logs\revc.log` and `dmps\`.
 
 - `R` in the main menu starts the free roam script (`data/freeroam_miami.scm`),
   which is the quickest way into the map without a save.
-- `Ctrl-M` opens the debug menu, `Ctrl-B` toggles the debug camera.
+- `Ctrl-M` opens the debug menu (Dear ImGui, mouse driven; the game keeps its
+  exclusive mouse but the real cursor position is used while the menu is open),
+  `Ctrl-B` toggles the debug camera.
 
 ## 64-bit only
 
@@ -564,10 +566,10 @@ of retail Vice City (`gta_vc.set`) is neither read nor written any more;
   sweep around the player, which covers the whole pool once per second. Below
   roughly 270 km/h a prop is always turned real before the player reaches it;
   above that one can occasionally still be passed through.
-- `[Physics] Hz` above 30 is still being tuned. Most of the physics is already
-  scaled by the step length, but a few vehicle constants and collision impulses
-  are applied per call rather than per second, so the handling and crash feel
-  can differ from the 30 Hz world. `Hz = 30` is the old behaviour.
+- WIP: `[Physics] Hz` above 30 is still being tuned. Most of the physics is
+  already scaled by the step length, but a few vehicle constants and collision
+  impulses are applied per call rather than per second, so the handling and
+  crash feel can differ from the 30 Hz world. `Hz = 30` is the old behaviour.
 - `.asi` plugins and CLEO scripts are not loaded; code has to be built in.
 - `audio/` is not merged at the sample level: a mod replaces a whole streamed
   file or the whole sound bank, it cannot add one sound to a bank.

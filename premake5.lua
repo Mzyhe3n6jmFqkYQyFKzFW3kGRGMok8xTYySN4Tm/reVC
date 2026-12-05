@@ -475,6 +475,14 @@ project "reVC"
 	files { addSrcFiles("src/vehicles") }
 	files { addSrcFiles("src/weapons") }
 	files { addSrcFiles("src/extras") }
+	-- ImGui lives with librw and is only used by the debug menu, so it is
+	-- compiled into the game instead of the engine.
+	files {
+		path.join(Librw, "skeleton/imgui/imgui.cpp"),
+		path.join(Librw, "skeleton/imgui/imgui_draw.cpp"),
+		path.join(Librw, "skeleton/imgui/imgui_tables.cpp"),
+		path.join(Librw, "skeleton/imgui/imgui_widgets.cpp"),
+	}
 	if(not _OPTIONS["no-git-hash"]) then
 		files { "src/extras/GitSHA1.cpp" } -- this won't be in repo in first build
 	else
@@ -504,6 +512,7 @@ project "reVC"
 	includedirs { "src/vehicles" }
 	includedirs { "src/weapons" }
 	includedirs { "src/extras" }
+	includedirs { path.join(Librw, "skeleton/imgui") }
 
 	filter "action:xcode4"
 		externalincludedirs { "src/audio/eax", "src/fakerw", Librw }
