@@ -1564,9 +1564,18 @@ Idle(void *arg)
 
 	tbStartTimer(0, "CGame::Process");
 	if(CTimer::GetLogicTick()){
-		InterpSnapshotPrev();
-		CGame::Process();
-		InterpSnapshotCur();
+		// Real time decides how many 1/30 s ticks are due. Normally one, but
+		// below 30 fps a frame can owe two or more, so run them all instead of
+		// letting the game fall into slow motion. Capped so a long stall cannot
+		// turn into an endless catch-up.
+		uint32 ticks = CTimer::GetLogicalFramesPassed();
+		if(ticks < 1) ticks = 1;
+		if(ticks > 4) ticks = 4;
+		for(uint32 i = 0; i < ticks; i++){
+			InterpSnapshotPrev();
+			CGame::Process();
+			InterpSnapshotCur();
+		}
 	}
 	tbEndTimer("CGame::Process");
 	POP_MEMID();

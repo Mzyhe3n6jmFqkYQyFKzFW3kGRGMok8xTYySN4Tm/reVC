@@ -20,7 +20,6 @@ bool  CTimer::m_UserPause;
 bool  CTimer::m_CodePause; 
 int   CTimer::m_PhysicsSteps = 1;
 int   CTimer::m_PhysicsStepsSetting = 1;
-uint32 CTimer::m_FramesSinceTick;
 
 // Implemented in re3.cpp; the settings file is parsed again here because the
 // timer starts before the rest of the game config is loaded.
@@ -87,18 +86,21 @@ void CTimer::Initialise(void)
 	
 	m_FrameCounter = 0;
 
-	m_FramesSinceTick = 0;
-	uint32 physicsSteps = 1;
-	if(ReadSettingFromFile("revc.toml", "Physics", "Steps", &physicsSteps))
-		m_PhysicsStepsSetting = physicsSteps > 16 ? 16 : (int)physicsSteps;
-	else
-		m_PhysicsStepsSetting = 1;
-	m_PhysicsSteps = m_PhysicsStepsSetting > 0 ? m_PhysicsStepsSetting : 1;
-	if(m_PhysicsStepsSetting == 0)
-		debug("physics: follows the frame rate, up to 8 steps per tick\n");
-	else
-		debug("physics: %d step%s per tick\n", m_PhysicsStepsSetting,
-		      m_PhysicsStepsSetting == 1 ? "" : "s");
+	// Physics runs at a fixed rate, 30 * steps Hz. The setting is a rate so it
+	// reads the same way Unity's fixedDeltaTime does; a rate that is not a
+	// multiple of 30 is rounded to the nearest one.
+	uint32 physicsHz = 30;
+	if(!ReadSettingFromFile("revc.toml", "Physics", "Hz", &physicsHz)){
+		uint32 legacySteps = 0;
+		if(ReadSettingFromFile("revc.toml", "Physics", "Steps", &legacySteps) && legacySteps >= 1)
+			physicsHz = 30 * legacySteps;
+	}
+	int steps = (int)((physicsHz + 15) / 30);
+	if(steps < 1) steps = 1;
+	if(steps > 16) steps = 16;
+	m_PhysicsStepsSetting = steps;
+	m_PhysicsSteps = steps;
+	debug("physics: %d steps per tick, %d Hz\n", m_PhysicsSteps, 30 * m_PhysicsSteps);
 	
 	DMAudio.ResetTimers(m_snPreviousTimeInMilliseconds);
 	
@@ -167,21 +169,6 @@ void CTimer::Update(void)
 	if(m_fLogicFraction < 0.0f) m_fLogicFraction = 0.0f;
 	if(m_fLogicFraction > 1.0f) m_fLogicFraction = 1.0f;
 
-	// A tick gets one world step per rendered frame that led up to it, so a
-	// 240 Hz display runs the physics at 240 Hz while a 30 Hz one stays at 30.
-	// The setting can also pin a fixed number of steps per tick.
-	m_FramesSinceTick++;
-	if(m_bLogicTick){
-		if(m_PhysicsStepsSetting == 0){
-			uint32 frames = m_FramesSinceTick;
-			if(frames < 1) frames = 1;
-			if(frames > 8) frames = 8;
-			m_PhysicsSteps = frames;
-		}else
-			m_PhysicsSteps = m_PhysicsStepsSetting;
-		m_FramesSinceTick = 0;
-	}
-
 	frameTimeFraction += dblUpdInMs;
 	frameTimeFractionScaled += frameTime;
 
@@ -195,8 +182,10 @@ void CTimer::Update(void)
 		// itself is constant; real time only decides how many ticks happen
 		ms_fTimeStep = 1000.0f / 30.0f / 1000.0f * 50.0f;
 		if (m_bLogicTick) {
-			m_snTimeInMilliseconds += 1000 / 30;
-			m_snTimeInMillisecondsNonClipped += 1000 / 30;
+			// catch up if more than one 1/30 s interval passed since the last
+			// frame, so the clock matches the number of ticks that will run
+			m_snTimeInMilliseconds += (1000 / 30) * m_LogicalFramesPassed;
+			m_snTimeInMillisecondsNonClipped += (1000 / 30) * m_LogicalFramesPassed;
 		}
 	}
 	frameTimeFraction -= uint32(frameTimeFraction);
