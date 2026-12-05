@@ -6,6 +6,7 @@
 #include "ModelInfo.h"
 #include "templates.h"
 #include "FileMgr.h"
+#include "Streaming.h"
 
 bool ReadSettingFromFile(const char *file, const char *cat, const char *key, uint32 *out);
 
@@ -149,12 +150,34 @@ CModelInfo::ShutDown(void)
 	ms_vehicleModelStore.Clear();
 }
 
+// A reloaded IDE defines the same ids again. Taking a new store slot for each
+// of them would run the store dry after a few reloads, and Alloc() at the end
+// hands out the last slot, which overwrites whichever id lives there. When the
+// id already holds the same kind of model, that object is cleared and used
+// again; the geometry and the collision that were there belong to the old
+// definition and are released.
+bool
+CModelInfo::ReuseModelInfo(int id, ModelInfoType type)
+{
+	CBaseModelInfo *old = CModelInfo::ms_modelInfoPtrs[id];
+	if(old == nil || old->GetModelType() != type)
+		return false;
+	// streaming first: it deletes the geometry it is holding for this id
+	CStreaming::RemoveModel(id);
+	old->Shutdown();
+	return true;
+}
+
 CSimpleModelInfo*
 CModelInfo::AddSimpleModel(int id)
 {
 	CSimpleModelInfo *modelinfo;
-	modelinfo = CModelInfo::ms_simpleModelStore.Alloc();
-	CModelInfo::ms_modelInfoPtrs[id] = modelinfo;
+	if(ReuseModelInfo(id, MITYPE_SIMPLE))
+		modelinfo = (CSimpleModelInfo*)CModelInfo::ms_modelInfoPtrs[id];
+	else{
+		modelinfo = CModelInfo::ms_simpleModelStore.Alloc();
+		CModelInfo::ms_modelInfoPtrs[id] = modelinfo;
+	}
 	modelinfo->Init();
 	return modelinfo;
 }
@@ -163,8 +186,12 @@ CTimeModelInfo*
 CModelInfo::AddTimeModel(int id)
 {
 	CTimeModelInfo *modelinfo;
-	modelinfo = CModelInfo::ms_timeModelStore.Alloc();
-	CModelInfo::ms_modelInfoPtrs[id] = modelinfo;
+	if(ReuseModelInfo(id, MITYPE_TIME))
+		modelinfo = (CTimeModelInfo*)CModelInfo::ms_modelInfoPtrs[id];
+	else{
+		modelinfo = CModelInfo::ms_timeModelStore.Alloc();
+		CModelInfo::ms_modelInfoPtrs[id] = modelinfo;
+	}
 	modelinfo->Init();
 	return modelinfo;
 }
@@ -173,8 +200,12 @@ CWeaponModelInfo*
 CModelInfo::AddWeaponModel(int id)
 {
 	CWeaponModelInfo *modelinfo;
-	modelinfo = CModelInfo::ms_weaponModelStore.Alloc();
-	CModelInfo::ms_modelInfoPtrs[id] = modelinfo;
+	if(ReuseModelInfo(id, MITYPE_WEAPON))
+		modelinfo = (CWeaponModelInfo*)CModelInfo::ms_modelInfoPtrs[id];
+	else{
+		modelinfo = CModelInfo::ms_weaponModelStore.Alloc();
+		CModelInfo::ms_modelInfoPtrs[id] = modelinfo;
+	}
 	modelinfo->Init();
 	return modelinfo;
 }
@@ -183,8 +214,12 @@ CClumpModelInfo*
 CModelInfo::AddClumpModel(int id)
 {
 	CClumpModelInfo *modelinfo;
-	modelinfo = CModelInfo::ms_clumpModelStore.Alloc();
-	CModelInfo::ms_modelInfoPtrs[id] = modelinfo;
+	if(ReuseModelInfo(id, MITYPE_CLUMP))
+		modelinfo = (CClumpModelInfo*)CModelInfo::ms_modelInfoPtrs[id];
+	else{
+		modelinfo = CModelInfo::ms_clumpModelStore.Alloc();
+		CModelInfo::ms_modelInfoPtrs[id] = modelinfo;
+	}
 	modelinfo->m_clump = nil;
 	return modelinfo;
 }
@@ -193,8 +228,12 @@ CPedModelInfo*
 CModelInfo::AddPedModel(int id)
 {
 	CPedModelInfo *modelinfo;
-	modelinfo = CModelInfo::ms_pedModelStore.Alloc();
-	CModelInfo::ms_modelInfoPtrs[id] = modelinfo;
+	if(ReuseModelInfo(id, MITYPE_PED))
+		modelinfo = (CPedModelInfo*)CModelInfo::ms_modelInfoPtrs[id];
+	else{
+		modelinfo = CModelInfo::ms_pedModelStore.Alloc();
+		CModelInfo::ms_modelInfoPtrs[id] = modelinfo;
+	}
 	modelinfo->m_clump = nil;
 	return modelinfo;
 }
@@ -203,8 +242,12 @@ CVehicleModelInfo*
 CModelInfo::AddVehicleModel(int id)
 {
 	CVehicleModelInfo *modelinfo;
-	modelinfo = CModelInfo::ms_vehicleModelStore.Alloc();
-	CModelInfo::ms_modelInfoPtrs[id] = modelinfo;
+	if(ReuseModelInfo(id, MITYPE_VEHICLE))
+		modelinfo = (CVehicleModelInfo*)CModelInfo::ms_modelInfoPtrs[id];
+	else{
+		modelinfo = CModelInfo::ms_vehicleModelStore.Alloc();
+		CModelInfo::ms_modelInfoPtrs[id] = modelinfo;
+	}
 	modelinfo->m_clump = nil;
 	modelinfo->m_vehicleType = -1;
 	modelinfo->m_wheelId = -1;

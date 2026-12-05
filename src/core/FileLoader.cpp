@@ -1414,6 +1414,17 @@ SceneEntityPresent(CEntity *entity)
 		return pool->GetSlot(index) == object;
 	}
 
+	if(entity->IsBuilding()){
+		// a deleted building is the one that matters here: its node can be left
+		// behind in a sector, and everything that walks the sectors afterwards
+		// reads it
+		CBuildingPool *pool = CPools::GetBuildingPool();
+		int32 index = pool->GetJustIndex_NoFreeAssert((CBuilding*)entity);
+		if(index < 0 || index >= pool->GetSize())
+			return false;
+		return pool->GetSlot(index) == (CBuilding*)entity;
+	}
+
 	return true;
 }
 
@@ -1476,6 +1487,27 @@ CFileLoader::ClearScenes(void)
 	s_recording = nil;
 }
 
+// Sector lists are found again from the bound box on the way out, and a
+// reloaded collision changes that box. Anything a scene left behind in a sector
+// it no longer computes is removed here.
+static void
+RemoveDeadSectorNodes(void)
+{
+	for(int32 i = 0; i < CWorld::GetSectorCount(); i++){
+		CSector *sector = CWorld::GetSectorByIndex(i);
+		for(int32 l = 0; l < NUMSECTORENTITYLISTS; l++){
+			CPtrList *list = &sector->m_lists[l];
+			CPtrNode *node = list->first;
+			while(node){
+				CPtrNode *next = node->next;
+				if(!SceneEntityPresent((CEntity*)node->item))
+					list->DeleteNode(node);
+				node = next;
+			}
+		}
+	}
+}
+
 // Takes the objects of one scene out of the world. A mod that was switched off
 // can be undone now; objects the game replaced at runtime belong to it and are
 // left alone.
@@ -1502,8 +1534,10 @@ RemoveSceneEntities(SceneRecord &scene)
 }
 
 void
-CFileLoader::ReloadModScenes(void)
+CFileLoader::ReloadModScenes(bool reloadDefinitions)
 {
+	debug("mods: scenes reload, definitions=%d, %d IDE paths known\n",
+	      (int)reloadDefinitions, (int)s_runtimeIdes.size());
 	int unloaded = 0;
 	int rebuilt = 0;
 	int added = 0;
@@ -1547,6 +1581,21 @@ CFileLoader::ReloadModScenes(void)
 
 		debug("mods: %s rebuilt, %d objects\n", it->first.c_str(), (int)scene.entities.size());
 		rebuilt++;
+	}
+
+	// A level reload re-reads every IDE that was read at the level load, the
+	// game's own included: a mod can replace one without adding a line of its
+	// own. Model ids are spelled out in the IDE and defining an id again
+	// replaces it, so nothing moves; the objects that already point at those ids
+	// pick the new definition up. This runs after the scenes were taken out,
+	// because removing them uses the bounds they were added with.
+	if(reloadDefinitions){
+		std::unordered_set<std::string> ides = s_runtimeIdes;
+		s_runtimeIdes.clear();
+		for(std::unordered_set<std::string>::iterator it = ides.begin(); it != ides.end(); ++it){
+			LoadObjectTypes(it->c_str());
+			models++;
+		}
 	}
 
 	// map files a mod has now but did not have when the world was built: the
@@ -1617,6 +1666,13 @@ CFileLoader::ReloadModScenes(void)
 	// like the end of a level load: put the dynamic objects back on the ground
 	if(rebuilt > 0 || added > 0)
 		CWorld::RepositionCertainDynamicObjects();
+
+	// An object whose collision changed between going in and coming out (a
+	// reloaded COL, a model that lost its collision) computes different sectors
+	// on the way out, so its node stays in the list it was added to. Sweep those
+	// out before anything walks the sectors; the cranes do that on the next line
+	// of the caller.
+	RemoveDeadSectorNodes();
 
 	debug("mods: map %d removed, %d rebuilt, %d added (%d IDEs, %d col files), "
 	      "buildings %d -> %d, dummies %d -> %d\n",

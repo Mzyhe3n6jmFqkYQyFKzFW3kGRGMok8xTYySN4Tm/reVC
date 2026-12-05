@@ -1262,13 +1262,17 @@ CModLoader::ProcessMapReload(void)
 	if(!s_mapReloadPending)
 		return;
 	s_mapReloadPending = false;
-	if(s_levelReloadPending){
+	bool levelReload = s_levelReloadPending;
+	debug("mods: pending reload, level=%d\n", (int)levelReload);
+	s_levelReloadPending = false;
+	CFileLoader::ReloadModScenes(levelReload);
+	if(levelReload){
 		// a level reload brings the collision back from the files as they are
-		// now; no restart, so the player, the script and the pools stay
-		s_levelReloadPending = false;
+		// now; no restart, so the player, the script and the pools stay. It runs
+		// after the scenes were taken out: a scene is removed with the collision
+		// it was added with, so it leaves its sectors cleanly.
 		CColStore::ReloadAll();
 	}
-	CFileLoader::ReloadModScenes();
 	// cranes keep pointers into the map; the objects they pointed at may be
 	// gone now, so they are cleared instead of being left to dereference them
 	CCranes::InitCranes();

@@ -44,7 +44,7 @@ public:
 	// reloading the level. Only the inst section is re-applied: zones, cull
 	// zones, occlusion, paths and pickups are global lists with no undo, so
 	// changes there still wait for a level load.
-	static void ReloadModScenes(void);
+	static void ReloadModScenes(bool reloadDefinitions = false);
 
 	// An object of a scene was deleted by the game (a dummy promoted to a real
 	// object), so a rebuild must not touch it any more.

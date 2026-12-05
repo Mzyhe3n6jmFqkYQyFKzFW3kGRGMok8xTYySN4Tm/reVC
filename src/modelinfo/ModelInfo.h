@@ -52,6 +52,10 @@ public:
 		return ms_modelInfoPtrs ? ms_modelInfoPtrs[id] : nil;
 	}
 	static CBaseModelInfo *GetModelInfo(const char *name, int minIndex, int maxIndex);
+	// Clears the model info that already lives at this id when it is the same
+	// kind of model, so a reloaded IDE can define the id again without taking a
+	// new store slot. False when the id is empty or holds another kind.
+	static bool ReuseModelInfo(int id, ModelInfoType type);
 	static CColModel *GetColModel(int id){
 		if(ms_modelInfoPtrs == nil)
 			return nil;

@@ -591,6 +591,7 @@ ModsLevelReloadPress(int8 action)
 	// rebuilt, with the player, the script and the pools untouched. Only a
 	// changed IDE (new models) needs the restart row below.
 	CModLoader::Reload();
+	debug("mods: reload level pressed\n");
 	if(!FrontEndMenuManager.m_bGameNotLoaded)
 		CModLoader::RequestLevelReload();
 	ModsMenuRefresh();
