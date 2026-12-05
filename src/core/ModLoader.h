@@ -43,8 +43,9 @@ public:
 	// Called once per frame: reloads when the folder changed and settled.
 	static void PollReload(void);
 
-	// Called once per frame after PollReload: rebuilds the objects of the map
-	// files a mod changed, when they can be rebuilt without a level load.
+	// Called once per frame after PollReload: reads the data files a mod
+	// changed again, and rebuilds the objects of the map files it changed,
+	// without a level load.
 	static void ProcessMapReload(void);
 
 	static void LoadConfig(void);

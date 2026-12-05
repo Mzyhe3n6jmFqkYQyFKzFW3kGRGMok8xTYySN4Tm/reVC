@@ -78,6 +78,9 @@ public:
 	static void Initialise(void);
 	static void Shutdown(void);
 	static void LoadPedData(void);
+	// Re-reads ped.dat on top of the defaults, so a mod that stopped changing a
+	// type does not leave the flags it added behind.
+	static void ReloadPedData(void);
 	static void LoadPedTypeFile(const char *path);
 	static ePedType FindPedType(char *type);
 	static uint32 FindPedFlag(char *type);
