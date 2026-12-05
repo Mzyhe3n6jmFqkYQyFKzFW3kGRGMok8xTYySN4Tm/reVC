@@ -107,14 +107,21 @@ struct AnimAssocDefinition
 class CAnimManager
 {
 	static const AnimAssocDefinition ms_aAnimAssocDefinitions[NUM_ANIM_ASSOC_GROUPS];
-	static CAnimBlock ms_aAnimBlocks[NUMANIMBLOCKS];
-	static CAnimBlendHierarchy ms_aAnimations[NUMANIMATIONS];
+	// Reserved address space, committed as blocks and animations are added, so
+	// a mod that ships .ifp files is not capped by the Vice City counts.
+	static CAnimBlock *ms_aAnimBlocks;
+	static CAnimBlendHierarchy *ms_aAnimations;
+	static int32 ms_animBlockSlots;
+	static int32 ms_animationSlots;
 	static int32 ms_numAnimBlocks;
 	static int32 ms_numAnimations;
 	static CAnimBlendAssocGroup *ms_aAnimAssocGroups;
 	static CLinkList<CAnimBlendHierarchy*> ms_animCache;
 public:
 
+	static void EnsureAnimBlocks(int32 count);
+	static void EnsureAnimations(int32 count);
+	static int32 GetNumAnimBlocks(void) { return ms_numAnimBlocks; }
 	static void Initialise(void);
 	static void Shutdown(void);
 	static void UncompressAnimation(CAnimBlendHierarchy *anim);

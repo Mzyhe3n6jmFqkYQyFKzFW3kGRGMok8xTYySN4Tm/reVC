@@ -61,7 +61,11 @@ enum Config {
 	NUMCUTSCENEOBJECTS = 50,	// not a pool in VC
 
 	NUMANIMBLOCKS = 35,
+	// address space the animation blocks may grow into; a mod that ships .ifp
+	// files adds blocks, and the streaming table keeps room for them
+	ANIMBLOCK_RESERVE = 128,
 	NUMANIMATIONS = 450,
+	ANIMATION_RESERVE = 4096,
 
 	NUMTEMPOBJECTS = 40,
 
