@@ -662,6 +662,7 @@ CPathFind::PreparePathDataForType(uint8 type, CTempNode *tempnodes, CPathInfoFor
 	int done, cont;
 	int tileStart;
 	static bool nodeListFull;
+	static bool linksFullLogged;
 
 	oldNumPathNodes = m_numPathNodes;
 	oldNumLinks = m_numConnections;
@@ -826,8 +827,13 @@ CPathFind::PreparePathDataForType(uint8 type, CTempNode *tempnodes, CPathInfoFor
 			if(tempnodes[j].linkState != 2)
 				continue;
 			if(m_numConnections >= m_connectionCapacity ||
-			   (type == PATH_CAR && m_numCarPathLinks >= m_carPathLinkCapacity))
+			   (type == PATH_CAR && m_numCarPathLinks >= m_carPathLinkCapacity)){
+				if(!linksFullLogged){
+					debug("paths: connection list full at %d, later links are dropped\n", m_connectionCapacity);
+					linksFullLogged = true;
+				}
 				break;
+			}
 
 			// Add link to other side of the external
 			// NB this clears the flags in MIAMI
@@ -900,8 +906,13 @@ CPathFind::PreparePathDataForType(uint8 type, CTempNode *tempnodes, CPathInfoFor
 			if(OBJECTINDEX(i) != OBJECTINDEX(j) || i == j)
 				continue;
 			if(m_numConnections >= m_connectionCapacity ||
-			   (type == PATH_CAR && m_numCarPathLinks >= m_carPathLinkCapacity))
+			   (type == PATH_CAR && m_numCarPathLinks >= m_carPathLinkCapacity)){
+				if(!linksFullLogged){
+					debug("paths: connection list full at %d, later links are dropped\n", m_connectionCapacity);
+					linksFullLogged = true;
+				}
 				break;
+			}
 			// N.B.: in every path segment, the externals have to be at the end
 			jseg = j-i + iseg;
 
@@ -964,6 +975,12 @@ CPathFind::PreparePathDataForType(uint8 type, CTempNode *tempnodes, CPathInfoFor
 			}
 		}
 	}
+
+	// A node whose links did not fit must not be offered to traffic: with zero
+	// links PickNextNodeRandomly computes a random number modulo zero.
+	for(int32 n = oldNumPathNodes; n < m_numPathNodes; n++)
+		if(m_pathNodes[n].numLinks == 0)
+			m_pathNodes[n].bDisabled = true;
 
 	if(type == PATH_CAR){
 		done = 0;
