@@ -61,9 +61,9 @@ const CRGBA SCROLLBAR_COLOR = LABEL_COLOR;
 // Vice City, so the window has to be able to show a lot more than 4000 units.
 #define MAP_ZOOM_OUT_SIZE 20.f
 
-// The game's pause menu picture of Vice City covers this many world units, in
-// the same rectangle the radar tiles cover. A copy of the map is the same
-// picture at another offset.
+// The radar picture of Vice City covers this many world units (8 tiles of 500).
+// A copy of the map is the same picture at another offset, and the menu map
+// draws tiles instead of the frontend art so the two always line up.
 #define MENU_MAP_PICTURE_SIZE 4000.0f
 #define MENU_MAP_MAX_PICTURES 32
 
@@ -5735,28 +5735,6 @@ LoadMenuMapPictures(void)
 	printf("menumap: %d map pictures\n", MenuMapPictureCount);
 }
 
-static void
-DrawMenuMapPicture(CSprite2d *sprites, float offsetX, float offsetY, uint8 alpha)
-{
-	// The art is one picture cut into a 3x3 grid of sprites.
-	const float cell = MENU_MAP_PICTURE_SIZE / 3.0f;
-	const float left = -MENU_MAP_PICTURE_SIZE * 0.5f + offsetX;
-	const float top = MENU_MAP_PICTURE_SIZE * 0.5f + offsetY;
-
-	for (int32 row = 0; row < 3; row++) {
-		for (int32 col = 0; col < 3; col++) {
-			CVector2D corner1, corner2;
-			CRadar::MenuMapWorldToScreen(corner1, CVector2D(left + col * cell, top - row * cell));
-			CRadar::MenuMapWorldToScreen(corner2, CVector2D(left + (col + 1) * cell, top - (row + 1) * cell));
-
-			if (corner2.x < 0.0f || corner1.x > SCREEN_WIDTH || corner2.y < 0.0f || corner1.y > SCREEN_HEIGHT)
-				continue;
-
-			sprites[row * 3 + col].Draw(CRect(corner1.x, corner1.y, corner2.x, corner2.y), CRGBA(255, 255, 255, alpha));
-		}
-	}
-}
-
 void
 CMenuManager::PrintMap(void)
 {
@@ -5777,7 +5755,7 @@ CMenuManager::PrintMap(void)
 		LoadMenuMapPictures();
 
 	for (int32 i = 0; i < MenuMapPictureCount; i++)
-		DrawMenuMapPicture(&m_aFrontEndSprites[MENUSPRITE_MAPTOP01], MenuMapPictures[i].x, MenuMapPictures[i].y, FadeIn(255));
+		CRadar::MenuMapDrawTiles(MenuMapPictures[i].x, MenuMapPictures[i].y, FadeIn(255));
 
 	CGps::Update();
 	CGps::DrawOnMenuMap();
