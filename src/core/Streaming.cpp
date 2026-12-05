@@ -362,6 +362,7 @@ CStreaming::Init2(void)
 	ms_oldSectorY = 0;
 	ms_streamingBufferSize = 0;
 	ms_disableStreaming = false;
+	PoolBudgetAccount(-(int64)ms_memoryUsed);
 	ms_memoryUsed = 0;
 	ms_bLoadingBigModel = false;
 
@@ -460,6 +461,8 @@ CStreaming::Init2(void)
 void
 CStreaming::Init(void)
 {
+	// a pool that runs out of budget asks streaming to drop what it can first
+	PoolBudgetSetEvict([](size_t bytes){ CStreaming::MakeSpaceFor((int32)bytes); });
 #ifdef USE_TXD_CDIMAGE
 	if(!CanVideoCardDoDXT()){
 		int txdHandle = CFileMgr::OpenFile("MODELS\\TXD.IMG", "r");
@@ -1106,6 +1109,7 @@ CStreaming::ConvertBufferToObject(int8 *buf, int32 streamId)
 		ms_aInfoForModel[streamId].m_loadState = STREAMSTATE_LOADED;
 #ifndef USE_CUSTOM_ALLOCATOR
 		ms_memoryUsed += ms_aInfoForModel[streamId].GetCdSize() * CDSTREAM_SECTOR_SIZE;
+		PoolBudgetAccount(ms_aInfoForModel[streamId].GetCdSize() * CDSTREAM_SECTOR_SIZE);
 #endif
 	}
 
@@ -1517,6 +1521,7 @@ CStreaming::RemoveModel(int32 id)
 			CAnimManager::RemoveAnimBlock(id - STREAM_OFFSET_ANIM);
 		}
 		ms_memoryUsed -= ms_aInfoForModel[id].GetCdSize()*CDSTREAM_SECTOR_SIZE;
+		PoolBudgetAccount(-(int64)(ms_aInfoForModel[id].GetCdSize()*CDSTREAM_SECTOR_SIZE));
 	}
 
 	if(ms_aInfoForModel[id].m_next){
