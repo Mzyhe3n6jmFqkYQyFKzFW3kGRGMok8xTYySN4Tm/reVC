@@ -33,7 +33,7 @@ int32 CTheZones::ms_maxAudioZones = DEFAULT_AUDIO_ZONES;
 // Committed entries of each reserved array.
 static int32 ZoneSlotsNav, ZoneSlotsInfo, ZoneSlotsMap, ZoneSlotsAudio, ZoneSlotsZoneInfo;
 
-static void
+static bool
 CommitZoneArray(void **array, int32 *slots, int32 want, int32 reserve, size_t itemSize, int32 chunk)
 {
 	if(*array == nil){
@@ -41,7 +41,7 @@ CommitZoneArray(void **array, int32 *slots, int32 want, int32 reserve, size_t it
 		*slots = 0;
 	}
 	if(want <= *slots)
-		return;
+		return true;
 	if(want > reserve)
 		want = reserve;
 
@@ -49,8 +49,10 @@ CommitZoneArray(void **array, int32 *slots, int32 want, int32 reserve, size_t it
 	if(next < want) next = want;
 	if(next > reserve) next = reserve;
 
-	PoolCommit(*array, (size_t)*slots * itemSize, (size_t)(next - *slots) * itemSize);
+	if(!PoolCommit(*array, (size_t)*slots * itemSize, (size_t)(next - *slots) * itemSize))
+		return false;
 	*slots = next;
+	return true;
 }
 
 bool
@@ -91,11 +93,16 @@ CTheZones::EnsureZones(int32 nav, int32 info, int32 map, int32 audio, int32 zone
 	   zoneInfos > 2*ms_maxInfoZones)
 		return false;
 
-	CommitZoneArray((void**)&NavigationZoneArray, &ZoneSlotsNav, nav, ms_maxNavZones, sizeof(CZone), 32);
-	CommitZoneArray((void**)&InfoZoneArray, &ZoneSlotsInfo, info, ms_maxInfoZones, sizeof(CZone), 32);
-	CommitZoneArray((void**)&MapZoneArray, &ZoneSlotsMap, map, ms_maxMapZones, sizeof(CZone), 32);
-	CommitZoneArray((void**)&AudioZoneArray, &ZoneSlotsAudio, audio, ms_maxAudioZones, sizeof(int16), 16);
-	CommitZoneArray((void**)&ZoneInfoArray, &ZoneSlotsZoneInfo, zoneInfos, 2*ms_maxInfoZones, sizeof(CZoneInfo), 64);
+	if(!CommitZoneArray((void**)&NavigationZoneArray, &ZoneSlotsNav, nav, ms_maxNavZones, sizeof(CZone), 32))
+		return false;
+	if(!CommitZoneArray((void**)&InfoZoneArray, &ZoneSlotsInfo, info, ms_maxInfoZones, sizeof(CZone), 32))
+		return false;
+	if(!CommitZoneArray((void**)&MapZoneArray, &ZoneSlotsMap, map, ms_maxMapZones, sizeof(CZone), 32))
+		return false;
+	if(!CommitZoneArray((void**)&AudioZoneArray, &ZoneSlotsAudio, audio, ms_maxAudioZones, sizeof(int16), 16))
+		return false;
+	if(!CommitZoneArray((void**)&ZoneInfoArray, &ZoneSlotsZoneInfo, zoneInfos, 2*ms_maxInfoZones, sizeof(CZoneInfo), 64))
+		return false;
 	return true;
 }
 
