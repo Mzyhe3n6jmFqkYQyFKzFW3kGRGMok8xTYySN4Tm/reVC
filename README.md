@@ -296,6 +296,9 @@ The game rewrites it, so hand-written comments are lost.
     MaxAnimBlocks = 128
     MaxAnimations = 4096
     MaxCullZones = 4096
+    MaxPathNodes = 9650
+    MaxCarPathLinks = 3500
+    MaxPathConnections = 20400
 
 `[Limits]` is the ceiling each store may grow to, not an initial size: every
 store starts at the Vice City count and only allocates past it when a mod or a

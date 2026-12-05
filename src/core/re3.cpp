@@ -36,6 +36,7 @@
 #include "TxdStore.h"
 #include "AnimManager.h"
 #include "ZoneCull.h"
+#include "PathFind.h"
 #include "Gps.h"
 #include "debugmenu.h"
 #include "Frontend.h"
@@ -920,6 +921,9 @@ void SaveINISettings()
 	StoreIni("Limits", "MaxAnimBlocks", CAnimManager::GetBlockLimit());
 	StoreIni("Limits", "MaxAnimations", CAnimManager::GetAnimationLimit());
 	StoreIni("Limits", "MaxCullZones", CCullZones::GetZoneLimit());
+	StoreIni("Limits", "MaxPathNodes", ThePaths.m_pathNodeCapacity);
+	StoreIni("Limits", "MaxCarPathLinks", ThePaths.m_carPathLinkCapacity);
+	StoreIni("Limits", "MaxPathConnections", ThePaths.m_connectionCapacity);
 
 	// toml++ writes the document; the next read parses it the same way
 	std::ofstream file(SettingsFile());
