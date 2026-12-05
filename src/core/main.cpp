@@ -62,6 +62,7 @@
 #include "Frontend.h"
 #include "AnimViewer.h"
 #include "Script.h"
+#include "imgui.h"
 #include "PathFind.h"
 #include "Debug.h"
 #include "Console.h"
@@ -937,6 +938,30 @@ PrintMemoryUsage(void)
 #undef MEMLINE
 
 	CFont::SetDropShadowPosition(0);
+}
+
+// The same numbers the game-font overlay prints (FPS, position, zone), in an
+// ImGui window that stays readable on a bright scene.
+void
+RenderDebugInfoImGui(void)
+{
+	if(CWorld::Players[CWorld::PlayerInFocus].m_pPed == nil)
+		return;
+
+	CVector pos = FindPlayerCoors();
+	int32 ZoneId = ARRAY_SIZE(ZonePrint)-1;
+	for(int32 i = 0; i < ARRAY_SIZE(ZonePrint)-1; i++){
+		if(pos.x > ZonePrint[i].rect.left && pos.x < ZonePrint[i].rect.right &&
+		   pos.y > ZonePrint[i].rect.bottom && pos.y < ZonePrint[i].rect.top)
+			ZoneId = i;
+	}
+
+	ImGui::SetNextWindowPos(ImVec2(12.0f, 200.0f), ImGuiCond_FirstUseEver);
+	ImGui::SetNextWindowBgAlpha(0.85f);
+	ImGui::Begin("Debug", nil, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
+	ImGui::Text("FPS %3d   X %.0f  Y %.0f  Z %.0f", (int32)FramesPerSecond, pos.x, pos.y, pos.z);
+	ImGui::Text("zone %s-%s", ZonePrint[ZoneId].name, ZonePrint[ZoneId].area);
+	ImGui::End();
 }
 
 void

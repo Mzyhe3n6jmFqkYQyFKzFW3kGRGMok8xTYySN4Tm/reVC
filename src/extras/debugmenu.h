@@ -155,6 +155,7 @@ void DebugMenuProcess(void);
 void DebugMenuRender(void);
 // Shown on its own, even with the menu closed; toggled in Debug > Memory window.
 extern bool gbShowMemoryInfo;
+extern bool gbShowDebugInfo;
 bool DebugMenuActive(void);
 
 
