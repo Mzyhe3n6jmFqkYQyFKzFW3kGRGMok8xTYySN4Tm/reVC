@@ -19,10 +19,11 @@ enum Config {
 
 	MODELINFOSIZE = 8000,	// 4900 on PS2
 	TXDSTORESIZE = 1385,
-	// One slot per COL file rather than per model: the game's files plus every
-	// mod's and every copy of the map. 31 was the Vice City count and a
-	// modded map runs out of it.
-	COLSTORESIZE = 512,
+	// What a plain Vice City needs; the COL slot pool grows past it on demand
+	// (mods and map copies add COL files, and every one of them is a slot).
+	COLSTORESIZE = 31,
+	// Address space the COL slots may grow into. Each slot is one COL file.
+	COLSTORE_RESERVE = 512,
 	EXTRADIRSIZE = 256,
 	CUTSCENEDIRSIZE = 512,
 

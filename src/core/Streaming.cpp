@@ -33,6 +33,7 @@
 #include "CutsceneMgr.h"
 #include "CdStream.h"
 #include "Streaming.h"
+#include "templates.h"
 #include "ModLoader.h"
 #include "Replay.h"
 #include "main.h"
@@ -52,7 +53,7 @@ bool ReadSettingFromFile(const char *file, const char *cat, const char *key, uin
 bool CStreaming::ms_disableStreaming;
 bool CStreaming::ms_bLoadingBigModel;
 int32 CStreaming::ms_numModelsRequested;
-CStreamingInfo CStreaming::ms_aInfoForModel[NUMSTREAMINFO];
+CStreamingInfo *CStreaming::ms_aInfoForModel;
 CStreamingInfo CStreaming::ms_startLoadedList;
 CStreamingInfo CStreaming::ms_endLoadedList;
 CStreamingInfo CStreaming::ms_startRequestedList;
@@ -219,19 +220,48 @@ StreamingBudget(void)
 	return budget;
 }
 
+static void
+InitStreamingInfo(int32 id)
+{
+	CStreaming::ms_aInfoForModel[id].m_loadState = STREAMSTATE_NOTLOADED;
+	CStreaming::ms_aInfoForModel[id].m_next = nil;
+	CStreaming::ms_aInfoForModel[id].m_prev = nil;
+	CStreaming::ms_aInfoForModel[id].m_nextID = -1;
+	CStreaming::ms_aInfoForModel[id].m_size = 0;
+	CStreaming::ms_aInfoForModel[id].m_position = 0;
+}
+
+void
+CStreaming::InitColInfo(int32 slot)
+{
+	if(ms_aInfoForModel == nil)
+		return;
+
+	const int32 id = STREAM_OFFSET_COL + slot;
+	PoolCommit(ms_aInfoForModel, (size_t)id * sizeof(CStreamingInfo), sizeof(CStreamingInfo));
+	InitStreamingInfo(id);
+}
+
 void
 CStreaming::Init2(void)
 {
 	int i;
 
-	for(i = 0; i < NUMSTREAMINFO; i++){
-		ms_aInfoForModel[i].m_loadState = STREAMSTATE_NOTLOADED;
-		ms_aInfoForModel[i].m_next = nil;
-		ms_aInfoForModel[i].m_prev = nil;
-		ms_aInfoForModel[i].m_nextID = -1;
-		ms_aInfoForModel[i].m_size = 0;
-		ms_aInfoForModel[i].m_position = 0;
-	}
+	// The table is address space for every id that could exist, but only the
+	// ids that can be used are committed: the COL range keeps room for slots the
+	// pool has not grown into yet, and those entries cost nothing until then.
+	if(ms_aInfoForModel == nil)
+		ms_aInfoForModel = (CStreamingInfo*)PoolReserve(sizeof(CStreamingInfo) * NUMSTREAMINFO);
+
+	const int32 colIds = STREAM_OFFSET_COL + CColStore::GetNumSlots();
+	PoolCommit(ms_aInfoForModel, 0, (size_t)colIds * sizeof(CStreamingInfo));
+	for(i = 0; i < colIds; i++)
+		InitStreamingInfo(i);
+
+	PoolCommit(ms_aInfoForModel, (size_t)STREAM_OFFSET_ANIM * sizeof(CStreamingInfo),
+	           (size_t)(NUMSTREAMINFO - STREAM_OFFSET_ANIM) * sizeof(CStreamingInfo));
+	for(i = STREAM_OFFSET_ANIM; i < NUMSTREAMINFO; i++)
+		InitStreamingInfo(i);
 
 	ms_channelError = -1;
 
@@ -3416,7 +3446,11 @@ CStreaming::LoadScene(const CVector &pos)
 	LoadAllRequestedModels(false);
 	InstanceLoadedModels(pos);
 
-	for(int i = 0; i < NUMSTREAMINFO; i++)
+	for(int i = 0; i < STREAM_OFFSET_COL + CColStore::GetNumSlots(); i++)
+		ms_aInfoForModel[i].m_flags &= ~STREAMFLAGS_20;
+	// the entries between the COL slots that exist and the animation block are
+	// not committed, so they are not touched here
+	for(int i = STREAM_OFFSET_ANIM; i < NUMSTREAMINFO; i++)
 		ms_aInfoForModel[i].m_flags &= ~STREAMFLAGS_20;
 	debug("End load scene\n");
 }
@@ -3476,6 +3510,10 @@ CStreaming::PrintStreamingBufferState()
 	uint32 offset, size;
 
 	CTimer::Stop();
+	// the debug view reads every id, including the COL ones the pool has not
+	// grown into, so commit the whole table for it
+	if(ms_aInfoForModel)
+		PoolCommit(ms_aInfoForModel, 0, sizeof(CStreamingInfo) * NUMSTREAMINFO);
 	int i = 0;
 	while (i < NUMSTREAMINFO) {
 		while (true) {
