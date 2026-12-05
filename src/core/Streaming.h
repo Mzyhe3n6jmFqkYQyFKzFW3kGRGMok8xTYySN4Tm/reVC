@@ -3,14 +3,12 @@
 
 #include "Game.h"
 
-enum {
-	STREAM_OFFSET_TXD = MODELINFOSIZE,
-	// the TXD and COL ranges keep the address space for their reserve, so a
-	// slot the pool grows into later does not move the ids after it
-	STREAM_OFFSET_COL = STREAM_OFFSET_TXD+TXD_RESERVE,
-	STREAM_OFFSET_ANIM = STREAM_OFFSET_COL+COLSTORE_RESERVE,
-	NUMSTREAMINFO = STREAM_OFFSET_ANIM+ANIMBLOCK_RESERVE
-};
+// The stream id layout is computed once at startup from [Limits], so how many
+// TXD, COL and animation slots exist is not a build time decision any more.
+#define STREAM_OFFSET_TXD  (CStreaming::ms_streamOffsetTxd)
+#define STREAM_OFFSET_COL  (CStreaming::ms_streamOffsetCol)
+#define STREAM_OFFSET_ANIM (CStreaming::ms_streamOffsetAnim)
+#define NUMSTREAMINFO      (CStreaming::ms_numStreamInfo)
 
 enum StreamFlags
 {
@@ -87,6 +85,15 @@ public:
 	// be much larger than the slots that exist, so the entries for the unused
 	// ones are not committed until a COL slot is added.
 	static CStreamingInfo *ms_aInfoForModel;
+	// Computed by InitialiseStreamLimits from [Limits]; the pools ask for the
+	// same numbers, so a slot id can never fall outside the table.
+	static int32 ms_streamOffsetTxd, ms_streamOffsetCol, ms_streamOffsetAnim;
+	static int32 ms_numStreamInfo;
+	static int32 ms_maxTxdSlots, ms_maxColSlots, ms_maxAnimBlocks;
+	static void InitialiseStreamLimits(void);
+	static int32 GetMaxTxdSlots(void);
+	static int32 GetMaxColSlots(void);
+	static int32 GetMaxAnimBlocks(void);
 	// Commits and clears the info entry of a COL slot that was just created.
 	static void InitColInfo(int32 slot);
 	// The same for a texture dictionary slot.

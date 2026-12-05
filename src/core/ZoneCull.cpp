@@ -170,7 +170,7 @@ CCullZones::EnsureCullZones(int32 count)
 	}
 
 	if(aAttributeZones == nil){
-		aAttributeZones = (CAttributeZone*)PoolReserve(sizeof(CAttributeZone) * NUMATTRIBZONES_RESERVE);
+		aAttributeZones = (CAttributeZone*)PoolReserve(sizeof(CAttributeZone) * ms_zoneLimit);
 		CullZoneSlots = 0;
 	}
 	if(count <= CullZoneSlots)

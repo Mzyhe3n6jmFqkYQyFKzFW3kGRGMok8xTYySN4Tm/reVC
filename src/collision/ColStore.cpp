@@ -25,14 +25,8 @@ void
 CColStore::Initialise(void)
 {
 	if(ms_pColPool == nil){
-		// the ceiling is the compiled reserve; the file decides how much of it
-		// the pool may actually use
-		uint32 capacity = COLSTORE_RESERVE;
-		if(ReadSettingFromFile("revc.toml", "Limits", "MaxColSlots", &capacity)){
-			if(capacity < COLSTORESIZE) capacity = COLSTORESIZE;
-			if(capacity > COLSTORE_RESERVE) capacity = COLSTORE_RESERVE;
-		}
-		ms_pColPool = new CPool<ColDef,ColDef>(COLSTORESIZE, "CollisionFiles", (int32)capacity, 16);
+		// the same number the streaming table reserved room for
+		ms_pColPool = new CPool<ColDef,ColDef>(COLSTORESIZE, "CollisionFiles", CStreaming::GetMaxColSlots(), 16);
 	}
 	AddColSlot("generic");	// slot 0. not streamed
 #ifndef MASTER

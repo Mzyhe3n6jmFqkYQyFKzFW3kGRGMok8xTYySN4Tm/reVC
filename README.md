@@ -316,8 +316,9 @@ The game rewrites it, so hand-written comments are lost.
 
 `[Limits]` is the ceiling each store may grow to, not an initial size: every
 store starts at the Vice City count and only allocates past it when a mod or a
-map copy actually needs the entries. The compiled reserve is the hard ceiling
-the value is clamped to, and the game writes the values back.
+map copy actually needs the entries. The values are read at startup, clamped to
+at least the Vice City count, and written back. Nothing here needs a rebuild:
+the stream id layout is computed from these same numbers.
 
 `reVC.ini` is read once on the first start after the switch and written back as
 TOML. The retail `gta_vc.set` is not read or written any more.

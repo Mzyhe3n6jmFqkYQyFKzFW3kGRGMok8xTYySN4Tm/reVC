@@ -15,12 +15,7 @@ void
 CTxdStore::Initialise(void)
 {
 	if(ms_pTxdPool == nil){
-		uint32 capacity = TXD_RESERVE;
-		if(ReadSettingFromFile("revc.toml", "Limits", "MaxTexDictionaries", &capacity)){
-			if(capacity < TXDSTORESIZE) capacity = TXDSTORESIZE;
-			if(capacity > TXD_RESERVE) capacity = TXD_RESERVE;
-		}
-		ms_pTxdPool = new CPool<TxdDef,TxdDef>(TXDSTORESIZE, "TexDictionary", (int32)capacity, 16);
+		ms_pTxdPool = new CPool<TxdDef,TxdDef>(TXDSTORESIZE, "TexDictionary", CStreaming::GetMaxTxdSlots(), 16);
 	}
 }
 

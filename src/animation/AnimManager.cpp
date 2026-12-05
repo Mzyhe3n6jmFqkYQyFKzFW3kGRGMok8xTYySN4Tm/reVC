@@ -29,7 +29,7 @@ void
 CAnimManager::EnsureAnimBlocks(int32 count)
 {
 	if(ms_aAnimBlocks == nil){
-		ms_aAnimBlocks = (CAnimBlock*)PoolReserve(sizeof(CAnimBlock) * ANIMBLOCK_RESERVE);
+		ms_aAnimBlocks = (CAnimBlock*)PoolReserve(sizeof(CAnimBlock) * ms_animBlockLimit);
 		ms_animBlockSlots = 0;
 	}
 	if(count <= ms_animBlockSlots)
@@ -51,7 +51,7 @@ void
 CAnimManager::EnsureAnimations(int32 count)
 {
 	if(ms_aAnimations == nil){
-		ms_aAnimations = (CAnimBlendHierarchy*)PoolReserve(sizeof(CAnimBlendHierarchy) * ANIMATION_RESERVE);
+		ms_aAnimations = (CAnimBlendHierarchy*)PoolReserve(sizeof(CAnimBlendHierarchy) * ms_animationLimit);
 		ms_animationSlots = 0;
 	}
 	if(count <= ms_animationSlots)
@@ -1021,15 +1021,10 @@ CAnimManager::Initialise(void)
 {
 	// the compiled reserves are the ceiling, the file picks how much of them
 	// the game may use
+	ms_animBlockLimit = CStreaming::GetMaxAnimBlocks();
 	uint32 limit;
-	if(ReadSettingFromFile("revc.toml", "Limits", "MaxAnimBlocks", &limit)){
-		if(limit < NUMANIMBLOCKS) limit = NUMANIMBLOCKS;
-		if(limit > ANIMBLOCK_RESERVE) limit = ANIMBLOCK_RESERVE;
-		ms_animBlockLimit = limit;
-	}
 	if(ReadSettingFromFile("revc.toml", "Limits", "MaxAnimations", &limit)){
 		if(limit < NUMANIMATIONS) limit = NUMANIMATIONS;
-		if(limit > ANIMATION_RESERVE) limit = ANIMATION_RESERVE;
 		ms_animationLimit = limit;
 	}
 
