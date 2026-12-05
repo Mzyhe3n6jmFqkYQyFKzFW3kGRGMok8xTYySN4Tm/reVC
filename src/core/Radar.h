@@ -253,6 +253,10 @@ public:
 	static void SetMenuMapView(CVector2D center, float pixelsPerUnit);
 	static void MenuMapWorldToScreen(CVector2D &out, const CVector2D &in);
 	static void MenuMapScreenToWorld(CVector2D &out, const CVector2D &in);
+	// Draws one copy of the radar picture, placed at a world offset, into the
+	// menu map view. The tiles are the same 8x8 grid the radar uses, so the
+	// picture and the blips cannot drift apart.
+	static void MenuMapDrawTiles(float offsetX, float offsetY, uint8 alpha);
 	static void DrawYouAreHereSprite(float, float);
 #ifdef MAP_ENHANCEMENTS
 	static void ToggleTargetMarker(float, float);

@@ -882,7 +882,95 @@ void CRadar::DrawRadarSection(int32 x, int32 y)
 	RwIm2DRenderPrimitive(rwPRIMTYPETRIFAN, CSprite2d::GetVertices(), numVertices);
 }
 
-void CRadar::DrawRadarSprite(uint16 sprite, float x, float y, uint8 alpha)
+static void
+DrawMenuMapTile(int32 x, int32 y, float offsetX, float offsetY, uint8 alpha)
+{
+	int i;
+	RwTexDictionary *txd;
+	CVector2D tileCorners[4];
+	CVector2D radarCorners[4];
+	CVector2D radarPoly[8];
+	CVector2D worldPoly[8];
+	CVector2D texCoords[8];
+	CVector2D screenPoly[8];
+	int numVertices;
+	RwTexture *texture = nil;
+
+	GetTextureCorners(x, y, tileCorners);
+	ClipRadarTileCoords(x, y);
+
+	if(!(txd = CTxdStore::GetSlot(gRadarTxdIds[x + RADAR_NUM_TILES * y])->texDict) ||
+	   !(texture = GetFirstTexture(txd)))
+		return;
+
+	for(i = 0; i < 4; i++){
+		CVector2D world(tileCorners[i].x + offsetX, tileCorners[i].y + offsetY);
+		CRadar::TransformRealWorldPointToRadarSpace(radarCorners[i], world);
+	}
+
+	numVertices = CRadar::ClipRadarPoly(radarPoly, radarCorners);
+	if(numVertices < 3)
+		return;
+
+	for(i = 0; i < numVertices; i++){
+		CRadar::TransformRadarPointToRealWorldSpace(worldPoly[i], radarPoly[i]);
+		// the texture coordinate is the tile's own place in the radar grid,
+		// not the place this copy sits in the world
+		worldPoly[i].x -= offsetX;
+		worldPoly[i].y -= offsetY;
+		CRadar::TransformRealWorldToTexCoordSpace(texCoords[i], worldPoly[i], x, y);
+		CRadar::TransformRadarPointToScreenSpace(screenPoly[i], radarPoly[i]);
+	}
+
+	RwRenderStateSet(rwRENDERSTATETEXTURERASTER, RwTextureGetRaster(texture));
+	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)(alpha != 255));
+	CSprite2d::SetVertices(numVertices, (float*)screenPoly, (float*)texCoords, CRGBA(255, 255, 255, alpha));
+	RwIm2DRenderPrimitive(rwPRIMTYPETRIFAN, CSprite2d::GetVertices(), numVertices);
+}
+
+void
+CRadar::MenuMapDrawTiles(float offsetX, float offsetY, uint8 alpha)
+{
+	if(MenuMapPixelsPerUnit <= 0.0f)
+		return;
+
+	// the world the screen shows, so only the tiles that can be seen are
+	// requested from streaming
+	const float halfX = SCREEN_WIDTH * 0.5f / MenuMapPixelsPerUnit;
+	const float halfY = SCREEN_HEIGHT * 0.5f / MenuMapPixelsPerUnit;
+
+	RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void*)FALSE);
+	RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDSRCALPHA);
+	RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDINVSRCALPHA);
+	RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void*)rwFILTERLINEAR);
+	RwRenderStateSet(rwRENDERSTATESHADEMODE, (void*)rwSHADEMODEFLAT);
+	RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void*)FALSE);
+	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void*)FALSE);
+	RwRenderStateSet(rwRENDERSTATETEXTUREADDRESS, (void*)rwTEXTUREADDRESSCLAMP);
+	RwRenderStateSet(rwRENDERSTATETEXTUREPERSPECTIVE, (void*)FALSE);
+
+	for(int32 y = 0; y < RADAR_NUM_TILES; y++){
+		for(int32 x = 0; x < RADAR_NUM_TILES; x++){
+			CVector2D corners[4];
+			GetTextureCorners(x, y, corners);
+
+			const float minX = corners[0].x + offsetX;
+			const float minY = corners[0].y + offsetY;
+			const float maxX = corners[2].x + offsetX;
+			const float maxY = corners[2].y + offsetY;
+
+			if(maxX < MenuMapCenter.x - halfX || minX > MenuMapCenter.x + halfX ||
+			   maxY < MenuMapCenter.y - halfY || minY > MenuMapCenter.y + halfY)
+				continue;
+
+			RequestMapSection(x, y);
+			DrawMenuMapTile(x, y, offsetX, offsetY, alpha);
+		}
+	}
+}
+
+void
+CRadar::DrawRadarSprite(uint16 sprite, float x, float y, uint8 alpha)
 {
 #ifdef MAP_ENHANCEMENTS
 	if(sprite == RADAR_SPRITE_WAYPOINT) alpha = 255;
