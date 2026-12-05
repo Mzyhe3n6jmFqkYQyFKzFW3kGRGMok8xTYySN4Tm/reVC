@@ -84,6 +84,7 @@ void   PoolRelease(void *base, bool reserved);
 void   PoolBudgetSetTotal(size_t bytes);
 size_t PoolBudgetTotal(void);
 size_t PoolBudgetUsed(void);
+size_t PoolBudgetRwUsed(void);
 size_t PoolArenaTotal(void);
 size_t PoolArenaUsed(void);
 // Streaming memory goes through the same account, and freeing it before a

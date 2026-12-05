@@ -4,6 +4,7 @@
 #include "Pad.h"
 #include "ControllerConfig.h"
 #include "Timer.h"
+#include "Streaming.h"
 #include "World.h"
 #include "rtcharse.h"
 #include "re3_inttypes.h"
@@ -11,6 +12,7 @@
 #include "Pools.h"
 #include "templates.h"
 #include "Timer.h"
+#include "Streaming.h"
 #include <new>
 #include <unordered_set>
 
@@ -1242,6 +1244,9 @@ RenderMemoryInfo(void)
 	ImGui::Text("frame     %.1f ms", CTimer::GetFrameDelta() * 1000.0f);
 	ImGui::Separator();
 	ImGui::Text("budget    %u / %u MB", (uint32)(PoolBudgetUsed() / MB), (uint32)(PoolBudgetTotal() / MB));
+	ImGui::Text("  pools   %u MB", (uint32)((PoolBudgetUsed() - PoolBudgetRwUsed()) / MB));
+	ImGui::Text("  rw      %u MB", (uint32)(PoolBudgetRwUsed() / MB));
+	ImGui::Text("  stream  %u MB", (uint32)(CStreaming::ms_memoryUsed / MB));
 	ImGui::Text("arena     %u / %u MB", (uint32)(PoolArenaUsed() / MB), (uint32)(PoolArenaTotal() / MB));
 	ImGui::Separator();
 	if(CPools::GetPtrNodePool()){
