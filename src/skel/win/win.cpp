@@ -2018,7 +2018,7 @@ WinMain(HINSTANCE instance,
 	SystemParametersInfo(SPI_SETFOREGROUNDLOCKTIMEOUT, 0, nil, SPIF_SENDCHANGE);
 
 	// Diagnostics get their own folders, so the game directory keeps nothing
-	// but game files: logs\revc.log for the debug output, dmps\ for crashes.
+	// but game files: logs\revc_<date>_<time>.log for the debug output, dmps\ for crashes.
 	SetupDiagnostics();
 
 	if (getenv("REVC_TEST_CRASH"))

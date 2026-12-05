@@ -14,7 +14,7 @@ It is not a drop-in replacement for upstream reVC.
 
 The installation is lowercase (`audio/`, `data/`, `models/`, `text/`, ...).
 Windows ignores case, so the engine's `DATA\GTA_VC.DAT` lookups still work. The
-two files the game creates are `logs\revc.log` and `revc.toml`.
+two files the game creates are `logs\revc_<date>_<time>.log` and `revc.toml`.
 
 ## Building
 
@@ -35,7 +35,7 @@ Output: `bin\win-amd64-librw_d3d9-oal\Release\reVC.exe`.
 ## Running
 
 Run `revc.exe` from the game directory. Settings go to `revc.toml`, diagnostics
-to `logs\revc.log` and `dmps\`.
+to `logs\revc_<date>_<time>.log` and `dmps\`.
 
 | key | action |
 | --- | --- |
@@ -268,7 +268,8 @@ in every `DIR` directory and from the largest loose mod file.
 
 ## Diagnostics
 
-- `logs\revc.log`: debug output (stdout/stderr are redirected there).
+- `logs\revc_<date>_<time>.log`: one log per run, named for when it started;
+  stdout and stderr are redirected there.
 - `dmps\`: `crash_<time>.dmp` plus `crash_<time>.txt` with the stack, resolved
   against the pdb next to the exe.
 - Every load phase logs `load: <phase> <ms> ms`.

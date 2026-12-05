@@ -8,7 +8,7 @@
 #define REVC_DUMP_DIR "dmps"
 
 // Creates logs/ and dmps/, installs the crash handler and sends the debug
-// output to logs/revc.log. Called once at startup, before anything else runs.
+// output to logs/revc_<date>_<time>.log. Called once at startup, before anything else runs.
 void SetupDiagnostics(void);
 
 // Writes crash_<timestamp>.dmp and crash_<timestamp>.txt into REVC_DUMP_DIR

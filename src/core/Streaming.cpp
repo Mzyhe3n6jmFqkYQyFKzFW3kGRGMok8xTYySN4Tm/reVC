@@ -549,6 +549,10 @@ CStreaming::LoadCdDirectory(const char *dirname, int n)
 			modelId = CColStore::FindColSlot(direntry.name);
 			if(modelId == -1)
 				modelId = CColStore::AddColSlot(direntry.name);
+			if(modelId == -1){
+				lastID = -1;
+				continue;
+			}
 			modelId += STREAM_OFFSET_COL;
 			bAddToStreaming = true;
 		}else if(strncasecmp(dot+1, "IFP", 3) == 0){
@@ -675,6 +679,7 @@ CStreaming::LooseStreamId(const char *path, const char *base, const char *dot)
 	if(strncasecmp(dot+1, "COL", 3) == 0){
 		int32 id = CColStore::FindColSlot(base);
 		if(id == -1) id = CColStore::AddColSlot(base);
+		if(id == -1) return -1;
 		return id + STREAM_OFFSET_COL;
 	}
 	if(strncasecmp(dot+1, "IFP", 3) == 0)

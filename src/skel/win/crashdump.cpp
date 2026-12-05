@@ -149,9 +149,17 @@ void SetupDiagnostics(void)
 	CreateDirectoryA(REVC_LOG_DIR, nil);
 	EnsureDumpFolder();
 
+	// one log per run, named for when it started, so the file a crash report
+	// points at is not overwritten by the next start
+	SYSTEMTIME now;
+	GetLocalTime(&now);
+	char logPath[64];
+	snprintf(logPath, sizeof(logPath), REVC_LOG_DIR "\\revc_%04d-%02d-%02d_%02d-%02d-%02d.log",
+	         now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond);
+
 	// stdout gets the log, stderr is pointed at the same stream so the two
 	// never fight over the file offset.
-	if(freopen(REVC_LOG_DIR "\\revc.log", "w", stdout))
+	if(freopen(logPath, "w", stdout))
 		*stderr = *stdout;
 	setvbuf(stdout, nil, _IONBF, 0);
 
