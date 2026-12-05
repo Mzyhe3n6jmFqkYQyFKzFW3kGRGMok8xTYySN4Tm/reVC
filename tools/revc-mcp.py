@@ -59,6 +59,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "freemode",
+        "description": "Start in free play: loads data/freeroam_miami.scm instead of main.scm, like holding R on the start menu, so there is no intro to sit through.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "set_mod",
         "description": "Turn one mod on or off by name, as the Mods page does.",
         "inputSchema": {
@@ -177,6 +182,10 @@ def call_tool(name, args):
     if name == "start_game":
         send("start")
         return text_result("started")
+
+    if name == "freemode":
+        send("freemode")
+        return text_result("free mode started")
 
     if name == "set_mod":
         send("mod %s %s" % (args["name"], "on" if args["on"] else "off"))

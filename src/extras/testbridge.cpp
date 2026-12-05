@@ -12,6 +12,7 @@
 #include "Timer.h"
 #include "main.h"
 #include "templates.h"
+#include "Script.h"
 #include "testbridge.h"
 
 extern float FramesPerSecond;
@@ -169,7 +170,15 @@ RunCommand(char *line)
 			if(ped)
 				ped->Teleport(CVector(x, y, z));
 		}
+	}else if(strcmp(line, "freemode") == 0){
+		// the R key on the start menu: load data/freeroam_miami.scm instead of
+		// main.scm, so the game comes up in free play without the intro
+		CTheScripts::ScriptToLoad = 1;
+		FrontEndMenuManager.m_bMenuActive = false;
+		CTimer::EndUserPause();
+		FrontEndMenuManager.m_bWantToRestart = true;
 	}else if(strcmp(line, "start") == 0){
+		CTheScripts::ScriptToLoad = 0;
 		// the same thing NEW GAME does: the frontend asks to be shut down and
 		// the skeleton leaves its loop and starts the game
 		FrontEndMenuManager.m_bMenuActive = false;
@@ -178,7 +187,7 @@ RunCommand(char *line)
 	}else if(strcmp(line, "quit") == 0){
 		RsGlobal.quit = true;
 	}else if(strcmp(line, "help") == 0){
-		debug("testbridge: state | shot | start | reload mods|level|restart | mod <name> on|off | tp x y z | quit\n");
+		debug("testbridge: state | shot | start | freemode | reload mods|level|restart | mod <name> on|off | tp x y z | quit\n");
 	}else{
 		debug("testbridge: unknown command\n");
 	}
