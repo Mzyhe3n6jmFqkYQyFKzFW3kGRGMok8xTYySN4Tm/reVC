@@ -304,11 +304,11 @@ static int repeattime;
 static int lastkeydown;
 static int *keyptr;
 
-static int buttondown[3];
-static int lastbuttondown;
+static int buttondown[3];static int lastbuttondown;
 static int *buttonptr;
 static int button1justdown, button2justdown, button3justdown;
 static float mouseX, mouseY;
+static float menuWheel;	// wheel notches for the menu, taken away from the game
 
 static int menuOn;
 static int menuInitialized;
@@ -1086,6 +1086,21 @@ updateMouse(void)
 
 	updateCursor();
 
+	// The wheel belongs to the menu while the cursor is over it; outside the
+	// window it stays with the game (radio scroll). WantCaptureMouse is the
+	// state ImGui computed on the previous frame, which is what we need here
+	// because this runs before the next NewFrame.
+	menuWheel = 0.0f;
+	bool overMenu = ImGui::GetCurrentContext() != nil && ImGui::GetIO().WantCaptureMouse;
+	if(overMenu){
+		if(pad->NewMouseControllerState.WHEELUP && !pad->OldMouseControllerState.WHEELUP)
+			menuWheel += 1.0f;
+		if(pad->NewMouseControllerState.WHEELDN && !pad->OldMouseControllerState.WHEELDN)
+			menuWheel -= 1.0f;
+		pad->NewMouseControllerState.WHEELUP = false;
+		pad->NewMouseControllerState.WHEELDN = false;
+	}
+
 	button1justdown = pad->NewMouseControllerState.LMB && !pad->OldMouseControllerState.LMB;
 	button2justdown = pad->NewMouseControllerState.MMB && !pad->OldMouseControllerState.MMB;
 	button3justdown = pad->NewMouseControllerState.RMB && !pad->OldMouseControllerState.RMB;
@@ -1218,10 +1233,8 @@ DebugMenuRender(void)
 	screenWidth = RwRasterGetWidth(RwCameraGetRaster(cam));
 	screenHeight = RwRasterGetHeight(RwCameraGetRaster(cam));
 
-	float wheel = 0.0f;
-	CPad *pad = CPad::GetPad(0);
-	if(pad->NewMouseControllerState.WHEELUP) wheel += 1.0f;
-	if(pad->NewMouseControllerState.WHEELDN) wheel -= 1.0f;
+	float wheel = menuWheel;
+	menuWheel = 0.0f;
 
 	updateCursor();
 
