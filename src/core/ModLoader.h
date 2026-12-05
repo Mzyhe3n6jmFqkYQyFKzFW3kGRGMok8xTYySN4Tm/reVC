@@ -39,6 +39,10 @@ public:
 	// Re-reads the mod folder and the config, and applies what can be applied
 	// without a level reload: file overrides and loose models.
 	static void Reload(void);
+	// Drops the map and data reloads a Reload just queued: the level load that
+	// follows reads both from scratch, so doing it again right after would only
+	// rebuild a map that was just built.
+	static void CancelPendingReload(void);
 
 	// Called once per frame: reloads when the folder changed and settled.
 	static void PollReload(void);

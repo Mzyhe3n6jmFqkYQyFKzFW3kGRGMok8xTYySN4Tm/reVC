@@ -1200,6 +1200,13 @@ CModLoader::Reload(void)
 #endif
 }
 
+void
+CModLoader::CancelPendingReload(void)
+{
+	s_mapReloadPending = false;
+	s_dataReloadPending = false;
+}
+
 // The data files a mod can change are read again on a reload. They are parsed
 // once when the level loads, so without this an edit to handling.cfg or a .fxt
 // only shows up after a level load. The order is the level load's order: the

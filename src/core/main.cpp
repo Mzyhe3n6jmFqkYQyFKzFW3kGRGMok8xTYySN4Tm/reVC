@@ -1757,6 +1757,14 @@ void TheGame(void)
 			CGame::InitialiseWhenRestarting();
 			DMAudio.ChangeMusicMode(MUSICMODE_GAME);
 			FrontEndMenuManager.m_bWantToRestart = false;
+			// A restart always comes back into the game, never into the menu:
+			// the menu is what pauses the clock, and a paused clock never gets
+			// past the loading screen.
+			FrontEndMenuManager.m_bMenuActive = false;
+			CTimer::EndUserPause();
+			// and a stream that failed while the level was loading must not
+			// leave the "insert the disc" pause behind either
+			CTimer::SetCodePause(false);
 
 			continue;
 		}

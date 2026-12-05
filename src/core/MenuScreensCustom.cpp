@@ -587,8 +587,17 @@ ModsLevelReloadPress(int8 action)
 	if(action != FEOPTION_ACTION_SELECT)
 		return;
 	CModLoader::Reload();
-	if(!FrontEndMenuManager.m_bGameNotLoaded)
+	if(!FrontEndMenuManager.m_bGameNotLoaded){
+		// the level load that the restart starts does all of this again
+		CModLoader::CancelPendingReload();
+		// The menu is what holds the user pause, and the restart path never
+		// runs the code that closes it. Closing it here is what the Start key
+		// does, so the game comes back running instead of sitting at the
+		// loading screen with the clock stopped.
+		FrontEndMenuManager.m_bMenuActive = false;
+		CTimer::EndUserPause();
 		FrontEndMenuManager.m_bWantToRestart = true;
+	}
 	ModsMenuRefresh();
 }
 
