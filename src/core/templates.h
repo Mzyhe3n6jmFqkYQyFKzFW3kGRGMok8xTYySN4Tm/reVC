@@ -314,6 +314,8 @@ public:
 		m_allocPtr = i;
 		SetIsFree(m_allocPtr, false);
 		m_used++;
+		if(m_pageFree[i / m_entriesPerPage] > 0)
+			m_pageFree[i / m_entriesPerPage]--;
 		SetId(m_allocPtr, GetId(m_allocPtr)+1);
 		return (T*)&m_entries[m_allocPtr];
 	}
@@ -333,8 +335,11 @@ public:
 	}
 	void SetNotFreeAt(int32 handle){
 		int idx = handle>>8;
-		if(GetIsFree(idx))
+		if(GetIsFree(idx)){
 			m_used++;
+			if(m_pageFree[idx / m_entriesPerPage] > 0)
+				m_pageFree[idx / m_entriesPerPage]--;
+		}
 		SetIsFree(idx, false);
 		SetId(idx, handle & POOLFLAG_ID);
 		for(m_allocPtr = 0; m_allocPtr < m_size; m_allocPtr++)
@@ -343,17 +348,16 @@ public:
 	}
 	void Delete(T *entry){
 		int i = GetJustIndex(entry);
-		if(!GetIsFree(i))
+		if(!GetIsFree(i)){
 			m_used--;
+			// only an entry that was in use makes one more free slot
+			m_pageFree[i / m_entriesPerPage]++;
+		}
 		SetIsFree(i, true);
 		if(i < m_allocPtr)
 			m_allocPtr = i;
 
-		// only count it; the page is given back by Trim, where nothing can be
-		// holding a pointer into it any more
-		int32 page = i / m_entriesPerPage;
-		if(m_pageFree[page] < 0xFFFF)
-			m_pageFree[page]++;
+
 	}
 	T *GetSlot(int i){
 		return GetIsFree(i) ? nil : (T*)&m_entries[i];
