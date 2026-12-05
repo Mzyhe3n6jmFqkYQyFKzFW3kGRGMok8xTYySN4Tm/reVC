@@ -59,6 +59,16 @@ CPools::Initialise(void)
 {
 	PUSH_MEMID(MEMID_POOLS);
 	CHECKMEM("before pools");
+
+	// One committed-memory budget for every pool and store that grows: when it
+	// is used up, growth fails and the caller reports it, instead of each class
+	// hitting its own cap at a different time.
+	uint32 mb = 1024;
+	ReadSettingFromFile("revc.toml", "Budgets", "TotalMB", &mb);
+	if(mb < 256) mb = 256;
+	if(mb > 32768) mb = 32768;
+	PoolBudgetSetTotal((size_t)mb * 1024 * 1024);
+	debug("memory budget: %u MB\n", mb);
 	ms_pPtrNodePool = new CCPtrNodePool(NUMPTRNODES, "PtrNode", PoolCapacity("MaxPtrNodes", NUMPTRNODES*16, NUMPTRNODES));
 	CHECKMEM("after CPtrNodePool");
 	ms_pEntryInfoNodePool = new CEntryInfoNodePool(NUMENTRYINFOS, "EntryInfoNode", PoolCapacity("MaxEntryInfos", NUMENTRYINFOS*16, NUMENTRYINFOS));

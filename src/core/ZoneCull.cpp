@@ -182,8 +182,9 @@ CCullZones::EnsureCullZones(int32 count)
 	if(next < count) next = count;
 	if(next > ms_zoneLimit) next = ms_zoneLimit;
 
-	PoolCommit(aAttributeZones, (size_t)CullZoneSlots * sizeof(CAttributeZone),
-	           (size_t)(next - CullZoneSlots) * sizeof(CAttributeZone));
+	if(!PoolCommit(aAttributeZones, (size_t)CullZoneSlots * sizeof(CAttributeZone),
+	               (size_t)(next - CullZoneSlots) * sizeof(CAttributeZone)))
+		return;
 	CullZoneSlots = next;
 }
 

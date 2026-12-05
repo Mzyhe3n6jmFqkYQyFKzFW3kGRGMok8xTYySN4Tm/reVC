@@ -24,7 +24,8 @@ public:
 		int32 next = made + 256;
 		if(next < want) next = want;
 		if(next > capacity) next = capacity;
-		PoolCommit(store, (size_t)made*sizeof(T), (size_t)(next-made)*sizeof(T));
+		if(!PoolCommit(store, (size_t)made*sizeof(T), (size_t)(next-made)*sizeof(T)))
+			return;
 		for(int32 i = made; i < next; i++)
 			new (&store[i]) T();
 		made = next;
@@ -47,7 +48,14 @@ public:
 			// never hand out a slot past the end: the caller writes through it
 			return &store[capacity-1];
 		}
-		if(allocPtr >= made) GrowTo(allocPtr + 1);
+		if(allocPtr >= made){
+			GrowTo(allocPtr + 1);
+			// the budget may have refused the memory: the store cannot grow
+			if(allocPtr >= made){
+				printf("Store has no room for another entry (budget)\n");
+				return &store[(made > 0 ? made : 1) - 1];
+			}
+		}
 		return &store[allocPtr++];
 	}
 	void Clear(void){
@@ -67,9 +75,14 @@ public:
 };
 
 // Pool storage helpers, implemented in Pools.cpp (keeps windows.h out of headers)
-void *PoolReserve(size_t bytes);
-void  PoolCommit(void *base, size_t offset, size_t bytes);
-void  PoolRelease(void *base, bool reserved);
+void  *PoolReserve(size_t bytes);
+// Commits [offset, offset+bytes). Fails when the shared memory budget is used
+// up, so a pool that cannot grow reports it instead of handing out memory.
+bool   PoolCommit(void *base, size_t offset, size_t bytes);
+void   PoolRelease(void *base, bool reserved);
+void   PoolBudgetSetTotal(size_t bytes);
+size_t PoolBudgetTotal(void);
+size_t PoolBudgetUsed(void);
 
 #define POOLFLAG_ID     0x7f
 #define POOLFLAG_ISFREE 0x80
@@ -88,13 +101,17 @@ class CPool
 
 	// Commit [from, to) so the extra slots can be used. Memory is reserved up
 	// front and only becomes real when the pool actually grows into it.
-	void CommitRange(int32 from, int32 to){
+	bool CommitRange(int32 from, int32 to){
 #ifdef _WIN32
-		if(!m_reserved) return;
-		PoolCommit(m_entries, (size_t)from*sizeof(U), (size_t)(to-from)*sizeof(U));
-		PoolCommit(m_flags, (size_t)from, (size_t)(to-from));
+		if(!m_reserved) return true;
+		// flags first: if the budget runs out for the entries, only the flags
+		// are left committed, which costs nothing but keeps the pool whole
+		if(!PoolCommit(m_flags, (size_t)from, (size_t)(to-from)))
+			return false;
+		return PoolCommit(m_entries, (size_t)from*sizeof(U), (size_t)(to-from)*sizeof(U));
 #else
 		(void)from; (void)to;
+		return true;
 #endif
 	}
 
@@ -132,7 +149,8 @@ public:
 		if(m_size >= m_capacity) return false;
 		int32 next = m_size + m_growChunk;
 		if(next > m_capacity) next = m_capacity;
-		CommitRange(m_size, next);
+		if(!CommitRange(m_size, next))
+			return false;
 		for(int32 i = m_size; i < next; i++){
 			SetId(i, 0);
 			SetIsFree(i, true);

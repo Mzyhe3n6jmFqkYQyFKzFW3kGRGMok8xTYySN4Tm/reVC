@@ -290,6 +290,9 @@ The game rewrites it, so hand-written comments are lost.
     [Physics]
     Hz = 120
 
+    [Budgets]
+    TotalMB = 1024
+
     [Limits]
     MaxColSlots = 512
     MaxTexDictionaries = 2048
@@ -327,6 +330,11 @@ store starts at the Vice City count and only allocates past it when a mod or a
 map copy actually needs the entries. The values are read at startup, clamped to
 at least the Vice City count, and written back. Nothing here needs a rebuild:
 the stream id layout is computed from these same numbers.
+
+`[Budgets] TotalMB` is the shared pot every pool, store and zone list commits
+from. Per-store ceilings still stop one class from eating everything, but the
+total is what actually runs out: when it does, growth fails and the log says
+which allocation was refused, instead of each class hitting a different cap.
 
 `reVC.ini` is read once on the first start after the switch and written back as
 TOML. The retail `gta_vc.set` is not read or written any more.

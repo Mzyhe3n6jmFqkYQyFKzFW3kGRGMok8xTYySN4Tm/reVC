@@ -936,6 +936,7 @@ void SaveINISettings()
 	StoreIni("Limits", "MaxDummies", CPools::GetDummyPool()->GetCapacity());
 	StoreIni("Limits", "MaxAudioScriptObjects", CPools::GetAudioScriptObjectPool()->GetCapacity());
 	StoreIni("Limits", "MaxColModels", CPools::GetColModelPool()->GetCapacity());
+	StoreIni("Budgets", "TotalMB", (uint32)(PoolBudgetTotal() / (1024*1024)));
 	StoreIni("Limits", "MaxModels", gModelInfoSize);
 	StoreIni("Limits", "MaxSimpleModels", CModelInfo::GetSimpleModelCapacity());
 	StoreIni("Limits", "MaxTimeModels", CModelInfo::GetTimeModelCapacity());
