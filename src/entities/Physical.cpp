@@ -2153,7 +2153,12 @@ CPhysical::ProcessCollision(void)
 		float relDistX = Abs(DotProduct(m_vecMoveSpeed, GetRight())) * CTimer::GetTimeStep() / bbox.x;
 		float relDistY = Abs(DotProduct(m_vecMoveSpeed, GetForward())) * CTimer::GetTimeStep() / bbox.y;
 		float relDistZ = Abs(DotProduct(m_vecMoveSpeed, GetUp())) * CTimer::GetTimeStep() / bbox.z;
-		if(Max(relDistX, Max(relDistY, relDistZ)) < 1.0f){
+		// The player's car always steps through the move. The bounding-box test
+		// below only means that a *building* cannot be skipped, not that a lamp
+		// post or a hydrant cannot: those are much smaller than the car, so at
+		// speed the car could cross one between two samples and drive through it.
+		if(GetStatus() != STATUS_PLAYER &&
+		   Max(relDistX, Max(relDistY, relDistZ)) < 1.0f){
 			// check if we can get away with simplified processing
 
 			ApplyMoveSpeed();
