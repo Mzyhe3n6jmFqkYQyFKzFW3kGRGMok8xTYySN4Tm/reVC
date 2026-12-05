@@ -1022,12 +1022,12 @@ CAnimManager::Initialise(void)
 	// the compiled reserves are the ceiling, the file picks how much of them
 	// the game may use
 	uint32 limit;
-	if(ReadSettingFromFile("revc.toml", "Limits", "AnimBlocks", &limit)){
+	if(ReadSettingFromFile("revc.toml", "Limits", "MaxAnimBlocks", &limit)){
 		if(limit < NUMANIMBLOCKS) limit = NUMANIMBLOCKS;
 		if(limit > ANIMBLOCK_RESERVE) limit = ANIMBLOCK_RESERVE;
 		ms_animBlockLimit = limit;
 	}
-	if(ReadSettingFromFile("revc.toml", "Limits", "Animations", &limit)){
+	if(ReadSettingFromFile("revc.toml", "Limits", "MaxAnimations", &limit)){
 		if(limit < NUMANIMATIONS) limit = NUMANIMATIONS;
 		if(limit > ANIMATION_RESERVE) limit = ANIMATION_RESERVE;
 		ms_animationLimit = limit;

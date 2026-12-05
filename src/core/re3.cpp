@@ -915,11 +915,11 @@ void SaveINISettings()
 
 	// the ceilings the slot stores were given; they are only read at startup,
 	// but keeping them in the file is what makes them tunable
-	StoreIni("Limits", "ColSlots", CColStore::GetSlotCapacity());
-	StoreIni("Limits", "TexDictionaries", CTxdStore::GetSlotCapacity());
-	StoreIni("Limits", "AnimBlocks", CAnimManager::GetBlockLimit());
-	StoreIni("Limits", "Animations", CAnimManager::GetAnimationLimit());
-	StoreIni("Limits", "CullZones", CCullZones::GetZoneLimit());
+	StoreIni("Limits", "MaxColSlots", CColStore::GetSlotCapacity());
+	StoreIni("Limits", "MaxTexDictionaries", CTxdStore::GetSlotCapacity());
+	StoreIni("Limits", "MaxAnimBlocks", CAnimManager::GetBlockLimit());
+	StoreIni("Limits", "MaxAnimations", CAnimManager::GetAnimationLimit());
+	StoreIni("Limits", "MaxCullZones", CCullZones::GetZoneLimit());
 
 	// toml++ writes the document; the next read parses it the same way
 	std::ofstream file(SettingsFile());
