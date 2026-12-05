@@ -204,14 +204,20 @@ class CRoute
 class CPathFind
 {
 public:
-	CPathNode m_pathNodes[NUM_PATHNODES];
-	CCarPathLink m_carPathLinks[NUM_CARPATHLINKS];
+	// Sized at Init from [Limits]; the counts below are what is in use. A map
+	// with more path data than the configured size is cut off with a log line
+	// rather than written past the end.
+	CPathNode *m_pathNodes;
+	CCarPathLink *m_carPathLinks;
 	CTreadable **m_mapObjects = nil;
 	int32 m_mapObjectsSize = 0;
 	// grown on demand, the path data no longer limits how many map objects exist
-	uint16 m_connections[NUM_PATHCONNECTIONS];	// and flags
-	uint8 m_distances[NUM_PATHCONNECTIONS];
-	int16 m_carPathConnections[NUM_PATHCONNECTIONS];
+	uint16 *m_connections;	// and flags
+	uint8 *m_distances;
+	int16 *m_carPathConnections;
+	int32 m_pathNodeCapacity;
+	int32 m_connectionCapacity;
+	int32 m_carPathLinkCapacity;
 
 	int32 m_numPathNodes;
 	int32 m_numCarPathNodes;

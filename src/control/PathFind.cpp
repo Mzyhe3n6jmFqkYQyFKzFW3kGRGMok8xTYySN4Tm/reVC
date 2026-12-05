@@ -8,6 +8,8 @@
 #include "Lines.h"	// for debug
 #include "PathFind.h"
 
+bool ReadSettingFromFile(const char *file, const char *cat, const char *key, uint32 *out);
+
 bool gbShowPedPaths;
 bool gbShowCarPaths;
 bool gbShowCarPathsLinks;
@@ -255,12 +257,41 @@ CPathFind::Init(void)
 		m_mapObjectsSize = NUM_MAPOBJECTS;
 		m_mapObjects = new CTreadable*[m_mapObjectsSize];
 	}
+
+	// The path arrays are one allocation for the whole level; what it holds is
+	// [Limits] in revc.toml, with the Vice City counts as the defaults.
+	if(m_pathNodes == nil){
+		uint32 nodes = NUM_PATHNODES;
+		uint32 links = NUM_CARPATHLINKS;
+		uint32 conns = NUM_PATHCONNECTIONS;
+		ReadSettingFromFile("revc.toml", "Limits", "MaxPathNodes", &nodes);
+		ReadSettingFromFile("revc.toml", "Limits", "MaxCarPathLinks", &links);
+		ReadSettingFromFile("revc.toml", "Limits", "MaxPathConnections", &conns);
+
+		if(nodes < NUM_PATHNODES) nodes = NUM_PATHNODES;
+		if(links < NUM_CARPATHLINKS) links = NUM_CARPATHLINKS;
+		if(conns < NUM_PATHCONNECTIONS) conns = NUM_PATHCONNECTIONS;
+		if(conns > 32000) conns = 32000;	// m_numConnections is int16
+
+		m_pathNodeCapacity = nodes;
+		m_carPathLinkCapacity = links;
+		m_connectionCapacity = conns;
+
+		m_pathNodes = new CPathNode[m_pathNodeCapacity];
+		m_carPathLinks = new CCarPathLink[m_carPathLinkCapacity];
+		m_connections = new uint16[m_connectionCapacity];
+		m_distances = new uint8[m_connectionCapacity];
+		m_carPathConnections = new int16[m_connectionCapacity];
+		debug("paths: room for %d nodes, %d links, %d connections\n",
+		      m_pathNodeCapacity, m_carPathLinkCapacity, m_connectionCapacity);
+	}
+
 	m_numConnections = 0;
 	m_numCarPathLinks = 0;
 	unk = 0;
 	NumTempExternalNodes = 0;
 
-	for(i = 0; i < NUM_PATHNODES; i++)
+	for(i = 0; i < m_pathNodeCapacity; i++)
 		m_pathNodes[i].distance = MAX_DIST;
 }
 
@@ -630,12 +661,13 @@ CPathFind::PreparePathDataForType(uint8 type, CTempNode *tempnodes, CPathInfoFor
 	int iseg, jseg;
 	int done, cont;
 	int tileStart;
+	static bool nodeListFull;
 
 	oldNumPathNodes = m_numPathNodes;
 	oldNumLinks = m_numConnections;
 
 #define OBJECTINDEX(n) (mapObjIndices[(n)])
-	int16 *mapObjIndices = new int16[NUM_PATHNODES];
+	int16 *mapObjIndices = new int16[m_pathNodeCapacity];
 	NumTempExternalNodes = 0;
 
 	// Calculate internal nodes, store them and connect them to defining object
@@ -644,6 +676,13 @@ CPathFind::PreparePathDataForType(uint8 type, CTempNode *tempnodes, CPathInfoFor
 		start = 12 * m_mapObjects[i]->GetModelIndex();
 		for(j = 0; j < 12; j++){
 			if(objectpathinfo[start + j].type == NodeTypeIntern){
+				if(m_numPathNodes >= m_pathNodeCapacity){
+					if(!nodeListFull){
+						debug("paths: node list full at %d, the rest of the map has no paths\n", m_pathNodeCapacity);
+						nodeListFull = true;
+					}
+					continue;
+				}
 				CalcNodeCoors(
 					objectpathinfo[start + j].x,
 					objectpathinfo[start + j].y,
@@ -687,6 +726,8 @@ CPathFind::PreparePathDataForType(uint8 type, CTempNode *tempnodes, CPathInfoFor
 		start = 12*i;
 		for(j = 0; j < 12; j++){
 			if(detachednodes[start + j].type == NodeTypeIntern){
+				if(m_numPathNodes >= m_pathNodeCapacity)
+					continue;
 				CVector pos;
 				pos.x = detachednodes[start + j].x;
 				pos.y = detachednodes[start + j].y;
@@ -784,6 +825,9 @@ CPathFind::PreparePathDataForType(uint8 type, CTempNode *tempnodes, CPathInfoFor
 		for(j = 0; j < TempListLength; j++){
 			if(tempnodes[j].linkState != 2)
 				continue;
+			if(m_numConnections >= m_connectionCapacity ||
+			   (type == PATH_CAR && m_numCarPathLinks >= m_carPathLinkCapacity))
+				break;
 
 			// Add link to other side of the external
 			// NB this clears the flags in MIAMI
@@ -823,7 +867,7 @@ CPathFind::PreparePathDataForType(uint8 type, CTempNode *tempnodes, CPathInfoFor
 					m_carPathLinks[m_numCarPathLinks].numLeftLanes = tempnodes[j].numLeftLanes;
 					m_carPathLinks[m_numCarPathLinks].numRightLanes = tempnodes[j].numRightLanes;
 					m_carPathLinks[m_numCarPathLinks].trafficLightType = 0;
-					assert(m_numCarPathLinks <= NUM_CARPATHLINKS);
+					assert(m_numCarPathLinks <= m_carPathLinkCapacity);
 					m_carPathConnections[m_numConnections] = m_numCarPathLinks++;
 				}
 			}
@@ -855,6 +899,9 @@ CPathFind::PreparePathDataForType(uint8 type, CTempNode *tempnodes, CPathInfoFor
 		for(j = Max(oldNumPathNodes, i-12); j < Min(m_numPathNodes, i+12); j++){
 			if(OBJECTINDEX(i) != OBJECTINDEX(j) || i == j)
 				continue;
+			if(m_numConnections >= m_connectionCapacity ||
+			   (type == PATH_CAR && m_numCarPathLinks >= m_carPathLinkCapacity))
+				break;
 			// N.B.: in every path segment, the externals have to be at the end
 			jseg = j-i + iseg;
 
@@ -902,7 +949,7 @@ CPathFind::PreparePathDataForType(uint8 type, CTempNode *tempnodes, CPathInfoFor
 						m_carPathLinks[m_numCarPathLinks].numLeftLanes = -1;
 						m_carPathLinks[m_numCarPathLinks].numRightLanes = -1;
 						m_carPathLinks[m_numCarPathLinks].trafficLightType = 0;
-						assert(m_numCarPathLinks <= NUM_CARPATHLINKS);
+						assert(m_numCarPathLinks <= m_carPathLinkCapacity);
 						m_carPathConnections[m_numConnections] = m_numCarPathLinks++;
 					}
 				}else{
