@@ -103,6 +103,7 @@ class CPool
 	int32  m_capacity;
 	int32  m_allocPtr;
 	int32  m_storedSize = 0;
+	int32  m_used = 0;
 	bool   m_reserved;
 	int32  m_growChunk = GROW_CHUNK;
 	// The soft cap is what [Limits] asks for; the pool may grow past it into
@@ -312,6 +313,7 @@ public:
 		}
 		m_allocPtr = i;
 		SetIsFree(m_allocPtr, false);
+		m_used++;
 		SetId(m_allocPtr, GetId(m_allocPtr)+1);
 		return (T*)&m_entries[m_allocPtr];
 	}
@@ -331,6 +333,8 @@ public:
 	}
 	void SetNotFreeAt(int32 handle){
 		int idx = handle>>8;
+		if(GetIsFree(idx))
+			m_used++;
 		SetIsFree(idx, false);
 		SetId(idx, handle & POOLFLAG_ID);
 		for(m_allocPtr = 0; m_allocPtr < m_size; m_allocPtr++)
@@ -339,6 +343,8 @@ public:
 	}
 	void Delete(T *entry){
 		int i = GetJustIndex(entry);
+		if(!GetIsFree(i))
+			m_used--;
 		SetIsFree(i, true);
 		if(i < m_allocPtr)
 			m_allocPtr = i;
@@ -376,12 +382,7 @@ public:
 		return index;
 	}
 	int32 GetNoOfUsedSpaces(void) const {
-		int i;
-		int n = 0;
-		for(i = 0; i < m_size; i++)
-			if(!GetIsFree(i))
-				n++;
-		return n;
+		return m_used;
 	}
 	void ClearStorage(uint8 *&flags, U *&entries){
 		delete[] flags;
