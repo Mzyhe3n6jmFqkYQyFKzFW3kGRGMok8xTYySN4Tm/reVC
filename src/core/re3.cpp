@@ -937,6 +937,7 @@ void SaveINISettings()
 	StoreIni("Limits", "MaxAudioScriptObjects", CPools::GetAudioScriptObjectPool()->GetCapacity());
 	StoreIni("Limits", "MaxColModels", CPools::GetColModelPool()->GetCapacity());
 	StoreIni("Budgets", "TotalMB", (uint32)(PoolBudgetTotal() / (1024*1024)));
+	StoreIni("Budgets", "ReserveMB", (uint32)(PoolArenaTotal() / (1024*1024)));
 	StoreIni("Limits", "MaxModels", gModelInfoSize);
 	StoreIni("Limits", "MaxSimpleModels", CModelInfo::GetSimpleModelCapacity());
 	StoreIni("Limits", "MaxTimeModels", CModelInfo::GetTimeModelCapacity());
@@ -1419,6 +1420,11 @@ extern bool gbRenderWorld2;
 		DebugMenuAddVarBool8("Debug", "Print Memory Usage", &gbPrintMemoryUsage, nil);
 #ifdef USE_CUSTOM_ALLOCATOR
 		DebugMenuAddCmd("Debug", "Parse Heap", ParseHeap);
+		DebugMenuAddCmd("Debug", "Log memory budget", []{
+			debug("memory: %u of %u MB committed, arena %u of %u MB reserved\n",
+			      (uint32)(PoolBudgetUsed() / (1024*1024)), (uint32)(PoolBudgetTotal() / (1024*1024)),
+			      (uint32)(PoolArenaUsed() / (1024*1024)), (uint32)(PoolArenaTotal() / (1024*1024)));
+		});
 #endif
 #endif
 

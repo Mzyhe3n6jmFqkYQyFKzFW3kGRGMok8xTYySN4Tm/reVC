@@ -11,6 +11,14 @@
 static size_t s_budgetTotal;	// 0 = no budget
 static size_t s_budgetUsed;
 
+// One address range every growable store is carved from. Reserving it once is
+// what makes the buffers share space instead of each reserving its own; the
+// pages are still committed per store, against the budget above.
+static uint8 *s_arenaBase;
+static size_t s_arenaSize;
+static size_t s_arenaUsed;
+static bool   s_arenaInitDone;
+
 void PoolBudgetSetTotal(size_t bytes)
 {
 	s_budgetTotal = bytes;
@@ -35,19 +43,67 @@ bool PoolCommit(void *base, size_t offset, size_t bytes)
 	return true;
 }
 
+bool ReadSettingFromFile(const char *file, const char *cat, const char *key, uint32 *out);
+
+static void
+PoolArenaInit(void)
+{
+	if(s_arenaInitDone)
+		return;
+	s_arenaInitDone = true;
+
+	uint32 mb = 4096;
+	ReadSettingFromFile("revc.toml", "Budgets", "ReserveMB", &mb);
+	if(mb < 256) mb = 256;
+	if(mb > 65536) mb = 65536;
+
+	s_arenaSize = (size_t)mb * 1024 * 1024;
+	s_arenaBase = (uint8*)VirtualAlloc(0, s_arenaSize, MEM_RESERVE, PAGE_READWRITE);
+	if(s_arenaBase == nil){
+		debug("pool arena: could not reserve %u MB, falling back to per-store reserves\n", mb);
+		s_arenaSize = 0;
+		return;
+	}
+	debug("pool arena: %u MB of address space\n", mb);
+}
+
+size_t PoolArenaTotal(void) { return s_arenaSize; }
+size_t PoolArenaUsed(void) { return s_arenaUsed; }
+
 void *PoolReserve(size_t bytes)
 {
+	PoolArenaInit();
+
+	if(s_arenaBase){
+		const size_t align = 0x10000;	// 64 KB
+		const size_t aligned = (bytes + align - 1) & ~(align - 1);
+		if(s_arenaUsed + aligned <= s_arenaSize){
+			void *p = s_arenaBase + s_arenaUsed;
+			s_arenaUsed += aligned;
+			return p;
+		}
+		debug("pool arena: full, %u KB falls back to its own reserve\n", (uint32)(bytes / 1024));
+	}
+
 	return VirtualAlloc(0, bytes, MEM_RESERVE, PAGE_READWRITE);
 }
 
 void PoolRelease(void *base, bool reserved)
 {
 	(void)reserved;
-	if (base)
-		VirtualFree(base, 0, MEM_RELEASE);
+	if (base == nil)
+		return;
+	// arena blocks live until the process ends; they cannot be handed back
+	// individually
+	if(s_arenaBase && (uint8*)base >= s_arenaBase && (uint8*)base < s_arenaBase + s_arenaSize)
+		return;
+	VirtualFree(base, 0, MEM_RELEASE);
 }
 
 #else
+
+size_t PoolArenaTotal(void) { return 0; }
+size_t PoolArenaUsed(void) { return 0; }
 
 void *PoolReserve(size_t bytes)
 {
