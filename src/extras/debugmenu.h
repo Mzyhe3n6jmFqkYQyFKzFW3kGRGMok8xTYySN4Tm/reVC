@@ -153,6 +153,7 @@ void DebugMenuInit(void);
 void DebugMenuShutdown(void);
 void DebugMenuProcess(void);
 void DebugMenuRender(void);
+bool DebugMenuActive(void);
 
 
 // Some overloads for simplicity

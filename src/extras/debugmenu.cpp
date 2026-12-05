@@ -9,11 +9,36 @@
 #include "re3_inttypes.h"
 #include "debugmenu.h"
 #include <new>
+#include <unordered_set>
+
+#ifdef _WIN32
+#include "win.h"
+#endif
+
+#include "imgui.h"
+#include "imgui_rw.h"
+
+// ImGui's scalar widgets need the matching data type enum for the C++ type the
+// menu entries store.
+template<typename T> struct ImGuiDataTypeOf;
+#define IMGUI_TYPE(T, E) template<> struct ImGuiDataTypeOf<T> { static const ImGuiDataType value = E; }
+IMGUI_TYPE(int8, ImGuiDataType_S8);
+IMGUI_TYPE(int16, ImGuiDataType_S16);
+IMGUI_TYPE(int32, ImGuiDataType_S32);
+IMGUI_TYPE(int64, ImGuiDataType_S64);
+IMGUI_TYPE(uint8, ImGuiDataType_U8);
+IMGUI_TYPE(uint16, ImGuiDataType_U16);
+IMGUI_TYPE(uint32, ImGuiDataType_U32);
+IMGUI_TYPE(uint64, ImGuiDataType_U64);
+IMGUI_TYPE(float, ImGuiDataType_Float);
+IMGUI_TYPE(double, ImGuiDataType_Double);
+#undef IMGUI_TYPE
 
 #ifdef _WIN32
 #define snprintf _snprintf
 
 #define strdup _strdup
+#include <windows.h>
 #endif
 
 
@@ -175,6 +200,7 @@ struct MenuEntry_Var : MenuEntry
 	bool wrapAround;
 
 	virtual void processInput(bool mouseOver, bool selected) = 0;
+	virtual void renderImGui(void) = 0;
 	int getValWidth(void) { return maxvallen; }
 	virtual void getValStr(char *str, int len) = 0;
 	MenuEntry_Var(const char *name, int type);
@@ -211,6 +237,7 @@ struct MenuEntry_##NAME : MenuEntry_Int														       \
 	const char **strings;															       \
 																		       \
 	void processInput(bool mouseOver, bool selected);														       \
+	void renderImGui(void);														       \
 	void getValStr(char *str, int len);													       \
 																		       \
 	void setStrings(const char **strings);													       \
@@ -230,6 +257,7 @@ struct MenuEntry_##NAME : MenuEntry_Var												 \
 	const char *fmt;													 \
 																 \
 	void processInput(bool mouseOver, bool selected);												 \
+	void renderImGui(void);													 \
 	void getValStr(char *str, int len);											 \
 																 \
 	MenuEntry_##NAME(const char *name, TYPE *ptr, TriggerFunc triggerFunc, TYPE step, TYPE lowerBound, TYPE upperBound);	 \
@@ -242,6 +270,7 @@ struct MenuEntry_Cmd : MenuEntry_Var
 	TriggerFunc triggerFunc;
 
 	void processInput(bool mouseOver, bool selected);
+	void renderImGui(void);
 	void getValStr(char *str, int len);
 
 	MenuEntry_Cmd(const char *name, TriggerFunc triggerFunc);
@@ -415,6 +444,35 @@ MenuEntry_##NAME::getValStr(char *str, int len)						       \
 	}else										       \
 		snprintf(str, len, this->fmt, *this->variable);				       \
 }											       \
+void											       \
+MenuEntry_##NAME::renderImGui(void)										       \
+{													       \
+	TYPE lo = this->lowerBound;									       \
+	TYPE hi = this->upperBound;									       \
+	bool changed = false;										       \
+	if(this->wrapAround && lo == 0 && hi == 1){							       \
+		bool value = *this->variable != 0;							       \
+		if(ImGui::Checkbox(this->name, &value)){						       \
+			*this->variable = value ? 1 : 0;						       \
+			changed = true;									       \
+		}											       \
+	}else if(this->strings){									       \
+		int count = (int)(hi - lo) + 1;								       \
+		int index = (int)(*this->variable - lo);							       \
+		if(index < 0) index = 0;								       \
+		if(index >= count) index = count - 1;							       \
+		if(ImGui::Combo(this->name, &index, this->strings, count)){				       \
+			*this->variable = (TYPE)(lo + index);						       \
+			changed = true;									       \
+		}											       \
+	}else{												       \
+		if(ImGui::DragScalar(this->name, ImGuiDataTypeOf<TYPE>::value, this->variable,		       \
+		                     (float)this->step, &lo, &hi, this->fmt))				       \
+			changed = true;									       \
+	}												       \
+	if(changed && this->triggerFunc)								       \
+		this->triggerFunc();									       \
+}												       \
 void																			   \
 MenuEntry_##NAME::setStrings(const char **strings)													   \
 {																			   \
@@ -459,6 +517,15 @@ void																	     \
 MenuEntry_##NAME::getValStr(char *str, int len)												     \
 {																	     \
 	snprintf(str, len, this->fmt, *this->variable);											     \
+}																	     \
+void																	     \
+MenuEntry_##NAME::renderImGui(void)													     \
+{																	     \
+	TYPE lo = this->lowerBound;													     \
+	TYPE hi = this->upperBound;													     \
+	if(ImGui::DragScalar(this->name, ImGuiDataTypeOf<TYPE>::value, this->variable,					     \
+	                     (float)this->step, &lo, &hi, this->fmt) && this->triggerFunc)				     \
+		this->triggerFunc();													     \
 }																	     \
 void																	     \
 MenuEntry_##NAME::processInput(bool mouseOver, bool selected)													     \
@@ -507,6 +574,13 @@ MenuEntry_Cmd::processInput(bool mouseOver, bool selected)
 {
 	// Don't execute on button3
 	if(this->triggerFunc && (selected && (leftjustdown || rightjustdown) || (mouseOver && button1justdown)))
+		this->triggerFunc();
+}
+
+void
+MenuEntry_Cmd::renderImGui(void)
+{
+	if(ImGui::Button(this->name) && this->triggerFunc)
 		this->triggerFunc();
 }
 
@@ -809,6 +883,7 @@ DebugMenuInit(void)
 	RwImageDestroy(img);
 
 
+	ImGuiRW_Init();
 	menuInitialized = true;
 }
 
@@ -816,6 +891,7 @@ void
 DebugMenuShutdown(void)
 {
 	if(menuInitialized){
+		ImGuiRW_Shutdown();
 		destroyMenuFont();
 		RwRasterDestroy(cursor);
 		cursor = nil;
@@ -981,22 +1057,34 @@ processInput(void)
 }
 
 void
-updateMouse(void)
+updateCursor(void)
 {
-	CPad *pad = CPad::GetPad(0);
-	int dirX = 1;
-	int dirY = 1;
-
-	if(MousePointerStateHelper.bInvertHorizontally) dirX = -1;
-	if(MousePointerStateHelper.bInvertVertically) dirY = -1;
-
-	mouseX += pad->NewMouseControllerState.x*dirX;
-	mouseY += pad->NewMouseControllerState.y*dirY;
+#ifdef _WIN32
+	// The game hides the system cursor and turns relative mouse movement into
+	// camera deltas. While the menu is open the recentring is skipped, so the
+	// real cursor can still be read from the window and used for the UI.
+	POINT pt;
+	if(GetCursorPos(&pt)){
+		HWND wnd = (HWND)PSGLOBAL(window);
+		if(wnd && ScreenToClient(wnd, &pt)){
+			mouseX = (float)pt.x;
+			mouseY = (float)pt.y;
+		}
+	}
+#endif
 
 	if(mouseX < 0.0f) mouseX = 0.0f;
 	if(mouseY < 0.0f) mouseY = 0.0f;
-	if(mouseX >= screenWidth) mouseX = screenWidth;
-	if(mouseY >= screenHeight) mouseY = screenHeight;
+	if(screenWidth > 0 && mouseX >= screenWidth) mouseX = screenWidth - 1.0f;
+	if(screenHeight > 0 && mouseY >= screenHeight) mouseY = screenHeight - 1.0f;
+}
+
+void
+updateMouse(void)
+{
+	CPad *pad = CPad::GetPad(0);
+
+	updateCursor();
 
 	button1justdown = pad->NewMouseControllerState.LMB && !pad->OldMouseControllerState.LMB;
 	button2justdown = pad->NewMouseControllerState.MMB && !pad->OldMouseControllerState.MMB;
@@ -1016,8 +1104,15 @@ DebugMenuProcess(void)
 	// We only process some input here
 
 	CPad *pad = CPad::GetPad(0);
-	if(CTRLJUSTDOWN('M'))
+	if(CTRLJUSTDOWN('M')){
 		menuOn = !menuOn;
+		if(menuOn){
+			// The cursor starts in the middle so it is on screen and visible
+			// the moment the menu opens.
+			mouseX = (screenWidth > 0 ? screenWidth : 1280) * 0.5f;
+			mouseY = (screenHeight > 0 ? screenHeight : 720) * 0.5f;
+		}
+	}
 	if(!menuOn)
 		return;
 
@@ -1027,6 +1122,12 @@ DebugMenuProcess(void)
 		DebugMenuInit();
 	updateMouse();
 
+}
+
+bool
+DebugMenuActive(void)
+{
+	return menuOn != 0;
 }
 
 // The menu is drawn over the game, and white text disappears on a bright
@@ -1069,59 +1170,82 @@ menuRightEdge(Menu &menu)
 	return right;
 }
 
+static void
+RenderMenuImGui(Menu &menu)
+{
+	static std::unordered_set<MenuEntry*> openMenus;
+
+	for(MenuEntry *e = menu.entries; e; e = e->next){
+		ImGui::PushID(e);
+
+		if(e->type == MENUSUB){
+			Menu *sub = ((MenuEntry_Sub*)e)->submenu;
+			bool open = openMenus.count(e) != 0;
+			char label[256];
+			snprintf(label, sizeof(label), "%s %s", open ? "v" : ">", e->name);
+			if(ImGui::Selectable(label, open)){
+				if(open)
+					openMenus.erase(e);
+				else
+					openMenus.insert(e);
+				open = !open;
+			}
+			if(open){
+				ImGui::Indent();
+				RenderMenuImGui(*sub);
+				ImGui::Unindent();
+			}
+		}else if(e->type == MENUVAR){
+			((MenuEntry_Var*)e)->renderImGui();
+		}
+
+		ImGui::PopID();
+	}
+}
+
 void
 DebugMenuRender(void)
 {
 	if(!menuOn)
 		return;
 
-	RwRenderStateSet(rwRENDERSTATEZTESTENABLE, 0);
-	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, 0);
-	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
-	RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDSRCALPHA);
-	RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDINVSRCALPHA);
-	RwRenderStateSet(rwRENDERSTATEFOGENABLE, 0);
-	RwRenderStateSet(rwRENDERSTATECULLMODE, (void*)rwCULLMODECULLNONE);
-
 	RwCamera *cam = RwCameraGetCurrentCamera();
 	screenWidth = RwRasterGetWidth(RwCameraGetRaster(cam));
 	screenHeight = RwRasterGetHeight(RwCameraGetRaster(cam));
 
-//	if(screenHeight > 1080)
-//		fontscale = 2;
-//	else
-		fontscale = 1;
+	float wheel = 0.0f;
+	CPad *pad = CPad::GetPad(0);
+	if(pad->NewMouseControllerState.WHEELUP) wheel += 1.0f;
+	if(pad->NewMouseControllerState.WHEELDN) wheel -= 1.0f;
 
-	Pt sz;
-	{
-		// show where the player is, the world can be bigger than Vice City now
-		CPlayerInfo &player = CWorld::Players[CWorld::PlayerInFocus];
-		char title[96];
-		if(player.m_pPed)
-			sprintf(title, "Debug Menu   x %.1f  y %.1f  z %.1f", player.GetPos().x, player.GetPos().y, player.GetPos().z);
-		else
-			sprintf(title, "Debug Menu   (no player yet)");
-		sz = fontPrint(title, firstBorder*fontscale+30, topBorder, 0);
-	}
+	updateCursor();
 
-	toplevel.r.x = firstBorder*fontscale;
-	toplevel.r.y = topBorder + sz.y + 10;
-	toplevel.r.w = minwidth;	// update menu will expand
-	toplevel.r.h = screenHeight - 10 - toplevel.r.y;
-	toplevel.update();
+	ImGuiRW_NewFrame(CTimer::GetFrameDelta(), (float)screenWidth, (float)screenHeight,
+	                 mouseX, mouseY, buttondown[0], buttondown[2], buttondown[1], wheel);
 
-	// under the text: RtCharset buffers its glyphs and they are flushed at the
-	// end of the tick, so the strip is behind them
-	drawPanel(0.0f, 0.0f, menuRightEdge(toplevel) + 8.0f, (float)screenHeight, 150);
-	toplevel.draw();
-	// input is only consumed on a simulation tick: the "just down" pad states
-	// stay set for every render frame in between, which made one click run the
-	// action several times
-	if(CTimer::GetLogicTick()){
-		processInput();
-		RtCharsetBufferFlush();
-		drawMouse();
-	}
+	char title[128];
+	CPlayerInfo &player = CWorld::Players[CWorld::PlayerInFocus];
+	if(player.m_pPed)
+		sprintf(title, "x %.1f  y %.1f  z %.1f   mouse %.0f %.0f",
+		        player.GetPos().x, player.GetPos().y, player.GetPos().z, mouseX, mouseY);
+	else
+		sprintf(title, "(no player yet)");
+
+	ImGui::SetNextWindowPos(ImVec2(12.0f, 40.0f), ImGuiCond_FirstUseEver);
+	ImGui::SetNextWindowSizeConstraints(ImVec2(480.0f, 240.0f),
+	                                    ImVec2(900.0f, screenHeight - 80.0f));
+	// A fixed window name: the ID is derived from it, and a title that changes
+	// with the player position would reset the tree state (and the window
+	// position) every frame.
+	ImGui::Begin("Debug Menu", nil, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
+	ImGui::TextUnformatted(title);
+	ImGui::Separator();
+	RenderMenuImGui(toplevel);
+	ImGui::End();
+
+	ImGui::EndFrame();
+	ImGui::Render();
+	ImGuiRW_RenderDrawData(ImGui::GetDrawData());
 }
 
 
