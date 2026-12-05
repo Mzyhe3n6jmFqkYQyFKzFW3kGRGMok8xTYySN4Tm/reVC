@@ -155,6 +155,42 @@ CRadar::SetMapRect(float minX, float minY, float maxX, float maxY)
 	if (RadarTileSizeY <= 0.0f) RadarTileSizeY = 500.0f;
 }
 
+// The pause menu map view: the world point in the middle of the screen and the
+// screen pixels one world unit takes. The radar transforms read it, so a blip
+// anywhere in the world lands where the map picture puts that place.
+static CVector2D MenuMapCenter;
+static float MenuMapPixelsPerUnit = 1.0f;
+
+void
+CRadar::SetMenuMapView(CVector2D center, float pixelsPerUnit)
+{
+	if (pixelsPerUnit <= 0.0f)
+		pixelsPerUnit = 1.0f;
+
+	MenuMapCenter = center;
+	MenuMapPixelsPerUnit = pixelsPerUnit;
+
+	vec2DRadarOrigin = center;
+	// The unit box is the screen, so no blip that is on screen is clamped away.
+	m_radarRange = (SCREEN_WIDTH > SCREEN_HEIGHT ? SCREEN_WIDTH : SCREEN_HEIGHT) / (2.0f * pixelsPerUnit);
+	cachedSin = 0.0f;
+	cachedCos = 1.0f;
+}
+
+void
+CRadar::MenuMapWorldToScreen(CVector2D &out, const CVector2D &in)
+{
+	out.x = SCREEN_WIDTH * 0.5f + (in.x - MenuMapCenter.x) * MenuMapPixelsPerUnit;
+	out.y = SCREEN_HEIGHT * 0.5f - (in.y - MenuMapCenter.y) * MenuMapPixelsPerUnit;
+}
+
+void
+CRadar::MenuMapScreenToWorld(CVector2D &out, const CVector2D &in)
+{
+	out.x = MenuMapCenter.x + (in.x - SCREEN_WIDTH * 0.5f) / MenuMapPixelsPerUnit;
+	out.y = MenuMapCenter.y - (in.y - SCREEN_HEIGHT * 0.5f) / MenuMapPixelsPerUnit;
+}
+
 
 CRGBA CRadar::ArrowBlipColour1;
 CRGBA CRadar::ArrowBlipColour2;
@@ -1398,8 +1434,11 @@ void CRadar::TransformRadarPointToRealWorldSpace(CVector2D &out, const CVector2D
 void CRadar::TransformRadarPointToScreenSpace(CVector2D &out, const CVector2D &in)
 {
 	if (FrontEndMenuManager.m_bMenuMapActive) {
-		out.x = (FrontEndMenuManager.m_fMapCenterX - FrontEndMenuManager.m_fMapSize) + (MENU_MAP_LENGTH / 2 + MENU_MAP_LEFT_OFFSET + in.x) * FrontEndMenuManager.m_fMapSize * MENU_MAP_WIDTH_SCALE * 2.0f / MENU_MAP_LENGTH;
-		out.y = (FrontEndMenuManager.m_fMapCenterY - FrontEndMenuManager.m_fMapSize) + (MENU_MAP_LENGTH / 2 - MENU_MAP_TOP_OFFSET - in.y) * FrontEndMenuManager.m_fMapSize * MENU_MAP_HEIGHT_SCALE * 2.0f / MENU_MAP_LENGTH;
+		// The menu map is a window on the world and its scale is set by
+		// SetMenuMapView; the range makes the screen fit in the unit box.
+		const float half = (SCREEN_WIDTH > SCREEN_HEIGHT ? SCREEN_WIDTH : SCREEN_HEIGHT) * 0.5f;
+		out.x = SCREEN_WIDTH * 0.5f + in.x * half;
+		out.y = SCREEN_HEIGHT * 0.5f - in.y * half;
 	} else {
 #ifdef FIX_BUGS
 		out.x = (in.x + 1.0f) * 0.5f * SCREEN_SCALE_X(RADAR_WIDTH) + SCREEN_SCALE_X(RADAR_LEFT);

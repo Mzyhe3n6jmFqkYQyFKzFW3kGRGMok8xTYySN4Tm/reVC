@@ -638,6 +638,11 @@ public:
 	float m_fMapSize;
 	float m_fMapCenterX;
 	float m_fMapCenterY;
+	// The pause menu map is a window on the world: this is the world position
+	// in the middle of the screen. m_fMapSize is half of the screen size the
+	// Vice City picture takes, which is what the zoom wheel changes.
+	float m_fMapWorldX;
+	float m_fMapWorldY;
 	uint32 OS_Language;
 	int32 m_PrefsLanguage;
 	int32 field_54;

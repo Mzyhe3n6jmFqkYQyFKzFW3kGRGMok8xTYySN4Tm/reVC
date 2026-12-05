@@ -32,6 +32,7 @@
 #include "Pad.h"
 #include "PlayerPed.h"
 #include "Radar.h"
+#include "Gps.h"
 #include "debugmenu.h"
 #include "Frontend.h"
 #include "WaterLevel.h"
@@ -1409,6 +1410,15 @@ extern bool gbRenderWorld2;
 		DebugMenuAddCmd("Water", "Toggle hole/water here", CWaterLevel::ToggleWaterFixAtPlayer);
 		DebugMenuAddCmd("Water", "Dump cell at player", CWaterLevel::DumpWaterAtPlayer);
 		DebugMenuAddCmd("Water", "Reload waterfix.toml", CWaterLevel::LoadWaterFixes);
+
+		// The pause menu map is a window on the world and the route to the
+		// marker is drawn on it and on the radar.
+		DebugMenuAddVarBool8("Map", "GPS route", (int8*)&CGps::ms_bEnabled, nil);
+		DebugMenuAddCmd("Map", "Drop the GPS route", CGps::Clear);
+		DebugMenuAddCmd("Map", "Set marker here", []{
+			const CVector &pos = FindPlayerCentreOfWorld_NoSniperShift();
+			CRadar::ToggleTargetMarker(pos.x, pos.y);
+		});
 
 
 #ifdef MISSION_SWITCHER
