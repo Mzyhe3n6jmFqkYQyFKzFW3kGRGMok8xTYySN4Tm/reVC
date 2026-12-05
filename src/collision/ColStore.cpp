@@ -5,6 +5,8 @@
 #include "ModelInfo.h"
 #include "Streaming.h"
 #include "FileLoader.h"
+
+bool ReadSettingFromFile(const char *file, const char *cat, const char *key, uint32 *out);
 #include "Script.h"
 #include "Timer.h"
 #include "Camera.h"
@@ -22,8 +24,16 @@ bool bDispColInMem;
 void
 CColStore::Initialise(void)
 {
-	if(ms_pColPool == nil)
-		ms_pColPool = new CPool<ColDef,ColDef>(COLSTORESIZE, "CollisionFiles", COLSTORE_RESERVE, 16);
+	if(ms_pColPool == nil){
+		// the ceiling is the compiled reserve; the file decides how much of it
+		// the pool may actually use
+		uint32 capacity = COLSTORE_RESERVE;
+		if(ReadSettingFromFile("revc.toml", "Limits", "ColSlots", &capacity)){
+			if(capacity < COLSTORESIZE) capacity = COLSTORESIZE;
+			if(capacity > COLSTORE_RESERVE) capacity = COLSTORE_RESERVE;
+		}
+		ms_pColPool = new CPool<ColDef,ColDef>(COLSTORESIZE, "CollisionFiles", (int32)capacity, 16);
+	}
 	AddColSlot("generic");	// slot 0. not streamed
 #ifndef MASTER
 	VarConsole.Add("Display collision in memory", &bDispColInMem, true);

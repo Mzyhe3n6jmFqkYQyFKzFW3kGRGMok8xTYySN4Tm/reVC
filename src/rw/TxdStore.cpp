@@ -6,14 +6,22 @@
 #include "RwHelper.h"
 #include "TxdStore.h"
 
+bool ReadSettingFromFile(const char *file, const char *cat, const char *key, uint32 *out);
+
 CPool<TxdDef,TxdDef> *CTxdStore::ms_pTxdPool;
 RwTexDictionary *CTxdStore::ms_pStoredTxd;
 
 void
 CTxdStore::Initialise(void)
 {
-	if(ms_pTxdPool == nil)
-		ms_pTxdPool = new CPool<TxdDef,TxdDef>(TXDSTORESIZE, "TexDictionary", TXD_RESERVE, 16);
+	if(ms_pTxdPool == nil){
+		uint32 capacity = TXD_RESERVE;
+		if(ReadSettingFromFile("revc.toml", "Limits", "TexDictionaries", &capacity)){
+			if(capacity < TXDSTORESIZE) capacity = TXDSTORESIZE;
+			if(capacity > TXD_RESERVE) capacity = TXD_RESERVE;
+		}
+		ms_pTxdPool = new CPool<TxdDef,TxdDef>(TXDSTORESIZE, "TexDictionary", (int32)capacity, 16);
+	}
 }
 
 void

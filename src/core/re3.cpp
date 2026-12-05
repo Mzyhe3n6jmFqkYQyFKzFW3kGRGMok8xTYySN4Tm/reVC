@@ -32,6 +32,10 @@
 #include "Pad.h"
 #include "PlayerPed.h"
 #include "Radar.h"
+#include "ColStore.h"
+#include "TxdStore.h"
+#include "AnimManager.h"
+#include "ZoneCull.h"
 #include "Gps.h"
 #include "debugmenu.h"
 #include "Frontend.h"
@@ -908,6 +912,14 @@ void SaveINISettings()
 		}
 	}
 #endif
+
+	// the ceilings the slot stores were given; they are only read at startup,
+	// but keeping them in the file is what makes them tunable
+	StoreIni("Limits", "ColSlots", CColStore::GetSlotCapacity());
+	StoreIni("Limits", "TexDictionaries", CTxdStore::GetSlotCapacity());
+	StoreIni("Limits", "AnimBlocks", CAnimManager::GetBlockLimit());
+	StoreIni("Limits", "Animations", CAnimManager::GetAnimationLimit());
+	StoreIni("Limits", "CullZones", CCullZones::GetZoneLimit());
 
 	// toml++ writes the document; the next read parses it the same way
 	std::ofstream file(SettingsFile());

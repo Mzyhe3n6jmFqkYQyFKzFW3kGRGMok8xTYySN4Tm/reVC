@@ -57,15 +57,15 @@ class CTheZones
 	static int16 FindIndex;
 
 	static uint16 NumberOfAudioZones;
-	static int16 AudioZoneArray[NUMAUDIOZONES];
+	static int16 *AudioZoneArray;
 	static uint16 TotalNumberOfMapZones;
 	static uint16 TotalNumberOfInfoZones;
 	static uint16 TotalNumberOfNavigationZones;
-	static CZone InfoZoneArray[NUMINFOZONES];
-	static CZone MapZoneArray[NUMMAPZONES];
-	static CZone NavigationZoneArray[NUMNAVIGZONES];
+	static CZone *InfoZoneArray;
+	static CZone *MapZoneArray;
+	static CZone *NavigationZoneArray;
 	static uint16 TotalNumberOfZoneInfos;
-	static CZoneInfo ZoneInfoArray[2*NUMINFOZONES];
+	static CZoneInfo *ZoneInfoArray;
 public:
 	static eLevelName m_CurrLevel;
 
@@ -75,6 +75,9 @@ public:
 	                       float minx, float miny, float minz,
 	                       float maxx, float maxy, float maxz,
 	                       eLevelName level);
+	// Commits room for `nav` navigation zones and so on. Returns false when a
+	// count does not fit the reserve.
+	static bool EnsureZones(int32 nav, int32 info, int32 map, int32 audio, int32 zoneInfos);
 	static CZone *GetInfoZone(uint16 i) { return &InfoZoneArray[i]; }
 	static CZone *GetNavigationZone(uint16 i) { return &NavigationZoneArray[i]; }
 	static CZone *GetMapZone(uint16 i) { return &MapZoneArray[i]; }

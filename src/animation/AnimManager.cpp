@@ -12,10 +12,14 @@
 #include "AnimManager.h"
 #include "Streaming.h"
 
+bool ReadSettingFromFile(const char *file, const char *cat, const char *key, uint32 *out);
+
 CAnimBlock *CAnimManager::ms_aAnimBlocks;
 CAnimBlendHierarchy *CAnimManager::ms_aAnimations;
 int32 CAnimManager::ms_animBlockSlots;
 int32 CAnimManager::ms_animationSlots;
+int32 CAnimManager::ms_animBlockLimit = ANIMBLOCK_RESERVE;
+int32 CAnimManager::ms_animationLimit = ANIMATION_RESERVE;
 int32 CAnimManager::ms_numAnimBlocks;
 int32 CAnimManager::ms_numAnimations;
 CAnimBlendAssocGroup *CAnimManager::ms_aAnimAssocGroups;
@@ -35,7 +39,7 @@ CAnimManager::EnsureAnimBlocks(int32 count)
 
 	int32 next = ms_animBlockSlots + 16;
 	if(next < count) next = count;
-	if(next > ANIMBLOCK_RESERVE) next = ANIMBLOCK_RESERVE;
+	if(next > ms_animBlockLimit) next = ms_animBlockLimit;
 
 	// committed pages are zero filled, so a new block starts like a static one
 	PoolCommit(ms_aAnimBlocks, (size_t)ms_animBlockSlots * sizeof(CAnimBlock),
@@ -57,7 +61,7 @@ CAnimManager::EnsureAnimations(int32 count)
 
 	int32 next = ms_animationSlots + 256;
 	if(next < count) next = count;
-	if(next > ANIMATION_RESERVE) next = ANIMATION_RESERVE;
+	if(next > ms_animationLimit) next = ms_animationLimit;
 
 	PoolCommit(ms_aAnimations, (size_t)ms_animationSlots * sizeof(CAnimBlendHierarchy),
 	           (size_t)(next - ms_animationSlots) * sizeof(CAnimBlendHierarchy));
@@ -1015,6 +1019,20 @@ const AnimAssocDefinition CAnimManager::ms_aAnimAssocDefinitions[NUM_ANIM_ASSOC_
 void
 CAnimManager::Initialise(void)
 {
+	// the compiled reserves are the ceiling, the file picks how much of them
+	// the game may use
+	uint32 limit;
+	if(ReadSettingFromFile("revc.toml", "Limits", "AnimBlocks", &limit)){
+		if(limit < NUMANIMBLOCKS) limit = NUMANIMBLOCKS;
+		if(limit > ANIMBLOCK_RESERVE) limit = ANIMBLOCK_RESERVE;
+		ms_animBlockLimit = limit;
+	}
+	if(ReadSettingFromFile("revc.toml", "Limits", "Animations", &limit)){
+		if(limit < NUMANIMATIONS) limit = NUMANIMATIONS;
+		if(limit > ANIMATION_RESERVE) limit = ANIMATION_RESERVE;
+		ms_animationLimit = limit;
+	}
+
 	EnsureAnimBlocks(NUMANIMBLOCKS);
 	EnsureAnimations(NUMANIMATIONS);
 	ms_numAnimations = 0;
@@ -1101,7 +1119,7 @@ CAnimManager::RegisterAnimBlock(const char *name)
 {
 	CAnimBlock *animBlock = GetAnimationBlock(name);
 	if(animBlock == nil){
-		if(ms_numAnimBlocks >= ANIMBLOCK_RESERVE){
+		if(ms_numAnimBlocks >= ms_animBlockLimit){
 			debug("anims: no block slot left for %s\n", name);
 			return -1;
 		}
@@ -1356,7 +1374,7 @@ CAnimManager::LoadAnimFile(RwStream *stream, bool compress, char (*uncompressedA
 			animBlock->firstIndex = ms_numAnimations;
 		}
 	}else{
-		if(ms_numAnimBlocks >= ANIMBLOCK_RESERVE){
+		if(ms_numAnimBlocks >= ms_animBlockLimit){
 			debug("anims: no block slot left for %s\n", buf+4);
 			return;
 		}
@@ -1378,7 +1396,7 @@ CAnimManager::LoadAnimFile(RwStream *stream, bool compress, char (*uncompressedA
 
 	int animIndex = animBlock->firstIndex;
 	for(j = 0; j < animBlock->numAnims; j++){
-		assert(animIndex < ANIMATION_RESERVE);
+		assert(animIndex < ms_animationLimit);
 		CAnimBlendHierarchy *hier = &ms_aAnimations[animIndex++];
 
 		// animation name

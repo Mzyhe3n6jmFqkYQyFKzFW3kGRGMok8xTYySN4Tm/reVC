@@ -113,6 +113,8 @@ class CAnimManager
 	static CAnimBlendHierarchy *ms_aAnimations;
 	static int32 ms_animBlockSlots;
 	static int32 ms_animationSlots;
+	static int32 ms_animBlockLimit;
+	static int32 ms_animationLimit;
 	static int32 ms_numAnimBlocks;
 	static int32 ms_numAnimations;
 	static CAnimBlendAssocGroup *ms_aAnimAssocGroups;
@@ -122,6 +124,8 @@ public:
 	static void EnsureAnimBlocks(int32 count);
 	static void EnsureAnimations(int32 count);
 	static int32 GetNumAnimBlocks(void) { return ms_numAnimBlocks; }
+	static int32 GetBlockLimit(void) { return ms_animBlockLimit; }
+	static int32 GetAnimationLimit(void) { return ms_animationLimit; }
 	static void Initialise(void);
 	static void Shutdown(void);
 	static void UncompressAnimation(CAnimBlendHierarchy *anim);
