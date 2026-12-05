@@ -53,7 +53,9 @@
 #include "Credits.h"
 #include "ZoneCull.h"
 #include "Timecycle.h"
+#include "templates.h"
 #include "TxdStore.h"
+#include "ColStore.h"
 #include "FileMgr.h"
 #include "Text.h"
 #include "RpAnimBlend.h"
@@ -892,179 +894,49 @@ tZonePrint ZonePrint[] =
 void
 PrintMemoryUsage(void)
 {
-// little hack
-if(CPools::GetPtrNodePool() == nil)
-return;
+	if(CPools::GetPtrNodePool() == nil)
+		return;
 
-	// Style taken from LCS, modified for III
-//	CFont::SetFontStyle(FONT_PAGER);
+	// Readable on any scene: a dark plate first, then bright text with a
+	// shadow. The old version drew at 0.4 scale in grey with no background.
+	const float left = 22.0f;
+	const float top = 22.0f;
+	const float line = 12.0f;
+	float y = top + 4.0f;
+
+	CSprite2d::DrawRect(CRect(left - 8.0f, top - 8.0f, 400.0f, top + 4.0f + 14*line + 8.0f), CRGBA(0, 0, 0, 190));
+
 	CFont::SetFontStyle(FONT_BANK);
 	CFont::SetBackgroundOff();
-	CFont::SetWrapx(640.0f);
-//	CFont::SetScale(0.5f, 0.75f);
-	CFont::SetScale(0.4f, 0.75f);
+	CFont::SetScale(0.45f, 0.8f);
 	CFont::SetCentreOff();
 	CFont::SetCentreSize(640.0f);
 	CFont::SetJustifyOff();
 	CFont::SetPropOn();
-	CFont::SetColor(CRGBA(200, 200, 200, 200));
+	CFont::SetColor(CRGBA(235, 235, 235, 255));
+	CFont::SetDropColor(CRGBA(0, 0, 0, 255));
+	CFont::SetDropShadowPosition(1);
 	CFont::SetBackGroundOnlyTextOff();
+
+#define MEMLINE(...) do { sprintf(gString, __VA_ARGS__); AsciiToUnicode(gString, gUString); CFont::PrintString(left, y, gUString); y += line; } while(0)
+
+	MEMLINE("Memory: %u / %u MB committed", (uint32)(PoolBudgetUsed()/(1024*1024)), (uint32)(PoolBudgetTotal()/(1024*1024)));
+	MEMLINE("Arena: %u / %u MB reserved", (uint32)(PoolArenaUsed()/(1024*1024)), (uint32)(PoolArenaTotal()/(1024*1024)));
+	MEMLINE("PtrNode: %d / %d", CPools::GetPtrNodePool()->GetNoOfUsedSpaces(), CPools::GetPtrNodePool()->GetSize());
+	MEMLINE("EntryInfo: %d / %d", CPools::GetEntryInfoNodePool()->GetNoOfUsedSpaces(), CPools::GetEntryInfoNodePool()->GetSize());
+	MEMLINE("Ped: %d / %d", CPools::GetPedPool()->GetNoOfUsedSpaces(), CPools::GetPedPool()->GetSize());
+	MEMLINE("Vehicle: %d / %d", CPools::GetVehiclePool()->GetNoOfUsedSpaces(), CPools::GetVehiclePool()->GetSize());
+	MEMLINE("Building: %d / %d", CPools::GetBuildingPool()->GetNoOfUsedSpaces(), CPools::GetBuildingPool()->GetSize());
+	MEMLINE("Treadable: %d / %d", CPools::GetTreadablePool()->GetNoOfUsedSpaces(), CPools::GetTreadablePool()->GetSize());
+	MEMLINE("Object: %d / %d", CPools::GetObjectPool()->GetNoOfUsedSpaces(), CPools::GetObjectPool()->GetSize());
+	MEMLINE("Dummy: %d / %d", CPools::GetDummyPool()->GetNoOfUsedSpaces(), CPools::GetDummyPool()->GetSize());
+	MEMLINE("AudioScript: %d / %d", CPools::GetAudioScriptObjectPool()->GetNoOfUsedSpaces(), CPools::GetAudioScriptObjectPool()->GetSize());
+	MEMLINE("TXD slots: %d / %d", CTxdStore::GetNumSlots(), CTxdStore::GetSlotCapacity());
+	MEMLINE("COL slots: %d / %d", CColStore::GetNumSlots(), CColStore::GetSlotCapacity());
+
+#undef MEMLINE
+
 	CFont::SetDropShadowPosition(0);
-
-	float y;
-
-#ifdef USE_CUSTOM_ALLOCATOR
-	y = 24.0f;
-	sprintf(gString, "Total: %d blocks, %d bytes", gMainHeap.m_totalBlocksUsed, gMainHeap.m_totalMemUsed);
-	AsciiToUnicode(gString, gUString);
-	CFont::PrintString(24.0f, y, gUString);
-	y += 12.0f;
-
-	sprintf(gString, "Game: %d blocks, %d bytes", gMainHeap.GetBlocksUsed(MEMID_GAME), gMainHeap.GetMemoryUsed(MEMID_GAME));
-	AsciiToUnicode(gString, gUString);
-	CFont::PrintString(24.0f, y, gUString);
-	y += 12.0f;
-
-	sprintf(gString, "World: %d blocks, %d bytes", gMainHeap.GetBlocksUsed(MEMID_WORLD), gMainHeap.GetMemoryUsed(MEMID_WORLD));
-	AsciiToUnicode(gString, gUString);
-	CFont::PrintString(24.0f, y, gUString);
-	y += 12.0f;
-
-	sprintf(gString, "Render: %d blocks, %d bytes", gMainHeap.GetBlocksUsed(MEMID_RENDER), gMainHeap.GetMemoryUsed(MEMID_RENDER));
-	AsciiToUnicode(gString, gUString);
-	CFont::PrintString(24.0f, y, gUString);
-	y += 12.0f;
-
-	sprintf(gString, "PreAlloc: %d blocks, %d bytes", gMainHeap.GetBlocksUsed(MEMID_PRE_ALLOC), gMainHeap.GetMemoryUsed(MEMID_PRE_ALLOC));
-	AsciiToUnicode(gString, gUString);
-	CFont::PrintString(24.0f, y, gUString);
-	y += 12.0f;
-
-	sprintf(gString, "Default Models: %d blocks, %d bytes", gMainHeap.GetBlocksUsed(MEMID_DEF_MODELS), gMainHeap.GetMemoryUsed(MEMID_DEF_MODELS));
-	AsciiToUnicode(gString, gUString);
-	CFont::PrintString(24.0f, y, gUString);
-	y += 12.0f;
-
-	sprintf(gString, "Textures: %d blocks, %d bytes", gMainHeap.GetBlocksUsed(MEMID_TEXTURES), gMainHeap.GetMemoryUsed(MEMID_TEXTURES));
-	AsciiToUnicode(gString, gUString);
-	CFont::PrintString(24.0f, y, gUString);
-	y += 12.0f;
-
-	sprintf(gString, "Streaming: %d blocks, %d bytes", gMainHeap.GetBlocksUsed(MEMID_STREAM), gMainHeap.GetMemoryUsed(MEMID_STREAM));
-	AsciiToUnicode(gString, gUString);
-	CFont::PrintString(24.0f, y, gUString);
-	y += 12.0f;
-
-	sprintf(gString, "Streamed Models: %d blocks, %d bytes", gMainHeap.GetBlocksUsed(MEMID_STREAM_MODELS), gMainHeap.GetMemoryUsed(MEMID_STREAM_MODELS));
-	AsciiToUnicode(gString, gUString);
-	CFont::PrintString(24.0f, y, gUString);
-	y += 12.0f;
-
-	sprintf(gString, "Streamed LODs: %d blocks, %d bytes", gMainHeap.GetBlocksUsed(MEMID_STREAM_LODS), gMainHeap.GetMemoryUsed(MEMID_STREAM_LODS));
-	AsciiToUnicode(gString, gUString);
-	CFont::PrintString(24.0f, y, gUString);
-	y += 12.0f;
-
-	sprintf(gString, "Streamed Textures: %d blocks, %d bytes", gMainHeap.GetBlocksUsed(MEMID_STREAM_TEXUTRES), gMainHeap.GetMemoryUsed(MEMID_STREAM_TEXUTRES));
-	AsciiToUnicode(gString, gUString);
-	CFont::PrintString(24.0f, y, gUString);
-	y += 12.0f;
-
-	sprintf(gString, "Streamed Collision: %d blocks, %d bytes", gMainHeap.GetBlocksUsed(MEMID_STREAM_COLLISION), gMainHeap.GetMemoryUsed(MEMID_STREAM_COLLISION));
-	AsciiToUnicode(gString, gUString);
-	CFont::PrintString(24.0f, y, gUString);
-	y += 12.0f;
-
-	sprintf(gString, "Streamed Animation: %d blocks, %d bytes", gMainHeap.GetBlocksUsed(MEMID_STREAM_ANIMATION), gMainHeap.GetMemoryUsed(MEMID_STREAM_ANIMATION));
-	AsciiToUnicode(gString, gUString);
-	CFont::PrintString(24.0f, y, gUString);
-	y += 12.0f;
-
-	sprintf(gString, "Ped Attr: %d blocks, %d bytes", gMainHeap.GetBlocksUsed(MEMID_PED_ATTR), gMainHeap.GetMemoryUsed(MEMID_PED_ATTR));
-	AsciiToUnicode(gString, gUString);
-	CFont::PrintString(24.0f, y, gUString);
-	y += 12.0f;
-
-	sprintf(gString, "Animation: %d blocks, %d bytes", gMainHeap.GetBlocksUsed(MEMID_ANIMATION), gMainHeap.GetMemoryUsed(MEMID_ANIMATION));
-	AsciiToUnicode(gString, gUString);
-	CFont::PrintString(24.0f, y, gUString);
-	y += 12.0f;
-
-	sprintf(gString, "Pools: %d blocks, %d bytes", gMainHeap.GetBlocksUsed(MEMID_POOLS), gMainHeap.GetMemoryUsed(MEMID_POOLS));
-	AsciiToUnicode(gString, gUString);
-	CFont::PrintString(24.0f, y, gUString);
-	y += 12.0f;
-
-	sprintf(gString, "Collision: %d blocks, %d bytes", gMainHeap.GetBlocksUsed(MEMID_COLLISION), gMainHeap.GetMemoryUsed(MEMID_COLLISION));
-	AsciiToUnicode(gString, gUString);
-	CFont::PrintString(24.0f, y, gUString);
-	y += 12.0f;
-
-	sprintf(gString, "Game Process: %d blocks, %d bytes", gMainHeap.GetBlocksUsed(MEMID_GAME_PROCESS), gMainHeap.GetMemoryUsed(MEMID_GAME_PROCESS));
-	AsciiToUnicode(gString, gUString);
-	CFont::PrintString(24.0f, y, gUString);
-	y += 12.0f;
-
-	sprintf(gString, "Script: %d blocks, %d bytes", gMainHeap.GetBlocksUsed(MEMID_SCRIPT), gMainHeap.GetMemoryUsed(MEMID_SCRIPT));
-	AsciiToUnicode(gString, gUString);
-	CFont::PrintString(24.0f, y, gUString);
-	y += 12.0f;
-
-	sprintf(gString, "Cars: %d blocks, %d bytes", gMainHeap.GetBlocksUsed(MEMID_CARS), gMainHeap.GetMemoryUsed(MEMID_CARS));
-	AsciiToUnicode(gString, gUString);
-	CFont::PrintString(24.0f, y, gUString);
-	y += 12.0f;
-#endif
-
-	y = 132.0f;
-	AsciiToUnicode("Pools usage:", gUString);
-	CFont::PrintString(400.0f, y, gUString);
-	y += 12.0f;
-
-	sprintf(gString, "PtrNode: %d/%d", CPools::GetPtrNodePool()->GetNoOfUsedSpaces(), CPools::GetPtrNodePool()->GetSize());
-	AsciiToUnicode(gString, gUString);
-	CFont::PrintString(400.0f, y, gUString);
-	y += 12.0f;
-
-	sprintf(gString, "EntryInfoNode: %d/%d", CPools::GetEntryInfoNodePool()->GetNoOfUsedSpaces(), CPools::GetEntryInfoNodePool()->GetSize());
-	AsciiToUnicode(gString, gUString);
-	CFont::PrintString(400.0f, y, gUString);
-	y += 12.0f;
-
-	sprintf(gString, "Ped: %d/%d", CPools::GetPedPool()->GetNoOfUsedSpaces(), CPools::GetPedPool()->GetSize());
-	AsciiToUnicode(gString, gUString);
-	CFont::PrintString(400.0f, y, gUString);
-	y += 12.0f;
-
-	sprintf(gString, "Vehicle: %d/%d", CPools::GetVehiclePool()->GetNoOfUsedSpaces(), CPools::GetVehiclePool()->GetSize());
-	AsciiToUnicode(gString, gUString);
-	CFont::PrintString(400.0f, y, gUString);
-	y += 12.0f;
-
-	sprintf(gString, "Building: %d/%d", CPools::GetBuildingPool()->GetNoOfUsedSpaces(), CPools::GetBuildingPool()->GetSize());
-	AsciiToUnicode(gString, gUString);
-	CFont::PrintString(400.0f, y, gUString);
-	y += 12.0f;
-
-	sprintf(gString, "Treadable: %d/%d", CPools::GetTreadablePool()->GetNoOfUsedSpaces(), CPools::GetTreadablePool()->GetSize());
-	AsciiToUnicode(gString, gUString);
-	CFont::PrintString(400.0f, y, gUString);
-	y += 12.0f;
-
-	sprintf(gString, "Object: %d/%d", CPools::GetObjectPool()->GetNoOfUsedSpaces(), CPools::GetObjectPool()->GetSize());
-	AsciiToUnicode(gString, gUString);
-	CFont::PrintString(400.0f, y, gUString);
-	y += 12.0f;
-
-	sprintf(gString, "Dummy: %d/%d", CPools::GetDummyPool()->GetNoOfUsedSpaces(), CPools::GetDummyPool()->GetSize());
-	AsciiToUnicode(gString, gUString);
-	CFont::PrintString(400.0f, y, gUString);
-	y += 12.0f;
-
-	sprintf(gString, "AudioScriptObjects: %d/%d", CPools::GetAudioScriptObjectPool()->GetNoOfUsedSpaces(), CPools::GetAudioScriptObjectPool()->GetSize());
-	AsciiToUnicode(gString, gUString);
-	CFont::PrintString(400.0f, y, gUString);
-	y += 12.0f;
 }
 
 void
