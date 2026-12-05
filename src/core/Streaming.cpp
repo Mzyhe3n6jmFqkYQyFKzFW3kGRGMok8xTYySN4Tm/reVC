@@ -243,6 +243,17 @@ CStreaming::InitColInfo(int32 slot)
 }
 
 void
+CStreaming::InitTxdInfo(int32 slot)
+{
+	if(ms_aInfoForModel == nil)
+		return;
+
+	const int32 id = STREAM_OFFSET_TXD + slot;
+	PoolCommit(ms_aInfoForModel, (size_t)id * sizeof(CStreamingInfo), sizeof(CStreamingInfo));
+	InitStreamingInfo(id);
+}
+
+void
 CStreaming::Init2(void)
 {
 	int i;
@@ -253,9 +264,15 @@ CStreaming::Init2(void)
 	if(ms_aInfoForModel == nil)
 		ms_aInfoForModel = (CStreamingInfo*)PoolReserve(sizeof(CStreamingInfo) * NUMSTREAMINFO);
 
-	const int32 colIds = STREAM_OFFSET_COL + CColStore::GetNumSlots();
-	PoolCommit(ms_aInfoForModel, 0, (size_t)colIds * sizeof(CStreamingInfo));
-	for(i = 0; i < colIds; i++)
+	const int32 txdIds = STREAM_OFFSET_TXD + CTxdStore::GetNumSlots();
+	PoolCommit(ms_aInfoForModel, 0, (size_t)txdIds * sizeof(CStreamingInfo));
+	for(i = 0; i < txdIds; i++)
+		InitStreamingInfo(i);
+
+	const int32 colIds = CColStore::GetNumSlots();
+	PoolCommit(ms_aInfoForModel, (size_t)STREAM_OFFSET_COL * sizeof(CStreamingInfo),
+	           (size_t)colIds * sizeof(CStreamingInfo));
+	for(i = STREAM_OFFSET_COL; i < STREAM_OFFSET_COL + colIds; i++)
 		InitStreamingInfo(i);
 
 	PoolCommit(ms_aInfoForModel, (size_t)STREAM_OFFSET_ANIM * sizeof(CStreamingInfo),
@@ -309,7 +326,7 @@ CStreaming::Init2(void)
 		}
 	}
 
-	for(i = 0; i < TXDSTORESIZE; i++)
+	for(i = 0; i < CTxdStore::GetNumSlots(); i++)
 		if(CTxdStore::GetSlot(i) && CTxdStore::GetSlot(i)->texDict)
 			ms_aInfoForModel[i + STREAM_OFFSET_TXD].m_loadState = STREAMSTATE_LOADED;
 
@@ -573,6 +590,10 @@ CStreaming::LoadCdDirectory(const char *dirname, int n)
 			modelId = CTxdStore::FindTxdSlot(direntry.name);
 			if(modelId == -1)
 				modelId = CTxdStore::AddTxdSlot(direntry.name);
+			if(modelId == -1){
+				lastID = -1;
+				continue;
+			}
 			modelId += STREAM_OFFSET_TXD;
 			bAddToStreaming = true;
 		}else if(strncasecmp(dot+1, "COL", 3) == 0){
@@ -704,6 +725,7 @@ CStreaming::LooseStreamId(const char *path, const char *base, const char *dot)
 	if(strncasecmp(dot+1, "TXD", 3) == 0){
 		int32 id = CTxdStore::FindTxdSlot(base);
 		if(id == -1) id = CTxdStore::AddTxdSlot(base);
+		if(id == -1) return -1;
 		return id + STREAM_OFFSET_TXD;
 	}
 	if(strncasecmp(dot+1, "COL", 3) == 0){
@@ -3446,10 +3468,12 @@ CStreaming::LoadScene(const CVector &pos)
 	LoadAllRequestedModels(false);
 	InstanceLoadedModels(pos);
 
-	for(int i = 0; i < STREAM_OFFSET_COL + CColStore::GetNumSlots(); i++)
+	for(int i = 0; i < STREAM_OFFSET_TXD + CTxdStore::GetNumSlots(); i++)
 		ms_aInfoForModel[i].m_flags &= ~STREAMFLAGS_20;
-	// the entries between the COL slots that exist and the animation block are
-	// not committed, so they are not touched here
+	for(int i = STREAM_OFFSET_COL; i < STREAM_OFFSET_COL + CColStore::GetNumSlots(); i++)
+		ms_aInfoForModel[i].m_flags &= ~STREAMFLAGS_20;
+	// the entries between the slots that exist and the next block are not
+	// committed, so they are not touched here
 	for(int i = STREAM_OFFSET_ANIM; i < NUMSTREAMINFO; i++)
 		ms_aInfoForModel[i].m_flags &= ~STREAMFLAGS_20;
 	debug("End load scene\n");

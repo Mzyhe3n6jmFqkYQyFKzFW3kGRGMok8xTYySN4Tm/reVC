@@ -41,14 +41,27 @@ CDirectory::WriteDirFile(const char *filename)
 void
 CDirectory::AddItem(const DirectoryInfo &dirinfo)
 {
-	assert(numEntries < maxEntries);
 #ifdef FIX_BUGS
 	// don't add if already exists
 	uint32 offset, size;
 	if(FindItem(dirinfo.name, offset, size))
 		return;
 #endif
+	// a mod can ship more loose models than the game ever had in one file
+	if(numEntries >= maxEntries)
+		Grow();
 	entries[numEntries++] = dirinfo;
+}
+
+void
+CDirectory::Grow(void)
+{
+	maxEntries = maxEntries > 0 ? maxEntries * 2 : 64;
+	DirectoryInfo *grown = new DirectoryInfo[maxEntries];
+	if(numEntries > 0)
+		memcpy(grown, entries, numEntries * sizeof(DirectoryInfo));
+	delete[] entries;
+	entries = grown;
 }
 
 void

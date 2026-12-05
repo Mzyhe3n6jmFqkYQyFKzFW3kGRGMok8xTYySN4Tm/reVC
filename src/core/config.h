@@ -18,7 +18,11 @@ enum Config {
 	MAX_CDCHANNELS = 5,
 
 	MODELINFOSIZE = 8000,	// 4900 on PS2
+	// What a plain Vice City needs; the tex dictionary pool grows past it on
+	// demand, because every mod texture is another dictionary.
 	TXDSTORESIZE = 1385,
+	// Address space the texture dictionaries may grow into.
+	TXD_RESERVE = 2048,
 	// What a plain Vice City needs; the COL slot pool grows past it on demand
 	// (mods and map copies add COL files, and every one of them is a slot).
 	COLSTORESIZE = 31,

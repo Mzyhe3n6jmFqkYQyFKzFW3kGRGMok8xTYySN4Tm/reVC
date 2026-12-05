@@ -20,6 +20,8 @@ public:
 	bool WriteDirFile(const char *filename);
 	void AddItem(const DirectoryInfo &dirinfo);
 	void AddItem(const DirectoryInfo &dirinfo, int32 imgId);
+	// doubles the array when it is full
+	void Grow(void);
 	bool FindItem(const char *name, uint32 &offset, uint32 &size);
 };
 
