@@ -306,8 +306,9 @@ public:
 		if(!m_pageCommitted[page]){
 			int32 left = m_size - page*m_entriesPerPage;
 			int32 count = m_entriesPerPage < left ? m_entriesPerPage : left;
-			if(PoolCommit(m_entries, (size_t)page*m_entriesPerPage*sizeof(U), (size_t)count*sizeof(U)))
-				m_pageCommitted[page] = 1;
+			if(!PoolCommit(m_entries, (size_t)page*m_entriesPerPage*sizeof(U), (size_t)count*sizeof(U)))
+				return nil;
+			m_pageCommitted[page] = 1;
 		}
 		m_allocPtr = i;
 		SetIsFree(m_allocPtr, false);
@@ -320,8 +321,9 @@ public:
 		if(!m_pageCommitted[page]){
 			int32 left = m_size - page*m_entriesPerPage;
 			int32 count = m_entriesPerPage < left ? m_entriesPerPage : left;
-			if(PoolCommit(m_entries, (size_t)page*m_entriesPerPage*sizeof(U), (size_t)count*sizeof(U)))
-				m_pageCommitted[page] = 1;
+			if(!PoolCommit(m_entries, (size_t)page*m_entriesPerPage*sizeof(U), (size_t)count*sizeof(U)))
+				return nil;
+			m_pageCommitted[page] = 1;
 		}
 		T *entry = (T*)&m_entries[idx];
 		SetNotFreeAt(handle);
@@ -341,15 +343,11 @@ public:
 		if(i < m_allocPtr)
 			m_allocPtr = i;
 
+		// only count it; the page is given back by Trim, where nothing can be
+		// holding a pointer into it any more
 		int32 page = i / m_entriesPerPage;
 		if(m_pageFree[page] < 0xFFFF)
 			m_pageFree[page]++;
-		if(m_pageCommitted[page] && m_pageFree[page] >= m_entriesPerPage &&
-		   page > m_baseSize / m_entriesPerPage){
-			if(PoolDecommit(m_entries, (size_t)page*m_entriesPerPage*sizeof(U),
-			                (size_t)m_entriesPerPage*sizeof(U)))
-				m_pageCommitted[page] = 0;
-		}
 	}
 	T *GetSlot(int i){
 		return GetIsFree(i) ? nil : (T*)&m_entries[i];
