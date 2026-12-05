@@ -25,10 +25,10 @@ CZone *CTheZones::MapZoneArray;
 CZone *CTheZones::NavigationZoneArray;
 uint16 CTheZones::TotalNumberOfZoneInfos;
 CZoneInfo *CTheZones::ZoneInfoArray;
-int32 CTheZones::ms_maxNavZones = NUMNAVIGZONES_RESERVE;
-int32 CTheZones::ms_maxInfoZones = NUMINFOZONES_RESERVE;
-int32 CTheZones::ms_maxMapZones = NUMMAPZONES_RESERVE;
-int32 CTheZones::ms_maxAudioZones = NUMAUDIOZONES_RESERVE;
+int32 CTheZones::ms_maxNavZones = DEFAULT_NAV_ZONES;
+int32 CTheZones::ms_maxInfoZones = DEFAULT_INFO_ZONES;
+int32 CTheZones::ms_maxMapZones = DEFAULT_MAP_ZONES;
+int32 CTheZones::ms_maxAudioZones = DEFAULT_AUDIO_ZONES;
 
 // Committed entries of each reserved array.
 static int32 ZoneSlotsNav, ZoneSlotsInfo, ZoneSlotsMap, ZoneSlotsAudio, ZoneSlotsZoneInfo;
@@ -60,28 +60,28 @@ CTheZones::EnsureZones(int32 nav, int32 info, int32 map, int32 audio, int32 zone
 	if(!limitsRead){
 		limitsRead = true;
 		uint32 v;
-		ms_maxNavZones = NUMNAVIGZONES_RESERVE;
-		ms_maxInfoZones = NUMINFOZONES_RESERVE;
-		ms_maxMapZones = NUMMAPZONES_RESERVE;
-		ms_maxAudioZones = NUMAUDIOZONES_RESERVE;
+		ms_maxNavZones = DEFAULT_NAV_ZONES;
+		ms_maxInfoZones = DEFAULT_INFO_ZONES;
+		ms_maxMapZones = DEFAULT_MAP_ZONES;
+		ms_maxAudioZones = DEFAULT_AUDIO_ZONES;
 		if(ReadSettingFromFile("revc.toml", "Limits", "MaxNavZones", &v)){
 			if(v < NUMNAVIGZONES) v = NUMNAVIGZONES;
-			if(v > NUMNAVIGZONES_RESERVE) v = NUMNAVIGZONES_RESERVE;
+			if(v > DEFAULT_NAV_ZONES) v = DEFAULT_NAV_ZONES;
 			ms_maxNavZones = v;
 		}
 		if(ReadSettingFromFile("revc.toml", "Limits", "MaxInfoZones", &v)){
 			if(v < NUMINFOZONES) v = NUMINFOZONES;
-			if(v > NUMINFOZONES_RESERVE) v = NUMINFOZONES_RESERVE;
+			if(v > DEFAULT_INFO_ZONES) v = DEFAULT_INFO_ZONES;
 			ms_maxInfoZones = v;
 		}
 		if(ReadSettingFromFile("revc.toml", "Limits", "MaxMapZones", &v)){
 			if(v < NUMMAPZONES) v = NUMMAPZONES;
-			if(v > NUMMAPZONES_RESERVE) v = NUMMAPZONES_RESERVE;
+			if(v > DEFAULT_MAP_ZONES) v = DEFAULT_MAP_ZONES;
 			ms_maxMapZones = v;
 		}
 		if(ReadSettingFromFile("revc.toml", "Limits", "MaxAudioZones", &v)){
 			if(v < NUMAUDIOZONES) v = NUMAUDIOZONES;
-			if(v > NUMAUDIOZONES_RESERVE) v = NUMAUDIOZONES_RESERVE;
+			if(v > DEFAULT_AUDIO_ZONES) v = DEFAULT_AUDIO_ZONES;
 			ms_maxAudioZones = v;
 		}
 	}

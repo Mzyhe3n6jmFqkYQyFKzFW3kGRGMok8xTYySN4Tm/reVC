@@ -153,7 +153,7 @@ CCullZones::MarkSubwayAsInvisible(bool visible)
 }
 
 static int32 CullZoneSlots;
-int32 CCullZones::ms_zoneLimit = NUMATTRIBZONES_RESERVE;
+int32 CCullZones::ms_zoneLimit = DEFAULT_ATTRIB_ZONES;
 
 void
 CCullZones::EnsureCullZones(int32 count)
@@ -164,7 +164,7 @@ CCullZones::EnsureCullZones(int32 count)
 		uint32 limit;
 		if(ReadSettingFromFile("revc.toml", "Limits", "MaxCullZones", &limit)){
 			if(limit < NUMATTRIBZONES) limit = NUMATTRIBZONES;
-			if(limit > NUMATTRIBZONES_RESERVE) limit = NUMATTRIBZONES_RESERVE;
+			if(limit > DEFAULT_ATTRIB_ZONES) limit = DEFAULT_ATTRIB_ZONES;
 			ms_zoneLimit = limit;
 		}
 	}
@@ -196,7 +196,7 @@ CCullZones::AddCullZone(CVector const &position,
 {
 	CAttributeZone *attrib;
 
-	if(NumAttributeZones >= NUMATTRIBZONES_RESERVE){
+	if(NumAttributeZones >= DEFAULT_ATTRIB_ZONES){
 		debug("cull: no zone slot left\n");
 		return;
 	}
