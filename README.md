@@ -111,8 +111,9 @@ not fire the weapon while the pointer is elsewhere. Menus read their own pointer
 
 The pause menu map is a window on the world. It opens on the player, the wheel
 zooms around the cursor, dragging or the keys move it, and the right mouse
-button puts the waypoint anywhere. The game's picture only exists for Vice City,
-so copies are listed:
+button puts the waypoint anywhere. The picture is the same radar tiles the
+minimap uses (`radar01` ... `radar64`), so the map and the blips cannot drift
+apart. The tiles only exist for Vice City, so copies are listed:
 
     # data/menumap.toml
     [[picture]]
@@ -123,10 +124,10 @@ The Vice City picture is always at the origin; every entry adds one more. No
 file means just Vice City. Anything a picture does not cover is sea.
 
 The GPS draws the route to the waypoint over the car path nodes, on the radar
-(in a vehicle) and on the pause map. It needs a road near the start and near the
-target; without one it draws nothing instead of a line across the sea.
-
-Debug menu page `Map`: toggle the route, drop it, set a marker at the player.
+and on the pause map. When there is no road route (a marker off the road network
+or on a map with no path data) it draws a direct line instead, so the marker
+always has a direction. Debug menu page `Map`: toggle the route, drop it, set a
+marker at the player.
 
 ## Mods
 
