@@ -28,7 +28,7 @@ CColStore::Initialise(void)
 		// the ceiling is the compiled reserve; the file decides how much of it
 		// the pool may actually use
 		uint32 capacity = COLSTORE_RESERVE;
-		if(ReadSettingFromFile("revc.toml", "Limits", "ColSlots", &capacity)){
+		if(ReadSettingFromFile("revc.toml", "Limits", "MaxColSlots", &capacity)){
 			if(capacity < COLSTORESIZE) capacity = COLSTORESIZE;
 			if(capacity > COLSTORE_RESERVE) capacity = COLSTORE_RESERVE;
 		}

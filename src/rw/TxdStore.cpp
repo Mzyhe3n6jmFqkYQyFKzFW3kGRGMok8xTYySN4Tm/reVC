@@ -16,7 +16,7 @@ CTxdStore::Initialise(void)
 {
 	if(ms_pTxdPool == nil){
 		uint32 capacity = TXD_RESERVE;
-		if(ReadSettingFromFile("revc.toml", "Limits", "TexDictionaries", &capacity)){
+		if(ReadSettingFromFile("revc.toml", "Limits", "MaxTexDictionaries", &capacity)){
 			if(capacity < TXDSTORESIZE) capacity = TXDSTORESIZE;
 			if(capacity > TXD_RESERVE) capacity = TXD_RESERVE;
 		}

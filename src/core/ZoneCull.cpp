@@ -162,7 +162,7 @@ CCullZones::EnsureCullZones(int32 count)
 	if(!limitRead){
 		limitRead = true;
 		uint32 limit;
-		if(ReadSettingFromFile("revc.toml", "Limits", "CullZones", &limit)){
+		if(ReadSettingFromFile("revc.toml", "Limits", "MaxCullZones", &limit)){
 			if(limit < NUMATTRIBZONES) limit = NUMATTRIBZONES;
 			if(limit > NUMATTRIBZONES_RESERVE) limit = NUMATTRIBZONES_RESERVE;
 			ms_zoneLimit = limit;
