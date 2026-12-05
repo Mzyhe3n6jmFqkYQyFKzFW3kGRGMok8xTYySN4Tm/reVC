@@ -1733,6 +1733,7 @@ CModLoader::UpdateMenuText(int page)
 		{ "MEN_MPF", "PROFILE" },
 		{ "MEN_MPG", "PAGE" },
 		{ "MEN_MPR", "RELOAD MODS" },
+		{ "MEN_MRL", "RELOAD LEVEL" },
 	};
 
 	wchar wide[128];
