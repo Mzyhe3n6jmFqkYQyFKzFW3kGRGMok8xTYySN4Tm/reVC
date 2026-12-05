@@ -15,7 +15,6 @@
 #include "Wanted.h"
 #include "World.h"
 #include "MemoryHeap.h"
-#include "SaveBuf.h"
 
 
 
@@ -47,7 +46,12 @@ PoolCapacity(const char *key, int32 fallback, int32 minimum)
 	uint32 value;
 	if(ReadSettingFromFile("revc.toml", "Limits", key, &value)){
 		if((int32)value < minimum) return minimum;
-		if((int32)value > fallback * 8) return fallback * 8;
+		// Older builds wrote the pool capacity (four times the configured
+		// number) back into the file, so files that have been saved a few times
+		// ask for a pool far bigger than anything the game uses. The ceiling
+		// here keeps such a file from reserving that space, and because the
+		// file is written with the configured number again, it heals itself.
+		if((int32)value > fallback * 2) return fallback * 2;
 		return (int32)value;
 	}
 	return fallback;

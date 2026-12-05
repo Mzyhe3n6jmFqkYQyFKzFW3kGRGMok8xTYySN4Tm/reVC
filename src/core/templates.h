@@ -282,8 +282,14 @@ public:
 	}
 	int32 GetSize(void) const { return m_size; }
 
+	// m_allocPtr is kept as a lower bound of the lowest free slot: New moves it
+	// to the slot it just took, Delete moves it down to a slot that became free,
+	// so nothing below it is free. Starting the search there returns exactly the
+	// slot a scan from zero would, without walking every used entry first, which
+	// is what made filling a big pool cost quadratic time.
 	int32 FindFreeSlot(void){
-		for(int32 i = 0; i < m_size; i++)
+		int32 start = m_allocPtr > 0 ? m_allocPtr : 0;
+		for(int32 i = start; i < m_size; i++)
 			if(GetIsFree(i))
 				return i;
 		return -1;

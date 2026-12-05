@@ -928,16 +928,21 @@ void SaveINISettings()
 	StoreIni("Limits", "MaxInfoZones", CTheZones::GetInfoZoneLimit());
 	StoreIni("Limits", "MaxMapZones", CTheZones::GetMapZoneLimit());
 	StoreIni("Limits", "MaxAudioZones", CTheZones::GetAudioZoneLimit());
-	StoreIni("Limits", "MaxPtrNodes", CPools::GetPtrNodePool()->GetCapacity());
-	StoreIni("Limits", "MaxEntryInfos", CPools::GetEntryInfoNodePool()->GetCapacity());
-	StoreIni("Limits", "MaxPeds", CPools::GetPedPool()->GetCapacity());
-	StoreIni("Limits", "MaxVehicles", CPools::GetVehiclePool()->GetCapacity());
-	StoreIni("Limits", "MaxBuildings", CPools::GetBuildingPool()->GetCapacity());
-	StoreIni("Limits", "MaxTreadables", CPools::GetTreadablePool()->GetCapacity());
-	StoreIni("Limits", "MaxObjects", CPools::GetObjectPool()->GetCapacity());
-	StoreIni("Limits", "MaxDummies", CPools::GetDummyPool()->GetCapacity());
-	StoreIni("Limits", "MaxAudioScriptObjects", CPools::GetAudioScriptObjectPool()->GetCapacity());
-	StoreIni("Limits", "MaxColModels", CPools::GetColModelPool()->GetCapacity());
+	// A pool's capacity is four times the [Limits] value it was given (that is
+	// the room it may borrow from the budget). Writing the capacity back made
+	// every save raise the configured number by four, until the read clamped it,
+	// so the file drifted to the largest size the code accepts. Store what was
+	// configured instead and the file stays where it is.
+	StoreIni("Limits", "MaxPtrNodes", CPools::GetPtrNodePool()->GetSoftCap());
+	StoreIni("Limits", "MaxEntryInfos", CPools::GetEntryInfoNodePool()->GetSoftCap());
+	StoreIni("Limits", "MaxPeds", CPools::GetPedPool()->GetSoftCap());
+	StoreIni("Limits", "MaxVehicles", CPools::GetVehiclePool()->GetSoftCap());
+	StoreIni("Limits", "MaxBuildings", CPools::GetBuildingPool()->GetSoftCap());
+	StoreIni("Limits", "MaxTreadables", CPools::GetTreadablePool()->GetSoftCap());
+	StoreIni("Limits", "MaxObjects", CPools::GetObjectPool()->GetSoftCap());
+	StoreIni("Limits", "MaxDummies", CPools::GetDummyPool()->GetSoftCap());
+	StoreIni("Limits", "MaxAudioScriptObjects", CPools::GetAudioScriptObjectPool()->GetSoftCap());
+	StoreIni("Limits", "MaxColModels", CPools::GetColModelPool()->GetSoftCap());
 	StoreIni("Budgets", "TotalMB", (uint32)(PoolBudgetTotal() / (1024*1024)));
 	StoreIni("Budgets", "ReserveMB", (uint32)(PoolArenaTotal() / (1024*1024)));
 	StoreIni("Limits", "MaxModels", gModelInfoSize);
