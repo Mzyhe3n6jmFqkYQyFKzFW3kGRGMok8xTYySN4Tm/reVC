@@ -1413,6 +1413,7 @@ extern bool gbRenderWorld2;
 		
 #ifdef DRAW_GAME_VERSION_TEXT
 		DebugMenuAddVarBool8("Debug", "Version Text", &gbDrawVersionText, nil);
+		DebugMenuAddVarBool8("Debug", "Memory window", (int8*)&gbShowMemoryInfo, nil);
 #endif
 		DebugMenuAddVarBool8("Debug", "Show DebugStuffInRelease", &gbDebugStuffInRelease, nil);
 #ifdef TIMEBARS

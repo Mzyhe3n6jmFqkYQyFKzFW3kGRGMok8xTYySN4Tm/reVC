@@ -8,6 +8,9 @@
 #include "rtcharse.h"
 #include "re3_inttypes.h"
 #include "debugmenu.h"
+#include "Pools.h"
+#include "templates.h"
+#include "Timer.h"
 #include <new>
 #include <unordered_set>
 
@@ -1223,10 +1226,41 @@ RenderMenuImGui(Menu &menu)
 	}
 }
 
+/** Memory window, independent of the menu: the numbers are the ones the
+ * engine's budget keeps, drawn with ImGui so a bright scene cannot wash them
+ * out. */
+bool gbShowMemoryInfo;
+
+static void
+RenderMemoryInfo(void)
+{
+	ImGui::SetNextWindowPos(ImVec2(12.0f, 40.0f), ImGuiCond_FirstUseEver);
+	ImGui::SetNextWindowBgAlpha(0.85f);
+	ImGui::Begin("Memory", nil, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
+
+	const uint32 MB = 1024 * 1024;
+	ImGui::Text("frame     %.1f ms", CTimer::GetFrameDelta() * 1000.0f);
+	ImGui::Separator();
+	ImGui::Text("budget    %u / %u MB", (uint32)(PoolBudgetUsed() / MB), (uint32)(PoolBudgetTotal() / MB));
+	ImGui::Text("arena     %u / %u MB", (uint32)(PoolArenaUsed() / MB), (uint32)(PoolArenaTotal() / MB));
+	ImGui::Separator();
+	if(CPools::GetPtrNodePool()){
+		ImGui::Text("PtrNode   %d / %d", CPools::GetPtrNodePool()->GetNoOfUsedSpaces(), CPools::GetPtrNodePool()->GetSize());
+		ImGui::Text("EntryInfo %d / %d", CPools::GetEntryInfoNodePool()->GetNoOfUsedSpaces(), CPools::GetEntryInfoNodePool()->GetSize());
+		ImGui::Text("Ped       %d / %d", CPools::GetPedPool()->GetNoOfUsedSpaces(), CPools::GetPedPool()->GetSize());
+		ImGui::Text("Vehicle   %d / %d", CPools::GetVehiclePool()->GetNoOfUsedSpaces(), CPools::GetVehiclePool()->GetSize());
+		ImGui::Text("Building  %d / %d", CPools::GetBuildingPool()->GetNoOfUsedSpaces(), CPools::GetBuildingPool()->GetSize());
+		ImGui::Text("Object    %d / %d", CPools::GetObjectPool()->GetNoOfUsedSpaces(), CPools::GetObjectPool()->GetSize());
+		ImGui::Text("Dummy     %d / %d", CPools::GetDummyPool()->GetNoOfUsedSpaces(), CPools::GetDummyPool()->GetSize());
+		ImGui::Text("ColModel  %d / %d", CPools::GetColModelPool()->GetNoOfUsedSpaces(), CPools::GetColModelPool()->GetSize());
+	}
+	ImGui::End();
+}
+
 void
 DebugMenuRender(void)
 {
-	if(!menuOn)
+	if(!menuInitialized)
 		return;
 
 	RwCamera *cam = RwCameraGetCurrentCamera();
@@ -1236,11 +1270,16 @@ DebugMenuRender(void)
 	float wheel = menuWheel;
 	menuWheel = 0.0f;
 
-	updateCursor();
+	if(menuOn)
+		updateCursor();
 
 	ImGuiRW_NewFrame(CTimer::GetFrameDelta(), (float)screenWidth, (float)screenHeight,
 	                 mouseX, mouseY, buttondown[0], buttondown[2], buttondown[1], wheel);
 
+	if(gbShowMemoryInfo)
+		RenderMemoryInfo();
+
+	if(menuOn){
 	char title[128];
 	CPlayerInfo &player = CWorld::Players[CWorld::PlayerInFocus];
 	if(player.m_pPed)
@@ -1260,6 +1299,7 @@ DebugMenuRender(void)
 	ImGui::Separator();
 	RenderMenuImGui(toplevel);
 	ImGui::End();
+	}
 
 	ImGui::EndFrame();
 	ImGui::Render();
