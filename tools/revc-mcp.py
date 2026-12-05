@@ -238,7 +238,7 @@ def call_tool(name, args):
         return text_result("free mode started")
 
     if name == "set_mod":
-        send("mod %s %s" % (args["name"], "on" if args["on"] else "off"))
+        send('mod "%s" %s' % (args["name"], "on" if args["on"] else "off"))
         return text_result("%s -> %s" % (args["name"], "on" if args["on"] else "off"))
 
     if name == "reload":

@@ -214,12 +214,21 @@ RunCommand(char *line)
 			}
 		}
 	}else if(strncmp(line, "mod ", 4) == 0){
-		char name[64], state[16];
-		if(sscanf(line + 4, "%63s %15s", name, state) == 2){
-			int index = FindMod(name);
+		// the name can hold spaces ("artemowsk city"), so the state is the last
+		// word and everything before it is the name, quoted or not
+		char *arg = line + 4;
+		char *state = strrchr(arg, ' ');
+		if(state != nil){
+			*state++ = '\0';
+			size_t len = strlen(arg);
+			if(len > 1 && arg[0] == '"' && arg[len-1] == '"'){
+				arg[len-1] = '\0';
+				arg++;
+			}
+			int index = FindMod(arg);
 			if(index < 0){
 				// allow the index too
-				index = atoi(name);
+				index = atoi(arg);
 				if(index < 0 || index >= CModLoader::GetModCount())
 					index = -1;
 			}
@@ -227,7 +236,7 @@ RunCommand(char *line)
 				CModLoader::SetModEnabled(index, strcmp(state, "on") == 0);
 				debug("testbridge: mod %s -> %s\n", CModLoader::GetModName(index), state);
 			}else
-				debug("testbridge: no mod called %s\n", name);
+				debug("testbridge: no mod called %s\n", arg);
 		}
 	}else if(strncmp(line, "tp ", 3) == 0){
 		float x, y, z, h;
