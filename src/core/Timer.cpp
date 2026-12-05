@@ -185,7 +185,13 @@ void CTimer::Update(void)
 		m_snTimeInMilliseconds = m_snPreviousTimeInMilliseconds + 16;
 	}
   
-	m_FrameCounter++;
+	// Gameplay code uses the frame counter to spread work over frames (pickup
+	// groups, population, garages, ...). Rendering is decoupled from the
+	// simulation now, so counting render frames here makes those checks run
+	// eight times too often at 240 fps, or only ever hit the same split of
+	// work (the counter advances by 8, and 8 % 6 == 2, so half of the pickup
+	// groups were never updated). Advance with the simulation instead.
+	m_FrameCounter += m_LogicalFramesPassed;
 }
 #else
 void CTimer::Update(void)

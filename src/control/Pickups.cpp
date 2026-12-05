@@ -277,6 +277,31 @@ CPickup::GiveUsAPickUpObject(CObject **ppObject, CObject **ppExtraObject, int32 
 	return object;
 }
 
+// Pickups are small and the player moves every tick, so testing only the
+// position at the end of the tick can step over one that was touched on the
+// way - that is what made weapons fail to be picked up while running. Test
+// the whole segment the player covered since the previous tick instead.
+static bool
+PlayerTouchedPickup(CPlayerPed *player, const CVector &pos)
+{
+	CVector to = player->GetPosition();
+	CVector from = to - player->GetMoveSpeed() * CTimer::GetTimeStep();
+
+	if (Abs(from.z - pos.z) >= 2.0f && Abs(to.z - pos.z) >= 2.0f)
+		return false;
+
+	float dx = to.x - from.x;
+	float dy = to.y - from.y;
+	float lenSq = dx*dx + dy*dy;
+	float t = 0.0f;
+	if (lenSq > 0.0001f)
+		t = Clamp(((pos.x - from.x)*dx + (pos.y - from.y)*dy) / lenSq, 0.0f, 1.0f);
+
+	float x = from.x + dx*t - pos.x;
+	float y = from.y + dy*t - pos.y;
+	return x*x + y*y < 1.8f;
+}
+
 bool
 CPickup::CanBePickedUp(CPlayerPed *player, int playerId)
 {
@@ -347,22 +372,16 @@ CPickup::Update(CPlayerPed *player, CVehicle *vehicle, int playerId)
 					isPickupTouched = true;
 			}
 			else {
-				if (Abs(player->GetPosition().z - m_pObject->GetPosition().z) < 2.0f) {
-					if ((player->GetPosition().x - m_pObject->GetPosition().x) * (player->GetPosition().x - m_pObject->GetPosition().x) +
-						(player->GetPosition().y - m_pObject->GetPosition().y) * (player->GetPosition().y - m_pObject->GetPosition().y) < 1.8f)
-						isPickupTouched = true;
-				}
+				if (PlayerTouchedPickup(player, m_pObject->GetPosition()))
+					isPickupTouched = true;
 			}
 		} else if (m_pObject->GetModelIndex() == MI_PICKUP_CAMERA) {
 			if (vehicle != nil && vehicle->IsSphereTouchingVehicle(m_pObject->GetPosition().x, m_pObject->GetPosition().y, m_pObject->GetPosition().z, 2.0f)) {
 				isPickupTouched = true;
 			}
 		} else if (vehicle == nil) {
-			if (Abs(player->GetPosition().z - m_pObject->GetPosition().z) < 2.0f) {
-				if ((player->GetPosition().x - m_pObject->GetPosition().x) * (player->GetPosition().x - m_pObject->GetPosition().x) +
-					(player->GetPosition().y - m_pObject->GetPosition().y) * (player->GetPosition().y - m_pObject->GetPosition().y) < 1.8f)
-					isPickupTouched = true;
-			}
+			if (PlayerTouchedPickup(player, m_pObject->GetPosition()))
+				isPickupTouched = true;
 		}
 
 		if (isPickupTouched) {
