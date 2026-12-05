@@ -10,6 +10,10 @@
 #include "re3_inttypes.h"
 #include "debugmenu.h"
 #include "Pools.h"
+#include "PlayerInfo.h"
+#include "Clock.h"
+#include "Weather.h"
+#include "Wanted.h"
 #include "templates.h"
 #include "Timer.h"
 #include "Streaming.h"
@@ -1253,7 +1257,12 @@ RenderMemoryInfo(void)
 	if(player){
 		CVector pos = player->GetPosition();
 		ImGui::Text("pos       %.1f  %.1f  %.1f", pos.x, pos.y, pos.z);
+		ImGui::Text("speed     %.1f", FindPlayerSpeed().Magnitude());
+		CPlayerPed *pp = static_cast<CPlayerPed*>(player);
+		if(pp->m_pWanted)
+			ImGui::Text("wanted    %d", pp->m_pWanted->GetWantedLevel());
 	}
+	ImGui::Text("time      %02d:%02d   weather %d", CClock::GetHours(), CClock::GetMinutes(), CWeather::NewWeatherType);
 	if(CPools::GetPtrNodePool()){
 		ImGui::Text("PtrNode   %d / %d", CPools::GetPtrNodePool()->GetNoOfUsedSpaces(), CPools::GetPtrNodePool()->GetSize());
 		ImGui::Text("EntryInfo %d / %d", CPools::GetEntryInfoNodePool()->GetNoOfUsedSpaces(), CPools::GetEntryInfoNodePool()->GetSize());
