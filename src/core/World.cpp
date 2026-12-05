@@ -27,6 +27,7 @@
 #include "World.h"
 #include "FileMgr.h"
 #include "FileLoader.h"
+#include "Pad.h"
 
 #define OBJECT_REPOSITION_OFFSET_Z 2.0f
 
@@ -2151,11 +2152,23 @@ CWorld::Process(void)
 			}
 		}
 		};
+		// The pad is read once per tick. Without this the second and later
+		// steps would see the same "just down" edge again, so pressing jump or
+		// changing the radio once did it four times a tick. The old state is
+		// restored afterwards for the gameplay code that runs after the world.
+		CControllerState savedOld[2];
+		for(int p = 0; p < 2; p++)
+			savedOld[p] = CPad::GetPad(p)->OldState;
 		for(int s = 0; s < steps; s++){
+			if(s == 1)
+				for(int p = 0; p < 2; p++)
+					CPad::GetPad(p)->OldState = CPad::GetPad(p)->NewState;
 			CTimer::SetTimeStep(tickStep / steps);
 			CTimer::SetTimeStepNonClipped(tickStepNonClipped / steps);
 			step();
 		}
+		for(int p = 0; p < 2; p++)
+			CPad::GetPad(p)->OldState = savedOld[p];
 		CTimer::SetTimeStep(tickStep);
 		CTimer::SetTimeStepNonClipped(tickStepNonClipped);
 
