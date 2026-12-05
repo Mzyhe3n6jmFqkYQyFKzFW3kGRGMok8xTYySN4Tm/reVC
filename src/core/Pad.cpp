@@ -79,6 +79,11 @@ char CPad::KeyBoardCheatString[30];
 CMouseControllerState CPad::OldMouseControllerState;
 CMouseControllerState CPad::NewMouseControllerState;
 CMouseControllerState CPad::PCTempMouseControllerState;
+// One notch of the wheel, counted when it goes down and taken by the radio
+// once per frame. The pad is polled once per logic tick, so a frame that owed
+// two ticks could otherwise count the same notch twice, or lose it entirely
+// when the audio service ran after the ticks.
+static int32 s_MouseWheelNotches;
 #endif
 
 #ifdef DETECT_PAD_INPUT_SWITCH
@@ -950,10 +955,15 @@ void CPad::UpdateMouse()
 			PCTempMouseControllerState.MXB2 = state.rgbButtons[4] & 128;
 #endif
 
-			if ( state.lZ > 0 )
+			if ( state.lZ > 0 ) {
 				PCTempMouseControllerState.WHEELUP = 1;
-			else if ( state.lZ < 0 )
+				if(!NewMouseControllerState.WHEELUP)
+					s_MouseWheelNotches++;
+			} else if ( state.lZ < 0 ) {
 				PCTempMouseControllerState.WHEELDN = 1;
+				if(!NewMouseControllerState.WHEELDN)
+					s_MouseWheelNotches--;
+			}
 
 			OldMouseControllerState = NewMouseControllerState;
 			NewMouseControllerState = PCTempMouseControllerState;
@@ -1025,10 +1035,15 @@ void CPad::UpdateMouse()
 		PCTempMouseControllerState.MXB1 = glfwGetMouseButton(PSGLOBAL(window), GLFW_MOUSE_BUTTON_4);
 		PCTempMouseControllerState.MXB2 = glfwGetMouseButton(PSGLOBAL(window), GLFW_MOUSE_BUTTON_5);
 #endif
-		if (PSGLOBAL(mouseWheel) > 0)
+		if (PSGLOBAL(mouseWheel) > 0) {
 			PCTempMouseControllerState.WHEELUP = 1;
-		else if (PSGLOBAL(mouseWheel) < 0)
+			if(!NewMouseControllerState.WHEELUP)
+				s_MouseWheelNotches++;
+		} else if (PSGLOBAL(mouseWheel) < 0) {
 			PCTempMouseControllerState.WHEELDN = 1;
+			if(!NewMouseControllerState.WHEELDN)
+				s_MouseWheelNotches--;
+		}
 
 		PSGLOBAL(lastMousePos.x) = xpos;
 		PSGLOBAL(lastMousePos.y) = ypos;
@@ -2965,6 +2980,14 @@ bool CPad::CycleCameraModeDownJustDown(void)
 	}
 
 	return false;
+}
+
+int32
+CPad::TakeMouseWheelNotches(void)
+{
+	int32 notches = s_MouseWheelNotches;
+	s_MouseWheelNotches = 0;
+	return notches;
 }
 
 bool CPad::ChangeStationJustDown(void)

@@ -48,6 +48,9 @@ enum
 
 cMusicManager MusicManager;
 int32 gNumRetunePresses;
+// Wheel notches taken once per frame; the pad itself is polled once per logic
+// tick, and a frame can run more than one.
+static int32 gNumWheelNotches;
 int32 gRetuneCounter;
 bool8 g_bAnnouncementReadPosAlready;
 uint8 RadioStaticCounter = 5;
@@ -399,6 +402,12 @@ cMusicManager::ResetTimers(uint32 time)
 void
 cMusicManager::Service()
 {
+	// Taken here, once per frame, whatever the music mode is: the pad is polled
+	// once per logic tick and the radio reads the count once, so a notch cannot
+	// be counted twice by two ticks, or dropped when the audio service runs
+	// after them.
+	gNumWheelNotches = CPad::GetPad(0)->TakeMouseWheelNotches();
+
 	if (m_bResetTimers) {
 		m_bResetTimers = FALSE;
 		m_nLastTrackServiceTime = m_nResetTime;
@@ -603,24 +612,34 @@ cMusicManager::ServiceGameMode()
 					}
 				}
 #endif
-				if (CPad::GetPad(0)->ChangeStationJustDown() && vehicle) {
-					if (!UsesPoliceRadio(vehicle) && !UsesTaxiRadio(vehicle)) {
-						gNumRetunePresses++;
+				// The wheel moves the station by whole notches, so the number of
+				// logic ticks in the frame cannot change how far it goes. Up is
+				// next unless the action itself is bound to wheel down.
+				int32 notches = gNumWheelNotches;
+				if(ControlsManager.GetControllerKeyAssociatedWithAction(VEHICLE_CHANGE_RADIO_STATION, MOUSE) == rsMOUSEWHEELDOWNBUTTON)
+					notches = -notches;
+				if(notches < 0){
+#ifdef RADIO_SCROLL_TO_PREV_STATION
+					// Scrolling back only when that wheel direction is not doing
+					// something else in the vehicle.
+					int scrollNext = ControlsManager.GetControllerKeyAssociatedWithAction(VEHICLE_CHANGE_RADIO_STATION, MOUSE);
+					int scrollPrev = scrollNext == rsMOUSEWHEELUPBUTTON ? rsMOUSEWHEELDOWNBUTTON
+																		: scrollNext == rsMOUSEWHEELDOWNBUTTON ? rsMOUSEWHEELUPBUTTON : -1;
+					if(scrollPrev == -1 || ControlsManager.IsAnyVehicleActionAssignedToMouseKey(scrollPrev))
+						notches = 0;
+#else
+					notches = 0;
+#endif
+				}
+				if(notches != 0 && vehicle && !CPad::GetPad(0)->ArePlayerControlsDisabled()) {
+					if(!UsesPoliceRadio(vehicle) && !UsesTaxiRadio(vehicle)) {
+						gNumRetunePresses += notches;
 						gRetuneCounter = RETUNE_TIME;
 						RadioStaticCounter = 0;
-					}
-				}
-#ifdef RADIO_SCROLL_TO_PREV_STATION
-				else if(!CPad::GetPad(0)->ArePlayerControlsDisabled() && (CPad::GetPad(0)->GetMouseWheelDownJustDown() || CPad::GetPad(0)->GetMouseWheelUpJustDown()) && vehicle) {
-					if(!UsesPoliceRadio(vehicle) && !UsesTaxiRadio(vehicle)) {
-						int scrollNext = ControlsManager.GetControllerKeyAssociatedWithAction(VEHICLE_CHANGE_RADIO_STATION, MOUSE);
-						int scrollPrev = scrollNext == rsMOUSEWHEELUPBUTTON ? rsMOUSEWHEELDOWNBUTTON
-																			: scrollNext == rsMOUSEWHEELDOWNBUTTON ? rsMOUSEWHEELUPBUTTON : -1;
-
-						if(scrollPrev != -1 && !ControlsManager.IsAnyVehicleActionAssignedToMouseKey(scrollPrev)) {
-							gNumRetunePresses--;
-							gRetuneCounter = RETUNE_TIME;
-							RadioStaticCounter = 0;
+						// one line per scroll, so a station that moves two steps
+						// says whether it saw two notches or the same one twice
+						debug("radio: %d wheel notch(es), %d presses\n", notches, gNumRetunePresses);
+						if(notches < 0){
 							int track = gNumRetunePresses + vehicle->m_nRadioStation;
 							while(track < 0) track += NUM_RADIOS + 1;
 							while(track >= NUM_RADIOS + 1) track -= NUM_RADIOS + 1;
@@ -629,8 +648,13 @@ cMusicManager::ServiceGameMode()
 #endif
 						}
 					}
+				} else if (CPad::GetPad(0)->ChangeStationJustDown() && vehicle) {
+					if (!UsesPoliceRadio(vehicle) && !UsesTaxiRadio(vehicle)) {
+						gNumRetunePresses++;
+						gRetuneCounter = RETUNE_TIME;
+						RadioStaticCounter = 0;
+					}
 				}
-#endif
 			}
 		}
 	} else {
