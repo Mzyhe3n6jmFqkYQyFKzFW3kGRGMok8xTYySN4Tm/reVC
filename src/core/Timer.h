@@ -22,6 +22,12 @@ class CTimer
 	static bool  m_bLogicTick;
 	static float m_fFrameDelta;	// real seconds elapsed since the last frame
 	static float m_fLogicFraction;	// 0..1, how far we are into the next tick
+	// How many simulation steps the world moves in during one logic tick. 1 is
+	// the plain 30 Hz world; more divides the tick into that many steps, so a
+	// fast display gives the physics more samples.
+	static int   m_PhysicsSteps;
+	static int   m_PhysicsStepsSetting;	// 0 = one step per render frame
+	static uint32 m_FramesSinceTick;
 public:
 	static bool  m_UserPause;
 	static bool  m_CodePause;
@@ -29,6 +35,8 @@ public:
 	static bool GetLogicTick(void) { return m_bLogicTick; }
 	static float GetFrameDelta(void) { return m_fFrameDelta; }
 	static float GetLogicFraction(void) { return m_fLogicFraction; }
+	static int GetPhysicsSteps(void) { return m_PhysicsSteps; }
+	static bool PhysicsFollowsRender(void) { return m_PhysicsStepsSetting == 0; }
 
 	static const float &GetTimeStep(void) { return ms_fTimeStep; }
 	static void SetTimeStep(float ts) { ms_fTimeStep = ts; }

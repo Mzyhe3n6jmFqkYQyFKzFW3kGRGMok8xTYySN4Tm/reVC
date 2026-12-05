@@ -542,6 +542,14 @@ the file is rewritten on save, so hand-written comments are lost.
     [Streaming]
     MemoryMB = 1024
 
+    [Physics]
+    Steps = 0
+
+`[Physics] Steps` is how often the world moves inside one 1/30 s gameplay tick.
+`1` is the plain 30 Hz world; `0` follows the frame rate, so a 240 fps display
+gets eight steps per tick; a number up to 16 pins that many steps. Scripts,
+pickups, population and the rest of the gameplay still run once per tick.
+
 The file this replaces (`reVC.ini`) is read once, on the first start after the
 switch, and the values are written back out as TOML. The binary settings file
 of retail Vice City (`gta_vc.set`) is neither read nor written any more;
@@ -554,6 +562,10 @@ of retail Vice City (`gta_vc.set`) is neither read nor written any more;
   sweep around the player, which covers the whole pool once per second. Below
   roughly 270 km/h a prop is always turned real before the player reaches it;
   above that one can occasionally still be passed through.
+- `[Physics] Steps` above 1 is still being tuned. Most of the physics is
+  already scaled by the step length, but a few vehicle constants and collision
+  impulses are applied per call rather than per second, so the handling and
+  crash feel can differ from the 30 Hz world. `Steps = 1` is the old behaviour.
 - `.asi` plugins and CLEO scripts are not loaded; code has to be built in.
 - `audio/` is not merged at the sample level: a mod replaces a whole streamed
   file or the whole sound bank, it cannot add one sound to a bank.

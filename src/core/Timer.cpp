@@ -18,6 +18,14 @@ float CTimer::ms_fTimeStep;
 float CTimer::ms_fTimeStepNonClipped;
 bool  CTimer::m_UserPause;
 bool  CTimer::m_CodePause; 
+int   CTimer::m_PhysicsSteps = 1;
+int   CTimer::m_PhysicsStepsSetting = 1;
+uint32 CTimer::m_FramesSinceTick;
+
+// Implemented in re3.cpp; the settings file is parsed again here because the
+// timer starts before the rest of the game config is loaded.
+bool ReadSettingFromFile(const char *file, const char *cat, const char *key, uint32 *out);
+
 #ifdef FIX_BUGS
 uint32 CTimer::m_LogicalFrameCounter;
 uint32 CTimer::m_LogicalFramesPassed;
@@ -78,6 +86,19 @@ void CTimer::Initialise(void)
 	m_snTimeInMilliseconds = m_snPreviousTimeInMilliseconds;
 	
 	m_FrameCounter = 0;
+
+	m_FramesSinceTick = 0;
+	uint32 physicsSteps = 1;
+	if(ReadSettingFromFile("revc.toml", "Physics", "Steps", &physicsSteps))
+		m_PhysicsStepsSetting = physicsSteps > 16 ? 16 : (int)physicsSteps;
+	else
+		m_PhysicsStepsSetting = 1;
+	m_PhysicsSteps = m_PhysicsStepsSetting > 0 ? m_PhysicsStepsSetting : 1;
+	if(m_PhysicsStepsSetting == 0)
+		debug("physics: follows the frame rate, up to 8 steps per tick\n");
+	else
+		debug("physics: %d step%s per tick\n", m_PhysicsStepsSetting,
+		      m_PhysicsStepsSetting == 1 ? "" : "s");
 	
 	DMAudio.ResetTimers(m_snPreviousTimeInMilliseconds);
 	
@@ -145,6 +166,21 @@ void CTimer::Update(void)
 	m_fLogicFraction = (float)(frameTimeLogical / (1000.0 / 30.0));
 	if(m_fLogicFraction < 0.0f) m_fLogicFraction = 0.0f;
 	if(m_fLogicFraction > 1.0f) m_fLogicFraction = 1.0f;
+
+	// A tick gets one world step per rendered frame that led up to it, so a
+	// 240 Hz display runs the physics at 240 Hz while a 30 Hz one stays at 30.
+	// The setting can also pin a fixed number of steps per tick.
+	m_FramesSinceTick++;
+	if(m_bLogicTick){
+		if(m_PhysicsStepsSetting == 0){
+			uint32 frames = m_FramesSinceTick;
+			if(frames < 1) frames = 1;
+			if(frames > 8) frames = 8;
+			m_PhysicsSteps = frames;
+		}else
+			m_PhysicsSteps = m_PhysicsStepsSetting;
+		m_FramesSinceTick = 0;
+	}
 
 	frameTimeFraction += dblUpdInMs;
 	frameTimeFractionScaled += frameTime;

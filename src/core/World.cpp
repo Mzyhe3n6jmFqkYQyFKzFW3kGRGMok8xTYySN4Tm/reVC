@@ -2038,6 +2038,16 @@ CWorld::Process(void)
 		CRecordDataForChase::ProcessControlCars();
 		CRecordDataForChase::SaveOrRetrieveCarPositions();
 	} else {
+		// The world moves in several steps per gameplay tick now. Rendering is
+		// decoupled from the simulation, so a 240 Hz display would otherwise
+		// only give the physics 30 samples a second and a fast car would cross
+		// a lamp post between two of them. Scripts, pickups, population and
+		// the rest still run once per tick; only the world steps are divided.
+		int steps = CTimer::GetPhysicsSteps();
+		if(steps < 1) steps = 1;
+		float tickStep = CTimer::GetTimeStep();
+		float tickStepNonClipped = CTimer::GetTimeStepNonClipped();
+		auto step = [&](){
 		for(CPtrNode *node = ms_listMovingEntityPtrs.first; node; node = node->next) {
 			CEntity *movingEnt = (CEntity *)node->item;
 			if(!movingEnt->bRemoveFromWorld && movingEnt->m_rwObject && RwObjectGetType(movingEnt->m_rwObject) == rpCLUMP &&
@@ -2140,6 +2150,17 @@ CWorld::Process(void)
 				}
 			}
 		}
+		};
+		for(int s = 0; s < steps; s++){
+			CTimer::SetTimeStep(tickStep / steps);
+			CTimer::SetTimeStepNonClipped(tickStepNonClipped / steps);
+			step();
+		}
+		CTimer::SetTimeStep(tickStep);
+		CTimer::SetTimeStepNonClipped(tickStepNonClipped);
+
+		// The rest of the world is a once-per-tick thing: the ped positions in
+		// their cars, messages, player info and the cleanup pass.
 		for(CPtrNode *node = ms_listMovingEntityPtrs.first; node; node = node->next) {
 			CPed *movingPed = (CPed *)node->item;
 			if(movingPed->IsPed()) {
