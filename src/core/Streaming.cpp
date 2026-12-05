@@ -786,7 +786,7 @@ CStreaming::LooseStreamId(const char *path, const char *base, const char *dot)
 			CBaseModelInfo *mi = CModelInfo::GetModelInfo(m);
 			if(mi == nil || CGeneral::faststricmp(mi->GetModelName(), base) != 0)
 				continue;
-			if(ms_aInfoForModel[m].GetCdSize() != 0)
+			if(ms_aInfoForModel && ms_aInfoForModel[m].GetCdSize() != 0)
 				continue;
 			debug("loose %s -> model %d\n", path, m);
 			return m;
@@ -828,6 +828,11 @@ CStreaming::RegisterLooseFile(const char *path)
 
 	int32 streamId = LooseStreamId(path, base, dot);
 	if(streamId < 0)
+		return;
+
+	// The table is built by CStreaming::Init, which runs at the first IPL. A
+	// loose file registered before that is picked up by the call after it.
+	if(ms_aInfoForModel == nil)
 		return;
 
 	if(ms_aInfoForModel[streamId].GetCdSize()){
