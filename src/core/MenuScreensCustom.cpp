@@ -351,7 +351,8 @@ void ControllerTypeAfterChange(int8 before, int8 after)
 #define MODS_ROW_FIRST	1
 #define MODS_ROW_PAGE	(MODS_ROW_FIRST + MODS_PAGE_ROWS)
 #define MODS_ROW_RELOAD	(MODS_ROW_PAGE + 1)
-#define MODS_ROW_BACK	(MODS_ROW_RELOAD + 1)
+#define MODS_ROW_LEVELRELOAD (MODS_ROW_RELOAD + 1)
+#define MODS_ROW_BACK	(MODS_ROW_LEVELRELOAD + 1)
 
 static int modsPage;
 static int modsPending[MODS_PAGE_ROWS];
@@ -439,7 +440,7 @@ ModsMenuRefresh(void)
 		rows[count++] = modsEntries[MODS_ROW_FIRST + slot];
 	}
 
-	static const int commands[] = { MODS_ROW_PAGE, MODS_ROW_RELOAD, MODS_ROW_BACK };
+	static const int commands[] = { MODS_ROW_PAGE, MODS_ROW_RELOAD, MODS_ROW_LEVELRELOAD, MODS_ROW_BACK };
 	for(size_t i = 0; i < sizeof(commands)/sizeof(commands[0]); i++)
 		rows[count++] = modsEntries[commands[i]];
 
@@ -574,6 +575,20 @@ ModsReloadPress(int8 action)
 	if(action != FEOPTION_ACTION_SELECT)
 		return;
 	CModLoader::Reload();
+	ModsMenuRefresh();
+}
+
+static wchar *
+ModsLevelReloadDraw(bool *, bool) { return ModsWide(0, ""); }
+
+static void
+ModsLevelReloadPress(int8 action)
+{
+	if(action != FEOPTION_ACTION_SELECT)
+		return;
+	CModLoader::Reload();
+	if(!FrontEndMenuManager.m_bGameNotLoaded)
+		FrontEndMenuManager.m_bWantToRestart = true;
 	ModsMenuRefresh();
 }
 
@@ -1032,6 +1047,7 @@ CMenuScreenCustom aScreens[] = {
 		MODS_ROW_ENTRY(7, "MM08")
 		MENUACTION_CFO_DYNAMIC, "MEN_MPG", { new CCFODynamic(nil, nil, nil, ModsPageDraw, ModsPagePress) }, 0, 0, MENUALIGN_LEFT,
 		MENUACTION_CFO_DYNAMIC, "MEN_MPR", { new CCFODynamic(nil, nil, nil, ModsReloadDraw, ModsReloadPress) }, 0, 0, MENUALIGN_LEFT,
+		MENUACTION_CFO_DYNAMIC, "MEN_MRL", { new CCFODynamic(nil, nil, nil, ModsLevelReloadDraw, ModsLevelReloadPress) }, 0, 0, MENUALIGN_LEFT,
 		MENUACTION_GOBACK, "FEDS_TB", {nil, SAVESLOT_NONE, MENUPAGE_NONE}, 320, 0, MENUALIGN_CENTER,
 	},
 
