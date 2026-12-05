@@ -132,9 +132,23 @@ CPedType::LoadPedTypeFile(const char *path)
 }
 
 void
-CPedType::LoadPedData(void)
+CPedType::ReloadPedData(void)
 {
-	// absolute, so the loader cannot answer with a mod's copy for the game file
+	for(int i = 0; i < NUM_PEDTYPES; i++){
+		ms_apPedType[i]->m_flag = PED_FLAG_PLAYER1;
+		ms_apPedType[i]->unknown1 = 0.0f;
+		ms_apPedType[i]->unknown2 = 0.0f;
+		ms_apPedType[i]->unknown4 = 0.0f;
+		ms_apPedType[i]->unknown5 = 0.0f;
+		ms_apPedType[i]->m_threats = 0;
+		ms_apPedType[i]->m_avoid = 0;
+	}
+	LoadPedData();
+}
+
+void
+CPedType::LoadPedData(void)
+{	// absolute, so the loader cannot answer with a mod's copy for the game file
 	std::string root = CFileMgr::GetRootDirName();
 	const char *replaced = CModLoader::GetOverrideFile("data\\ped.dat");
 	LoadPedTypeFile(replaced ? replaced : (root + "DATA\\PED.DAT").c_str());

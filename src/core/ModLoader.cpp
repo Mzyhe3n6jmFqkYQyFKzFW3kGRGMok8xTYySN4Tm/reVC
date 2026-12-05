@@ -10,6 +10,14 @@
 #include "FileMgr.h"
 #include "Frontend.h"
 #include "Text.h"
+#include "HandlingMgr.h"
+#include "VehicleModelInfo.h"
+#include "WeaponInfo.h"
+#include "PedType.h"
+#include "ObjectData.h"
+#include "Ped.h"
+#include "ParticleMgr.h"
+#include "SurfaceTable.h"
 #include "toml.hpp"
 
 #include <fstream>
@@ -384,6 +392,8 @@ static uint32 s_mapDataHash;
 static bool s_mapDataKnown;
 // a mod reload left map data to rebuild, done at the top of the next frame
 static bool s_mapReloadPending;
+// a mod reload left data files to read again, done with the map
+static bool s_dataReloadPending;
 
 static bool
 IsMapFile(const std::string &key)
@@ -1165,15 +1175,57 @@ CModLoader::Reload(void)
 	// the map is rebuilt at the top of the next frame, after the file map and
 	// the loose models are in place
 	s_mapReloadPending = true;
+	// and the data files are read again, so a changed handling.cfg or .fxt does
+	// not wait for the next level load
+	s_dataReloadPending = true;
 
 #ifdef CUSTOM_FRONTEND_OPTIONS
 	ModsMenuRefresh();
 #endif
 }
 
+// The data files a mod can change are read again on a reload. They are parsed
+// once when the level loads, so without this an edit to handling.cfg or a .fxt
+// only shows up after a level load. The order is the level load's order: the
+// definitions first, then the text on top of the GXT.
+static void
+ReloadModData(void)
+{
+	mod_HandlingManager.LoadHandlingData();
+	CVehicleModelInfo::LoadVehicleColours();
+	CWeaponInfo::LoadWeaponData();
+	CPedType::ReloadPedData();
+	CPedStats::LoadPedStats();
+	CObjectData::Initialise("DATA\\OBJECT.DAT");
+	CPed::LoadFightData();
+	CSurfaceTable::Initialise("DATA\\SURFACE.DAT");
+	mod_ParticleSystemManager.LoadParticleData();
+
+	// the GXT a mod replaced, and every .fxt/.json on top of it. Load unloads
+	// the table itself, and that includes the mission table a running mission
+	// needs, so remember it and put it back.
+	char missionText[8];
+	TheText.GetNameOfLoadedMissionText(missionText);
+	TheText.Load();
+	if(missionText[0] != '\0')
+		TheText.LoadMissionText(missionText);
+
+	debug("mods: data files reloaded\n");
+}
+
 void
 CModLoader::ProcessMapReload(void)
 {
+	if(!s_mapReloadPending && !s_dataReloadPending)
+		return;
+
+	// data first: a map object that appears with the reload already has its
+	// object.dat entry
+	if(s_dataReloadPending){
+		s_dataReloadPending = false;
+		ReloadModData();
+	}
+
 	if(!s_mapReloadPending)
 		return;
 	s_mapReloadPending = false;
