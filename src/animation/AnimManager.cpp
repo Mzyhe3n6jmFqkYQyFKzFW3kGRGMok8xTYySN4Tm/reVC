@@ -12,12 +12,57 @@
 #include "AnimManager.h"
 #include "Streaming.h"
 
-CAnimBlock CAnimManager::ms_aAnimBlocks[NUMANIMBLOCKS];
-CAnimBlendHierarchy CAnimManager::ms_aAnimations[NUMANIMATIONS];
+CAnimBlock *CAnimManager::ms_aAnimBlocks;
+CAnimBlendHierarchy *CAnimManager::ms_aAnimations;
+int32 CAnimManager::ms_animBlockSlots;
+int32 CAnimManager::ms_animationSlots;
 int32 CAnimManager::ms_numAnimBlocks;
 int32 CAnimManager::ms_numAnimations;
 CAnimBlendAssocGroup *CAnimManager::ms_aAnimAssocGroups;
 CLinkList<CAnimBlendHierarchy*> CAnimManager::ms_animCache;
+
+void
+CAnimManager::EnsureAnimBlocks(int32 count)
+{
+	if(ms_aAnimBlocks == nil){
+		ms_aAnimBlocks = (CAnimBlock*)PoolReserve(sizeof(CAnimBlock) * ANIMBLOCK_RESERVE);
+		ms_animBlockSlots = 0;
+	}
+	if(count <= ms_animBlockSlots)
+		return;
+	if(count > ANIMBLOCK_RESERVE)
+		count = ANIMBLOCK_RESERVE;
+
+	int32 next = ms_animBlockSlots + 16;
+	if(next < count) next = count;
+	if(next > ANIMBLOCK_RESERVE) next = ANIMBLOCK_RESERVE;
+
+	// committed pages are zero filled, so a new block starts like a static one
+	PoolCommit(ms_aAnimBlocks, (size_t)ms_animBlockSlots * sizeof(CAnimBlock),
+	           (size_t)(next - ms_animBlockSlots) * sizeof(CAnimBlock));
+	ms_animBlockSlots = next;
+}
+
+void
+CAnimManager::EnsureAnimations(int32 count)
+{
+	if(ms_aAnimations == nil){
+		ms_aAnimations = (CAnimBlendHierarchy*)PoolReserve(sizeof(CAnimBlendHierarchy) * ANIMATION_RESERVE);
+		ms_animationSlots = 0;
+	}
+	if(count <= ms_animationSlots)
+		return;
+	if(count > ANIMATION_RESERVE)
+		count = ANIMATION_RESERVE;
+
+	int32 next = ms_animationSlots + 256;
+	if(next < count) next = count;
+	if(next > ANIMATION_RESERVE) next = ANIMATION_RESERVE;
+
+	PoolCommit(ms_aAnimations, (size_t)ms_animationSlots * sizeof(CAnimBlendHierarchy),
+	           (size_t)(next - ms_animationSlots) * sizeof(CAnimBlendHierarchy));
+	ms_animationSlots = next;
+}
 
 AnimAssocDesc aStdAnimDescs[] = {
 	{ ANIM_STD_WALK, ASSOC_REPEAT | ASSOC_MOVEMENT | ASSOC_HAS_TRANSLATION | ASSOC_WALK },
@@ -970,6 +1015,8 @@ const AnimAssocDefinition CAnimManager::ms_aAnimAssocDefinitions[NUM_ANIM_ASSOC_
 void
 CAnimManager::Initialise(void)
 {
+	EnsureAnimBlocks(NUMANIMBLOCKS);
+	EnsureAnimations(NUMANIMATIONS);
 	ms_numAnimations = 0;
 	ms_numAnimBlocks = 0;
 	ms_animCache.Init(25);
@@ -980,7 +1027,7 @@ CAnimManager::Shutdown(void)
 {
 	int i;
 
-	for(i = 0; i < NUMANIMBLOCKS; i++)
+	for(i = 0; i < ms_numAnimBlocks; i++)
 		CStreaming::RemoveAnim(i);
 
 	for(i = 0; i < ms_numAnimations; i++)
@@ -1054,10 +1101,18 @@ CAnimManager::RegisterAnimBlock(const char *name)
 {
 	CAnimBlock *animBlock = GetAnimationBlock(name);
 	if(animBlock == nil){
-		animBlock = &ms_aAnimBlocks[ms_numAnimBlocks++];
+		if(ms_numAnimBlocks >= ANIMBLOCK_RESERVE){
+			debug("anims: no block slot left for %s\n", name);
+			return -1;
+		}
+
+		EnsureAnimBlocks(ms_numAnimBlocks + 1);
+		const int32 index = ms_numAnimBlocks++;
+		animBlock = &ms_aAnimBlocks[index];
 		strncpy(animBlock->name, name, MAX_ANIMBLOCK_NAME);
 		animBlock->numAnims = 0;
 		assert(animBlock->refCount == 0);
+		CStreaming::InitAnimInfo(index);
 	}
 	return animBlock - ms_aAnimBlocks;
 }
@@ -1301,18 +1356,29 @@ CAnimManager::LoadAnimFile(RwStream *stream, bool compress, char (*uncompressedA
 			animBlock->firstIndex = ms_numAnimations;
 		}
 	}else{
-		animBlock = &ms_aAnimBlocks[ms_numAnimBlocks++];
+		if(ms_numAnimBlocks >= ANIMBLOCK_RESERVE){
+			debug("anims: no block slot left for %s\n", buf+4);
+			return;
+		}
+
+		EnsureAnimBlocks(ms_numAnimBlocks + 1);
+		const int32 index = ms_numAnimBlocks++;
+		animBlock = &ms_aAnimBlocks[index];
 		strncpy(animBlock->name, buf+4, MAX_ANIMBLOCK_NAME);
 		animBlock->numAnims = *(int*)buf;
 		animBlock->firstIndex = ms_numAnimations;
+		CStreaming::InitAnimInfo(index);
 	}
+
+	// the animations of this block are appended at firstIndex
+	EnsureAnimations(animBlock->firstIndex + animBlock->numAnims);
 
 	debug("Loading ANIMS %s\n", animBlock->name);
 	animBlock->isLoaded = true;
 
 	int animIndex = animBlock->firstIndex;
 	for(j = 0; j < animBlock->numAnims; j++){
-		assert(animIndex < ARRAY_SIZE(ms_aAnimations));
+		assert(animIndex < ANIMATION_RESERVE);
 		CAnimBlendHierarchy *hier = &ms_aAnimations[animIndex++];
 
 		// animation name

@@ -254,6 +254,17 @@ CStreaming::InitTxdInfo(int32 slot)
 }
 
 void
+CStreaming::InitAnimInfo(int32 slot)
+{
+	if(ms_aInfoForModel == nil)
+		return;
+
+	const int32 id = STREAM_OFFSET_ANIM + slot;
+	PoolCommit(ms_aInfoForModel, (size_t)id * sizeof(CStreamingInfo), sizeof(CStreamingInfo));
+	InitStreamingInfo(id);
+}
+
+void
 CStreaming::Init2(void)
 {
 	int i;
@@ -275,9 +286,10 @@ CStreaming::Init2(void)
 	for(i = STREAM_OFFSET_COL; i < STREAM_OFFSET_COL + colIds; i++)
 		InitStreamingInfo(i);
 
+	const int32 animIds = CAnimManager::GetNumAnimBlocks();
 	PoolCommit(ms_aInfoForModel, (size_t)STREAM_OFFSET_ANIM * sizeof(CStreamingInfo),
-	           (size_t)(NUMSTREAMINFO - STREAM_OFFSET_ANIM) * sizeof(CStreamingInfo));
-	for(i = STREAM_OFFSET_ANIM; i < NUMSTREAMINFO; i++)
+	           (size_t)animIds * sizeof(CStreamingInfo));
+	for(i = STREAM_OFFSET_ANIM; i < STREAM_OFFSET_ANIM + animIds; i++)
 		InitStreamingInfo(i);
 
 	ms_channelError = -1;
@@ -3474,7 +3486,7 @@ CStreaming::LoadScene(const CVector &pos)
 		ms_aInfoForModel[i].m_flags &= ~STREAMFLAGS_20;
 	// the entries between the slots that exist and the next block are not
 	// committed, so they are not touched here
-	for(int i = STREAM_OFFSET_ANIM; i < NUMSTREAMINFO; i++)
+	for(int i = STREAM_OFFSET_ANIM; i < STREAM_OFFSET_ANIM + CAnimManager::GetNumAnimBlocks(); i++)
 		ms_aInfoForModel[i].m_flags &= ~STREAMFLAGS_20;
 	debug("End load scene\n");
 }

@@ -9,7 +9,7 @@ enum {
 	// slot the pool grows into later does not move the ids after it
 	STREAM_OFFSET_COL = STREAM_OFFSET_TXD+TXD_RESERVE,
 	STREAM_OFFSET_ANIM = STREAM_OFFSET_COL+COLSTORE_RESERVE,
-	NUMSTREAMINFO = STREAM_OFFSET_ANIM+NUMANIMBLOCKS
+	NUMSTREAMINFO = STREAM_OFFSET_ANIM+ANIMBLOCK_RESERVE
 };
 
 enum StreamFlags
@@ -91,6 +91,8 @@ public:
 	static void InitColInfo(int32 slot);
 	// The same for a texture dictionary slot.
 	static void InitTxdInfo(int32 slot);
+	// The same for an animation block.
+	static void InitAnimInfo(int32 slot);
 	static CStreamingInfo ms_startLoadedList;
 	static CStreamingInfo ms_endLoadedList;
 	static CStreamingInfo ms_startRequestedList;
