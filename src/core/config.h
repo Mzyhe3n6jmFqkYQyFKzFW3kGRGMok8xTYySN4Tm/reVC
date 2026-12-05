@@ -21,12 +21,12 @@ enum Config {
 	// What a plain Vice City needs; the tex dictionary pool grows past it on
 	// demand, because every mod texture is another dictionary.
 	TXDSTORESIZE = 1385,
-	// Address space the texture dictionaries may grow into.
+	// Default ceiling for the texture dictionaries; [Limits] overrides it.
 	TXD_RESERVE = 2048,
 	// What a plain Vice City needs; the COL slot pool grows past it on demand
 	// (mods and map copies add COL files, and every one of them is a slot).
 	COLSTORESIZE = 31,
-	// Address space the COL slots may grow into. Each slot is one COL file.
+	// Default ceiling for the COL slots, one per COL file; [Limits] overrides it.
 	COLSTORE_RESERVE = 512,
 	EXTRADIRSIZE = 256,
 	CUTSCENEDIRSIZE = 512,
@@ -61,10 +61,10 @@ enum Config {
 	NUMCUTSCENEOBJECTS = 50,	// not a pool in VC
 
 	NUMANIMBLOCKS = 35,
-	// address space the animation blocks may grow into; a mod that ships .ifp
-	// files adds blocks, and the streaming table keeps room for them
+	// default ceiling for the animation blocks; [Limits] overrides it
 	ANIMBLOCK_RESERVE = 128,
 	NUMANIMATIONS = 450,
+	// default ceiling for the animation list; [Limits] overrides it
 	ANIMATION_RESERVE = 4096,
 
 	NUMTEMPOBJECTS = 40,
@@ -84,8 +84,8 @@ enum Config {
 	NUMREFERENCES = 800,
 
 	// Zones
-	// The initial counts are Vice City's; the arrays grow into the reserves
-	// when a mod or a copy of the map adds zones.
+	// The initial counts are Vice City's; the arrays grow when a mod or a copy
+	// of the map adds zones, up to the ceilings in [Limits].
 	NUMAUDIOZONES = 14,
 	NUMAUDIOZONES_RESERVE = 64,
 	NUMINFOZONES = 169,
@@ -97,6 +97,7 @@ enum Config {
 
 	// Cull zones
 	NUMATTRIBZONES = 704,
+	// default ceiling; [Limits] overrides it
 	NUMATTRIBZONES_RESERVE = 4096,
 
 	NUMOCCLUSIONVOLUMES = 350,

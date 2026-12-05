@@ -91,11 +91,11 @@ CTheZones::EnsureZones(int32 nav, int32 info, int32 map, int32 audio, int32 zone
 	   zoneInfos > 2*ms_maxInfoZones)
 		return false;
 
-	CommitZoneArray((void**)&NavigationZoneArray, &ZoneSlotsNav, nav, NUMNAVIGZONES_RESERVE, sizeof(CZone), 32);
-	CommitZoneArray((void**)&InfoZoneArray, &ZoneSlotsInfo, info, NUMINFOZONES_RESERVE, sizeof(CZone), 32);
-	CommitZoneArray((void**)&MapZoneArray, &ZoneSlotsMap, map, NUMMAPZONES_RESERVE, sizeof(CZone), 32);
-	CommitZoneArray((void**)&AudioZoneArray, &ZoneSlotsAudio, audio, NUMAUDIOZONES_RESERVE, sizeof(int16), 16);
-	CommitZoneArray((void**)&ZoneInfoArray, &ZoneSlotsZoneInfo, zoneInfos, 2*NUMINFOZONES_RESERVE, sizeof(CZoneInfo), 64);
+	CommitZoneArray((void**)&NavigationZoneArray, &ZoneSlotsNav, nav, ms_maxNavZones, sizeof(CZone), 32);
+	CommitZoneArray((void**)&InfoZoneArray, &ZoneSlotsInfo, info, ms_maxInfoZones, sizeof(CZone), 32);
+	CommitZoneArray((void**)&MapZoneArray, &ZoneSlotsMap, map, ms_maxMapZones, sizeof(CZone), 32);
+	CommitZoneArray((void**)&AudioZoneArray, &ZoneSlotsAudio, audio, ms_maxAudioZones, sizeof(int16), 16);
+	CommitZoneArray((void**)&ZoneInfoArray, &ZoneSlotsZoneInfo, zoneInfos, 2*ms_maxInfoZones, sizeof(CZoneInfo), 64);
 	return true;
 }
 

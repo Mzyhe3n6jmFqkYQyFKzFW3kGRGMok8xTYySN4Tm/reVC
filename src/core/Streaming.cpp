@@ -54,6 +54,54 @@ bool CStreaming::ms_disableStreaming;
 bool CStreaming::ms_bLoadingBigModel;
 int32 CStreaming::ms_numModelsRequested;
 CStreamingInfo *CStreaming::ms_aInfoForModel;
+int32 CStreaming::ms_streamOffsetTxd;
+int32 CStreaming::ms_streamOffsetCol;
+int32 CStreaming::ms_streamOffsetAnim;
+int32 CStreaming::ms_numStreamInfo;
+int32 CStreaming::ms_maxTxdSlots;
+int32 CStreaming::ms_maxColSlots;
+int32 CStreaming::ms_maxAnimBlocks;
+
+static int32
+StreamLimit(const char *key, int32 fallback, int32 minimum)
+{
+	uint32 value;
+	if(ReadSettingFromFile("revc.toml", "Limits", key, &value)){
+		int32 slots = (int32)value;
+		if(slots < minimum) slots = minimum;
+		if(slots > 1000000) slots = 1000000;
+		return slots;
+	}
+	return fallback;
+}
+
+void
+CStreaming::InitialiseStreamLimits(void)
+{
+	static bool done;
+	if(done)
+		return;
+	done = true;
+
+	// the working directory can be a map folder by the time streaming starts
+	CFileMgr::SetDir("");
+
+	ms_maxTxdSlots = StreamLimit("MaxTexDictionaries", TXD_RESERVE, TXDSTORESIZE);
+	ms_maxColSlots = StreamLimit("MaxColSlots", COLSTORE_RESERVE, COLSTORESIZE);
+	ms_maxAnimBlocks = StreamLimit("MaxAnimBlocks", ANIMBLOCK_RESERVE, NUMANIMBLOCKS);
+
+	ms_streamOffsetTxd = MODELINFOSIZE;
+	ms_streamOffsetCol = ms_streamOffsetTxd + ms_maxTxdSlots;
+	ms_streamOffsetAnim = ms_streamOffsetCol + ms_maxColSlots;
+	ms_numStreamInfo = ms_streamOffsetAnim + ms_maxAnimBlocks;
+
+	debug("streaming: room for %d txd, %d col, %d anim slots, %d ids\n",
+	      ms_maxTxdSlots, ms_maxColSlots, ms_maxAnimBlocks, ms_numStreamInfo);
+}
+
+int32 CStreaming::GetMaxTxdSlots(void) { InitialiseStreamLimits(); return ms_maxTxdSlots; }
+int32 CStreaming::GetMaxColSlots(void) { InitialiseStreamLimits(); return ms_maxColSlots; }
+int32 CStreaming::GetMaxAnimBlocks(void) { InitialiseStreamLimits(); return ms_maxAnimBlocks; }
 CStreamingInfo CStreaming::ms_startLoadedList;
 CStreamingInfo CStreaming::ms_endLoadedList;
 CStreamingInfo CStreaming::ms_startRequestedList;
@@ -268,6 +316,8 @@ void
 CStreaming::Init2(void)
 {
 	int i;
+
+	InitialiseStreamLimits();
 
 	// The table is address space for every id that could exist, but only the
 	// ids that can be used are committed: the COL range keeps room for slots the
