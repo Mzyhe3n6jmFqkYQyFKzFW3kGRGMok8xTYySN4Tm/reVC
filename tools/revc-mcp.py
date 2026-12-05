@@ -135,6 +135,14 @@ TOOLS = [
         },
     },
     {
+        "name": "menu",
+        "description": "Read or drive the frontend, in the start menus and in the pause menu. Without a command it dumps the current page and its rows as text. Otherwise: open, close, select <n>, page <n>, key down|up|left|right|select|back|start. The result is the dump after the command.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"command": {"type": "string"}},
+        },
+    },
+    {
         "name": "screenshot",
         "description": "Take a screenshot from the game's own back buffer and return it as an image.",
         "inputSchema": {"type": "object", "properties": {}},
@@ -267,6 +275,19 @@ def call_tool(name, args):
     if name == "set_wanted":
         send("wanted %d" % int(args["level"]))
         return text_result("wanted set")
+
+    if name == "menu":
+        sub = (args.get("command") or "").strip()
+        send("menu" + (" " + sub if sub else ""))
+        # the dump is written to the log; return it as the tool's answer
+        path = newest_log()
+        if path is None:
+            return text_result("menu dump went to the log")
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            parts = f.read().split("[DBG]: ")
+        rows = [p for p in parts[-40:] if p.startswith("testbridge:   ")]
+        head = [p for p in parts[-40:] if p.startswith("testbridge: menu ")]
+        return text_result(("\n".join(head[-1:] + rows[-20:])).rstrip())
 
     if name == "screenshot":
         return {

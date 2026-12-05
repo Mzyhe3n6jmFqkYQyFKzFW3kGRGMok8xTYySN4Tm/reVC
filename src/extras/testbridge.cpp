@@ -22,6 +22,9 @@
 #include "Clock.h"
 #include "Weather.h"
 #include "PlayerPed.h"
+#include "Text.h"
+#include "Pad.h"
+
 #include "testbridge.h"
 
 extern float FramesPerSecond;
@@ -178,6 +181,62 @@ SpawnCar(const char *name)
 	debug("testbridge: %s spawned at %.1f %.1f %.1f\n", name, pos.x, pos.y, pos.z);
 }
 
+// The frontend as text: which page, which row, and what every row says. The
+// rows are read from the same screen the frontend draws, and a dynamic row is
+// asked for its own text.
+static void
+MenuDump(void)
+{
+	debug("testbridge: menu active=%d loaded=%d screen=%d option=%d\n",
+	      (int)FrontEndMenuManager.m_bMenuActive,
+	      (int)!FrontEndMenuManager.m_bGameNotLoaded,
+	      FrontEndMenuManager.m_nCurrScreen, FrontEndMenuManager.m_nCurrOption);
+
+#ifdef CUSTOM_FRONTEND_OPTIONS
+	CMenuScreenCustom &screen = aScreens[FrontEndMenuManager.m_nCurrScreen];
+	for(int i = 0; i < NUM_MENUROWS; i++){
+		CMenuScreenCustom::CMenuEntry &e = screen.m_aEntries[i];
+		if(e.m_Action == MENUACTION_NOTHING)
+			break;
+
+		char text[96] = "";
+		if(e.m_Action == MENUACTION_CFO_DYNAMIC && e.m_CFODynamic && e.m_CFODynamic->drawFunc){
+			bool disabled = false;
+			wchar *w = e.m_CFODynamic->drawFunc(&disabled, i == FrontEndMenuManager.m_nCurrOption);
+			if(w != nil)
+				strncpy(text, UnicodeToAscii(w), sizeof(text) - 1);
+		}else{
+			wchar *w = TheText.Get(e.m_EntryName);
+			if(w != nil)
+				strncpy(text, UnicodeToAscii(w), sizeof(text) - 1);
+		}
+		debug("testbridge:   %2d  %-30s  action=%d%s\n", i, text, e.m_Action,
+		      i == FrontEndMenuManager.m_nCurrOption ? "  <-" : "");
+	}
+#endif
+}
+
+// One frame of a virtual button. CPad::UpdatePads folds PCTempKeyState into
+// NewState and clears it again, so the frontend sees a clean just-down and the
+// press does not repeat.
+static void
+MenuKey(const char *name)
+{
+	CPad *pad = CPad::GetPad(0);
+	if(strcmp(name, "down") == 0) pad->PCTempKeyState.DPadDown = 255;
+	else if(strcmp(name, "up") == 0) pad->PCTempKeyState.DPadUp = 255;
+	else if(strcmp(name, "left") == 0) pad->PCTempKeyState.DPadLeft = 255;
+	else if(strcmp(name, "right") == 0) pad->PCTempKeyState.DPadRight = 255;
+	else if(strcmp(name, "select") == 0) pad->PCTempKeyState.Cross = 255;
+	else if(strcmp(name, "back") == 0) pad->PCTempKeyState.Circle = 255;
+	else if(strcmp(name, "start") == 0) pad->PCTempKeyState.Start = 255;
+	else{
+		debug("testbridge: no menu key called %s\n", name);
+		return;
+	}
+	debug("testbridge: menu key %s\n", name);
+}
+
 static void
 RunCommand(char *line)
 {
@@ -249,6 +308,34 @@ RunCommand(char *line)
 					ped->SetHeading(h);
 			}
 		}
+	}else if(strncmp(line, "menu", 4) == 0){
+		if(line[4] == '\0'){
+			MenuDump();
+		}else if(strcmp(line + 5, "open") == 0){
+			FrontEndMenuManager.m_bMenuActive = true;
+			if(CPools::GetPtrNodePool())
+				CTimer::StartUserPause();
+			MenuDump();
+		}else if(strcmp(line + 5, "close") == 0){
+			FrontEndMenuManager.m_bMenuActive = false;
+			CTimer::EndUserPause();
+		}else if(strncmp(line + 5, "select ", 7) == 0){
+			int option = atoi(line + 12);
+			if(option >= 0 && option < NUM_MENUROWS)
+				FrontEndMenuManager.m_nCurrOption = option;
+			MenuDump();
+		}else if(strncmp(line + 5, "page ", 5) == 0){
+			int page = atoi(line + 10);
+			if(page >= 0 && page < MENUPAGES){
+				FrontEndMenuManager.m_nCurrScreen = page;
+				FrontEndMenuManager.m_nCurrOption = 0;
+			}
+			MenuDump();
+		}else if(strncmp(line + 5, "key ", 4) == 0){
+			MenuKey(line + 9);
+		}else{
+			debug("testbridge: menu | menu open | menu close | menu select <n> | menu page <n> | menu key down|up|left|right|select|back|start\n");
+		}
 	}else if(strncmp(line, "car ", 4) == 0){
 		char name[64];
 		if(sscanf(line + 4, "%63s", name) == 1)
@@ -280,7 +367,7 @@ RunCommand(char *line)
 	}else if(strcmp(line, "quit") == 0){
 		RsGlobal.quit = true;
 	}else if(strcmp(line, "help") == 0){
-		debug("testbridge: state | shot | start | freemode | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | time <h> <m> | weather <n> | wanted <n> | quit\n");
+		debug("testbridge: state | shot | start | freemode | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | time <h> <m> | weather <n> | wanted <n> | menu [open|close|select n|page n|key k] | quit\n");
 	}else{
 		debug("testbridge: unknown command\n");
 	}
