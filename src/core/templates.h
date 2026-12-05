@@ -83,6 +83,8 @@ void   PoolRelease(void *base, bool reserved);
 void   PoolBudgetSetTotal(size_t bytes);
 size_t PoolBudgetTotal(void);
 size_t PoolBudgetUsed(void);
+size_t PoolArenaTotal(void);
+size_t PoolArenaUsed(void);
 
 #define POOLFLAG_ID     0x7f
 #define POOLFLAG_ISFREE 0x80

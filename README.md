@@ -292,6 +292,7 @@ The game rewrites it, so hand-written comments are lost.
 
     [Budgets]
     TotalMB = 1024
+    ReserveMB = 4096
 
     [Limits]
     MaxColSlots = 512
@@ -335,6 +336,9 @@ the stream id layout is computed from these same numbers.
 from. Per-store ceilings still stop one class from eating everything, but the
 total is what actually runs out: when it does, growth fails and the log says
 which allocation was refused, instead of each class hitting a different cap.
+`ReserveMB` is the address range those buffers are carved from; it costs no
+memory, only address space, and a store that does not fit falls back to its own
+reserve with a log line. `Debug` > `Log memory budget` prints both numbers.
 
 `reVC.ini` is read once on the first start after the switch and written back as
 TOML. The retail `gta_vc.set` is not read or written any more.
