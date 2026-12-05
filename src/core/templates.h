@@ -111,6 +111,14 @@ class CPool
 	int32  m_baseSize;
 	bool   m_softLogged;
 	const char *m_name;
+	// Page table: a page is the smallest run of entries that spans whole 4 KB
+	// pages, so a page that is entirely free can be decommitted and committed
+	// again later. This is what makes free space in the middle of a pool
+	// returnable.
+	int32  m_entriesPerPage;
+	int32  m_numPages;
+	uint16 *m_pageFree;
+	uint8  *m_pageCommitted;
 
 	// Commit [from, to) so the extra slots can be used. Memory is reserved up
 	// front and only becomes real when the pool actually grows into it.
@@ -121,7 +129,17 @@ class CPool
 		// are left committed, which costs nothing but keeps the pool whole
 		if(!PoolCommit(m_flags, (size_t)from, (size_t)(to-from)))
 			return false;
-		return PoolCommit(m_entries, (size_t)from*sizeof(U), (size_t)(to-from)*sizeof(U));
+		if(!PoolCommit(m_entries, (size_t)from*sizeof(U), (size_t)(to-from)*sizeof(U)))
+			return false;
+		if(m_pageFree){
+			for(int32 i = from; i < to; i++){
+				int32 page = i / m_entriesPerPage;
+				if(!m_pageCommitted[page])
+					m_pageCommitted[page] = 1;
+				m_pageFree[page]++;
+			}
+		}
+		return true;
 #else
 		(void)from; (void)to;
 		return true;
@@ -159,6 +177,22 @@ public:
 			SetId(i, 0);
 			SetIsFree(i, true);
 		}
+
+		int32 pageBytes = 4096;
+		while(pageBytes % (int32)sizeof(U))
+			pageBytes += 4096;
+		m_entriesPerPage = pageBytes / (int32)sizeof(U);
+		m_numPages = m_capacity / m_entriesPerPage + 1;
+		m_pageFree = new uint16[m_numPages];
+		m_pageCommitted = new uint8[m_numPages];
+		for(int32 p = 0; p < m_numPages; p++){
+			m_pageFree[p] = 0;
+			m_pageCommitted[p] = 0;
+		}
+		for(int32 i = 0; i < m_size; i++){
+			m_pageFree[i / m_entriesPerPage]++;
+			m_pageCommitted[i / m_entriesPerPage] = 1;
+		}
 	}
 
 	// Grow the usable part of the pool. Returns false when the reserve is used up.
@@ -178,24 +212,17 @@ public:
 
 	int32 GetCapacity(void) const { return m_capacity; }
 
-	// Gives back whole wholly-free chunks at the end of the pool, if they line
-	// up with the page size. Free entries in the middle cannot be returned.
+	// Gives every wholly free page above the base pool back to the system.
 	void Trim(void){
-		if(!m_reserved || m_growChunk <= 0)
+		if(!m_reserved)
 			return;
-		while(m_size - m_growChunk >= m_baseSize){
-			int32 from = m_size - m_growChunk;
-			bool allFree = true;
-			for(int32 i = from; i < m_size; i++)
-				if(!GetIsFree(i)){ allFree = false; break; }
-			if(!allFree)
-				break;
-			size_t bytes = (size_t)m_growChunk * sizeof(U);
-			if(((size_t)from * sizeof(U)) % 4096 != 0 || bytes % 4096 != 0)
-				break;
-			if(!PoolDecommit(m_entries, (size_t)from * sizeof(U), bytes))
-				break;
-			m_size = from;
+		int32 firstPage = m_baseSize / m_entriesPerPage;
+		for(int32 p = firstPage; p < m_numPages; p++){
+			if(m_pageCommitted[p] && m_pageFree[p] >= m_entriesPerPage){
+				if(PoolDecommit(m_entries, (size_t)p*m_entriesPerPage*sizeof(U),
+				                (size_t)m_entriesPerPage*sizeof(U)))
+					m_pageCommitted[p] = 0;
+			}
 		}
 	}
 	int32 GetSoftCap(void) const { return m_softCap; }
@@ -224,6 +251,10 @@ public:
 	}
 	~CPool() {
 		Flush();
+		delete[] m_pageFree;
+		delete[] m_pageCommitted;
+		m_pageFree = nil;
+		m_pageCommitted = nil;
 	}
 	void Flush() {
 		if (m_size > 0) {
@@ -269,13 +300,30 @@ public:
 			if(i < 0)
 				return nil;
 		}
+		// a page that was decommitted can hold free entries again: commit it
+		// before handing one out
+		int32 page = i / m_entriesPerPage;
+		if(!m_pageCommitted[page]){
+			int32 left = m_size - page*m_entriesPerPage;
+			int32 count = m_entriesPerPage < left ? m_entriesPerPage : left;
+			if(PoolCommit(m_entries, (size_t)page*m_entriesPerPage*sizeof(U), (size_t)count*sizeof(U)))
+				m_pageCommitted[page] = 1;
+		}
 		m_allocPtr = i;
 		SetIsFree(m_allocPtr, false);
 		SetId(m_allocPtr, GetId(m_allocPtr)+1);
 		return (T*)&m_entries[m_allocPtr];
 	}
 	T *New(int32 handle){
-		T *entry = (T*)&m_entries[handle>>8];
+		int32 idx = handle>>8;
+		int32 page = idx / m_entriesPerPage;
+		if(!m_pageCommitted[page]){
+			int32 left = m_size - page*m_entriesPerPage;
+			int32 count = m_entriesPerPage < left ? m_entriesPerPage : left;
+			if(PoolCommit(m_entries, (size_t)page*m_entriesPerPage*sizeof(U), (size_t)count*sizeof(U)))
+				m_pageCommitted[page] = 1;
+		}
+		T *entry = (T*)&m_entries[idx];
 		SetNotFreeAt(handle);
 		return entry;
 	}
@@ -292,6 +340,16 @@ public:
 		SetIsFree(i, true);
 		if(i < m_allocPtr)
 			m_allocPtr = i;
+
+		int32 page = i / m_entriesPerPage;
+		if(m_pageFree[page] < 0xFFFF)
+			m_pageFree[page]++;
+		if(m_pageCommitted[page] && m_pageFree[page] >= m_entriesPerPage &&
+		   page > m_baseSize / m_entriesPerPage){
+			if(PoolDecommit(m_entries, (size_t)page*m_entriesPerPage*sizeof(U),
+			                (size_t)m_entriesPerPage*sizeof(U)))
+				m_pageCommitted[page] = 0;
+		}
 	}
 	T *GetSlot(int i){
 		return GetIsFree(i) ? nil : (T*)&m_entries[i];
