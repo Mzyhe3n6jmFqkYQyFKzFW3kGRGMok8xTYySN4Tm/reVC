@@ -1,36 +1,94 @@
-# scm2lua: reads a GTA VC script (main.scm) and writes Lua that runs on the
+# scm2lua: reads a GTA VC script (main.scm) and writes Lua that calls the
 # Cmd.* functions the engine registers.
 #
-#   python Utils/scm2lua.py data/main.scm           # the header, and the code
-#   python Utils/scm2lua.py data/main.scm --hex 64  # the first 64 bytes of it
+#   python Utils/scm2lua.py data/main.scm > main.lua
+#   python Utils/scm2lua.py data/main.scm --dump        # the decoded commands
 #
-# The file layout (all little endian), as src/control/Script5.cpp reads it:
+# The layout of the file, as src/control/Script5.cpp reads it (all little
+# endian):
 #
 #   0            word 0x0002 (GOTO), byte 1 (an int32 follows), dword -> varSpace
-#   varSpace     word 0x0002 (GOTO), byte 1, dword -> multiScriptTable
-#   varSpace+8   word: number of used models, then that many 24-byte names
-#   table+8      dword mainScriptOffset, dword largestMissionSize,
-#                word missions, word exclusive, then that many dword offsets
-#   mainScript.. the commands
+#   varSpace     word 0x0002, byte 1, dword -> multiScriptTable
+#   varSpace+8   word: used models, then 24 bytes each
+#   table+8      dword code offset, dword largest mission, word missions,
+#                word exclusive, then that many dword offsets
+#   code         word opcode, then per argument a one byte type tag and its
+#                value: 1 int32, 2 global, 3 local, 4 int8, 5 int16, 6 float.
+#                Strings are eight bytes with no tag.
 #
-# Strings are eight bytes (KEY_LENGTH_IN_SCRIPT); every other argument is a one
-# byte type tag followed by its value: 1 int32, 2 global variable, 3 local
-# variable, 4 int8, 5 int16, 6 float.
+# The opcode numbers are the compiler's, so the names come from the table the
+# game writes (Utils/opcodes.txt, `opcodes` in the test bridge):
+#
+#   84 GET_PLAYER_COORDINATES 0 int | float float float
+#
+# i.e. id, name, is a condition, inputs | results.
+#
+# The output is straight-line Lua with labels and goto, not a reconstruction of
+# the original if/while: an SCM jump becomes a jump, a condition becomes
+# `if not (cond) then goto L end`. Locals and globals become plain Lua tables
+# (l and g); a command's results are assigned to them, because Cmd.* returns
+# them instead of taking variable slots.
 
 import argparse
+import os
+import re
 import struct
+import sys
 
 KEY_LENGTH = 8
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TABLE = os.path.join(ROOT, "Utils", "opcodes.txt")
+
+ARG_INT32, ARG_GLOBAL, ARG_LOCAL, ARG_INT8, ARG_INT16, ARG_FLOAT = range(1, 7)
+
+OP_NONE, OP_INT, OP_FLOAT, OP_STRING, OP_LABEL, OP_BOOL, OP_PED, \
+    OP_VEHICLE, OP_OBJECT, OP_ANDOR = range(10)
+
+# commands whose jump ends a block of conditions
+GOTO = 2
+GOTO_IF_FALSE = 77
+ANDOR = 214
+
+
+class Opcode:
+    def __init__(self, number, name, cond, inputs, outputs):
+        self.number = number
+        self.name = name
+        self.cond = cond
+        self.inputs = inputs
+        self.outputs = outputs
+
+
+def load_opcodes():
+    by_id = {}
+    with open(TABLE, "r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            left, _, right = line.partition("|")
+            parts = left.split()
+            number = int(parts[0])
+            name = parts[1]
+            cond = parts[2] == "1"
+            inputs = [{"int": OP_INT, "float": OP_FLOAT, "string": OP_STRING,
+                       "label": OP_LABEL, "bool": OP_BOOL, "ped": OP_PED,
+                       "vehicle": OP_VEHICLE, "object": OP_OBJECT,
+                       "andor": OP_ANDOR}.get(t, OP_INT) for t in parts[3:]]
+            outputs = [{"int": OP_INT, "float": OP_FLOAT, "string": OP_STRING,
+                        "label": OP_LABEL, "bool": OP_BOOL, "ped": OP_PED,
+                        "vehicle": OP_VEHICLE, "object": OP_OBJECT,
+                        "andor": OP_ANDOR}.get(t, OP_INT) for t in right.split()]
+            by_id[number] = Opcode(number, name, cond, inputs, outputs)
+    return by_id
 
 
 def read_header(data):
     header = {}
     header["var_space"] = struct.unpack_from("<I", data, 3)[0]
-
     table = struct.unpack_from("<I", data, header["var_space"] + 3)[0]
     header["table"] = table
-    header["objects"] = struct.unpack_from("<H", data, header["var_space"] + 8)[0]
-
     main, largest, missions, exclusive = struct.unpack_from("<IIHH", data, table + 8)
     header["main"] = main
     header["largest_mission"] = largest
@@ -40,39 +98,300 @@ def read_header(data):
     return header
 
 
+def read_arg(data, at):
+    kind = data[at]
+    at += 1
+    if kind == ARG_INT32:
+        return ("int", struct.unpack_from("<i", data, at)[0]), at + 4
+    if kind == ARG_GLOBAL:
+        return ("global", struct.unpack_from("<H", data, at)[0]), at + 2
+    if kind == ARG_LOCAL:
+        return ("local", struct.unpack_from("<H", data, at)[0]), at + 2
+    if kind == ARG_INT8:
+        return ("int", struct.unpack_from("<b", data, at)[0]), at + 1
+    if kind == ARG_INT16:
+        return ("int", struct.unpack_from("<h", data, at)[0]), at + 2
+    if kind == ARG_FLOAT:
+        return ("float", struct.unpack_from("<f", data, at)[0]), at + 4
+    # not an argument we know: the rest of the command cannot be read
+    return ("?", kind), at + 1
+
+
+def decode(data, start, end, opcodes):
+    """The commands, in order, with their arguments."""
+    commands = []
+    at = start
+    while at + 2 <= end:
+        offset = at
+        opcode = struct.unpack_from("<H", data, at)[0]
+        at += 2
+        negate = (opcode & 0x8000) != 0
+        number = opcode & 0x7FFF
+        info = opcodes.get(number)
+        args = []
+        if info is None:
+            commands.append({"offset": offset, "opcode": number, "info": None,
+                             "args": [], "negate": negate, "next": at})
+            break
+
+        for kind in info.inputs:
+            if kind == OP_STRING:
+                raw = data[at:at + KEY_LENGTH]
+                at += KEY_LENGTH
+                args.append(("string", raw.split(b"\0")[0].decode("latin-1")))
+            else:
+                arg, at = read_arg(data, at)
+                args.append(arg)
+
+        # results come after the inputs, as variable slots; Cmd.* returns them
+        # instead, so only their names are kept
+        outs = []
+        for _ in info.outputs:
+            out, at = read_arg(data, at)
+            outs.append(out)
+
+        commands.append({"offset": offset, "opcode": number, "info": info,
+                         "args": args, "outs": outs, "negate": negate, "next": at})
+    return commands
+
+
+def number(value):
+    if isinstance(value, float):
+        text = "%.6g" % value
+        if "." not in text and "e" not in text and "inf" not in text:
+            text += ".0"
+        return text
+    return str(value)
+
+
+def is_float(value):
+    return isinstance(value, float)
+
+
+def arg_text(arg, expected):
+    kind, value = arg
+    if kind == "string":
+        return '"%s"' % value.replace("\\", "\\\\").replace('"', '\\"')
+    if kind == "global":
+        return "g[%d]" % value
+    if kind == "local":
+        return "l[%d]" % value
+    if kind == "float" or expected == OP_FLOAT:
+        return number(float(value))
+    return number(value)
+
+
+# The opcodes that are not engine calls at all: they are how the byte code
+# writes a variable, does arithmetic or compares. A Lua script writes those
+# directly, so they never reach Cmd.*.
+ASSIGN = {
+    "SET_VAR_INT": "g[%d] = %s",
+    "SET_VAR_FLOAT": "g[%d] = %s",
+    "SET_LVAR_INT": "l[%d] = %s",
+    "SET_LVAR_FLOAT": "l[%d] = %s",
+    "ADD_VAL_TO_INT_VAR": "g[%d] = g[%d] + %s",
+    "ADD_VAL_TO_FLOAT_VAR": "g[%d] = g[%d] + %s",
+    "ADD_VAL_TO_INT_LVAR": "l[%d] = l[%d] + %s",
+    "ADD_VAL_TO_FLOAT_LVAR": "l[%d] = l[%d] + %s",
+    "SUB_VAL_FROM_INT_VAR": "g[%d] = g[%d] - %s",
+    "SUB_VAL_FROM_FLOAT_VAR": "g[%d] = g[%d] - %s",
+    "SUB_VAL_FROM_INT_LVAR": "l[%d] = l[%d] - %s",
+    "SUB_VAL_FROM_FLOAT_LVAR": "l[%d] = l[%d] - %s",
+    "MULT_INT_VAR_BY_VAL": "g[%d] = g[%d] * %s",
+    "MULT_FLOAT_VAR_BY_VAL": "g[%d] = g[%d] * %s",
+    "MULT_INT_LVAR_BY_VAL": "l[%d] = l[%d] * %s",
+    "MULT_FLOAT_LVAR_BY_VAL": "l[%d] = l[%d] * %s",
+    "DIV_INT_VAR_BY_VAL": "g[%d] = g[%d] / %s",
+    "DIV_FLOAT_VAR_BY_VAL": "g[%d] = g[%d] / %s",
+    "DIV_INT_LVAR_BY_VAL": "l[%d] = l[%d] / %s",
+    "DIV_FLOAT_LVAR_BY_VAL": "l[%d] = l[%d] / %s",
+}
+
+COMPARE = {
+    "GREATER_THAN": ">",
+    "GREATER_OR_EQUAL_TO": ">=",
+    "LESS_THAN": "<",
+    "LESS_OR_EQUAL_TO": "<=",
+    "EQUAL_TO": "==",
+    "NOT_EQUAL_TO": "~=",
+}
+
+COMPARE_NAME = re.compile(
+    r"IS_(?:INT|FLOAT)_(VAR|LVAR)_(GREATER_THAN|GREATER_OR_EQUAL_TO|LESS_THAN|"
+    r"LESS_OR_EQUAL_TO|NOT_EQUAL_TO|EQUAL_TO)_(NUMBER|INT_VAR|INT_LVAR|FLOAT_VAR|FLOAT_LVAR)")
+
+
+def variable(kind, value):
+    """Where a variable slot lives in the converted script."""
+    if kind == "local":
+        return "l[%d]" % value
+    return "g[%d]" % value
+
+
+def compare(info, args):
+    """IS_x_y_z as a Lua expression, or None when it is not a comparison."""
+    match = COMPARE_NAME.match(info.name)
+    if not match:
+        return None
+    left_kind, op, right = match.groups()
+
+    left = args[0]
+    right_arg = args[1] if len(args) > 1 else ("int", 0)
+
+    lhs = variable(left[0], left[1])
+    if right == "NUMBER":
+        rhs = number(right_arg[1])
+    else:
+        rhs = variable(right_arg[0], right_arg[1])
+
+    return "%s %s %s" % (lhs, COMPARE[op], rhs)
+
+
+def emit(commands, name):
+    out = []
+    out.append("-- %s, converted from a .scm by Utils/scm2lua.py" % name)
+    out.append("-- every command is a Cmd.* call; labels are the original jumps")
+    out.append("local g = {}   -- script variables")
+    out.append("local l = {}   -- script locals")
+    out.append("")
+
+    # every jump target needs a label in front of it
+    target_label = {}
+    for command in commands:
+        if command["info"] is None:
+            continue
+        if command["opcode"] in (GOTO, GOTO_IF_FALSE) and command["args"]:
+            kind, value = command["args"][0]
+            if kind == "int":
+                target_label.setdefault(value, "L%d" % value)
+
+    for targets in target_label.values():
+        pass
+
+    # a condition that is still waiting for its jump
+    pending = []
+
+    for command in commands:
+        info = command["info"]
+        if info is None:
+            out.append("-- unknown opcode %d at %d" % (command["opcode"], command["offset"]))
+            break
+
+        if command["offset"] in target_label:
+            out.append("")
+            out.append("::%s::" % target_label[command["offset"]])
+
+        args = [arg_text(a, info.inputs[i] if i < len(info.inputs) else OP_INT)
+                for i, a in enumerate(command["args"])]
+        call = "Cmd.%s(%s)" % (info.name, ", ".join(args))
+
+        if command["opcode"] == GOTO:
+            out.append("goto %s" % target_label.get(command["args"][0][1], "?"))
+            continue
+
+        if command["opcode"] == GOTO_IF_FALSE:
+            expr = pending.pop() if pending else "true"
+            target = target_label.get(command["args"][0][1], "?")
+            out.append("if not (%s) then goto %s end" % (expr, target))
+            continue
+
+        if command["opcode"] == ANDOR:
+            count = command["args"][0][1] if command["args"] else 0
+            if 1 <= count <= 8:
+                joined = " and "
+            elif 21 <= count <= 28:
+                joined = " or "
+                count -= 20
+            else:
+                out.append("-- ANDOR %d" % count)
+                continue
+            taken = pending[-count:] if count <= len(pending) else pending[:]
+            del pending[len(pending) - len(taken):]
+            pending.append("(" + joined.join(taken) + ")")
+            continue
+
+        # variable writes, arithmetic and comparisons are Lua itself
+        if info.name in ASSIGN:
+            left = command["args"][0]
+            value = arg_text(command["args"][1], info.inputs[1] if len(info.inputs) > 1 else OP_INT)
+            index = left[1]
+            if "%d" in ASSIGN[info.name].replace("%d", "", 1):
+                out.append(ASSIGN[info.name] % (index, index, value))
+            else:
+                out.append(ASSIGN[info.name] % (index, value))
+            continue
+
+        if info.cond:
+            expr = compare(info, command["args"]) or call
+            if command["negate"]:
+                expr = "not (%s)" % expr
+            pending.append(expr)
+            continue
+
+        if info.name == "WAIT":
+            # the script thread yields; the scheduler resumes it
+            out.append("wait(%s)" % arg_text(command["args"][0], OP_INT)
+                       if command["args"] else "wait(0)")
+            continue
+
+        if info.name in ("TERMINATE_THIS_SCRIPT", "END_THREAD"):
+            out.append("do return end")
+            continue
+
+        if info.outputs:
+            names = []
+            for kind, index in command["outs"]:
+                names.append("g[%d]" % index)
+            out.append("%s = %s" % (", ".join(names), call))
+            continue
+
+        out.append(call)
+
+    # a jump can land past the last command
+    for offset in sorted(target_label):
+        if offset >= commands[-1]["next"] if commands else True:
+            out.append("")
+            out.append("::%s::" % target_label[offset])
+
+    return "\n".join(out) + "\n"
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Read a VC script file.")
+    parser = argparse.ArgumentParser(description="Translate a VC script into Lua.")
     parser.add_argument("script")
-    parser.add_argument("--hex", type=int, default=32,
-                        help="how many bytes of the code to show")
+    parser.add_argument("--dump", action="store_true",
+                        help="print the decoded commands instead of Lua")
+    parser.add_argument("--output", "-o", default=None)
     args = parser.parse_args()
 
     data = open(args.script, "rb").read()
     header = read_header(data)
-
-    print("size       %d" % len(data))
-    for key in ("var_space", "table", "objects", "main", "largest_mission",
-                "missions", "exclusive"):
-        print("%-10s %d" % (key, header[key]))
-    print("scripts    %s" % header["scripts"])
+    opcodes = load_opcodes()
 
     start = header["main"]
     ends = [o for o in header["scripts"] if o > start]
     end = min(ends) if ends else len(data)
-    print("code       %d .. %d (%d bytes)" % (start, end, end - start))
 
-    shown = data[start:start + args.hex]
-    print("first      %s" % " ".join("%02X" % b for b in shown))
+    commands = decode(data, start, end, opcodes)
+    name = os.path.basename(args.script)
 
-    # The first command is an opcode word; the model names of the object table
-    # are the other thing that can be read without the opcode table.
-    objects_at = header["var_space"] + 10
-    names = []
-    for i in range(min(header["objects"], 8)):
-        raw = data[objects_at + i * 24: objects_at + (i + 1) * 24]
-        names.append(raw.split(b"\0")[0].decode("ascii", "replace"))
-    print("models     %s%s" % (", ".join(names),
-                               " ..." if header["objects"] > 8 else ""))
+    if args.dump:
+        for command in commands:
+            info = command["info"]
+            shown = " ".join(
+                ("s:" + v if k == "string" else "%s:%s" % (k, number(v)))
+                for k, v in command["args"])
+            print("%6d  %-28s %s" % (command["offset"],
+                                     info.name if info else "?%d" % command["opcode"],
+                                     shown))
+        return
+
+    text = emit(commands, name)
+    if args.output:
+        open(args.output, "w", encoding="utf-8", newline="\n").write(text)
+        print("%s -> %s (%d commands)" % (name, args.output, len(commands)))
+    else:
+        sys.stdout.write(text)
 
 
 if __name__ == "__main__":

@@ -13,6 +13,8 @@ struct lua_State;
 void OpenGameAPI(lua_State *L);
 // Registers Cmd.*: the SCM opcodes as Lua commands (LuaOpcodes.cpp).
 void OpenOpcodeAPI(lua_State *L);
+// Writes the opcode table the converter reads (id name cond args | results).
+void DumpOpcodeTable(const char *path);
 
 class CLuaVM
 {

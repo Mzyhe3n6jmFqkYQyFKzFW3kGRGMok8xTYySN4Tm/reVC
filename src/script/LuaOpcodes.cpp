@@ -207,6 +207,39 @@ l_cmd_names(lua_State *L)
 	return 1;
 }
 
+// Writes the table out for the converter (Utils/scm2lua.py): the opcode number
+// the byte code carries, the name to call it by, whether it answers a
+// question, and the argument types. The numbers are the compiler's, so this is
+// the only place they can be read from.
+void
+DumpOpcodeTable(const char *path)
+{
+	FILE *file = fopen(path, "w");
+	if(file == nil){
+		debug("opcodes: cannot write %s\n", path);
+		return;
+	}
+
+	static const char *argNames[] = {
+		"none", "int", "float", "string", "label", "bool",
+		"ped", "vehicle", "object", "andor"
+	};
+
+	for(int32 i = 0; i < s_numOpcodes; i++){
+		const OpcodeInfo &info = s_opcodes[i];
+		fprintf(file, "%d %s %d", (int)info.id, info.name, info.cond ? 1 : 0);
+		for(int a = 0; a < OPCODE_INPUTS && info.input[a] != OP_NONE; a++)
+			fprintf(file, " %s", argNames[info.input[a]]);
+		fprintf(file, " |");
+		for(int a = 0; a < OPCODE_OUTPUTS && info.output[a] != OP_NONE; a++)
+			fprintf(file, " %s", argNames[info.output[a]]);
+		fprintf(file, "\n");
+	}
+
+	fclose(file);
+	debug("opcodes: %d written to %s\n", s_numOpcodes, path);
+}
+
 void
 OpenOpcodeAPI(lua_State *L)
 {

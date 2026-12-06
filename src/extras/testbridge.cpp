@@ -453,6 +453,11 @@ RunCommand(char *line)
 			else debug("testbridge: no hold called %s\n", what);
 			debug("testbridge: hold %s %s\n", what, state);
 		}
+	}else if(strcmp(line, "opcodes") == 0){
+		// the table the converter reads, with the numbers this build gives them
+		char path[FILEMGR_PATH_SIZE];
+		snprintf(path, sizeof(path), "%sopcodes.txt", CFileMgr::GetRootDirName());
+		DumpOpcodeTable(path);
 	}else if(strcmp(line, "scripts") == 0){
 		CScriptManager::Load();
 		CScriptManager::Dump();
@@ -512,7 +517,7 @@ RunCommand(char *line)
 	}else if(strcmp(line, "quit") == 0){
 		RsGlobal.quit = true;
 	}else if(strcmp(line, "help") == 0){
-		debug("testbridge: state | shot | start | freemode | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | time <h> <m> | weather <n> | wanted <n> | hold forward|left|right on|off | wheel up|down [n] | pools | models | lua <file> | lua run <chunk> | scripts | scripts reload | threads | console | console run <line> | report | menu [open|close|select n|page n|key k] | quit\n");
+		debug("testbridge: state | shot | start | freemode | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | time <h> <m> | weather <n> | wanted <n> | hold forward|left|right on|off | wheel up|down [n] | pools | models | lua <file> | lua run <chunk> | scripts | scripts reload | opcodes | threads | console | console run <line> | report | menu [open|close|select n|page n|key k] | quit\n");
 	}else{
 		debug("testbridge: unknown command\n");
 	}
