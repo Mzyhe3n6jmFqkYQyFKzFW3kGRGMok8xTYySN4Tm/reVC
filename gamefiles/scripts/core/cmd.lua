@@ -386,6 +386,22 @@ function Cmd.IS_ANY_PICKUP_AT_COORDS(x, y, z)
     return Pickups.anyAt(x, y, z)
 end
 Cmd.ported.IS_ANY_PICKUP_AT_COORDS = true
+
+-- Spheres are trigger volumes. The byte code named one by the address of the
+-- next command; here a counter names it, which is what the converted script
+-- keeps in the variable the byte code would have written the handle to.
+local sphereId = 0
+
+function Cmd.ADD_SPHERE(x, y, z, radius)
+    sphereId = sphereId + 1
+    return Script.addSphere(sphereId, x, y, z, radius)
+end
+Cmd.ported.ADD_SPHERE = true
+
+function Cmd.REMOVE_SPHERE(sphere)
+    Script.removeSphere(sphere)
+end
+Cmd.ported.REMOVE_SPHERE = true
 Cmd.ported.CLEAR_THIS_BIG_PRINT = true
 Cmd.ported.REMOVE_BLIP = true
 Cmd.ported.CHANGE_BLIP_SCALE = true

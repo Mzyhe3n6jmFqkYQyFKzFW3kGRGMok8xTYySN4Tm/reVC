@@ -21,6 +21,7 @@ void OpenClockAPI(lua_State *L);
 void OpenStreamingAPI(lua_State *L);
 void OpenPlayerAPI(lua_State *L);
 void OpenPickupsAPI(lua_State *L);
+void OpenScriptAPI(lua_State *L);
 // Writes the opcode table the converter reads (id name cond args | results).
 void DumpOpcodeTable(const char *path);
 // Logs every Cmd call, for following a converted script.

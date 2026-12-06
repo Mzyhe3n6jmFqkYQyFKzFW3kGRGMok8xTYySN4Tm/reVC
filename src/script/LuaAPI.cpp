@@ -731,6 +731,9 @@ OpenGameAPI(lua_State *L)
 	lua_pushcfunction(L, l_script_start); lua_setfield(L, -2, "start");
 	lua_setglobal(L, "Script");
 
+	// the rest of Script (spheres, clearSpace) adds to that table
+	OpenScriptAPI(L);
+
 	lua_newtable(L);	// Game.world
 	lua_pushcfunction(L, l_world_groundz); lua_setfield(L, -2, "groundZ");
 	lua_setfield(L, -2, "world");
