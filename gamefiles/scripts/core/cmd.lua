@@ -129,6 +129,33 @@ function Cmd.GET_PROGRESS_PERCENTAGE()
     return Stats.progress()
 end
 Cmd.ported.GET_PROGRESS_PERCENTAGE = true
+
+-- The clock. GET_TIME_OF_DAY returns both numbers in one go, the way the
+-- byte code stored them into two variables.
+function Cmd.SET_TIME_OF_DAY(hours, minutes)
+    Clock.set(hours, minutes)
+end
+Cmd.ported.SET_TIME_OF_DAY = true
+
+function Cmd.GET_TIME_OF_DAY()
+    return Clock.get()
+end
+Cmd.ported.GET_TIME_OF_DAY = true
+
+function Cmd.GET_MINUTES_TO_TIME_OF_DAY(hours, minutes)
+    return Clock.minutesUntil(hours, minutes)
+end
+Cmd.ported.GET_MINUTES_TO_TIME_OF_DAY = true
+
+function Cmd.STORE_CLOCK()
+    Clock.store()
+end
+Cmd.ported.STORE_CLOCK = true
+
+function Cmd.RESTORE_CLOCK()
+    Clock.restore()
+end
+Cmd.ported.RESTORE_CLOCK = true
 Cmd.ported.CLEAR_THIS_BIG_PRINT = true
 Cmd.ported.REMOVE_BLIP = true
 Cmd.ported.CHANGE_BLIP_SCALE = true

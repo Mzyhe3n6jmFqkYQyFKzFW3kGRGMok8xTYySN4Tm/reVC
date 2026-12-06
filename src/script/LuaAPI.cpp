@@ -718,6 +718,7 @@ OpenGameAPI(lua_State *L)
 	OpenRadarAPI(L);
 	OpenMessagesAPI(L);
 	OpenStatsAPI(L);
+	OpenClockAPI(L);
 
 	// Cmd.NAME(...): the opcodes, for the converted scripts
 	OpenOpcodeAPI(L);
