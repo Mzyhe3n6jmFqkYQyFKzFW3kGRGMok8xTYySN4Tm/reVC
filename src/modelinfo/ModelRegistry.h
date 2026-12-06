@@ -14,10 +14,11 @@
 // slot for the whole session, so a reload (or turning a mod off and on) puts
 // the same model back in the same place and the entities that already exist do
 // not have to be touched.
-// One vanilla model: the id the engine gives it and the name the data uses.
+// One vanilla model: the variable the code compares against, and the name the
+// data uses for it.
 struct VanillaModelName
 {
-	int32 id;
+	int16 *var;
 	const char *name;
 };
 extern const VanillaModelName gVanillaModelNames[];
@@ -51,6 +52,10 @@ public:
 	// does. A map that renumbers a vanilla model would make every `MI_*` label
 	// in the engine point at another model, so this has to be visible.
 	static int32 VerifyVanilla(void);
+	// Sets each vanilla id to the slot the data gave that model. Called once the
+	// definitions are in, so the engine compares against the number the model
+	// really has instead of the one its code was written with.
+	static void ResolveVanilla(void);
 	static void Dump(void);
 	static void Reset(void);
 };

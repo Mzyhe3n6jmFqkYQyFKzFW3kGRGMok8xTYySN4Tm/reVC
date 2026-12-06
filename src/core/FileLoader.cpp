@@ -222,6 +222,7 @@ CFileLoader::LoadLevel(const char *filename)
 				// what a loose file lives in. The mods have to be put back now
 				// that the IDE entries they point at exist.
 				CModLoader::RegisterLooseFiles();
+				CModelRegistry::ResolveVanilla();
 				CModelRegistry::VerifyVanilla();
 				objectsLoaded = true;
 			}

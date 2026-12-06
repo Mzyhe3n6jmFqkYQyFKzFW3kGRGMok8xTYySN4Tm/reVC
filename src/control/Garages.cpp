@@ -92,15 +92,32 @@
 #define MARGIN_FOR_CAMERA_COLLECTCARS (0.5f)
 #define MARGIN_FOR_CAMERA_DEFAULT (0.5f)
 
-const int32 gaCarsToCollectInCraigsGarages[TOTAL_COLLECTCARS_GARAGES][TOTAL_COLLECTCARS_CARS] =
-{
-	{ MI_LANDSTAL, MI_IDAHO,    MI_ESPERANT, MI_STALLION, MI_RANCHER, MI_BLISTAC  },
-	{ MI_SABRE,    MI_VIRGO,    MI_SENTINEL, MI_STRETCH,  MI_WASHING, MI_ADMIRAL  },
-	{ MI_CHEETAH,  MI_INFERNUS, MI_BANSHEE,  MI_PHEONIX,  MI_COMET,   MI_STINGER  },
-	{ MI_VOODOO,   MI_CUBAN,    MI_CADDY,    MI_BAGGAGE,  MI_MRWHOOP, MI_PIZZABOY }
-};
+int32 gaCarsToCollectInCraigsGarages[TOTAL_COLLECTCARS_GARAGES][TOTAL_COLLECTCARS_CARS];
+int32 gaCarsToCollectIn60Seconds[5];
 
-const int32 gaCarsToCollectIn60Seconds[] = { MI_CHEETAH, MI_TAXI, MI_ESPERANT, MI_SENTINEL, MI_IDAHO };
+// These were constant tables of model ids. The ids are resolved from the data
+// now, so they cannot be constants: the tables are filled the first time a
+// garage looks at them, by which time the models have their numbers.
+static void
+InitCollectCarLists(void)
+{
+	static bool done;
+	if(done)
+		return;
+	done = true;
+
+	int32 craig[TOTAL_COLLECTCARS_GARAGES][TOTAL_COLLECTCARS_CARS] =
+	{
+		{ MI_LANDSTAL, MI_IDAHO,    MI_ESPERANT, MI_STALLION, MI_RANCHER, MI_BLISTAC  },
+		{ MI_SABRE,    MI_VIRGO,    MI_SENTINEL, MI_STRETCH,  MI_WASHING, MI_ADMIRAL  },
+		{ MI_CHEETAH,  MI_INFERNUS, MI_BANSHEE,  MI_PHEONIX,  MI_COMET,   MI_STINGER  },
+		{ MI_VOODOO,   MI_CUBAN,    MI_CADDY,    MI_BAGGAGE,  MI_MRWHOOP, MI_PIZZABOY }
+	};
+	memcpy(gaCarsToCollectInCraigsGarages, craig, sizeof(craig));
+
+	int32 sixty[] = { MI_CHEETAH, MI_TAXI, MI_ESPERANT, MI_SENTINEL, MI_IDAHO };
+	memcpy(gaCarsToCollectIn60Seconds, sixty, sizeof(sixty));
+}
 
 int32 CGarages::BankVansCollected;
 bool CGarages::BombsAreFree;
@@ -1636,6 +1653,7 @@ bool CGarage::DoesCraigNeedThisCar(int32 mi)
 {
 	int ct = CGarages::GetCarsCollectedIndexForGarageType(m_eGarageType);
 	for (int i = 0; i < TOTAL_COLLECTCARS_CARS; i++) {
+		InitCollectCarLists();
 		if (mi == gaCarsToCollectInCraigsGarages[ct][i] || (gaCarsToCollectInCraigsGarages[ct][i] == MI_CHEETAH && mi == MI_VICECHEE))
 			return (CGarages::CarTypesCollected[ct] & BIT(i)) == 0;
 	}
@@ -2459,6 +2477,7 @@ void CGarages::StopCarFromBlowingUp(CAutomobile* pCar)
 
 bool CGarage::Does60SecondsNeedThisCarAtAll(int mi)
 {
+	InitCollectCarLists();
 	for (int i = 0; i < ARRAY_SIZE(gaCarsToCollectIn60Seconds); i++) {
 		if (gaCarsToCollectIn60Seconds[i] == mi)
 			return true;
@@ -2468,6 +2487,7 @@ bool CGarage::Does60SecondsNeedThisCarAtAll(int mi)
 
 bool CGarage::Does60SecondsNeedThisCar(int mi)
 {
+	InitCollectCarLists();
 	for (int i = 0; i < ARRAY_SIZE(gaCarsToCollectIn60Seconds); i++) {
 		if (gaCarsToCollectIn60Seconds[i] == mi)
 			return m_bCollectedCarsState & BIT(i);
@@ -2477,6 +2497,7 @@ bool CGarage::Does60SecondsNeedThisCar(int mi)
 
 void CGarage::MarkThisCarAsCollectedFor60Seconds(int mi)
 {
+	InitCollectCarLists();
 	for (int i = 0; i < ARRAY_SIZE(gaCarsToCollectIn60Seconds); i++) {
 		if (gaCarsToCollectIn60Seconds[i] == mi)
 			m_bCollectedCarsState |= BIT(i);

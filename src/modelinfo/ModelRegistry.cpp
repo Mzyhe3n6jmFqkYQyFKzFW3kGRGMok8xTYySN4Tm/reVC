@@ -275,23 +275,41 @@ CModelRegistry::Moved(void)
 	return s_moved;
 }
 
+void
+CModelRegistry::ResolveVanilla(void)
+{
+	int32 set = 0, missing = 0;
+	for(int32 i = 0; i < gNumVanillaModelNames; i++){
+		int32 slot = Find(gVanillaModelNames[i].name);
+		if(slot < 0){
+			missing++;
+			continue;
+		}
+		*gVanillaModelNames[i].var = (int16)slot;
+		set++;
+	}
+	debug("models: %d vanilla ids taken from the data, %d have no definition here\n",
+	      set, missing);
+}
+
 int32
 CModelRegistry::VerifyVanilla(void)
 {
 	int32 bad = 0, shown = 0;
 	for(int32 i = 0; i < gNumVanillaModelNames; i++){
 		const VanillaModelName &v = gVanillaModelNames[i];
-		if(v.id < 0 || v.id >= gModelInfoSize)
+		int32 slot = *v.var;
+		if(slot < 0 || slot >= gModelInfoSize)
 			continue;
-		CBaseModelInfo *mi = CModelInfo::GetModelInfo(v.id);
+		CBaseModelInfo *mi = CModelInfo::GetModelInfo(slot);
 		if(mi == nil || CGeneral::faststricmp(mi->GetModelName(), v.name) == 0)
 			continue;
 		bad++;
 		if(shown++ < 10)
-			debug("models: id %d holds %s, but the engine calls it %s\n",
-			      v.id, mi->GetModelName(), v.name);
+			debug("models: %s points at id %d, which holds %s\n",
+			      v.name, slot, mi->GetModelName());
 	}
-	debug("models: %d of %d vanilla ids disagree with the code\n", bad, gNumVanillaModelNames);
+	debug("models: %d of %d vanilla ids do not match their model\n", bad, gNumVanillaModelNames);
 	return bad;
 }
 

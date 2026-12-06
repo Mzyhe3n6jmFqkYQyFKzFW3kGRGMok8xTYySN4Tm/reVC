@@ -145,328 +145,314 @@
 	MODELINDICES
 #undef X
 
-// and some hardcoded ones
-// expand as needed
-enum
-{
-	MI_PLAYER = 0,
-	MI_COP,
-	MI_SWAT,
-	MI_FBI,
-	MI_ARMY,
-	MI_MEDIC,
-	MI_FIREMAN,
-	MI_MALE01,
+// The vanilla model ids are variables: the data files say which model has
+// which number, and the registry fills these in from the names after the
+// definitions are read, so a map that renumbers a vanilla model cannot
+// leave the engine comparing against a number that moved.
+extern int16 MI_PLAYER;
+extern int16 MI_COP;
+extern int16 MI_SWAT;
+extern int16 MI_FBI;
+extern int16 MI_ARMY;
+extern int16 MI_MEDIC;
+extern int16 MI_FIREMAN;
+extern int16 MI_MALE01;
+extern int16 MI_HFYST;
+extern int16 MI_HFOST;
+extern int16 MI_HMYST;
+extern int16 MI_HMOST;
+extern int16 MI_HFYRI;
+extern int16 MI_HFORI;
+extern int16 MI_HMYRI;
+extern int16 MI_HMORI;
+extern int16 MI_HFYBE;
+extern int16 MI_HFOBE;
+extern int16 MI_HMYBE;
+extern int16 MI_HMOBE;
+extern int16 MI_HFYBU;
+extern int16 MI_HFYMD;
+extern int16 MI_HFYCG;
+extern int16 MI_HFYPR;
+extern int16 MI_HFOTR;
+extern int16 MI_HMOTR;
+extern int16 MI_HMYAP;
+extern int16 MI_HMOCA;
+extern int16 MI_TAXI_D;
+extern int16 MI_BMODK;
+extern int16 MI_BMYKR;
+extern int16 MI_BFYST;
+extern int16 MI_BFOST;
+extern int16 MI_BMYST;
+extern int16 MI_BMOST;
+extern int16 MI_BFYRI;
+extern int16 MI_BFORI;
+extern int16 MI_BMYRI;
+extern int16 MI_BFYBE;
+extern int16 MI_BMYBE;
+extern int16 MI_BFOBE;
+extern int16 MI_BMOBE;
+extern int16 MI_BMYBU;
+extern int16 MI_BFYPR;
+extern int16 MI_BFOTR;
+extern int16 MI_BMOTR;
+extern int16 MI_BMYPI;
+extern int16 MI_BMYBB;
+extern int16 MI_WMYCR;
+extern int16 MI_WFYST;
+extern int16 MI_WFOST;
+extern int16 MI_WMYST;
+extern int16 MI_WMOST;
+extern int16 MI_WFYRI;
+extern int16 MI_WFORI;
+extern int16 MI_WMYRI;
+extern int16 MI_WMORI;
+extern int16 MI_WFYBE;
+extern int16 MI_WMYBE;
+extern int16 MI_WFOBE;
+extern int16 MI_WMOBE;
+extern int16 MI_WMYCW;
+extern int16 MI_WMYGO;
+extern int16 MI_WFOGO;
+extern int16 MI_WMOGO;
+extern int16 MI_WFYLG;
+extern int16 MI_WMYLG;
+extern int16 MI_WFYBU;
+extern int16 MI_WMYBU;
+extern int16 MI_WMOBU;
+extern int16 MI_WFYPR;
+extern int16 MI_WFOTR;
+extern int16 MI_WMOTR;
+extern int16 MI_WMYPI;
+extern int16 MI_WMOCA;
+extern int16 MI_WFYJG;
+extern int16 MI_WMYJG;
+extern int16 MI_WFYSK;
+extern int16 MI_WMYSK;
+extern int16 MI_WFYSH;
+extern int16 MI_WFOSH;
+extern int16 MI_JFOTO;
+extern int16 MI_JMOTO;
+extern int16 MI_CBA;
+extern int16 MI_CBB;
+extern int16 MI_HNA;
+extern int16 MI_HNB;
+extern int16 MI_SGA;
+extern int16 MI_SGB;
+extern int16 MI_CLA;
+extern int16 MI_CLB;
+extern int16 MI_GDA;
+extern int16 MI_GDB;
+extern int16 MI_BKA;
+extern int16 MI_BKB;
+extern int16 MI_PGA;
+extern int16 MI_PGB;
+extern int16 MI_VICE1;
+extern int16 MI_VICE2;
+extern int16 MI_VICE3;
+extern int16 MI_VICE4;
+extern int16 MI_VICE5;
+extern int16 MI_VICE6;
+extern int16 MI_VICE7;
+extern int16 MI_VICE8;
+extern int16 MI_WFYG1;
+extern int16 MI_WFYG2;
+extern int16 MI_SPECIAL01;
+extern int16 MI_SPECIAL02;
+extern int16 MI_SPECIAL03;
+extern int16 MI_SPECIAL04;
+extern int16 MI_SPECIAL05;
+extern int16 MI_SPECIAL06;
+extern int16 MI_SPECIAL07;
+extern int16 MI_SPECIAL08;
+extern int16 MI_SPECIAL09;
+extern int16 MI_SPECIAL10;
+extern int16 MI_SPECIAL11;
+extern int16 MI_SPECIAL12;
+extern int16 MI_SPECIAL13;
+extern int16 MI_SPECIAL14;
+extern int16 MI_SPECIAL15;
+extern int16 MI_SPECIAL16;
+extern int16 MI_SPECIAL17;
+extern int16 MI_SPECIAL18;
+extern int16 MI_SPECIAL19;
+extern int16 MI_SPECIAL20;
+extern int16 MI_SPECIAL21;
+extern int16 MI_LAST_PED;
+extern int16 MI_FIRST_VEHICLE;
+extern int16 MI_LANDSTAL;
+extern int16 MI_IDAHO;
+extern int16 MI_STINGER;
+extern int16 MI_LINERUN;
+extern int16 MI_PEREN;
+extern int16 MI_SENTINEL;
+extern int16 MI_RIO;
+extern int16 MI_FIRETRUCK;
+extern int16 MI_TRASH;
+extern int16 MI_STRETCH;
+extern int16 MI_MANANA;
+extern int16 MI_INFERNUS;
+extern int16 MI_VOODOO;
+extern int16 MI_PONY;
+extern int16 MI_MULE;
+extern int16 MI_CHEETAH;
+extern int16 MI_AMBULAN;
+extern int16 MI_FBICAR;
+extern int16 MI_MOONBEAM;
+extern int16 MI_ESPERANT;
+extern int16 MI_TAXI;
+extern int16 MI_WASHING;
+extern int16 MI_BOBCAT;
+extern int16 MI_MRWHOOP;
+extern int16 MI_BFINJECT;
+extern int16 MI_HUNTER;
+extern int16 MI_POLICE;
+extern int16 MI_ENFORCER;
+extern int16 MI_SECURICA;
+extern int16 MI_BANSHEE;
+extern int16 MI_PREDATOR;
+extern int16 MI_BUS;
+extern int16 MI_RHINO;
+extern int16 MI_BARRACKS;
+extern int16 MI_CUBAN;
+extern int16 MI_CHOPPER;
+extern int16 MI_ANGEL;
+extern int16 MI_COACH;
+extern int16 MI_CABBIE;
+extern int16 MI_STALLION;
+extern int16 MI_RUMPO;
+extern int16 MI_RCBANDIT;
+extern int16 MI_ROMERO;
+extern int16 MI_PACKER;
+extern int16 MI_SENTXS;
+extern int16 MI_ADMIRAL;
+extern int16 MI_SQUALO;
+extern int16 MI_SEASPAR;
+extern int16 MI_PIZZABOY;
+extern int16 MI_GANGBUR;
+extern int16 MI_AIRTRAIN;
+extern int16 MI_DEADDODO;
+extern int16 MI_SPEEDER;
+extern int16 MI_REEFER;
+extern int16 MI_TROPIC;
+extern int16 MI_FLATBED;
+extern int16 MI_YANKEE;
+extern int16 MI_CADDY;
+extern int16 MI_ZEBRA;
+extern int16 MI_TOPFUN;
+extern int16 MI_SKIMMER;
+extern int16 MI_PCJ600;
+extern int16 MI_FAGGIO;
+extern int16 MI_FREEWAY;
+extern int16 MI_RCBARON;
+extern int16 MI_RCRAIDER;
+extern int16 MI_GLENDALE;
+extern int16 MI_OCEANIC;
+extern int16 MI_SANCHEZ;
+extern int16 MI_SPARROW;
+extern int16 MI_PATRIOT;
+extern int16 MI_LOVEFIST;
+extern int16 MI_COASTG;
+extern int16 MI_DINGHY;
+extern int16 MI_HERMES;
+extern int16 MI_SABRE;
+extern int16 MI_SABRETUR;
+extern int16 MI_PHEONIX;
+extern int16 MI_WALTON;
+extern int16 MI_REGINA;
+extern int16 MI_COMET;
+extern int16 MI_DELUXO;
+extern int16 MI_BURRITO;
+extern int16 MI_SPAND;
+extern int16 MI_MARQUIS;
+extern int16 MI_BAGGAGE;
+extern int16 MI_KAUFMAN;
+extern int16 MI_MAVERICK;
+extern int16 MI_VCNMAV;
+extern int16 MI_RANCHER;
+extern int16 MI_FBIRANCH;
+extern int16 MI_VIRGO;
+extern int16 MI_GREENWOO;
+extern int16 MI_JETMAX;
+extern int16 MI_HOTRING;
+extern int16 MI_SANDKING;
+extern int16 MI_BLISTAC;
+extern int16 MI_POLMAV;
+extern int16 MI_BOXVILLE;
+extern int16 MI_BENSON;
+extern int16 MI_MESA;
+extern int16 MI_RCGOBLIN;
+extern int16 MI_HOTRINA;
+extern int16 MI_HOTRINB;
+extern int16 MI_BLOODRA;
+extern int16 MI_BLOODRB;
+extern int16 MI_VICECHEE;
+#define MI_TRAIN (-1)
+#define MI_DODO (-2)
+extern int16 MI_LAST_VEHICLE;
+extern int16 MI_WHEEL_RIM;
+extern int16 MI_WHEEL_OFFROAD;
+extern int16 MI_WHEEL_TRUCK;
+extern int16 MI_CAR_DOOR;
+extern int16 MI_CAR_BUMPER;
+extern int16 MI_CAR_PANEL;
+extern int16 MI_CAR_BONNET;
+extern int16 MI_CAR_BOOT;
+extern int16 MI_CAR_WHEEL;
+extern int16 MI_BODYPARTA;
+extern int16 MI_BODYPARTB;
+extern int16 MI_WHEEL_SPORT;
+extern int16 MI_WHEEL_SALOON;
+extern int16 MI_WHEEL_LIGHTVAN;
+extern int16 MI_WHEEL_CLASSIC;
+extern int16 MI_WHEEL_ALLOY;
+extern int16 MI_WHEEL_LIGHTTRUCK;
+extern int16 MI_WHEEL_SMALLCAR;
+extern int16 MI_AIRTRAIN_VLO;
+extern int16 MI_MOBILE;
+extern int16 MI_BRASS_KNUCKLES;
+extern int16 MI_SCREWDRIVER;
+extern int16 MI_GOLFCLUB;
+extern int16 MI_NIGHTSTICK;
+extern int16 MI_KNIFE;
+extern int16 MI_BASEBALL_BAT;
+extern int16 MI_HAMMER;
+extern int16 MI_MEAT_CLEAVER;
+extern int16 MI_MACHETE;
+extern int16 MI_KATANA;
+extern int16 MI_CHAINSAW;
+extern int16 MI_GRENADE;
+extern int16 MI_TEARGAS;
+extern int16 MI_MOLOTOV;
+extern int16 MI_MISSILE;
+extern int16 MI_COLT45;
+extern int16 MI_PYTHON;
+extern int16 MI_RUGER;
+extern int16 MI_SHOTGUN;
+extern int16 MI_SPAS12_SHOTGUN;
+extern int16 MI_STUBBY_SHOTGUN;
+extern int16 MI_M4;
+extern int16 MI_TEC9;
+extern int16 MI_UZI;
+extern int16 MI_SILENCEDINGRAM;
+extern int16 MI_MP5;
+extern int16 MI_SNIPERRIFLE;
+extern int16 MI_LASERSCOPE;
+extern int16 MI_ROCKETLAUNCHER;
+extern int16 MI_FLAMETHROWER;
+extern int16 MI_M60;
+extern int16 MI_MINIGUN;
+extern int16 MI_BOMB;
+extern int16 MI_CAMERA;
+extern int16 MI_FINGERS;
+extern int16 MI_MINIGUN2;
+extern int16 MI_CUTOBJ01;
+extern int16 MI_CUTOBJ02;
+extern int16 MI_CUTOBJ03;
+extern int16 MI_CUTOBJ04;
+extern int16 MI_CUTOBJ05;
 
-	MI_HFYST = 9,
-	MI_HFOST,
-	MI_HMYST,
-	MI_HMOST,
-	MI_HFYRI,
-	MI_HFORI,
-	MI_HMYRI,
-	MI_HMORI,
-	MI_HFYBE,
-	MI_HFOBE,
-	MI_HMYBE,
-	MI_HMOBE,
-	MI_HFYBU,
-	MI_HFYMD,
-	MI_HFYCG,
-	MI_HFYPR,
-	MI_HFOTR,
-	MI_HMOTR,
-	MI_HMYAP,
-	MI_HMOCA,
-	MI_TAXI_D = MI_HMOCA,
-	MI_BMODK,
-	MI_BMYKR,
-	MI_BFYST,
-	MI_BFOST,
-	MI_BMYST,
-	MI_BMOST,
-	MI_BFYRI,
-	MI_BFORI,
-	MI_BMYRI,
-	MI_BFYBE,
-	MI_BMYBE,
-	MI_BFOBE,
-	MI_BMOBE,
-	MI_BMYBU,
-	MI_BFYPR,
-	MI_BFOTR,
-	MI_BMOTR,
-	MI_BMYPI,
-	MI_BMYBB,
-	MI_WMYCR,
-	MI_WFYST,
-	MI_WFOST,
-	MI_WMYST,
-	MI_WMOST,
-	MI_WFYRI,
-	MI_WFORI,
-	MI_WMYRI,
-	MI_WMORI,
-	MI_WFYBE,
-	MI_WMYBE,
-	MI_WFOBE,
-	MI_WMOBE,
-	MI_WMYCW,
-	MI_WMYGO,
-	MI_WFOGO,
-	MI_WMOGO,
-	MI_WFYLG,
-	MI_WMYLG,
-	MI_WFYBU,
-	MI_WMYBU,
-	MI_WMOBU,
-	MI_WFYPR,
-	MI_WFOTR,
-	MI_WMOTR,
-	MI_WMYPI,
-	MI_WMOCA,
-	MI_WFYJG,
-	MI_WMYJG,
-	MI_WFYSK,
-	MI_WMYSK,
-	MI_WFYSH,
-	MI_WFOSH,
-	MI_JFOTO,
-	MI_JMOTO,
-
-	MI_CBA,// = 83,
-	MI_CBB,
-	MI_HNA,
-	MI_HNB,
-	MI_SGA,
-	MI_SGB,
-	MI_CLA,
-	MI_CLB,
-	MI_GDA,
-	MI_GDB,
-	MI_BKA,
-	MI_BKB,
-	MI_PGA,
-	MI_PGB,
-	MI_VICE1,
-	MI_VICE2,
-	MI_VICE3,
-	MI_VICE4,
-	MI_VICE5,
-	MI_VICE6,
-	MI_VICE7,
-	MI_VICE8,
-	MI_WFYG1,
-	MI_WFYG2,// = 106,	// last regular ped
-	// three more peds possible
-	MI_SPECIAL01 = 109,
-	MI_SPECIAL02,
-	MI_SPECIAL03,
-	MI_SPECIAL04,
-	MI_SPECIAL05,
-	MI_SPECIAL06,
-	MI_SPECIAL07,
-	MI_SPECIAL08,
-	MI_SPECIAL09,
-	MI_SPECIAL10,
-	MI_SPECIAL11,
-	MI_SPECIAL12,
-	MI_SPECIAL13,
-	MI_SPECIAL14,
-	MI_SPECIAL15,
-	MI_SPECIAL16,
-	MI_SPECIAL17,
-	MI_SPECIAL18,
-	MI_SPECIAL19,
-	MI_SPECIAL20,
-	MI_SPECIAL21,// = 129,
-
-	MI_LAST_PED = MI_SPECIAL21,
-	MI_FIRST_VEHICLE,
-
-	MI_LANDSTAL = MI_FIRST_VEHICLE,
-	MI_IDAHO,
-	MI_STINGER,
-	MI_LINERUN,
-	MI_PEREN,
-	MI_SENTINEL,
-	MI_RIO,
-	MI_FIRETRUCK,
-	MI_TRASH,
-	MI_STRETCH,
-	MI_MANANA,
-	MI_INFERNUS,
-	MI_VOODOO,
-	MI_PONY,
-	MI_MULE,
-	MI_CHEETAH,
-	MI_AMBULAN,
-	MI_FBICAR,
-	MI_MOONBEAM,
-	MI_ESPERANT,
-	MI_TAXI,
-	MI_WASHING,
-	MI_BOBCAT,
-	MI_MRWHOOP,
-	MI_BFINJECT,
-	MI_HUNTER,
-	MI_POLICE,
-	MI_ENFORCER,
-	MI_SECURICA,
-	MI_BANSHEE,
-	MI_PREDATOR,
-	MI_BUS,
-	MI_RHINO,
-	MI_BARRACKS,
-	MI_CUBAN,
-	MI_CHOPPER,
-	MI_ANGEL,
-	MI_COACH,
-	MI_CABBIE,
-	MI_STALLION,
-	MI_RUMPO,
-	MI_RCBANDIT,
-	MI_ROMERO,
-	MI_PACKER,
-	MI_SENTXS,
-	MI_ADMIRAL,
-	MI_SQUALO,
-	MI_SEASPAR,
-	MI_PIZZABOY,
-	MI_GANGBUR,
-	MI_AIRTRAIN,
-	MI_DEADDODO,
-	MI_SPEEDER,
-	MI_REEFER,
-	MI_TROPIC,
-	MI_FLATBED,
-	MI_YANKEE,
-	MI_CADDY,
-	MI_ZEBRA,
-	MI_TOPFUN,
-	MI_SKIMMER,
-	MI_PCJ600,
-	MI_FAGGIO,
-	MI_FREEWAY,
-	MI_RCBARON,
-	MI_RCRAIDER,
-	MI_GLENDALE,
-	MI_OCEANIC,
-	MI_SANCHEZ,
-	MI_SPARROW,
-	MI_PATRIOT,
-	MI_LOVEFIST,
-	MI_COASTG,
-	MI_DINGHY,
-	MI_HERMES,
-	MI_SABRE,
-	MI_SABRETUR,
-	MI_PHEONIX,
-	MI_WALTON,
-	MI_REGINA,
-	MI_COMET,
-	MI_DELUXO,
-	MI_BURRITO,
-	MI_SPAND,
-	MI_MARQUIS,
-	MI_BAGGAGE,
-	MI_KAUFMAN,
-	MI_MAVERICK,
-	MI_VCNMAV,
-	MI_RANCHER,
-	MI_FBIRANCH,
-	MI_VIRGO,
-	MI_GREENWOO,
-	MI_JETMAX,
-	MI_HOTRING,
-	MI_SANDKING,
-	MI_BLISTAC,
-	MI_POLMAV,
-	MI_BOXVILLE,
-	MI_BENSON,
-	MI_MESA,
-	MI_RCGOBLIN,
-	MI_HOTRINA,
-	MI_HOTRINB,
-	MI_BLOODRA,
-	MI_BLOODRB,
-	MI_VICECHEE,
-
-	// HACK
-	MI_TRAIN = -1,
-	MI_DODO = -2,
-
-	MI_LAST_VEHICLE = MI_VICECHEE,
-
-	MI_WHEEL_RIM,
-	MI_WHEEL_OFFROAD,
-	MI_WHEEL_TRUCK,
-
-	MI_CAR_DOOR,// = 240,
-	MI_CAR_BUMPER,
-	MI_CAR_PANEL,
-	MI_CAR_BONNET,
-	MI_CAR_BOOT,
-	MI_CAR_WHEEL,
-	MI_BODYPARTA,
-	MI_BODYPARTB,
-
-	MI_WHEEL_SPORT = 250,
-	MI_WHEEL_SALOON,
-	MI_WHEEL_LIGHTVAN,
-	MI_WHEEL_CLASSIC,
-	MI_WHEEL_ALLOY,
-	MI_WHEEL_LIGHTTRUCK,
-	MI_WHEEL_SMALLCAR,
-
-	MI_AIRTRAIN_VLO, // = 257,
-	MI_MOBILE,
-
-	MI_BRASS_KNUCKLES, // 259
-	MI_SCREWDRIVER,
-	MI_GOLFCLUB,
-	MI_NIGHTSTICK,
-	MI_KNIFE,
-	MI_BASEBALL_BAT,
-	MI_HAMMER,
-	MI_MEAT_CLEAVER,
-	MI_MACHETE,
-	MI_KATANA,
-	MI_CHAINSAW,
-	MI_GRENADE,
-	MI_TEARGAS,
-	MI_MOLOTOV,
-	MI_MISSILE,
-	MI_COLT45,
-	MI_PYTHON,
-	MI_RUGER,
-	MI_SHOTGUN,
-	MI_SPAS12_SHOTGUN,
-	MI_STUBBY_SHOTGUN,
-	MI_M4,
-	MI_TEC9,
-	MI_UZI,
-	MI_SILENCEDINGRAM,
-	MI_MP5,
-	MI_SNIPERRIFLE,
-	MI_LASERSCOPE,
-	MI_ROCKETLAUNCHER,
-	MI_FLAMETHROWER,
-	MI_M60,
-	MI_MINIGUN,
-	MI_BOMB,
-	MI_CAMERA,
-	MI_FINGERS,
-	MI_MINIGUN2,
-
-	MI_CUTOBJ01,// = 295,
-	MI_CUTOBJ02,
-	MI_CUTOBJ03,
-	MI_CUTOBJ04,
-	MI_CUTOBJ05,
-
-
-	NUM_DEFAULT_MODELS,// = 300
+enum {
+	NUM_DEFAULT_MODELS = 300
 };
 
 enum{
