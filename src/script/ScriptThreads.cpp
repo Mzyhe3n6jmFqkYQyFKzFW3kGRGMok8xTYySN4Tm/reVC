@@ -24,15 +24,59 @@ struct ScriptThread
 	std::string name;
 	uint32 wakeAt;
 	bool dead;
+	bool mission;
+	double timer[2];	// TIMERA, TIMERB in milliseconds
+	uint32 timerAt;		// game time the timers were last advanced to
 };
 
 static std::vector<ScriptThread> s_threads;
 static std::string s_current;
+static bool s_currentMission;
+static lua_State *s_currentCo;
 
 const char *
 CScriptThreads::Current(void)
 {
 	return s_current.c_str();
+}
+
+bool
+CScriptThreads::CurrentIsMission(void)
+{
+	return s_currentMission;
+}
+
+// The thread that is running now; a script can start or stop another one while
+// it runs, so the coroutine is what identifies it, not a position.
+static ScriptThread *
+CurrentThread(void)
+{
+	if(s_currentCo == nil)
+		return nil;
+	for(size_t i = 0; i < s_threads.size(); i++)
+		if(s_threads[i].co == s_currentCo)
+			return &s_threads[i];
+	return nil;
+}
+
+double
+CScriptThreads::Timer(int which)
+{
+	ScriptThread *thread = CurrentThread();
+	if(thread == nil || which < 0 || which > 1)
+		return 0.0;
+	double since = (double)(CTimer::GetTimeInMilliseconds() - thread->timerAt);
+	return thread->timer[which] + since;
+}
+
+void
+CScriptThreads::SetTimer(int which, double value)
+{
+	ScriptThread *thread = CurrentThread();
+	if(thread == nil || which < 0 || which > 1)
+		return;
+	thread->timer[which] = value;
+	thread->timerAt = CTimer::GetTimeInMilliseconds();
 }
 
 int
@@ -63,7 +107,7 @@ LoadSource(const char *path, char **source, int *length)
 }
 
 bool
-CScriptThreads::Start(const char *name, const char *path, bool immediate)
+CScriptThreads::Start(const char *name, const char *path, bool immediate, bool mission)
 {
 	lua_State *L = CLuaVM::State();
 	if(L == nil && !CLuaVM::Init())
@@ -101,6 +145,9 @@ CScriptThreads::Start(const char *name, const char *path, bool immediate)
 	thread.name = name ? name : path;
 	thread.wakeAt = 0;
 	thread.dead = false;
+	thread.mission = mission;
+	thread.timer[0] = thread.timer[1] = 0.0;
+	thread.timerAt = CTimer::GetTimeInMilliseconds();
 	size_t index = s_threads.size();
 	s_threads.push_back(thread);
 
@@ -108,6 +155,8 @@ CScriptThreads::Start(const char *name, const char *path, bool immediate)
 	int results = 0;
 	if(immediate){
 		s_current = thread.name;
+		s_currentMission = mission;
+		s_currentCo = co;
 		status = lua_resume(co, L, 0, &results);
 		// the script may have started more of them already, so s_threads.back()
 		// is not necessarily this one any more
@@ -124,7 +173,8 @@ CScriptThreads::Start(const char *name, const char *path, bool immediate)
 		}
 	}
 
-	debug("scripts: started %s%s\n", thread.name.c_str(), immediate ? "" : " (next frame)");
+	debug("scripts: started %s%s%s\n", thread.name.c_str(),
+	      immediate ? "" : " (next frame)", mission ? " (mission)" : "");
 	return true;
 }
 
@@ -151,6 +201,9 @@ CScriptThreads::StartFunction(const char *name, int32 reference, const char *arg
 	thread.name = name ? name : "function";
 	thread.wakeAt = 0;
 	thread.dead = false;
+	thread.mission = false;
+	thread.timer[0] = thread.timer[1] = 0.0;
+	thread.timerAt = CTimer::GetTimeInMilliseconds();
 	size_t index = s_threads.size();
 	s_threads.push_back(thread);
 
@@ -162,6 +215,8 @@ CScriptThreads::StartFunction(const char *name, int32 reference, const char *arg
 
 	int results = 0;
 	s_current = thread.name;
+	s_currentMission = false;
+	s_currentCo = co;
 	int status = lua_resume(co, L, nargs, &results);
 	if(index < s_threads.size() && s_threads[index].co == co){
 		if(status == LUA_YIELD){
@@ -196,6 +251,13 @@ CScriptThreads::Process(void)
 		// found again by the coroutine afterwards.
 		lua_State *co = s_threads[i].co;
 		s_current = s_threads[i].name;
+		s_currentMission = s_threads[i].mission;
+		s_currentCo = co;
+
+		// TIMERA and TIMERB grow with game time, including the waiting
+		s_threads[i].timer[0] += (double)(now - s_threads[i].timerAt);
+		s_threads[i].timer[1] += (double)(now - s_threads[i].timerAt);
+		s_threads[i].timerAt = now;
 
 		int results = 0;
 		int status = lua_resume(co, L, 0, &results);

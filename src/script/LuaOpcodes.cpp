@@ -128,12 +128,18 @@ l_cmd_call(lua_State *L)
 	// command left the position.
 	s_script.SetIP(0);
 
+	// The commands ask whether their script is a mission (what it creates then
+	// goes on the cleanup list), and the answer is the thread that is calling.
+	bool wasMission = s_script.m_bIsMissionScript;
+	s_script.m_bIsMissionScript = CScriptThreads::CurrentIsMission();
+
 	CRunningScript::s_directCommand = true;
 	s_script.m_bNotFlag = false;
 	s_script.m_bCondResult = false;
 	s_script.ExecuteCommand(info->id);
 	CRunningScript::s_directCommand = false;
 	CRunningScript::s_directText = nil;
+	s_script.m_bIsMissionScript = wasMission;
 
 	int results = 0;
 	for(int i = 0; i < OPCODE_OUTPUTS && info->output[i] != OP_NONE; i++){
@@ -171,7 +177,9 @@ static int32 *
 GlobalVariable(lua_State *L, const char *where)
 {
 	int32 index = (int32)luaL_checkinteger(L, 1);
-	if(index < 8 || index >= CTheScripts::GetSizeOfVariableSpace()){
+	// the engine indexes the whole space, header included: the first eight
+	// bytes hold the file's jumps at load time and are ordinary slots after it
+	if(index < 0 || index >= CTheScripts::GetSizeOfVariableSpace()){
 		luaL_error(L, "%s: %d is not a global variable", where, index);
 		return nil;
 	}

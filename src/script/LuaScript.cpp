@@ -2,6 +2,7 @@
 
 #include "Pools.h"
 #include "Script.h"
+#include "ScriptThreads.h"
 #include "World.h"
 
 extern "C" {
@@ -69,6 +70,29 @@ l_script_clearspace(lua_State *L)
 	return 0;
 }
 
+// TIMERA/TIMERB: a converted script keeps them in local slots 16 and 17, and
+// the serial runner used to add the frame time to them. A script waits on them
+// ("until TIMERB >= 30000"), so they have to keep moving.
+static int
+l_script_timer(lua_State *L)
+{
+	int32 which = (int32)luaL_optinteger(L, 1, 0);
+	if(which < 0 || which > 1)
+		return luaL_error(L, "Script.timer: 0 is TIMERA, 1 is TIMERB");
+	lua_pushnumber(L, CScriptThreads::Timer(which));
+	return 1;
+}
+
+static int
+l_script_settimer(lua_State *L)
+{
+	int32 which = (int32)luaL_optinteger(L, 1, 0);
+	if(which < 0 || which > 1)
+		return luaL_error(L, "Script.setTimer: 0 is TIMERA, 1 is TIMERB");
+	CScriptThreads::SetTimer(which, (double)luaL_checknumber(L, 2));
+	return 0;
+}
+
 void
 OpenScriptAPI(lua_State *L)
 {
@@ -77,6 +101,8 @@ OpenScriptAPI(lua_State *L)
 		{ "removeSphere",	l_script_removesphere },
 		{ "clearSpace",		l_script_clearspace },
 		{ "removePed",		l_script_removeped },
+		{ "timer",		l_script_timer },
+		{ "setTimer",		l_script_settimer },
 		{ nil, nil }
 	};
 

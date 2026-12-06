@@ -10,6 +10,7 @@
 #include "Pools.h"
 #include "Population.h"
 #include "Script.h"
+#include "ScriptThreads.h"
 #include "World.h"
 #include "Zones.h"
 
@@ -74,12 +75,15 @@ l_peds_create(lua_State *L)
 	ped->SetPosition(pos);
 	ped->SetOrientation(0.0f, 0.0f, 0.0f);
 	CTheScripts::ClearSpaceForMissionEntity(pos, ped);
-	ped->bIsStaticWaitingForCollision = true;
 	CWorld::Add(ped);
 	ped->m_nZoneLevel = CTheZones::GetLevelFromPosition(&pos);
 	CPopulation::ms_nTotalMissionPeds++;
 
-	lua_pushinteger(L, CPools::GetPedPool()->GetIndex(ped));
+	int32 handle = CPools::GetPedPool()->GetIndex(ped);
+	if(CScriptThreads::CurrentIsMission())
+		CTheScripts::MissionCleanUp.AddEntityToList(handle, CLEANUP_CHAR);
+
+	lua_pushinteger(L, handle);
 	return 1;
 }
 

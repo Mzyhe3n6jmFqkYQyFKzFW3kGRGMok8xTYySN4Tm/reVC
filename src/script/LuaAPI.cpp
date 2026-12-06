@@ -565,9 +565,11 @@ l_game_timestep(lua_State *L)
 
 
 // Script.start("missions/x.lua"): another Lua script, run as its own thread.
-// This is what a converted START_NEW_SCRIPT turns into.
+// This is what a converted START_NEW_SCRIPT turns into. Script.startMission is
+// the mission form (LAUNCH_MISSION and the mission table): what it creates is
+// cleaned up when the mission ends.
 static int
-l_script_start(lua_State *L)
+StartScript(lua_State *L, bool mission)
 {
 	const char *path = luaL_checkstring(L, 1);
 	char name[64];
@@ -575,8 +577,20 @@ l_script_start(lua_State *L)
 	// the thread name is what Stop and the dump use; the path is what runs
 	// queued, not run here: a script that starts a script should not run the
 	// new one inside its own command, the way START_NEW_SCRIPT did not
-	lua_pushboolean(L, CScriptThreads::Start(name, path, false));
+	lua_pushboolean(L, CScriptThreads::Start(name, path, false, mission));
 	return 1;
+}
+
+static int
+l_script_start(lua_State *L)
+{
+	return StartScript(L, false);
+}
+
+static int
+l_script_startmission(lua_State *L)
+{
+	return StartScript(L, true);
 }
 
 static int
@@ -764,6 +778,7 @@ OpenGameAPI(lua_State *L)
 
 	lua_newtable(L);	// Script
 	lua_pushcfunction(L, l_script_start); lua_setfield(L, -2, "start");
+	lua_pushcfunction(L, l_script_startmission); lua_setfield(L, -2, "startMission");
 	lua_setglobal(L, "Script");
 
 	// the rest of Script (spheres, clearSpace) adds to that table

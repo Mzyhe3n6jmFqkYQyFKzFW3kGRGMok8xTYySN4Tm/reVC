@@ -1,0 +1,33 @@
+-- The local variable table of a converted script.
+--
+-- A script's own locals are plain slots, except two: TIMERA and TIMERB (16 and
+-- 17) are not the script's to keep. The byte code's runner added the frame
+-- time to them every frame, and scripts wait on them ("until TIMERB >= 30000"),
+-- so a table that only the script writes would leave them at zero and the
+-- script would wait forever. Those two go to the running thread's timers.
+
+local Locals = {}
+
+local TIMER_A = 16
+local TIMER_B = 17
+
+function Locals.new()
+    return setmetatable({}, {
+        __index = function(_, key)
+            if key == TIMER_A then return Script.timer(0) end
+            if key == TIMER_B then return Script.timer(1) end
+            return nil
+        end,
+        __newindex = function(table, key, value)
+            if key == TIMER_A then
+                Script.setTimer(0, value)
+            elseif key == TIMER_B then
+                Script.setTimer(1, value)
+            else
+                rawset(table, key, value)
+            end
+        end,
+    })
+end
+
+return Locals

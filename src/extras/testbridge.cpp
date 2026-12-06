@@ -53,6 +53,7 @@ bool RwGrabScreen(RwCamera *camera, RwChar *filename);
 static bool s_enabled;
 static bool s_initDone;
 static char s_shotName[64];
+static bool s_vehicleTrace;
 
 // The settings file is read by re3.cpp; this is the same parser the rest of the
 // engine asks for its settings.
@@ -133,6 +134,35 @@ WriteState(void)
 		        pad->GetMode(), pad->NewState.Cross, pad->PCTempKeyState.Cross,
 		        veh ? (int)veh->m_nRadioStation : -1);
 	}
+
+	// Every vehicle, so a car that sits still says why: no driver, still held
+	// for collision, or the status it was left in.
+	fprintf(f, "  \"vehicles\": [");
+	{
+		CVehiclePool *pool = CPools::GetVehiclePool();
+		int written = 0;
+		for(int i = 0; pool != nil && i < pool->GetSize(); i++){
+			CVehicle *v = pool->GetSlot(i);
+			if(v == nil)
+				continue;
+			CVector pos = v->GetPosition();
+			CBaseModelInfo *mi = CModelInfo::GetModelInfo(v->GetModelIndex());
+			fprintf(f, "%s{\"handle\": %d, \"model\": \"%s\", \"x\": %.1f, \"y\": %.1f, \"z\": %.1f, "
+			           "\"speed\": %.1f, \"driver\": %d, \"pedState\": %d, \"static\": %s, \"isStatic\": %s, "
+			           "\"status\": %d, \"waypoint\": %d, \"cruise\": %d}",
+			        written ? ", " : "", pool->GetIndex(v),
+			        mi ? mi->GetModelName() : "?", pos.x, pos.y, pos.z,
+			        v->GetSpeed().Magnitude(),
+			        v->pDriver ? CPools::GetPedPool()->GetIndex(v->pDriver) : -1,
+			        v->pDriver ? (int)v->pDriver->GetPedState() : -1,
+			        v->bIsStaticWaitingForCollision ? "true" : "false",
+			        v->bIsStatic ? "true" : "false",
+			        (int)v->GetStatus(), (int)v->AutoPilot.m_nCarMission,
+			        (int)v->AutoPilot.m_nCruiseSpeed);
+			written++;
+		}
+	}
+	fprintf(f, "],\n");
 
 	fprintf(f, "  \"mods\": [");
 	for(int i = 0; i < CModLoader::GetModCount(); i++)
@@ -521,8 +551,11 @@ RunCommand(char *line)
 		WriteCrashDumpNow("report from the test bridge");
 	}else if(strcmp(line, "quit") == 0){
 		RsGlobal.quit = true;
+	}else if(strncmp(line, "vehtrace ", 9) == 0){
+		s_vehicleTrace = strcmp(line + 9, "on") == 0;
+		debug("testbridge: vehicle trace %s\n", s_vehicleTrace ? "on" : "off");
 	}else if(strcmp(line, "help") == 0){
-		debug("testbridge: state | shot | start | freemode | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | time <h> <m> | weather <n> | wanted <n> | hold forward|left|right on|off | wheel up|down [n] | pools | models | lua <file> | lua run <chunk> | scripts | scripts reload | opcodes | threads | console | console run <line> | report | menu [open|close|select n|page n|key k] | quit\n");
+		debug("testbridge: state | shot | start | freemode | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | time <h> <m> | weather <n> | wanted <n> | hold forward|left|right on|off | wheel up|down [n] | pools | models | lua <file> | lua run <chunk> | scripts | scripts reload | opcodes | threads | console | console run <line> | report | menu [open|close|select n|page n|key k] | vehtrace on|off | quit\n");
 	}else{
 		debug("testbridge: unknown command\n");
 	}
@@ -536,6 +569,31 @@ TestBridgeProcess(void)
 		return;
 
 	ApplyHeldInput();
+
+	// "vehtrace on": once a second, where every vehicle is and what it is
+	// doing. A car that never moves is otherwise indistinguishable from one
+	// that has not been told where to go.
+	{
+		static uint32 lastDump;
+		uint32 now = CTimer::GetTimeInMilliseconds();
+		if(s_vehicleTrace && now - lastDump >= 1000){
+			lastDump = now;
+			CVehiclePool *pool = CPools::GetVehiclePool();
+			for(int i = 0; pool != nil && i < pool->GetSize(); i++){
+				CVehicle *v = pool->GetSlot(i);
+				if(v == nil)
+					continue;
+				CVector pos = v->GetPosition();
+				CBaseModelInfo *mi = CModelInfo::GetModelInfo(v->GetModelIndex());
+				debug("vehicle: %d %s %.1f %.1f %.1f speed %.2f status %d waypoint %d cruise %d driver %d static %d\n",
+				      pool->GetIndex(v), mi ? mi->GetModelName() : "?", pos.x, pos.y, pos.z,
+				      v->GetSpeed().Magnitude(), (int)v->GetStatus(),
+				      (int)v->AutoPilot.m_nCarMission, (int)v->AutoPilot.m_nCruiseSpeed,
+				      v->pDriver ? CPools::GetPedPool()->GetIndex(v->pDriver) : -1,
+				      v->bIsStaticWaitingForCollision ? 1 : 0);
+			}
+		}
+	}
 
 	char path[FILEMGR_PATH_SIZE];
 	snprintf(path, sizeof(path), "%sopencode-cmd.txt", CFileMgr::GetRootDirName());

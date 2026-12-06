@@ -7,6 +7,7 @@
 #include "Pools.h"
 #include "ModelRegistry.h"
 #include "Script.h"
+#include "ScriptThreads.h"
 
 extern "C" {
 #include "lua.h"
@@ -55,7 +56,11 @@ l_objects_create(lua_State *L)
 	CTheScripts::ClearSpaceForMissionEntity(pos, obj);
 	CWorld::Add(obj);
 
-	lua_pushinteger(L, CPools::GetObjectPool()->GetIndex(obj));
+	int32 handle = CPools::GetObjectPool()->GetIndex(obj);
+	if(CScriptThreads::CurrentIsMission())
+		CTheScripts::MissionCleanUp.AddEntityToList(handle, CLEANUP_OBJECT);
+
+	lua_pushinteger(L, handle);
 	return 1;
 }
 

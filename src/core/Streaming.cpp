@@ -1509,6 +1509,13 @@ CStreaming::RequestSpecialModel(int32 modelId, const char *modelName, int32 flag
 		RemoveModel(modelId);
 
 	bool found = ms_pExtraObjectsDir->FindItem(modelName, pos, size);
+	if(!found){
+		// A name this install does not have: requesting it with the position the
+		// lookup left behind would never finish, and the whole game waits for
+		// the request queue to empty. Say so and leave the model unloaded.
+		debug("streaming: no special model called %s\n", modelName);
+		return;
+	}
 	assert(found);
 	mi->ClearTexDictionary();
 	if(CTxdStore::FindTxdSlot(modelName) == -1)

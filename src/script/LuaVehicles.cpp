@@ -8,6 +8,8 @@
 #include "ModelRegistry.h"
 #include "Pools.h"
 #include "Script.h"
+#include "ScriptThreads.h"
+#include "Streaming.h"
 #include "World.h"
 #include "Zones.h"
 
@@ -47,10 +49,13 @@ l_vehicles_create(lua_State *L)
 		return luaL_error(L, "Vehicles.create: %d is not a model", model);
 
 	int32 handle;
+	CVector placed;
+	bool mission = CScriptThreads::CurrentIsMission();
 
 	if(CModelInfo::IsBoatModel(model)){
 		CBoat *boat = new CBoat(model, MISSION_VEHICLE);
 		CVector pos = Placement(L, 2, boat);
+		placed = pos;
 		boat->SetPosition(pos);
 		CTheScripts::ClearSpaceForMissionEntity(pos, boat);
 		boat->SetStatus(STATUS_ABANDONED);
@@ -58,11 +63,15 @@ l_vehicles_create(lua_State *L)
 		boat->AutoPilot.m_nCarMission = MISSION_NONE;
 		boat->AutoPilot.m_nTempAction = TEMPACT_NONE;
 		boat->AutoPilot.m_nCruiseSpeed = boat->AutoPilot.m_fMaxTrafficSpeed = 20.0f;
-		boat->bIsStaticWaitingForCollision = true;
 		CWorld::Add(boat);
 		handle = CPools::GetVehiclePool()->GetIndex(boat);
+		if(mission)
+			CTheScripts::MissionCleanUp.AddEntityToList(handle, CLEANUP_CAR);
 	}else{
 		CVehicle *car;
+		// A Lua script runs with the world already loaded, so the vehicle is
+		// not held back waiting for its collision the way an SCM script's was
+		// (that left it out of the moving list, and it never drove).
 		if(!CModelInfo::IsBikeModel(model))
 			car = new CAutomobile(model, MISSION_VEHICLE);
 		else{
@@ -71,6 +80,7 @@ l_vehicles_create(lua_State *L)
 		}
 
 		CVector pos = Placement(L, 2, car);
+		placed = pos;
 		car->SetPosition(pos);
 		CTheScripts::ClearSpaceForMissionEntity(pos, car);
 		car->SetStatus(STATUS_ABANDONED);
@@ -84,10 +94,18 @@ l_vehicles_create(lua_State *L)
 		car->bEngineOn = false;
 		car->m_nZoneLevel = CTheZones::GetLevelFromPosition(&pos);
 		car->bHasBeenOwnedByPlayer = true;
-		car->bIsStaticWaitingForCollision = true;
 		CWorld::Add(car);
 		handle = CPools::GetVehiclePool()->GetIndex(car);
+		if(mission)
+			CTheScripts::MissionCleanUp.AddEntityToList(handle, CLEANUP_CAR);
 	}
+
+	// One line per vehicle. A car that is not where the script put it, or that
+	// cannot be seen, is otherwise only visible through the pool count.
+	debug("vehicles: %s (%d)%s at %.2f %.2f %.2f, handle %d, loaded %d\n",
+	      CModelInfo::GetModelInfo(model)->GetModelName(), model,
+	      mission ? " (mission)" : "", placed.x, placed.y, placed.z, handle,
+	      CStreaming::HasModelLoaded(model) ? 1 : 0);
 
 	lua_pushinteger(L, handle);
 	return 1;

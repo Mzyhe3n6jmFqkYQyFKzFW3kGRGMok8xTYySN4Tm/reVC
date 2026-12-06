@@ -540,6 +540,16 @@ public:
 		}
 		strncpy(buf, (const char*)&CTheScripts::ScriptSpace[*pIp], KEY_LENGTH_IN_SCRIPT);
 	}
+	// A variable slot that the byte code spells as an argument of its own (the
+	// on-screen timer and counter commands). A direct call passes the slot in
+	// its parameter list instead, and the position does not move.
+	static int32 DirectSlotOrScript(uint32* pIp, int32 directValue) {
+		if(CRunningScript::s_directCommand)
+			return directValue;
+		script_assert(CTheScripts::ScriptSpace[*pIp] == ARGUMENT_GLOBALVAR);
+		(*pIp)++;
+		return (uint16)CTheScripts::Read2BytesFromScript(pIp);
+	}
 	static wchar* GetTextByKeyFromScript(uint32* pIp) {
 		if(CRunningScript::s_directCommand){
 			// a command called from Lua: the key came with the call, not from

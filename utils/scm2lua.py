@@ -284,6 +284,20 @@ COMPARE_NAME = re.compile(
 NUMBER_COMPARE_NAME = re.compile(
     r"IS_NUMBER_(GREATER_THAN|GREATER_OR_EQUAL_TO)_(INT|FLOAT)_(VAR|LVAR)$")
 
+# The byte code spells the variable slot itself as the first argument for these
+# (the on-screen timer and counter commands). A Cmd call passes the slot number,
+# not the value the slot holds.
+SLOT_FIRST = frozenset((
+    "DISPLAY_ONSCREEN_TIMER",
+    "DISPLAY_ONSCREEN_TIMER_WITH_STRING",
+    "DISPLAY_ONSCREEN_COUNTER",
+    "DISPLAY_ONSCREEN_COUNTER_WITH_STRING",
+    "DISPLAY_NTH_ONSCREEN_COUNTER",
+    "DISPLAY_NTH_ONSCREEN_COUNTER_WITH_STRING",
+    "CLEAR_ONSCREEN_TIMER",
+    "CLEAR_ONSCREEN_COUNTER",
+))
+
 
 def variable(kind, value, is_float=False):
     """Read a variable slot: the game space for a global, a Lua table locally."""
@@ -299,6 +313,13 @@ def variable_set(kind, value, is_float=False):
     return "Scm.%s(%d, " % ("setFloat" if is_float else "setInt", value) + "%s)"
 
 
+def write_slot(kind, index, is_float, value):
+    """A command's result going into its slot: a local, or the shared space."""
+    if kind == "local":
+        return "l[%d] = %s" % (index, value)
+    return "Scm.%s(%d, %s)" % ("setFloat" if is_float else "setInt", index, value)
+
+
 def compare(info, args):
     """IS_x_y_z as a Lua expression, or None when it is not a comparison."""
     # IS_NUMBER_GREATER_THAN_INT_VAR: the number is the first argument
@@ -307,7 +328,9 @@ def compare(info, args):
         op, kind, where = match.groups()
         is_float = kind == "FLOAT"
         value = number(args[0][1])
-        var = variable(where, args[1][1], is_float)
+        # the name says VAR or LVAR, but the byte code decides: TIMERB is a
+        # local even though it is compared with the VAR form of the command
+        var = variable(args[1][0], args[1][1], is_float)
         return "%s %s %s" % (value, COMPARE[op], var)
 
     match = COMPARE_NAME.match(info.name)
@@ -430,6 +453,8 @@ def emit_block(commands, index_of, start, end, out, name,
 
         args = [arg_text(a, info.inputs[k] if k < len(info.inputs) else OP_INT)
                 for k, a in enumerate(command["args"])]
+        if info.name in SLOT_FIRST and command["args"]:
+            args[0] = str(command["args"][0][1])
         call = "Cmd.%s(%s)" % (info.name, ", ".join(args))
 
         if command["opcode"] == GOTO:
@@ -488,7 +513,7 @@ def emit_block(commands, index_of, start, end, out, name,
             # the argument is an index into the mission table, not an offset
             index = command["args"][0][1]
             if 0 <= index < len(_missions) and _missions[index] in _sections:
-                out.append('Script.start("missions/%s")' % _sections[_missions[index]])
+                out.append('Script.startMission("missions/%s")' % _sections[_missions[index]])
             else:
                 out.append("-- LAUNCH MISSION %d: no such mission" % index)
             continue
@@ -496,8 +521,10 @@ def emit_block(commands, index_of, start, end, out, name,
         if info.name in ("START_NEW_SCRIPT", "LAUNCH_MISSION") and command["args"]:
             target = command["args"][0][1]
             if _sections.get(target):
-                # every section is written under scripts/missions/
-                out.append('Script.start("missions/%s")' % _sections[target])
+                # every section is written under scripts/missions/; LAUNCH_MISSION
+                # starts a mission script, START_NEW_SCRIPT an ordinary one
+                starter = "startMission" if info.name == "LAUNCH_MISSION" else "start"
+                out.append('Script.%s("missions/%s")' % (starter, _sections[target]))
             else:
                 out.append("-- %s %d: not a section of this file" % (info.name, target))
             continue
@@ -536,11 +563,10 @@ def emit_block(commands, index_of, start, end, out, name,
         # table says they return it, so the slot is filled from the result.
         if info.name in ("GENERATE_RANDOM_INT", "GENERATE_RANDOM_FLOAT"):
             if command["outs"]:
-                _, index = command["outs"][0]
-                if info.name.endswith("FLOAT"):
-                    out.append("Scm.setFloat(%d, Game.randomFloat())" % index)
-                else:
-                    out.append("Scm.setInt(%d, Game.randomInt())" % index)
+                slot, index = command["outs"][0]
+                is_float = info.name.endswith("FLOAT")
+                value = "Game.randomFloat()" if is_float else "Game.randomInt()"
+                out.append(write_slot(slot, index, is_float, value))
             continue
 
         if info.cond:
@@ -552,16 +578,14 @@ def emit_block(commands, index_of, start, end, out, name,
 
         if info.outputs:
             if len(command["outs"]) == 1:
-                _, index = command["outs"][0]
-                out.append("Scm.%s(%d, %s)" % (
-                    "setFloat" if info.outputs[0] == OP_FLOAT else "setInt", index, call))
+                slot, index = command["outs"][0]
+                out.append(write_slot(slot, index, info.outputs[0] == OP_FLOAT, call))
             else:
                 temp = ["v%d" % n for n in range(len(command["outs"]))]
                 out.append("%s = %s" % (", ".join(temp), call))
-                for n, (_, index) in enumerate(command["outs"]):
+                for n, (slot, index) in enumerate(command["outs"]):
                     kind = info.outputs[n] if n < len(info.outputs) else OP_INT
-                    out.append("Scm.%s(%d, %s)" % (
-                        "setFloat" if kind == OP_FLOAT else "setInt", index, temp[n]))
+                    out.append(write_slot(slot, index, kind == OP_FLOAT, temp[n]))
             continue
 
         out.append(call)
@@ -579,7 +603,7 @@ def emit(commands, index_of, start, end, name, sections=None, missions=None):
     out.append("-- Scm is the variable space shared by every converted script")
     out.append("-- (scripts/core/scm.lua); locals stay private to this file")
     out.append("local Scm = require(\"core.scm\")")
-    out.append("local l = {}   -- script locals")
+    out.append("local l = require(\"core.locals\").new()   -- script locals, 16/17 are TIMERA/TIMERB")
     out.append("")
     out.append("::Lstart::")
     out.append("local v0, v1, v2, v3, v4, v5, v6, v7, v8")

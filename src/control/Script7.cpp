@@ -540,13 +540,19 @@ int8 CRunningScript::ProcessCommands1200To1299(int32 command)
 	case COMMAND_DISPLAY_NTH_ONSCREEN_COUNTER_WITH_STRING:
 	{
 		char onscreen_str[12];
-		script_assert(CTheScripts::ScriptSpace[m_nIp++] == ARGUMENT_GLOBALVAR);
-		uint16 var = CTheScripts::Read2BytesFromScript(&m_nIp);
-		CollectParameters(&m_nIp, 2);
-		wchar* text = TheText.Get((char*)&CTheScripts::ScriptSpace[m_nIp]); // ???
-		strncpy(onscreen_str, (char*)&CTheScripts::ScriptSpace[m_nIp], KEY_LENGTH_IN_SCRIPT);
+		uint16 var = (uint16)CTheScripts::DirectSlotOrScript(&m_nIp, ScriptParams[0]);
+		int32 counter, order;
+		if(CRunningScript::s_directCommand){
+			counter = ScriptParams[1];
+			order = ScriptParams[2];
+		}else{
+			CollectParameters(&m_nIp, 2);
+			counter = ScriptParams[0];
+			order = ScriptParams[1];
+		}
+		CTheScripts::ReadTextLabelFromScript(&m_nIp, onscreen_str);
 		m_nIp += KEY_LENGTH_IN_SCRIPT;
-		CUserDisplay::OnscnTimer.AddCounter(var, ScriptParams[0], onscreen_str, ScriptParams[1] - 1);
+		CUserDisplay::OnscnTimer.AddCounter(var, counter, onscreen_str, order - 1);
 		return 0;
 	}
 	case COMMAND_ADD_SET_PIECE:

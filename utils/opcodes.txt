@@ -171,7 +171,7 @@
 170 GET_CAR_COORDINATES 0 vehicle | float float float
 171 SET_CAR_COORDINATES 0 vehicle float float float |
 172 IS_CAR_STILL_ALIVE 1 vehicle |
-173 SET_CAR_CRUISE_SPEED 0 vehicle int |
+173 SET_CAR_CRUISE_SPEED 0 vehicle float |
 174 SET_CAR_DRIVING_STYLE 0 vehicle int |
 175 SET_CAR_MISSION 0 vehicle int |
 176 IS_CAR_IN_AREA_2D 1 vehicle float float float float bool |

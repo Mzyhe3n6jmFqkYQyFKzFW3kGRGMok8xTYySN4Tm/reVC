@@ -15,7 +15,11 @@ public:
 	// A deferred script is queued and runs on the next frame instead of now,
 	// which is what START_NEW_SCRIPT did: the script it started first ran on
 	// the next CTheScripts::Process, not inside the command that started it.
-	static bool Start(const char *name, const char *path, bool immediate = true);
+	// A mission script is one the game may clean up (LAUNCH_MISSION and the
+	// mission table): what it creates goes on the cleanup list, and the opcodes
+	// see m_bIsMissionScript.
+	static bool Start(const char *name, const char *path, bool immediate = true,
+	                  bool mission = false);
 	// Starts a function that is already in the Lua registry as a thread of its
 	// own. `argument` is passed to it when it is not nil. This is how a hook
 	// runs: the function is kept, and the thread is made when the event fires.
@@ -33,6 +37,13 @@ public:
 	// that stops has to be findable, and the trace alone does not say which
 	// script it was.
 	static const char *Current(void);
+	// Whether the thread that is running is a mission script.
+	static bool CurrentIsMission(void);
+	// TIMERA and TIMERB (local slots 16 and 17): the byte code's runner added
+	// the frame time to them every frame, and a converted script keeps them as
+	// ordinary local slots. Each thread has its own pair.
+	static double Timer(int which);
+	static void SetTimer(int which, double value);
 	static void Dump(void);
 };
 

@@ -169,34 +169,36 @@ int8 CRunningScript::ProcessCommands300To399(int32 command)
 	*/
 	case COMMAND_DISPLAY_ONSCREEN_TIMER:
 	{
-		script_assert(CTheScripts::ScriptSpace[m_nIp] == ARGUMENT_GLOBALVAR);
-		m_nIp++;
-		uint16 offset = CTheScripts::Read2BytesFromScript(&m_nIp);
+		uint16 offset = (uint16)CTheScripts::DirectSlotOrScript(&m_nIp, ScriptParams[0]);
+		if(CRunningScript::s_directCommand){
+			CUserDisplay::OnscnTimer.AddClock(offset, nil, ScriptParams[1] != 0);
+			return 0;
+		}
 		CollectParameters(&m_nIp, 1);
 		CUserDisplay::OnscnTimer.AddClock(offset, nil, ScriptParams[0] != 0);
 		return 0;
 	}
 	case COMMAND_CLEAR_ONSCREEN_TIMER:
 	{
-		script_assert(CTheScripts::ScriptSpace[m_nIp] == ARGUMENT_GLOBALVAR);
-		m_nIp++;
-		CUserDisplay::OnscnTimer.ClearClock((uint16)CTheScripts::Read2BytesFromScript(&m_nIp));
+		uint16 offset = (uint16)CTheScripts::DirectSlotOrScript(&m_nIp, ScriptParams[0]);
+		CUserDisplay::OnscnTimer.ClearClock(offset);
 		return 0;
 	}
 	case COMMAND_DISPLAY_ONSCREEN_COUNTER:
 	{
-		script_assert(CTheScripts::ScriptSpace[m_nIp] == ARGUMENT_GLOBALVAR);
-		m_nIp++;
-		int16 counter = CTheScripts::Read2BytesFromScript(&m_nIp);
+		int16 counter = (int16)CTheScripts::DirectSlotOrScript(&m_nIp, ScriptParams[0]);
+		if(CRunningScript::s_directCommand){
+			CUserDisplay::OnscnTimer.AddCounter(counter, ScriptParams[1], nil, 0);
+			return 0;
+		}
 		CollectParameters(&m_nIp, 1);
 		CUserDisplay::OnscnTimer.AddCounter(counter, ScriptParams[0], nil, 0);
 		return 0;
 	}
 	case COMMAND_CLEAR_ONSCREEN_COUNTER:
 	{
-		script_assert(CTheScripts::ScriptSpace[m_nIp] == ARGUMENT_GLOBALVAR);
-		m_nIp++;
-		CUserDisplay::OnscnTimer.ClearCounter((uint16)CTheScripts::Read2BytesFromScript(&m_nIp));
+		uint16 counter = (uint16)CTheScripts::DirectSlotOrScript(&m_nIp, ScriptParams[0]);
+		CUserDisplay::OnscnTimer.ClearCounter(counter);
 		return 0;
 	}
 	case COMMAND_SET_ZONE_CAR_INFO:

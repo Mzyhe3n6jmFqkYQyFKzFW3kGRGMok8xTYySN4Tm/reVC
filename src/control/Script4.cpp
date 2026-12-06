@@ -1786,24 +1786,32 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 	*/
 	case COMMAND_DISPLAY_ONSCREEN_TIMER_WITH_STRING:
 	{
-		script_assert(CTheScripts::ScriptSpace[m_nIp++] == ARGUMENT_GLOBALVAR);
-		uint16 var = CTheScripts::Read2BytesFromScript(&m_nIp);
-		CollectParameters(&m_nIp, 1);
-		wchar* text = TheText.Get((char*)&CTheScripts::ScriptSpace[m_nIp]); // ???
-		strncpy(onscreen_str, (char*)&CTheScripts::ScriptSpace[m_nIp], KEY_LENGTH_IN_SCRIPT);
+		uint16 var = (uint16)CTheScripts::DirectSlotOrScript(&m_nIp, ScriptParams[0]);
+		int32 flag;
+		if(CRunningScript::s_directCommand){
+			flag = ScriptParams[1];
+		}else{
+			CollectParameters(&m_nIp, 1);
+			flag = ScriptParams[0];
+		}
+		CTheScripts::ReadTextLabelFromScript(&m_nIp, onscreen_str);
 		m_nIp += KEY_LENGTH_IN_SCRIPT;
-		CUserDisplay::OnscnTimer.AddClock(var, onscreen_str, ScriptParams[0] != 0);
+		CUserDisplay::OnscnTimer.AddClock(var, onscreen_str, flag != 0);
 		return 0;
 	}
 	case COMMAND_DISPLAY_ONSCREEN_COUNTER_WITH_STRING:
 	{
-		script_assert(CTheScripts::ScriptSpace[m_nIp++] == ARGUMENT_GLOBALVAR);
-		uint16 var = CTheScripts::Read2BytesFromScript(&m_nIp);
-		CollectParameters(&m_nIp, 1);
-		wchar* text = TheText.Get((char*)&CTheScripts::ScriptSpace[m_nIp]); // ???
-		strncpy(onscreen_str, (char*)&CTheScripts::ScriptSpace[m_nIp], KEY_LENGTH_IN_SCRIPT);
+		uint16 var = (uint16)CTheScripts::DirectSlotOrScript(&m_nIp, ScriptParams[0]);
+		int32 flag;
+		if(CRunningScript::s_directCommand){
+			flag = ScriptParams[1];
+		}else{
+			CollectParameters(&m_nIp, 1);
+			flag = ScriptParams[0];
+		}
+		CTheScripts::ReadTextLabelFromScript(&m_nIp, onscreen_str);
 		m_nIp += KEY_LENGTH_IN_SCRIPT;
-		CUserDisplay::OnscnTimer.AddCounter(var, ScriptParams[0], onscreen_str, 0);
+		CUserDisplay::OnscnTimer.AddCounter(var, flag, onscreen_str, 0);
 		return 0;
 	}
 	case COMMAND_CREATE_RANDOM_CAR_FOR_CAR_PARK:
