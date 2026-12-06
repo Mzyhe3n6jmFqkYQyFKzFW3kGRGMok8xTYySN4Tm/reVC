@@ -10,6 +10,7 @@ class CLuaConsole
 {
 public:
 	static void AddLine(const char *line);
+	static void Clear(void);
 	static void AddError(const char *where, const char *message);
 
 	static bool IsOpen(void);

@@ -6,6 +6,9 @@
 
 #include "FileMgr.h"
 #include "LuaVM.h"
+
+extern bool ReadIniIfExists(const char *cat, const char *key, char *out, int size);
+extern void StoreIni(const char *cat, const char *key, char *val, int size);
 #include "ScriptManager.h"
 #include "ScriptThreads.h"
 
@@ -26,6 +29,7 @@ namespace {
 struct ScriptEntry
 {
 	std::string name;
+	std::string title;	// what the new game menu shows for a story
 	std::string path;
 	std::string entry;
 	std::string kind;
@@ -34,6 +38,8 @@ struct ScriptEntry
 
 	ScriptEntry() : entry("main.lua"), kind("system"), order(100), loaded(false) {}
 };
+
+std::string s_selectedStory;
 
 std::vector<ScriptEntry> s_scripts;
 bool s_loaded;
@@ -144,6 +150,7 @@ ParseManifest(void)
 		ScriptEntry &entry = s_scripts.back();
 
 		if(key == "name") entry.name = value;
+		else if(key == "title") entry.title = value;
 		else if(key == "path") entry.path = value;
 		else if(key == "entry") entry.entry = value;
 		else if(key == "kind") entry.kind = value;
@@ -163,6 +170,18 @@ ParseManifest(void)
 
 }	// namespace
 
+// The story a new game starts: what the settings say, else the first one.
+static const char *
+PickStory(void)
+{
+	if(!s_selectedStory.empty())
+		return s_selectedStory.c_str();
+	for(size_t i = 0; i < s_scripts.size(); i++)
+		if(s_scripts[i].kind == "story")
+			return s_scripts[i].name.c_str();
+	return nil;
+}
+
 void
 CScriptManager::Load(void)
 {
@@ -177,10 +196,96 @@ CScriptManager::Load(void)
 		return;
 	}
 
-	debug("scripts: %d entries\n", (int32)s_scripts.size());
-	for(size_t i = 0; i < s_scripts.size(); i++)
-		LoadEntry(s_scripts[i]);
+	char selected[64];
+	if(ReadIniIfExists("Scripts", "Story", selected, sizeof(selected)))
+		s_selectedStory = selected;
+	const char *story = PickStory();
+
+	debug("scripts: %d entries, story %s\n", (int32)s_scripts.size(),
+	      story ? story : "(none)");
+	for(size_t i = 0; i < s_scripts.size(); i++){
+		if(s_scripts[i].kind == "story"){
+			// only the selected campaign runs; the others are listed in the menu
+			if(story != nil && s_scripts[i].name == story)
+				LoadEntry(s_scripts[i]);
+			else
+				s_scripts[i].loaded = false;
+		}else
+			LoadEntry(s_scripts[i]);
+	}
 	s_loaded = true;
+}
+
+int32
+CScriptManager::StoryCount(void)
+{
+	int32 count = 0;
+	for(size_t i = 0; i < s_scripts.size(); i++)
+		if(s_scripts[i].kind == "story")
+			count++;
+	return count;
+}
+
+static ScriptEntry *
+StoryAt(int32 index)
+{
+	int32 seen = 0;
+	for(size_t i = 0; i < s_scripts.size(); i++){
+		if(s_scripts[i].kind != "story")
+			continue;
+		if(seen++ == index)
+			return &s_scripts[i];
+	}
+	return nil;
+}
+
+const char *
+CScriptManager::StoryNameAt(int32 index)
+{
+	ScriptEntry *entry = StoryAt(index);
+	return entry ? entry->name.c_str() : nil;
+}
+
+const char *
+CScriptManager::StoryTitleAt(int32 index)
+{
+	ScriptEntry *entry = StoryAt(index);
+	if(entry == nil)
+		return nil;
+	return entry->title.empty() ? entry->name.c_str() : entry->title.c_str();
+}
+
+const char *
+CScriptManager::SelectedStory(void)
+{
+	const char *story = PickStory();
+	return story ? story : "";
+}
+
+bool
+CScriptManager::StartStory(const char *name)
+{
+	if(name == nil || name[0] == '\0')
+		return false;
+
+	ScriptEntry *wanted = nil;
+	for(size_t i = 0; i < s_scripts.size(); i++)
+		if(s_scripts[i].kind == "story" && s_scripts[i].name == name)
+			wanted = &s_scripts[i];
+	if(wanted == nil)
+		return false;
+
+	// stop every story thread; only one campaign may run
+	for(size_t i = 0; i < s_scripts.size(); i++)
+		if(s_scripts[i].kind == "story"){
+			CScriptThreads::Stop(s_scripts[i].name.c_str());
+			s_scripts[i].loaded = false;
+		}
+
+	s_selectedStory = name;
+	StoreIni("Scripts", "Story", (char*)name, (int)strlen(name) + 1);
+	LoadEntry(*wanted);
+	return wanted->loaded;
 }
 
 void
@@ -258,5 +363,6 @@ CScriptManager::Dump(void)
 		debug("scripts:   %-16s %-32s %-8s order %d %s\n",
 		      s_scripts[i].name.c_str(), s_scripts[i].path.c_str(),
 		      s_scripts[i].kind.c_str(), s_scripts[i].order,
-		      s_scripts[i].loaded ? "" : "(not loaded)");
+		      s_scripts[i].loaded ? "" :
+		      s_scripts[i].kind == "story" ? "(not the selected story)" : "(not loaded)");
 }

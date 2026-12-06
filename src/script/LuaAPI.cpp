@@ -2,6 +2,8 @@
 
 #include "LuaVM.h"
 #include "ScriptThreads.h"
+#include "ScriptManager.h"
+#include "luaconsole.h"
 #include "ModelInfo.h"
 #include "ModelRegistry.h"
 #include "Ped.h"
@@ -499,6 +501,67 @@ l_game_modelname(lua_State *L)
 	return 1;
 }
 
+
+static int
+l_game_clearconsole(lua_State *L)
+{
+	(void)L;
+	CLuaConsole::Clear();
+	return 0;
+}
+
+static int
+l_game_reloadscripts(lua_State *L)
+{
+	(void)L;
+	CScriptManager::ReloadAll();
+	return 0;
+}
+
+static int
+l_game_scripts(lua_State *L)
+{
+	int32 count = CScriptManager::Count();
+	lua_createtable(L, count, 0);
+	for(int32 i = 0; i < count; i++){
+		lua_createtable(L, 0, 3);
+		lua_pushstring(L, CScriptManager::NameAt(i)); lua_setfield(L, -2, "name");
+		lua_pushstring(L, CScriptManager::PathAt(i)); lua_setfield(L, -2, "path");
+		lua_pushstring(L, CScriptManager::KindAt(i)); lua_setfield(L, -2, "kind");
+		lua_rawseti(L, -2, i + 1);
+	}
+	return 1;
+}
+
+static int
+l_game_stories(lua_State *L)
+{
+	int32 count = CScriptManager::StoryCount();
+	lua_createtable(L, count, 0);
+	for(int32 i = 0; i < count; i++){
+		lua_createtable(L, 0, 2);
+		lua_pushstring(L, CScriptManager::StoryNameAt(i)); lua_setfield(L, -2, "name");
+		lua_pushstring(L, CScriptManager::StoryTitleAt(i)); lua_setfield(L, -2, "title");
+		lua_rawseti(L, -2, i + 1);
+	}
+	return 1;
+}
+
+static int
+l_game_startstory(lua_State *L)
+{
+	const char *name = luaL_checkstring(L, 1);
+	lua_pushboolean(L, CScriptManager::StartStory(name));
+	return 1;
+}
+
+static int
+l_game_selectedstory(lua_State *L)
+{
+	lua_pushstring(L, CScriptManager::SelectedStory());
+	return 1;
+}
+
 void
 OpenGameAPI(lua_State *L)
 {
@@ -561,6 +624,12 @@ OpenGameAPI(lua_State *L)
 	REG("weather",			l_game_weather);
 	REG("modelId",			l_game_modelid);
 	REG("modelName",		l_game_modelname);
+	REG("clearConsole",		l_game_clearconsole);
+	REG("reloadScripts",		l_game_reloadscripts);
+	REG("scripts",			l_game_scripts);
+	REG("stories",			l_game_stories);
+	REG("startStory",		l_game_startstory);
+	REG("selectedStory",		l_game_selectedstory);
 
 	lua_newtable(L);	// Game.world
 	lua_pushcfunction(L, l_world_groundz); lua_setfield(L, -2, "groundZ");

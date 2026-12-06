@@ -255,6 +255,9 @@ CLuaVM::Init(void)
 	OpenSandbox(ms_state);
 	OpenGameAPI(ms_state);
 
+	// the console commands are Lua, so they come up with the state
+	RunFile("lib/console.lua");
+
 	lua_sethook(ms_state, InstructionHook, LUA_MASKCOUNT, LUA_INSTRUCTION_BUDGET);
 
 	debug("lua: ready, %d KB limit\n", (int)(LUA_MEMORY_LIMIT / 1024));
@@ -308,6 +311,38 @@ CLuaVM::RunString(const char *chunk, const char *chunkName, const char *logTag)
 		return false;
 	}
 	return true;
+}
+
+int32
+CLuaVM::RunCommand(const char *line, char *out, int outSize)
+{
+	if(out != nil && outSize > 0)
+		out[0] = '\0';
+	if(line == nil || line[0] == '\0')
+		return 0;
+	if(!Init())
+		return -1;
+
+	lua_getglobal(ms_state, "Console");
+	if(!lua_istable(ms_state, -1)){
+		lua_pop(ms_state, 1);
+		return 0;
+	}
+	lua_getfield(ms_state, -1, "_dispatch");
+	if(!lua_isfunction(ms_state, -1)){
+		lua_pop(ms_state, 2);
+		return 0;
+	}
+	lua_pushstring(ms_state, line);
+	if(lua_pcall(ms_state, 1, 1, 0) != LUA_OK){
+		const char *message = lua_tostring(ms_state, -1);
+		snprintf(out, outSize, "%s", message ? message : "unknown error");
+		lua_pop(ms_state, 2);
+		return -1;
+	}
+	int32 handled = lua_toboolean(ms_state, -1) ? 1 : 0;
+	lua_pop(ms_state, 2);
+	return handled;
 }
 
 bool

@@ -25,6 +25,9 @@ public:
 	// Runs one console line: as an expression first (so `1+2` shows 3), then as
 	// a statement. The value, or the error, comes back in `out`.
 	static bool RunConsole(const char *code, char *out, int outSize);
+	// Asks the console command table (scripts/lib/console.lua) to handle a line.
+	// 1 = handled, 0 = not a command, -1 = the command failed (message in out).
+	static int32 RunCommand(const char *line, char *out, int outSize);
 
 	// Turns a script-relative name into a path under scripts/, or fails when the
 	// name tries to leave it.

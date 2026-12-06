@@ -1170,7 +1170,9 @@ DebugMenuProcess(void)
 bool
 DebugMenuActive(void)
 {
-	return menuOn != 0;
+	// the game recentres the mouse every frame unless this says otherwise, and
+	// the console needs the pointer as much as the menu does
+	return menuOn != 0 || CLuaConsole::IsOpen();
 }
 
 // The menu is drawn over the game, and white text disappears on a bright

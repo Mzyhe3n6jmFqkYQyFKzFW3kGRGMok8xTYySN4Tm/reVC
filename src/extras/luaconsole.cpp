@@ -60,6 +60,13 @@ CLuaConsole::AddLine(const char *line)
 }
 
 void
+CLuaConsole::Clear(void)
+{
+	s_lines.clear();
+	s_scrollToBottom = true;
+}
+
+void
 CLuaConsole::AddError(const char *where, const char *message)
 {
 	char text[600];
@@ -126,7 +133,16 @@ RunInput(void)
 		s_history.pop_front();
 	s_historyAt = -1;
 
+	// a registered command first, then plain Lua
 	char result[1024];
+	int32 handled = CLuaVM::RunCommand(code, result, sizeof(result));
+	if(handled < 0){
+		CLuaConsole::AddError("console", result);
+		return;
+	}
+	if(handled > 0)
+		return;
+
 	if(CLuaVM::RunConsole(code, result, sizeof(result))){
 		if(result[0] != '\0'){
 			snprintf(text, sizeof(text), "< %s", result);
