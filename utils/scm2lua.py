@@ -51,6 +51,7 @@ GOTO_IF_FALSE = 77
 ANDOR = 214
 
 
+
 class Opcode:
     def __init__(self, number, name, cond, inputs, outputs):
         self.number = number
@@ -134,7 +135,7 @@ def decode(data, start, end, opcodes):
                              "args": [], "negate": negate, "next": at})
             break
 
-        for kind in info.inputs:
+        for index, kind in enumerate(info.inputs):
             if kind == OP_STRING:
                 raw = data[at:at + KEY_LENGTH]
                 at += KEY_LENGTH
@@ -142,6 +143,13 @@ def decode(data, start, end, opcodes):
             else:
                 arg, at = read_arg(data, at)
                 args.append(arg)
+
+        # A mission script is loaded at the mission area and its own labels are
+        # negative offsets from there (Script.cpp: SetIP(SIZE_MAIN_SCRIPT - t)),
+        # so a negative jump target is relative to the start of the section.
+        if number in (GOTO, GOTO_IF_FALSE) and args and args[0][0] == "int" \
+                and args[0][1] < 0:
+            args[0] = ("int", start + abs(args[0][1]))
 
         # results come after the inputs, as variable slots; Cmd.* returns them
         # instead, so only their names are kept
@@ -372,6 +380,8 @@ def main():
     parser.add_argument("--dump", action="store_true",
                         help="print the decoded commands instead of Lua")
     parser.add_argument("--output", "-o", default=None)
+    parser.add_argument("--all", action="store_true",
+                        help="every script section (the main one and the missions)")
     args = parser.parse_args()
 
     data = open(args.script, "rb").read()
@@ -381,6 +391,33 @@ def main():
     start = header["main"]
     ends = [o for o in header["scripts"] if o > start]
     end = min(ends) if ends else len(data)
+
+    if args.all:
+        # The file holds the main section and the missions, each starting at an
+        # offset in the table; every one has to decode, not just the first.
+        starts = sorted(set(o for o in header["scripts"] if o))
+        total = 0
+        failures = 0
+        for index, section in enumerate(starts):
+            next_offsets = [o for o in starts if o > section]
+            section_end = min(next_offsets) if next_offsets else len(data)
+            section_commands = decode(data, section, section_end, opcodes)
+            total += len(section_commands)
+
+            starts_here = set(c["offset"] for c in section_commands)
+            off = [c for c in section_commands
+                   if c["info"] and c["opcode"] in (GOTO, GOTO_IF_FALSE) and c["args"]
+                   and c["args"][0][1] < section_end
+                   and c["args"][0][1] not in starts_here]
+            unknown = [c for c in section_commands if c["info"] is None]
+            if off or unknown:
+                failures += 1
+                print("section %d at %d: %d commands, %d off a boundary, %d unknown"
+                      % (index, section, len(section_commands), len(off), len(unknown)),
+                      file=sys.stderr)
+        print("%d sections, %d commands, %d sections with a problem"
+              % (len(starts), total, failures), file=sys.stderr)
+        return
 
     commands = decode(data, start, end, opcodes)
     name = os.path.basename(args.script)
