@@ -93,11 +93,11 @@ WriteState(void)
 	        CPools::GetPtrNodePool() ? CPools::GetObjectPool()->GetNoOfUsedSpaces() : 0,
 	        CPools::GetPtrNodePool() ? CPools::GetPedPool()->GetNoOfUsedSpaces() : 0,
 	        CPools::GetPtrNodePool() ? CPools::GetVehiclePool()->GetNoOfUsedSpaces() : 0);
-	fprintf(f, "  \"memory\": {\"budgetMB\": %u, \"totalMB\": %u, \"poolsMB\": %u, \"rwMB\": %u, \"videoMB\": %u, \"streamMB\": %u},\n",
+	fprintf(f, "  \"memory\": {\"budgetMB\": %u, \"totalMB\": %u, \"poolsMB\": %u, \"heapMB\": %u, \"videoMB\": %u, \"audioMB\": %u, \"streamMB\": %u},\n",
 	        (uint32)(PoolBudgetUsed() / MB), (uint32)(PoolBudgetTotal() / MB),
-	        (uint32)((PoolBudgetUsed() - PoolBudgetRwUsed() - PoolBudgetVideoUsed()) / MB),
+	        (uint32)((PoolBudgetUsed() - PoolBudgetRwUsed() - PoolBudgetVideoUsed() - PoolBudgetAudioUsed()) / MB),
 	        (uint32)(PoolBudgetRwUsed() / MB), (uint32)(PoolBudgetVideoUsed() / MB),
-	        (uint32)(CStreaming::ms_memoryUsed / MB));
+	        (uint32)(PoolBudgetAudioUsed() / MB), (uint32)(CStreaming::ms_memoryUsed / MB));
 
 	if(ped){
 		CVector pos = ped->GetPosition();
@@ -113,10 +113,11 @@ WriteState(void)
 		CPad *pad = CPad::GetPad(0);
 		CVehicle *veh = ped && ped->bInVehicle ? ped->m_pMyVehicle : nil;
 		CVector speed = veh ? veh->GetSpeed() : CVector(0.0f, 0.0f, 0.0f);
-		fprintf(f, "  \"input\": {\"controlsDisabled\": %s, \"accelerate\": %d, \"steer\": %d, \"speed\": %.1f, \"mode\": %d, \"cross\": %d, \"tempCross\": %d},\n",
+		fprintf(f, "  \"input\": {\"controlsDisabled\": %s, \"accelerate\": %d, \"steer\": %d, \"speed\": %.1f, \"mode\": %d, \"cross\": %d, \"tempCross\": %d, \"station\": %d},\n",
 		        pad->ArePlayerControlsDisabled() ? "true" : "false",
 		        pad->GetAccelerate(), pad->GetSteeringLeftRight(), speed.Magnitude(),
-		        pad->GetMode(), pad->NewState.Cross, pad->PCTempKeyState.Cross);
+		        pad->GetMode(), pad->NewState.Cross, pad->PCTempKeyState.Cross,
+		        veh ? (int)veh->m_nRadioStation : -1);
 	}
 
 	fprintf(f, "  \"mods\": [");
@@ -203,10 +204,15 @@ SpawnCar(const char *name)
 static void
 MenuDump(void)
 {
-	debug("testbridge: menu active=%d loaded=%d screen=%d option=%d\n",
+	int modsPage = -1;
+#ifdef CUSTOM_FRONTEND_OPTIONS
+	modsPage = MENUPAGE_MODS;
+#endif
+	debug("testbridge: menu active=%d loaded=%d screen=%d option=%d mods=%d\n",
 	      (int)FrontEndMenuManager.m_bMenuActive,
 	      (int)!FrontEndMenuManager.m_bGameNotLoaded,
-	      FrontEndMenuManager.m_nCurrScreen, FrontEndMenuManager.m_nCurrOption);
+	      FrontEndMenuManager.m_nCurrScreen, FrontEndMenuManager.m_nCurrOption,
+	      modsPage);
 
 #ifdef CUSTOM_FRONTEND_OPTIONS
 	CMenuScreenCustom &screen = aScreens[FrontEndMenuManager.m_nCurrScreen];
@@ -215,18 +221,23 @@ MenuDump(void)
 		if(e.m_Action == MENUACTION_NOTHING)
 			break;
 
-		char text[96] = "";
+		// A dynamic row has two texts: the label on the left, which is the
+		// ordinary entry text, and the value the draw function returns for the
+		// right. The mods page puts the mod name on the left, so printing only
+		// the value lost it.
+		char label[96] = "";
+		wchar *lw = TheText.Get(e.m_EntryName);
+		if(lw != nil)
+			strncpy(label, UnicodeToAscii(lw), sizeof(label) - 1);
+
+		char value[96] = "";
 		if(e.m_Action == MENUACTION_CFO_DYNAMIC && e.m_CFODynamic && e.m_CFODynamic->drawFunc){
 			bool disabled = false;
 			wchar *w = e.m_CFODynamic->drawFunc(&disabled, i == FrontEndMenuManager.m_nCurrOption);
 			if(w != nil)
-				strncpy(text, UnicodeToAscii(w), sizeof(text) - 1);
-		}else{
-			wchar *w = TheText.Get(e.m_EntryName);
-			if(w != nil)
-				strncpy(text, UnicodeToAscii(w), sizeof(text) - 1);
+				strncpy(value, UnicodeToAscii(w), sizeof(value) - 1);
 		}
-		debug("testbridge:   %2d  %-30s  action=%d%s\n", i, text, e.m_Action,
+		debug("testbridge:   %2d  %-18s %-18s  action=%d%s\n", i, label, value, e.m_Action,
 		      i == FrontEndMenuManager.m_nCurrOption ? "  <-" : "");
 	}
 #endif
@@ -428,13 +439,26 @@ RunCommand(char *line)
 		PrintPool("Dummy", CPools::GetDummyPool());
 		PrintPool("AudioScript", CPools::GetAudioScriptObjectPool());
 		PrintPool("ColModel", CPools::GetColModelPool());
+	}else if(strncmp(line, "wheel ", 6) == 0){
+		// put notches into the counter the mouse wheel fills, so both radio
+		// directions can be driven from a test without a wheel
+		char dir[8];
+		int32 count = 1;
+		if(sscanf(line + 6, "%7s %d", dir, &count) >= 1){
+			if(strcmp(dir, "down") == 0) count = -count;
+			else if(strcmp(dir, "up") != 0) count = 0;
+			if(count != 0){
+				CPad::GetPad(0)->AddMouseWheelNotches(count);
+				debug("testbridge: wheel %s %d\n", dir, count < 0 ? -count : count);
+			}
+		}
 	}else if(strcmp(line, "report") == 0){
 		// a report of the current state, without crashing the game
 		WriteCrashDumpNow("report from the test bridge");
 	}else if(strcmp(line, "quit") == 0){
 		RsGlobal.quit = true;
 	}else if(strcmp(line, "help") == 0){
-		debug("testbridge: state | shot | start | freemode | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | time <h> <m> | weather <n> | wanted <n> | hold forward|left|right on|off | pools | report | menu [open|close|select n|page n|key k] | quit\n");
+		debug("testbridge: state | shot | start | freemode | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | time <h> <m> | weather <n> | wanted <n> | hold forward|left|right on|off | wheel up|down [n] | pools | report | menu [open|close|select n|page n|key k] | quit\n");
 	}else{
 		debug("testbridge: unknown command\n");
 	}

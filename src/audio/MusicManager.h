@@ -87,6 +87,8 @@ public:
 
 	bool8 UsesPoliceRadio(CVehicle *veh);
 	bool8 UsesTaxiRadio(CVehicle *veh);
+	// one step around the station ring, skipping entries that cannot be heard
+	int32 GetStationAfter(int32 station, int32 presses);
 	uint32 GetTrackStartPos(tTrack track);
 
 	void ComputeAmbienceVol(bool8 reset, uint8& outVolume);

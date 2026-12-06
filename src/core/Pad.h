@@ -304,6 +304,8 @@ public:
 	// Wheel notches since the last call, positive up. One notch is one step,
 	// however many times the pad was polled in the frame.
 	static int32 TakeMouseWheelNotches(void);
+	// for the test bridge: put notches into the same counter the wheel fills
+	void AddMouseWheelNotches(int32 notches);
 	bool GetMouseWheelUpJustDown()        { return !!(NewMouseControllerState.WHEELUP && !OldMouseControllerState.WHEELUP); }
 	bool GetMouseWheelDownJustDown()      { return !!(NewMouseControllerState.WHEELDN && !OldMouseControllerState.WHEELDN);}
 	bool GetMouseX1JustDown()             { return !!(NewMouseControllerState.MXB1    && !OldMouseControllerState.MXB1); }

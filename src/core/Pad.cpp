@@ -2990,6 +2990,12 @@ CPad::TakeMouseWheelNotches(void)
 	return notches;
 }
 
+void
+CPad::AddMouseWheelNotches(int32 notches)
+{
+	s_MouseWheelNotches += notches;
+}
+
 bool CPad::ChangeStationJustDown(void)
 {
 	if ( ArePlayerControlsDisabled() )

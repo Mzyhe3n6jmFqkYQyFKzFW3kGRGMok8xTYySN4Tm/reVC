@@ -558,6 +558,38 @@ cMusicManager::ServiceFrontEndMode()
 #define RETUNE_TIME 20
 #endif
 
+// The ring the wheel walks: the radio stations, the user track when its channel
+// exists and RADIO_OFF. Stepping over an entry the player cannot hear keeps one
+// notch equal to one station in both directions; the old code added a press to
+// skip the user track, which made a reverse scroll jump forward and let the
+// counter drift away from the number of notches.
+int32
+cMusicManager::GetStationAfter(int32 station, int32 presses)
+{
+	if(presses == 0)
+		return station;
+
+	int32 step = presses > 0 ? 1 : -1;
+	int32 left = presses > 0 ? presses : -presses;
+	bool8 userTrack = DMAudio.IsMP3RadioChannelAvailable();
+
+	for(int32 i = 0; i < left; i++){
+		station += step;
+		if(station < 0)
+			station = NUM_RADIOS;
+		else if(station > NUM_RADIOS)
+			station = 0;
+		if(station == USERTRACK && !userTrack){
+			station += step;
+			if(station < 0)
+				station = NUM_RADIOS;
+			else if(station > NUM_RADIOS)
+				station = 0;
+		}
+	}
+	return station;
+}
+
 void
 cMusicManager::ServiceGameMode()
 {
@@ -620,13 +652,20 @@ cMusicManager::ServiceGameMode()
 					notches = -notches;
 				if(notches < 0){
 #ifdef RADIO_SCROLL_TO_PREV_STATION
-					// Scrolling back only when that wheel direction is not doing
-					// something else in the vehicle.
+					// Stepping back only when that wheel direction is not doing
+					// something else in the vehicle; a binding that uses it keeps
+					// its action, and the log says why the wheel does not go back.
 					int scrollNext = ControlsManager.GetControllerKeyAssociatedWithAction(VEHICLE_CHANGE_RADIO_STATION, MOUSE);
 					int scrollPrev = scrollNext == rsMOUSEWHEELUPBUTTON ? rsMOUSEWHEELDOWNBUTTON
 																		: scrollNext == rsMOUSEWHEELDOWNBUTTON ? rsMOUSEWHEELUPBUTTON : -1;
-					if(scrollPrev == -1 || ControlsManager.IsAnyVehicleActionAssignedToMouseKey(scrollPrev))
+					if(scrollPrev == -1 || ControlsManager.IsAnyVehicleActionAssignedToMouseKey(scrollPrev)){
+						static bool reported;
+						if(!reported){
+							reported = true;
+							debug("radio: the wheel direction back is used by another vehicle action, so the wheel only goes forward\n");
+						}
 						notches = 0;
+					}
 #else
 					notches = 0;
 #endif
@@ -734,19 +773,7 @@ cMusicManager::ServiceGameMode()
 				}
 #endif
 				if (gRetuneCounter != 0) {
-					int32 station = gNumRetunePresses + vehicle->m_nRadioStation;
-#ifdef RADIO_SCROLL_TO_PREV_STATION
-					while (station < 0) station += NUM_RADIOS + 1;
-#endif
-					while (station >= NUM_RADIOS + 1) station -= NUM_RADIOS + 1;
-
-#ifdef GTA_PC
-					// Scrolling back won't hit here, so increasing isn't problem
-					if (!DMAudio.IsMP3RadioChannelAvailable() && station == USERTRACK) {
-						++gNumRetunePresses;
-						station = RADIO_OFF;
-					}
-#endif
+					int32 station = GetStationAfter(vehicle->m_nRadioStation, gNumRetunePresses);
 					if (station == RADIO_OFF) {
 						if (gRetuneCounter == RETUNE_TIME-1) { // One less then what switching radio sets, so runs right after turning off radio
 							AudioManager.PlayOneShot(AudioManager.m_nFrontEndEntity, SOUND_FRONTEND_RADIO_TURN_OFF, 0.0f);
@@ -1291,9 +1318,8 @@ cMusicManager::GetNextCarTuning()
 		if (gNumRetunePresses != 0) {
 #ifdef RADIO_SCROLL_TO_PREV_STATION
 			// m_nRadioStation is unsigned, so...
-			int station = veh->m_nRadioStation + gNumRetunePresses;
-			while(station < 0) station += NUM_RADIOS + 1;
-			while(station >= NUM_RADIOS + 1) station -= NUM_RADIOS + 1;
+			int station = GetStationAfter(veh->m_nRadioStation, gNumRetunePresses);
+			debug("radio: station %d %+d -> %d\n", veh->m_nRadioStation, gNumRetunePresses, station);
 			veh->m_nRadioStation = station;
 #else
 			veh->m_nRadioStation += gNumRetunePresses;
@@ -1462,17 +1488,7 @@ cMusicManager::DisplayRadioStationName()
 	if (gStreamedSound >= STREAMED_SOUND_CITY_AMBIENT && gStreamedSound <= STREAMED_SOUND_AMBSIL_AMBIENT)
 		gStreamedSound = RADIO_OFF;
 	if (gNumRetunePresses != 0) {
-		track = gNumRetunePresses + gStreamedSound;
-#ifdef RADIO_SCROLL_TO_PREV_STATION
-		while (track < 0) track += NUM_RADIOS + 1;
-#endif
-		while (track >= NUM_RADIOS + 1) track -= NUM_RADIOS + 1;
-
-#ifdef GTA_PC
-		// On scrolling back we handle this condition on key press. No need to change this.
-		if (!DMAudio.IsMP3RadioChannelAvailable() && track == USERTRACK)
-			gNumRetunePresses++;
-#endif
+		track = GetStationAfter(gStreamedSound, gNumRetunePresses);
 	} else
 #ifdef RADIO_OFF_TEXT
 		track = GetCarTuning(); // gStreamedSound or veh->m_nRadioStation would also work, but these don't cover police/taxi radios
