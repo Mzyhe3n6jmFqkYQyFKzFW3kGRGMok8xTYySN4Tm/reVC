@@ -294,7 +294,70 @@ public:
 		return true;
 	}
 
+	bool GrowTo(int32 want){
+		while(m_size < want)
+			if(!Grow())
+				return false;
+		return true;
+	}
+
 	int32 GetCapacity(void) const { return m_capacity; }
+
+	// Shrink the usable part to the highest slot that is in use. Live entries are
+	// never moved - the game keeps plain pointers into the pool - so this is the
+	// only compaction a pool can do safely, and it is what lets the pages above
+	// that slot, including a part-used last page, be given back.
+	void ShrinkTail(void){
+#ifdef _WIN32
+		if(!m_reserved || m_size <= m_baseSize)
+			return;
+
+		int32 last = -1;
+		for(int32 p = (m_size-1) / m_entriesPerPage; p >= 0; p--){
+			if(m_pageFree[p] >= m_entriesPerPage)
+				continue;	// the whole page is free, nothing in it to keep
+			int32 first = p * m_entriesPerPage;
+			int32 end = first + m_entriesPerPage;
+			if(end > m_size) end = m_size;
+			for(int32 i = end-1; i >= first; i--)
+				if(!GetIsFree(i)){
+					last = i;
+					break;
+				}
+			if(last >= 0)
+				break;
+		}
+
+		// Keep one growth chunk of free slots above the last one in use, so the
+		// next allocations do not have to commit the same pages again, and only
+		// shrink when the tail is clearly longer than that: a pool that hovers at
+		// its high watermark must not decommit and commit every other frame.
+		int32 margin = m_growChunk;
+		int32 minTail = 2 * m_growChunk;
+		int32 keep = last+1 > m_baseSize ? last+1 : m_baseSize;
+		if((int64)m_size - keep < minTail)
+			return;
+		int64 want = (int64)keep + margin;
+		int32 page = m_entriesPerPage;
+		int32 newSize = (int32)(((want + page - 1) / page) * page);
+		if(newSize > m_capacity) newSize = m_capacity;
+		if(newSize >= m_size)
+			return;
+
+		for(int32 p = newSize / page; p < m_numPages; p++){
+			if(!m_pageCommitted[p])
+				continue;
+			if(m_pageFree[p] >= m_entriesPerPage && m_freePages > 0)
+				m_freePages--;
+			PoolDecommit(m_entries, (size_t)p*m_entriesPerPage*sizeof(U),
+			             (size_t)m_entriesPerPage*sizeof(U));
+			m_pageCommitted[p] = 0;
+			m_pageFree[p] = 0;
+		}
+		debug("%s: %d slots above the last one in use were given back\n", m_name, m_size - newSize);
+		m_size = newSize;
+#endif
+	}
 
 	// Automatic trim: when a grown pool has a good amount of wholly free pages,
 	// give all but a small reserve back. The reserve and the minimum size keep a
@@ -309,6 +372,9 @@ public:
 		if(++m_deletesSinceTrim < 32)
 			return;
 		m_deletesSinceTrim = 0;
+		// the last slot in use can drop a long way, and the pages above it are
+		// worth more than any wholly free page below it
+		ShrinkTail();
 		if(m_freePages <= 0)
 			return;
 
@@ -334,6 +400,7 @@ public:
 		if(!m_reserved)
 			return;
 		ReleaseFreePages(m_freePages);
+		ShrinkTail();
 	}
 	int32 GetSoftCap(void) const { return m_softCap; }
 
@@ -440,6 +507,8 @@ public:
 	}
 	T *New(int32 handle){
 		int32 idx = handle>>8;
+		if(idx >= m_size && !GrowTo(idx+1))
+			return nil;
 		int32 page = idx / m_entriesPerPage;
 		if(!m_pageCommitted[page]){
 			int32 left = m_size - page*m_entriesPerPage;
@@ -453,7 +522,10 @@ public:
 		return entry;
 	}
 	void SetNotFreeAt(int32 handle){
-		int idx = handle>>8;
+		int32 idx = handle>>8;
+		// the pool may have been shrunk since the handle was written
+		if(idx >= m_size && !GrowTo(idx+1))
+			return;
 		if(GetIsFree(idx)){
 			m_used++;
 			RemoveFreeFromPage(idx / m_entriesPerPage);
