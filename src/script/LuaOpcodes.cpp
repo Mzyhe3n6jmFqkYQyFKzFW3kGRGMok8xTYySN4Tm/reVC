@@ -8,26 +8,30 @@ extern "C" {
 #include "lauxlib.h"
 }
 
-// The opcodes as Lua commands: `Cmd.NAME(args...)`.
+// The opcodes as Lua functions: `Cmd.NAME(args...)`.
 //
 // This is the compatibility half of the scripting system. New scripts call the
-// engine directly (Vehicle, Ped, Game...); the SCM converter emits these calls
-// instead, so a converted script runs the same code the byte code did without
-// the game having to read byte code.
+// engine directly (Vehicle, Ped, Game...); a converted script calls these
+// instead, and gets the same behaviour the byte code had without the game
+// reading byte code at all.
 //
-// The engine already knows how to run each opcode - this only has to put the
-// arguments into the shape the script byte code uses and run the one command:
+// The body of each opcode already exists (CRunningScript::ExecuteCommand and
+// the ProcessCommandsNNNToNNN families). All that is needed here is to put the
+// arguments into ScriptParams, say that they are already there, and let the
+// body run: CollectParameters and StoreParameters do nothing while
+// s_directCommand is set, so the results are left in ScriptParams for us.
 //
-//   [opcode:2] [arg...] [output variable...]
+// Results are returned in order, a condition after them:
 //
-// and each argument is one type byte followed by its value, exactly what
-// CRunningScript::CollectParameters reads back. Outputs are global variables:
-// the caller passes the index it wants the result in, and reads it back with
-// Cmd.getVar / Cmd.getFloatVar.
+//   local x, y, z = Cmd.GET_PLAYER_COORDINATES(0)
+//   if Cmd.IS_CHAR_IN_CAR(handle) then ... end
+//
+// The table comes from Utils/gen_opcodes.py, which reads the names and the
+// argument types out of src/control/ScriptDebug.cpp.
 
 // The argument kinds, copied from eScriptArgument in ScriptCommands.h. They are
 // not used from there because that enum is inside the advanced debug output
-// define, and the table below is generated separately (Utils/gen_opcodes.py).
+// define, and the table is generated separately.
 enum eOpcodeArg
 {
 	OP_NONE = 0,
@@ -48,46 +52,17 @@ struct OpcodeInfo
 {
 	int32 id;
 	const char *name;
+	bool cond;
 	uint8 input[OPCODE_INPUTS];
 	uint8 output[OPCODE_OUTPUTS];
 };
 
 #include "OpcodeTable.inc"
 
-// A command is written into the script space, because that is where the engine
-// reads from. The end of the mission area is the one part of it nothing loads
-// into: the main script fills the front, and external missions the part after
-// it.
-#define OPCODE_BUFFER_SIZE 256
-#define OPCODE_BUFFER_OFFSET (SIZE_SCRIPT_SPACE - OPCODE_BUFFER_SIZE)
-
+// The commands run on their own script object, so they have their own local
+// variables and cannot disturb the scripts the game itself is running.
 static CRunningScript s_script;
 static bool s_scriptReady;
-
-// Where the command being written is, and the bytes it goes into.
-static uint32 s_at;
-
-static void
-Write8(uint8 value)
-{
-	CTheScripts::ScriptSpace[s_at++] = value;
-}
-
-static void
-Write16(uint16 value)
-{
-	CTheScripts::ScriptSpace[s_at++] = value & 0xFF;
-	CTheScripts::ScriptSpace[s_at++] = (value >> 8) & 0xFF;
-}
-
-static void
-Write32(uint32 value)
-{
-	for(int i = 0; i < 4; i++){
-		CTheScripts::ScriptSpace[s_at++] = value & 0xFF;
-		value >>= 8;
-	}
-}
 
 static const OpcodeInfo *
 FindOpcode(const char *name)
@@ -98,8 +73,7 @@ FindOpcode(const char *name)
 	return nil;
 }
 
-// Cmd.NAME(...): the command with its arguments, and the variables its results
-// go into.
+// Cmd.NAME(...): one command, arguments in, results out.
 static int
 l_cmd_call(lua_State *L)
 {
@@ -112,49 +86,46 @@ l_cmd_call(lua_State *L)
 		s_scriptReady = true;
 	}
 
-	s_at = OPCODE_BUFFER_OFFSET;
-	Write16((uint16)info->id);
+	memset(ScriptParams, 0, sizeof(int32) * 32);
+	CRunningScript::s_directText = nil;
 
 	int32 arg = 1;
 	for(int i = 0; i < OPCODE_INPUTS && info->input[i] != OP_NONE; i++){
 		if(info->input[i] == OP_STRING){
-			// a text key: eight bytes in the stream, not a typed argument
-			const char *text = luaL_checkstring(L, arg++);
-			char key[KEY_LENGTH_IN_SCRIPT];
-			memset(key, 0, sizeof(key));
-			strncpy(key, text, sizeof(key));
-			for(int c = 0; c < KEY_LENGTH_IN_SCRIPT; c++)
-				Write8((uint8)key[c]);
+			// a text key: the command looks it up where it always did, only the
+			// key comes from the call instead of the byte code
+			CRunningScript::s_directText = luaL_checkstring(L, arg++);
 		}else if(info->input[i] == OP_FLOAT){
-			Write8(ARGUMENT_FLOAT);
 			float value = (float)luaL_checknumber(L, arg++);
-			uint32 bits;
-			memcpy(&bits, &value, sizeof(bits));
-			Write32(bits);
+			memcpy(&ScriptParams[i], &value, sizeof(value));
 		}else{
-			Write8(ARGUMENT_INT32);
-			Write32((uint32)luaL_checkinteger(L, arg++));
+			ScriptParams[i] = (int32)luaL_checkinteger(L, arg++);
 		}
 	}
 
-	// results: the caller names the global variable each one is stored in
-	for(int i = 0; i < OPCODE_OUTPUTS && info->output[i] != OP_NONE; i++){
-		int32 index = (int32)luaL_checkinteger(L, arg++);
-		if(index < 8 || index >= CTheScripts::GetSizeOfVariableSpace())
-			return luaL_error(L, "Cmd.%s: %d is not a global variable", info->name, index);
-		Write8(ARGUMENT_GLOBALVAR);
-		Write16((uint16)index);
-	}
-
-	// the command starts where it was written, not where writing stopped
-	s_script.SetIP(OPCODE_BUFFER_OFFSET);
+	CRunningScript::s_directCommand = true;
 	s_script.m_bNotFlag = false;
 	s_script.m_bCondResult = false;
-	s_script.ProcessOneCommand();
+	s_script.ExecuteCommand(info->id);
+	CRunningScript::s_directCommand = false;
+	CRunningScript::s_directText = nil;
 
-	// a condition says whether it held; an action has nothing to return
-	lua_pushboolean(L, s_script.m_bCondResult);
-	return 1;
+	int results = 0;
+	for(int i = 0; i < OPCODE_OUTPUTS && info->output[i] != OP_NONE; i++){
+		if(info->output[i] == OP_FLOAT)
+			lua_pushnumber(L, *(float*)&ScriptParams[i]);
+		else
+			lua_pushinteger(L, ScriptParams[i]);
+		results++;
+	}
+
+	// a condition answers whether it held; an action has nothing to say
+	if(info->cond){
+		lua_pushboolean(L, s_script.m_bCondResult);
+		results++;
+	}
+
+	return results;
 }
 
 static int
@@ -170,7 +141,7 @@ l_cmd_index(lua_State *L)
 	return 1;
 }
 
-// The script variables an output can land in.
+// The script variables, for what a converted script would have kept in globals.
 static int32 *
 GlobalVariable(lua_State *L, const char *where)
 {
@@ -202,7 +173,7 @@ l_cmd_setvar(lua_State *L)
 	return 0;
 }
 
-// A float is stored in a variable as its bits, the way the byte code keeps them.
+// A float is kept in a variable as its bits, the way the byte code kept it.
 static int
 l_cmd_getfloatvar(lua_State *L)
 {

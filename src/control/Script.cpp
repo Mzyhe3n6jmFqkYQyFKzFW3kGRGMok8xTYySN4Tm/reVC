@@ -615,8 +615,15 @@ bool CStuckCarCheck::HasCarBeenStuckForAWhile(int32 id)
 	return false;
 }
 
+bool CRunningScript::s_directCommand;
+const char *CRunningScript::s_directText;
+
 void CRunningScript::CollectParameters(uint32* pIp, int16 total)
 {
+	// a command called from Lua already has its arguments in ScriptParams
+	if(s_directCommand)
+		return;
+
 	for (int16 i = 0; i < total; i++){
 		uint16 varIndex;
 		switch (CTheScripts::Read1ByteFromScript(pIp))
@@ -673,6 +680,10 @@ int32 CRunningScript::CollectNextParameterWithoutIncreasingPC(uint32 ip)
 
 void CRunningScript::StoreParameters(uint32* pIp, int16 number)
 {
+	// and its results stay in ScriptParams, where the caller reads them
+	if(s_directCommand)
+		return;
+
 	for (int16 i = 0; i < number; i++){
 		switch (CTheScripts::Read1ByteFromScript(pIp)) {
 		case ARGUMENT_GLOBALVAR:
@@ -1005,11 +1016,17 @@ void CRunningScript::Process()
 
 int8 CRunningScript::ProcessOneCommand()
 {
-	int8 retval = -1;
-	++CTheScripts::CommandsExecuted;
 	int32 command = (uint16)CTheScripts::Read2BytesFromScript(&m_nIp);
 	m_bNotFlag = (command & 0x8000);
-	command &= 0x7FFF;
+	return ExecuteCommand(command & 0x7FFF);
+}
+
+// The command bodies, without the byte code: the opcode is already known and
+// its arguments are where the body looks for them.
+int8 CRunningScript::ExecuteCommand(int32 command)
+{
+	int8 retval = -1;
+	++CTheScripts::CommandsExecuted;
 #ifdef USE_ADVANCED_SCRIPT_DEBUG_OUTPUT
 	LogBeforeProcessingCommand(command);
 #endif

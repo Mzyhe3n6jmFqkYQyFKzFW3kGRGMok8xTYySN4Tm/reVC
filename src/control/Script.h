@@ -312,6 +312,18 @@ public:
 	void Init();
 	void Process();
 
+	// One command, with the arguments already in ScriptParams and the results
+	// left there. This is what the Lua side calls: no byte code is read.
+	int8 ExecuteCommand(int32 command);
+
+	// While this is set, CollectParameters and StoreParameters do nothing: the
+	// arguments are in ScriptParams already and the results stay there. Only
+	// set for the length of one Lua command call.
+	static bool s_directCommand;
+	// The text key of the command being run directly, for the commands that read
+	// a string out of the byte code.
+	static const char *s_directText;
+
 	void RemoveScriptFromList(CRunningScript**);
 	void AddScriptToList(CRunningScript**);
 
@@ -517,6 +529,12 @@ public:
 		strncpy(buf, (const char*)&CTheScripts::ScriptSpace[*pIp], KEY_LENGTH_IN_SCRIPT);
 	}
 	static wchar* GetTextByKeyFromScript(uint32* pIp) {
+		if(CRunningScript::s_directCommand){
+			// a command called from Lua: the key came with the call, not from
+			// the stream
+			const char *key = CRunningScript::s_directText ? CRunningScript::s_directText : "";
+			return TheText.Get(key);
+		}
 		wchar* text = TheText.Get((const char*)&CTheScripts::ScriptSpace[*pIp]);
 		*pIp += KEY_LENGTH_IN_SCRIPT;
 		return text;
