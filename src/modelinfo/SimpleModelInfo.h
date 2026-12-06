@@ -50,8 +50,8 @@ public:
 	float GetLargestLodDistance(void);
 	RpAtomic *GetAtomicFromDistance(float dist);
 	RpAtomic *GetFirstAtomicFromDistance(float dist);
-	void FindRelatedModel(int32 minID, int32 maxID);
-	void SetupBigBuilding(int32 minID, int32 maxID);
+	void FindRelatedModel(const int32 *slots, int32 count);
+	void SetupBigBuilding(const int32 *slots, int32 count);
 
 	void SetNumAtomics(int n) { m_numAtomics = n; }
 	CSimpleModelInfo *GetRelatedModel(void){

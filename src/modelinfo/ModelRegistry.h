@@ -32,9 +32,10 @@ public:
 	// Which file the next definitions come from, for the dump.
 	static void SetSource(const char *path);
 	static int32 Find(const char *name);
-	// The slot a definition declared `declared` in the file being read lives
-	// in. Sections after the definition (2dfx) name the model by its declared
-	// number, which is not where it lives any more when it had to move.
+	// The slot the model that this mod declared as `declared` lives in, or -1.
+	// Data that names a model by its declared number instead of by name (2dfx
+	// lines, and IPL lines with no name at all) is resolved through this, so a
+	// model that had to move is still found by the number its own author used.
 	static int32 SlotFor(int32 declared);
 	static const char *NameOf(int32 slot);
 	// Which mod (or "base") a definition came from.

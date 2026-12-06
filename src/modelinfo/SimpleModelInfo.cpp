@@ -157,12 +157,11 @@ CSimpleModelInfo::GetFirstAtomicFromDistance(float dist)
 }
 
 void
-CSimpleModelInfo::FindRelatedModel(int32 minID, int32 maxID)
+CSimpleModelInfo::FindRelatedModel(const int32 *slots, int32 count)
 {
-	int i;
 	CBaseModelInfo *mi;
-	for(i = minID; i <= maxID; i++){
-		mi = CModelInfo::GetModelInfo(i);
+	for(int32 i = 0; i < count; i++){
+		mi = CModelInfo::GetModelInfo(slots[i]);
 		if(mi && mi != this &&
 		   !CGeneral::faststrcmp(GetModelName()+3, mi->GetModelName()+3)){
 			assert(mi->IsSimple());
@@ -175,12 +174,12 @@ CSimpleModelInfo::FindRelatedModel(int32 minID, int32 maxID)
 #define NEAR_DRAW_DIST 0.0f	// 100.0f in liberty city
 
 void
-CSimpleModelInfo::SetupBigBuilding(int32 minID, int32 maxID)
+CSimpleModelInfo::SetupBigBuilding(const int32 *slots, int32 count)
 {
 	CSimpleModelInfo *related;
 	if(m_lodDistances[0] > LOD_DISTANCE && GetRelatedModel() == nil){
 		m_isBigBuilding = 1;
-		FindRelatedModel(minID, maxID);
+		FindRelatedModel(slots, count);
 		related = GetRelatedModel();
 		if(related){
 			m_lodDistances[2] = related->GetLargestLodDistance()/TheCamera.LODDistMultiplier;

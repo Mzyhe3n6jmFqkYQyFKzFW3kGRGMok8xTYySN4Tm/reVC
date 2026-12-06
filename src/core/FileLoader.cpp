@@ -831,8 +831,7 @@ struct ObjectTypesState
 	int pathIndex;
 	int id;
 	int pathType;
-	int minID;
-	int maxID;
+	std::vector<int32> slots;	// what this file defined, for the LOD pairing
 };
 
 static void
@@ -858,13 +857,13 @@ LoadObjectTypesFile(int fd, ObjectTypesState &st)
 		}else switch(st.section){
 		case OT_OBJS:
 			st.id = CFileLoader::LoadObject(line);
-			if(st.id > st.maxID) st.maxID = st.id;
-			if(st.id < st.minID) st.minID = st.id;
+			if(st.id >= 0)
+				st.slots.push_back(st.id);
 			break;
 		case OT_TOBJ:
 			st.id = CFileLoader::LoadTimeObject(line);
-			if(st.id > st.maxID) st.maxID = st.id;
-			if(st.id < st.minID) st.minID = st.id;
+			if(st.id >= 0)
+				st.slots.push_back(st.id);
 			break;
 		case OT_WEAP:
 			CFileLoader::LoadWeaponObject(line);
@@ -911,8 +910,6 @@ CFileLoader::LoadObjectTypes(const char *filename)
 	st.pathIndex = -1;
 	st.id = -1;
 	st.pathType = 0;
-	st.minID = INT32_MAX;
-	st.maxID = -1;
 
 	debug("Loading object types from %s...\n", filename);
 
@@ -962,11 +959,13 @@ CFileLoader::LoadObjectTypes(const char *filename)
 		CFileMgr::CloseFile(fd);
 	}
 
-	// big building range over the whole file, mods included
-	for(int id = st.minID; id <= st.maxID; id++){
-		CSimpleModelInfo *mi = (CSimpleModelInfo*)CModelInfo::GetModelInfo(id);
+	// Big buildings are paired with their LOD by name, over the models this file
+	// defined. It used to be done over an id range, which stopped working when a
+	// model could end up in a slot that is not inside the range of its own file.
+	for(size_t i = 0; i < st.slots.size(); i++){
+		CSimpleModelInfo *mi = (CSimpleModelInfo*)CModelInfo::GetModelInfo(st.slots[i]);
 		if(mi && mi->IsBuilding())
-			mi->SetupBigBuilding(st.minID, st.maxID);
+			mi->SetupBigBuilding(st.slots.empty() ? nil : &st.slots[0], (int32)st.slots.size());
 	}
 }
 
@@ -1319,7 +1318,9 @@ CFileLoader::Load2dEffect(const char *line)
 
 	// the 2dfx section names its model by the number it was defined with, which
 	// is not where it lives when the registry had to move it
-	id = CModelRegistry::SlotFor(id);
+	int32 mapped = CModelRegistry::SlotFor(id);
+	if(mapped >= 0)
+		id = mapped;
 	mi = CModelInfo::GetModelInfo(id);
 	if(mi == nil){
 		// an effect for a model this install does not define: dropping it is
@@ -1780,6 +1781,9 @@ CFileLoader::LoadScene(const char *filename)
 		scene.source = resolved;
 		scene.stamp = SceneStamp(resolved);
 	}
+	// the instances in this file are resolved against what the same mod
+	// declared, so the registry has to know which mod that is
+	CModelRegistry::SetSource(scene.source.empty() ? filename : scene.source.c_str());
 	s_recording = &scene;
 
 	debug("Creating objects from %s...\n", filename);
@@ -1873,11 +1877,14 @@ CFileLoader::LoadObjectInstance(const char *line)
 		area = 0;
 	}
 
-	// The line carries the name of the model next to the number it was placed
-	// with, and the number is only a wish: the registry knows which slot the
-	// name really lives in. This is what keeps a map on its own models when
-	// another mod was given the same ids.
-	int32 slot = CModelRegistry::Find(name);
+	// An IPL belongs to the same mod as the IDE that defined the models, and
+	// that IDE already said which slot each of its numbers means: ask for the
+	// number first. Only when this mod never declared that number is the name
+	// used, and only when there is no such name either does the number stand
+	// for a slot of its own (a vanilla line, or a mod that ships no IDE).
+	int32 slot = CModelRegistry::SlotFor(id);
+	if(slot < 0)
+		slot = CModelRegistry::Find(name);
 	if(slot < 0)
 		slot = id;
 	else if(slot != id){

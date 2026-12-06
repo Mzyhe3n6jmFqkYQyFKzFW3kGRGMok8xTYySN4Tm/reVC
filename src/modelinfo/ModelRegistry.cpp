@@ -23,11 +23,11 @@ struct Entry
 };
 
 std::unordered_map<std::string, int32> s_byName;	// lower case name -> slot
-std::map<std::string, int32> s_byDeclared;		// source + declared id -> slot
+std::map<std::string, int32> s_byDeclared;		// owner + declared id -> slot
 std::map<int32, Entry> s_bySlot;
 std::string s_source;
 std::string s_owner = "base";
-int32 s_nextFree;
+int32 s_nextHigh;	// moved models come from the top, see Allocate
 int32 s_moved;
 int32 s_foreign;
 
@@ -80,20 +80,25 @@ SlotOwnerName(int32 slot)
 	return it == s_bySlot.end() ? "a model from the base game" : it->second.name.c_str();
 }
 
+// A model that has to move gets the highest free id, not the next one in the
+// middle: another mod can place models by bare id with no name at all (an IPL
+// line like `4847, , 0, x, y, z`), and a hole in the middle is exactly where it
+// expects a model of its own. Moving onto one makes that mod place this model.
 int32
 Allocate(int32 declared)
 {
-	int32 start = declared + 1;
-	if(start < NUM_DEFAULT_MODELS)
-		start = NUM_DEFAULT_MODELS;
-	if(s_nextFree > start)
-		start = s_nextFree;
-	for(int32 slot = start; slot < gModelInfoSize; slot++){
+	if(s_nextHigh <= 0)
+		s_nextHigh = gModelInfoSize - 1;
+	for(int32 slot = s_nextHigh; slot >= NUM_DEFAULT_MODELS; slot--){
 		if(!IsTaken(slot)){
-			s_nextFree = slot + 1;
+			s_nextHigh = slot - 1;
 			return slot;
 		}
 	}
+	// no room at the top, look next to where it wanted to be
+	for(int32 slot = declared + 1; slot < gModelInfoSize; slot++)
+		if(!IsTaken(slot))
+			return slot;
 	return -1;
 }
 
@@ -118,12 +123,27 @@ CModelRegistry::Reserve(const char *name, int32 declared, int32 type)
 				e.owner = s_owner;
 			return it->second;
 		}
-		// Defined at another id. Renumbering a model that already exists would
-		// change every placement of it in the world, so the existing definition
-		// stays and this line is dropped.
+		// The same name at another number. A map does this to get a model of
+		// its own out of one the game already has (a lamppost model with a sign
+		// texture on it). It becomes a model of its own; replacing the existing
+		// one would change every placement of it in the world.
+		std::map<int32, Entry>::iterator alias = s_bySlot.find(declared);
+		if(alias != s_bySlot.end())
+			return Normalise(alias->second.name.c_str()) == key ? declared : -1;
+		if(declared >= 0 && !IsTaken(declared)){
+			Entry &created = s_bySlot[declared];
+			created.name = name;
+			created.source = s_source;
+			created.owner = s_owner;
+			created.type = type;
+			created.reported = true;
+			s_byName[key] = it->second;	// by name it is still the first one
+			s_byDeclared[s_owner + "#" + std::to_string(declared)] = declared;
+			return declared;
+		}
 		if(!e.reported){
 			e.reported = true;
-			debug("models: %s already exists as id %d; the definition at %d is ignored\n",
+			debug("models: %s already exists as id %d, and id %d belongs to another model; keeping the first\n",
 			      name, it->second, declared);
 		}
 		return -1;
@@ -151,7 +171,6 @@ CModelRegistry::Reserve(const char *name, int32 declared, int32 type)
 				e2.type = type2;
 				e2.reported = true;
 				s_byName[Normalise(squatterName.c_str())] = moved;
-				s_nextFree = Max(s_nextFree, moved + 1);
 				debug("models: %s is a mod model on vanilla id %d; moving it to %d for %s\n",
 				      squatterName.c_str(), declared, moved, name);
 			}else
@@ -171,8 +190,8 @@ CModelRegistry::Reserve(const char *name, int32 declared, int32 type)
 		      name, wanted, SlotOwnerName(wanted), slot);
 	}
 
-	if(s_nextFree <= slot)
-		s_nextFree = slot + 1;
+	if(s_nextHigh >= slot)
+		s_nextHigh = slot - 1;
 
 	Entry &e = s_bySlot[slot];
 	e.name = name;
@@ -181,11 +200,7 @@ CModelRegistry::Reserve(const char *name, int32 declared, int32 type)
 	e.type = type;
 	e.reported = false;
 	s_byName[key] = slot;
-	if(slot != declared){
-		char buf[32];
-		snprintf(buf, sizeof(buf), "#%d", declared);
-		s_byDeclared[s_source + buf] = slot;
-	}
+	s_byDeclared[s_owner + "#" + std::to_string(declared)] = slot;
 	return slot;
 }
 
@@ -193,11 +208,10 @@ int32
 CModelRegistry::SlotFor(int32 declared)
 {
 	if(declared < 0)
-		return declared;
-	char buf[32];
-	snprintf(buf, sizeof(buf), "#%d", declared);
-	std::map<std::string, int32>::const_iterator it = s_byDeclared.find(s_source + buf);
-	return it == s_byDeclared.end() ? declared : it->second;
+		return -1;
+	std::map<std::string, int32>::const_iterator it =
+		s_byDeclared.find(s_owner + "#" + std::to_string(declared));
+	return it == s_byDeclared.end() ? -1 : it->second;
 }
 
 void
@@ -303,7 +317,7 @@ CModelRegistry::Reset(void)
 	s_bySlot.clear();
 	s_byDeclared.clear();
 	s_source.clear();
-	s_nextFree = NUM_DEFAULT_MODELS;
+	s_nextHigh = gModelInfoSize - 1;
 	s_moved = 0;
 	s_foreign = 0;
 }
