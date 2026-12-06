@@ -536,53 +536,42 @@ CShadows::StoreShadowForVehicle(CVehicle *pCar, VEH_SHD_TYPE type)
 			
 			float size = 1.0f;
 			
-			switch ( pCar->GetModelIndex() )
+			int32 _mi = pCar->GetModelIndex();
+			if (_mi == MI_PIZZABOY || _mi == MI_PCJ600 || _mi == MI_FAGGIO)
 			{
-				case MI_PIZZABOY:
-				case MI_PCJ600:
-				case MI_FAGGIO:
 				{
 					fVehicleHeight *= 1.2f;
 					size = 0.05f;
-					break;
 				}
-
-				case MI_ANGEL:
-				case MI_FREEWAY:
-				case MI_SANCHEZ:
+			}
+			else if (_mi == MI_ANGEL || _mi == MI_FREEWAY || _mi == MI_SANCHEZ)
+			{
 				{
 					fVehicleHeight *= 1.5f;
 					size *= 0.03f;
-					break;
 				}
-
-				case MI_HUNTER:
-				case MI_SEASPAR:
-				case MI_SPARROW:
-				case MI_MAVERICK:
-				case MI_VCNMAV:
-				case MI_POLMAV:
+			}
+			else if (_mi == MI_HUNTER || _mi == MI_SEASPAR || _mi == MI_SPARROW || _mi == MI_MAVERICK || _mi == MI_VCNMAV || _mi == MI_POLMAV)
+			{
 				{
 					fVehicleWidth *= 3.0f;
 					fVehicleHeight *= 1.4f;
 					size *= 0.5f;
-					break;
 				}
-
-				case MI_RCGOBLIN:
-				case MI_RCRAIDER:
+			}
+			else if (_mi == MI_RCGOBLIN || _mi == MI_RCRAIDER)
+			{
 				{
 					fVehicleHeight *= 1.5f;
 					fVehicleWidth *= 2.0f;
 					size *= 0.2f;
-					break;
 				}
-
-				case MI_DODO:
+			}
+			else if (_mi == MI_DODO)
+			{
 				{
 					fVehicleHeight *= 0.9f;
 					fVehicleWidth *= 0.4f;
-					break;
 				}
 			}
 

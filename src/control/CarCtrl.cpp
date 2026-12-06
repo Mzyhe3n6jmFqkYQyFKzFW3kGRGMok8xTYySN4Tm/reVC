@@ -3301,17 +3301,18 @@ bool CCarCtrl::GenerateOneEmergencyServicesCar(uint32 mi, CVector vecPos)
 	pVehicle->SetPosition(spawnPos);
 	pVehicle->SetMoveSpeed(CVector(0.0f, 0.0f, 0.0f));
 	pVehicle->SetStatus(STATUS_PHYSICS);
-	switch (mi){
-	case MI_FIRETRUCK:
+	int32 _mi = mi;
+	if (_mi == MI_FIRETRUCK)
+	{
 		pVehicle->bIsFireTruckOnDuty = true;
 		++NumFiretrucksOnDuty;
 		CCarAI::AddFiretruckOccupants(pVehicle);
-		break;
-	case MI_AMBULAN:
+	}
+	else if (_mi == MI_AMBULAN)
+	{
 		pVehicle->bIsAmbulanceOnDuty = true;
 		++NumAmbulancesOnDuty;
 		CCarAI::AddAmbulanceOccupants(pVehicle);
-		break;
 	}
 	pVehicle->m_bSirenOrAlarm = true;
 	CWorld::Add(pVehicle);

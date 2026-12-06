@@ -1348,16 +1348,13 @@ cMusicManager::GetNextCarTuning()
 bool8
 cMusicManager::UsesPoliceRadio(CVehicle *veh)
 {
-	switch (veh->GetModelIndex())
+	int32 _mi = veh->GetModelIndex();
+	if (_mi == MI_VCNMAV || _mi == MI_POLMAV || _mi == MI_COASTG || _mi == MI_RHINO || _mi == MI_BARRACKS)
 	{
-	case MI_VCNMAV:
-	case MI_POLMAV:
-	case MI_COASTG:
-	case MI_RHINO:
-	case MI_BARRACKS:
 		return TRUE;
-	case MI_MRWHOOP:
-	case MI_HUNTER:
+	}
+	else if (_mi == MI_MRWHOOP || _mi == MI_HUNTER)
+	{
 		return FALSE;
 	}
 	return veh->UsesSiren();
@@ -1366,9 +1363,9 @@ cMusicManager::UsesPoliceRadio(CVehicle *veh)
 bool8
 cMusicManager::UsesTaxiRadio(CVehicle *veh)
 {
-	switch (veh->GetModelIndex())
+	int32 _mi = veh->GetModelIndex();
+	if (_mi == MI_KAUFMAN)
 	{
-	case MI_KAUFMAN:
 		return CTheScripts::bPlayerHasMetDebbieHarry;
 	}
 	return FALSE;

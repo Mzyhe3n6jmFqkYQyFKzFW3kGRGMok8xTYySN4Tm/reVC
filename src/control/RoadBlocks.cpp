@@ -67,20 +67,21 @@ CRoadBlocks::GenerateRoadBlockCopsForCar(CVehicle* pVehicle, int32 roadBlockType
 		CVector posForZ = pVehicle->GetMatrix() * (fRadius * vecRoadBlockOffets[roadBlockIndex]);
 		int32 modelInfoId = MI_COP;
 		eCopType copType = COP_STREET;
-		switch (pVehicle->GetModelIndex())
+		int32 _mi = pVehicle->GetModelIndex();
+		if (_mi == MI_FBIRANCH)
 		{
-		case MI_FBIRANCH:
 			modelInfoId = MI_FBI;
 			copType = COP_FBI;
-			break;
-		case MI_ENFORCER:
+		}
+		else if (_mi == MI_ENFORCER)
+		{
 			modelInfoId = MI_SWAT;
 			copType = COP_SWAT;
-			break;
-		case MI_BARRACKS:
+		}
+		else if (_mi == MI_BARRACKS)
+		{
 			modelInfoId = MI_ARMY;
 			copType = COP_ARMY;
-			break;
 		}
 		if (!CStreaming::HasModelLoaded(modelInfoId))
 			copType = COP_STREET;

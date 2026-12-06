@@ -4769,14 +4769,12 @@ CPed::GetNearestPassengerDoor(CVehicle *veh, CVector &posToOpen)
 
 	CVehicleModelInfo *vehModel = (CVehicleModelInfo *)CModelInfo::GetModelInfo(veh->GetModelIndex());
 
-	switch (veh->GetModelIndex()) {
-		case MI_BUS:
+	int32 _mi = veh->GetModelIndex();
+	if (_mi == MI_BUS)
+	{
 			m_vehDoor = CAR_DOOR_RF;
 			posToOpen = GetPositionToOpenCarDoor(veh, CAR_DOOR_RF);
 			return true;
-		case MI_RHINO:
-		default:
-			break;
 	}
 
 	CVector2D rfPosDist(999.0f, 999.0f);
