@@ -617,6 +617,8 @@ bool CStuckCarCheck::HasCarBeenStuckForAWhile(int32 id)
 
 bool CRunningScript::s_directCommand;
 const char *CRunningScript::s_directText;
+int32 CRunningScript::s_directOut[18];
+int32 CRunningScript::s_directOutAt;
 
 void CRunningScript::CollectParameters(uint32* pIp, int16 total)
 {
@@ -657,6 +659,13 @@ void CRunningScript::CollectParameters(uint32* pIp, int16 total)
 
 int32 CRunningScript::CollectNextParameterWithoutIncreasingPC(uint32 ip)
 {
+	if(s_directCommand){
+		// a command called from Lua: the result slot is empty, and nothing is
+		// read from the byte code
+		if(s_directOutAt < 18)
+			return s_directOut[s_directOutAt++];
+		return 0;
+	}
 	uint32* pIp = &ip;
 	switch (CTheScripts::Read1ByteFromScript(pIp))
 	{

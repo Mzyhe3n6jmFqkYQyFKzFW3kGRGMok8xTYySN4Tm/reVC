@@ -15,6 +15,8 @@ void OpenGameAPI(lua_State *L);
 void OpenOpcodeAPI(lua_State *L);
 // Writes the opcode table the converter reads (id name cond args | results).
 void DumpOpcodeTable(const char *path);
+// Logs every Cmd call, for following a converted script.
+void SetOpcodeTrace(bool on);
 
 class CLuaVM
 {

@@ -323,6 +323,11 @@ public:
 	// The text key of the command being run directly, for the commands that read
 	// a string out of the byte code.
 	static const char *s_directText;
+	// What the result slots hold. A few commands look at the variable a result
+	// goes into (a blip that is replaced, a handle that is reused) instead of
+	// going through StoreParameters; for a Lua call the slot starts empty.
+	static int32 s_directOut[18];
+	static int32 s_directOutAt;
 
 	void RemoveScriptFromList(CRunningScript**);
 	void AddScriptToList(CRunningScript**);

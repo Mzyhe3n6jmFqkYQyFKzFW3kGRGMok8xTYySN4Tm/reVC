@@ -64,6 +64,16 @@ struct OpcodeInfo
 static CRunningScript s_script;
 static bool s_scriptReady;
 
+// Every Cmd call in the log, for finding where a converted script stops or
+// hangs. Off unless asked for: a converted script makes a thousand calls.
+static bool s_trace;
+
+void
+SetOpcodeTrace(bool on)
+{
+	s_trace = on;
+}
+
 static const OpcodeInfo *
 FindOpcode(const char *name)
 {
@@ -87,6 +97,8 @@ l_cmd_call(lua_State *L)
 	}
 
 	memset(ScriptParams, 0, sizeof(int32) * 32);
+	memset(CRunningScript::s_directOut, 0, sizeof(CRunningScript::s_directOut));
+	CRunningScript::s_directOutAt = 0;
 	CRunningScript::s_directText = nil;
 
 	int32 arg = 1;
@@ -103,6 +115,8 @@ l_cmd_call(lua_State *L)
 		}
 	}
 
+	if(s_trace)
+		debug("cmd: %s\n", info->name);
 	CRunningScript::s_directCommand = true;
 	s_script.m_bNotFlag = false;
 	s_script.m_bCondResult = false;

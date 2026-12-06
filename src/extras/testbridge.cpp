@@ -453,6 +453,9 @@ RunCommand(char *line)
 			else debug("testbridge: no hold called %s\n", what);
 			debug("testbridge: hold %s %s\n", what, state);
 		}
+	}else if(strncmp(line, "cmdtrace", 8) == 0){
+		SetOpcodeTrace(strcmp(line + 9, "on") == 0);
+		debug("testbridge: cmd trace %s\n", line + 9);
 	}else if(strcmp(line, "opcodes") == 0){
 		// the table the converter reads, with the numbers this build gives them
 		char path[FILEMGR_PATH_SIZE];
