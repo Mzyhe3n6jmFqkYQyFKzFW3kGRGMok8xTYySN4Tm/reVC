@@ -240,6 +240,108 @@ function Cmd.GET_PLAYER_COORDINATES(player)
     return Player.coords(player)
 end
 Cmd.ported.GET_PLAYER_COORDINATES = true
+
+-- Characters and vehicles: the handle the opcodes use is a pool slot, and the
+-- object API already turns one into an object, so these are a lookup and a
+-- method call. An invalid handle returns nothing instead of crashing.
+function Cmd.GET_CHAR_COORDINATES(handle)
+    local ped = Game.ped(handle)
+    if ped == nil then return 0.0, 0.0, 0.0 end
+    local p = ped:getPosition()
+    return p.x, p.y, p.z
+end
+Cmd.ported.GET_CHAR_COORDINATES = true
+
+function Cmd.SET_CHAR_COORDINATES(handle, x, y, z)
+    local ped = Game.ped(handle)
+    if ped ~= nil then ped:setPosition(x, y, z) end
+end
+Cmd.ported.SET_CHAR_COORDINATES = true
+
+function Cmd.GET_CHAR_HEADING(handle)
+    local ped = Game.ped(handle)
+    if ped == nil then return 0.0 end
+    return ped:getHeading()
+end
+Cmd.ported.GET_CHAR_HEADING = true
+
+function Cmd.SET_CHAR_HEADING(handle, heading)
+    local ped = Game.ped(handle)
+    if ped ~= nil then ped:setHeading(heading) end
+end
+Cmd.ported.SET_CHAR_HEADING = true
+
+function Cmd.GET_CHAR_HEALTH(handle)
+    local ped = Game.ped(handle)
+    if ped == nil then return 0 end
+    return math.floor(ped:getHealth())
+end
+Cmd.ported.GET_CHAR_HEALTH = true
+
+function Cmd.SET_CHAR_HEALTH(handle, health)
+    local ped = Game.ped(handle)
+    if ped ~= nil then ped:setHealth(health) end
+end
+Cmd.ported.SET_CHAR_HEALTH = true
+
+function Cmd.GET_CHAR_ARMOUR(handle)
+    local ped = Game.ped(handle)
+    if ped == nil then return 0 end
+    return math.floor(ped:getArmour())
+end
+Cmd.ported.GET_CHAR_ARMOUR = true
+
+function Cmd.SET_CHAR_ARMOUR(handle, armour)
+    local ped = Game.ped(handle)
+    if ped ~= nil then ped:setArmour(armour) end
+end
+Cmd.ported.SET_CHAR_ARMOUR = true
+
+function Cmd.IS_CHAR_IN_CAR(handle)
+    local ped = Game.ped(handle)
+    return ped ~= nil and ped:isInVehicle()
+end
+Cmd.ported.IS_CHAR_IN_CAR = true
+
+function Cmd.GET_CAR_COORDINATES(handle)
+    local car = Game.vehicle(handle)
+    if car == nil then return 0.0, 0.0, 0.0 end
+    local p = car:getPosition()
+    return p.x, p.y, p.z
+end
+Cmd.ported.GET_CAR_COORDINATES = true
+
+function Cmd.SET_CAR_COORDINATES(handle, x, y, z)
+    local car = Game.vehicle(handle)
+    if car ~= nil then car:setPosition(x, y, z) end
+end
+Cmd.ported.SET_CAR_COORDINATES = true
+
+function Cmd.GET_CAR_HEADING(handle)
+    local car = Game.vehicle(handle)
+    if car == nil then return 0.0 end
+    return car:getHeading()
+end
+Cmd.ported.GET_CAR_HEADING = true
+
+function Cmd.SET_CAR_HEADING(handle, heading)
+    local car = Game.vehicle(handle)
+    if car ~= nil then car:setHeading(heading) end
+end
+Cmd.ported.SET_CAR_HEADING = true
+
+function Cmd.GET_CAR_HEALTH(handle)
+    local car = Game.vehicle(handle)
+    if car == nil then return 0 end
+    return math.floor(car:getHealth())
+end
+Cmd.ported.GET_CAR_HEALTH = true
+
+function Cmd.SET_CAR_HEALTH(handle, health)
+    local car = Game.vehicle(handle)
+    if car ~= nil then car:setHealth(health) end
+end
+Cmd.ported.SET_CAR_HEALTH = true
 Cmd.ported.CLEAR_THIS_BIG_PRINT = true
 Cmd.ported.REMOVE_BLIP = true
 Cmd.ported.CHANGE_BLIP_SCALE = true

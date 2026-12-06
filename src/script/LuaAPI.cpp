@@ -264,6 +264,20 @@ l_ped_setpos(lua_State *L)
 }
 
 static int
+l_ped_heading(lua_State *L)
+{
+	lua_pushnumber(L, ToPed(L, 1)->GetForward().Heading());
+	return 1;
+}
+
+static int
+l_ped_setheading(lua_State *L)
+{
+	ToPed(L, 1)->SetHeading((float)luaL_checknumber(L, 2));
+	return 0;
+}
+
+static int
 l_ped_health(lua_State *L)
 {
 	lua_pushnumber(L, ToPed(L, 1)->m_fHealth);
@@ -429,6 +443,24 @@ l_game_createvehicle(lua_State *L)
 	CWorld::Add(veh);
 
 	PushVehicle(L, veh);
+	return 1;
+}
+
+// The handle of an object: the number the script opcodes and a converted
+// script pass around. It is not the pool slot, it is what GetIndex gives, which
+// is what the object API packs into its userdata.
+static int
+l_game_handle(lua_State *L)
+{
+	if(luaL_testudata(L, 1, LUA_VEHICLE) != nil){
+		lua_pushinteger(L, CPools::GetVehiclePool()->GetIndex(ToVehicle(L, 1)));
+		return 1;
+	}
+	if(luaL_testudata(L, 1, LUA_PED) != nil){
+		lua_pushinteger(L, CPools::GetPedPool()->GetIndex(ToPed(L, 1)));
+		return 1;
+	}
+	lua_pushnil(L);
 	return 1;
 }
 
@@ -656,6 +688,8 @@ OpenGameAPI(lua_State *L)
 		{ "__gc",		l_ped_gc },
 		{ "getPosition",	l_ped_pos },
 		{ "setPosition",	l_ped_setpos },
+		{ "getHeading",		l_ped_heading },
+		{ "setHeading",		l_ped_setheading },
 		{ "getHealth",		l_ped_health },
 		{ "setHealth",		l_ped_sethealth },
 		{ "getArmour",		l_ped_armour },
@@ -678,6 +712,7 @@ OpenGameAPI(lua_State *L)
 	REG("player",			l_game_player);
 	REG("createVehicle",		l_game_createvehicle);
 	REG("vehicle",			l_game_vehicle);
+	REG("handle",			l_game_handle);
 	REG("ped",			l_game_ped);
 	REG("getClock",			l_game_clock);
 	REG("setClock",			l_game_setclock);

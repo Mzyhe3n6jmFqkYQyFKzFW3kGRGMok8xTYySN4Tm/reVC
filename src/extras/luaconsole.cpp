@@ -88,6 +88,9 @@ CLuaConsole::AddError(const char *where, const char *message)
 	char text[600];
 	snprintf(text, sizeof(text), "%s%s%s", where ? where : "",
 	         where && where[0] ? ": " : "", message ? message : "");
+	// the console window is not the only reader: what happens in a test run
+	// has to reach the log as well
+	debug("lua error: %s\n", text);
 	Push(text, true);
 }
 
