@@ -255,6 +255,15 @@ CModelInfo::AddVehicleModel(int id)
 	return modelinfo;
 }
 
+void
+CModelInfo::MoveModelInfo(int from, int to)
+{
+	if(ms_modelInfoPtrs == nil || from < 0 || to < 0 || from >= gModelInfoSize || to >= gModelInfoSize)
+		return;
+	ms_modelInfoPtrs[to] = ms_modelInfoPtrs[from];
+	ms_modelInfoPtrs[from] = nil;
+}
+
 CBaseModelInfo*
 CModelInfo::GetModelInfo(const char *name, int *id)
 {

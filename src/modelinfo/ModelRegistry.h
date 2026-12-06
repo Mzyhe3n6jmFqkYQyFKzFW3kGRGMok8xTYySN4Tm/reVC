@@ -14,6 +14,15 @@
 // slot for the whole session, so a reload (or turning a mod off and on) puts
 // the same model back in the same place and the entities that already exist do
 // not have to be touched.
+// One vanilla model: the id the engine gives it and the name the data uses.
+struct VanillaModelName
+{
+	int32 id;
+	const char *name;
+};
+extern const VanillaModelName gVanillaModelNames[];
+extern const int32 gNumVanillaModelNames;
+
 class CModelRegistry
 {
 public:
@@ -28,10 +37,19 @@ public:
 	// number, which is not where it lives any more when it had to move.
 	static int32 SlotFor(int32 declared);
 	static const char *NameOf(int32 slot);
+	// Which mod (or "base") a definition came from.
+	static const char *OwnerOfSlot(int32 slot);
+	static const char *Owner(void);
+	// Instances that end up on a model from another mod than their own file.
+	static int32 Foreign(void);
 	static const char *SourceOf(int32 slot);
 	static int32 Count(void);
 	// How many definitions had to be moved away from their declared id.
 	static int32 Moved(void);
+	// Checks that every vanilla id still holds the model the code thinks it
+	// does. A map that renumbers a vanilla model would make every `MI_*` label
+	// in the engine point at another model, so this has to be visible.
+	static int32 VerifyVanilla(void);
 	static void Dump(void);
 	static void Reset(void);
 };

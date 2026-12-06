@@ -56,6 +56,9 @@ public:
 	// kind of model, so a reloaded IDE can define the id again without taking a
 	// new store slot. False when the id is empty or holds another kind.
 	static bool ReuseModelInfo(int id, ModelInfoType type);
+	// Hands the model info at `from` to `to` and empties `from`. The registry
+	// uses it when a mod has taken a slot a base game definition needs.
+	static void MoveModelInfo(int from, int to);
 	static CColModel *GetColModel(int id){
 		if(ms_modelInfoPtrs == nil)
 			return nil;
