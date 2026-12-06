@@ -1250,6 +1250,23 @@ CStreaming::RequestModel(int32 id, int32 flags)
 				mi->m_alpha = 255;
 		}
 
+		// A model can be in memory while the anim block it needs is not. The ped
+		// startup pass drops the bike blocks after reading their offsets, and a
+		// reload can bring a model back without its file. Asking for a loaded
+		// model has to bring the block in too, or a rider drives with no riding
+		// animation and stands on the bike playing the idle.
+		if(id < STREAM_OFFSET_TXD){
+			CBaseModelInfo *loaded = CModelInfo::GetModelInfo(id);
+			if(loaded != nil){
+				int32 anim = loaded->GetAnimFileIndex();
+				if(anim >= 0 && anim < ms_maxAnimBlocks && !HasAnimLoaded(anim)){
+					debug("streaming: %s is loaded but its anim block %s is not, asking for it\n",
+					      loaded->GetModelName(), CAnimManager::GetAnimationBlock(anim)->name);
+					RequestAnim(anim, STREAMFLAGS_DEPENDENCY);
+				}
+			}
+		}
+
 		// reinsert into list
 		if(ms_aInfoForModel[id].m_next){
 			ms_aInfoForModel[id].RemoveFromList();
@@ -1275,18 +1292,6 @@ CStreaming::RequestModel(int32 id, int32 flags)
 
 		ms_aInfoForModel[id].m_loadState = STREAMSTATE_INQUEUE;
 		ms_aInfoForModel[id].m_flags = flags;
-	}else if(ms_aInfoForModel[id].m_loadState == STREAMSTATE_LOADED && id < STREAM_OFFSET_TXD){
-		// A model can gain its anim file after it was first loaded - the IDE that
-		// defines it is read again on a reload, and a name only becomes a block
-		// index once the blocks are registered. Asking for the model again has to
-		// bring the block in, or a ped whose model is already there would drive
-		// with animations that were never loaded.
-		CBaseModelInfo *mi = CModelInfo::GetModelInfo(id);
-		if(mi != nil){
-			int32 anim = mi->GetAnimFileIndex();
-			if(anim != -1 && !HasAnimLoaded(anim))
-				RequestAnim(anim, STREAMFLAGS_DEPENDENCY);
-		}
 	}
 }
 
