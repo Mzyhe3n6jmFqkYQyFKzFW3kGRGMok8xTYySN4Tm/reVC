@@ -125,7 +125,21 @@ CClumpModelInfo::ConvertAnimFileIndex(void)
 		return;
 	}
 	int32 index = CAnimManager::GetAnimationBlockIndex(m_animFileName);
+	if(index == -1){
+		// The IDEs are read before the image directory is scanned, so the block
+		// table can still be empty on the first ask. Keeping the name lets the
+		// next ask resolve it; caching -1 here left the model without its
+		// animations for good, which is a rider standing on his bike.
+		static int32 reported;
+		if(reported < 8){
+			reported++;
+			debug("anims: %s wants the anim block %s, which is not registered yet\n",
+			      GetModelName(), m_animFileName);
+		}
+		return;
+	}
 	delete[] m_animFileName;
+	m_animFileName = nil;
 	m_animFileIndex = index;
 }
 
@@ -135,8 +149,11 @@ CClumpModelInfo::GetAnimFileIndex(void)
 	// Reading the IDEs writes the anim file names again, and a model can be
 	// asked for its block before the pass that converts them: resolve it now.
 	// The test keeps a small index from being read as a pointer.
-	if(m_animFileIndex != -1 && (uintptr)m_animFileName > 0x10000)
-		ConvertAnimFileIndex();
+	if(m_animFileIndex == -1 || (uintptr)m_animFileName <= 0x10000)
+		return m_animFileIndex;
+	ConvertAnimFileIndex();
+	if((uintptr)m_animFileName > 0x10000)
+		return -1;	// still a name: the block table does not have it yet
 	return m_animFileIndex;
 }
 

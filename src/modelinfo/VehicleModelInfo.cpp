@@ -278,7 +278,18 @@ CVehicleModelInfo::ConvertAnimFileIndex(void)
 		return;
 	}
 	int32 index = CAnimManager::GetAnimationBlockIndex(m_animFileName);
+	if(index == -1){
+		// see CClumpModelInfo::ConvertAnimFileIndex
+		static int32 reported;
+		if(reported < 8){
+			reported++;
+			debug("anims: %s wants the anim block %s, which is not registered yet\n",
+			      GetModelName(), m_animFileName);
+		}
+		return;
+	}
 	delete[] m_animFileName;
+	m_animFileName = nil;
 	m_animFileIndex = index;
 }
 
@@ -286,8 +297,11 @@ int
 CVehicleModelInfo::GetAnimFileIndex(void)
 {
 	// see CClumpModelInfo::GetAnimFileIndex
-	if(m_animFileIndex != -1 && (uintptr)m_animFileName > 0x10000)
-		ConvertAnimFileIndex();
+	if(m_animFileIndex == -1 || (uintptr)m_animFileName <= 0x10000)
+		return m_animFileIndex;
+	ConvertAnimFileIndex();
+	if((uintptr)m_animFileName > 0x10000)
+		return -1;	// still a name: the block table does not have it yet
 	return m_animFileIndex;
 }
 

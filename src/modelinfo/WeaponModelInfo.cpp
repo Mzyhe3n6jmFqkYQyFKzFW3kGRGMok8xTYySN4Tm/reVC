@@ -29,7 +29,10 @@ CWeaponModelInfo::ConvertAnimFileIndex(void)
 		return;
 	}
 	int32 index = CAnimManager::GetAnimationBlockIndex(m_animFileName);
+	if(index == -1)
+		return;		// keep the name, the block table may fill up later
 	delete[] m_animFileName;
+	m_animFileName = nil;
 	m_animFileIndex = index;
 }
 
@@ -37,8 +40,11 @@ int
 CWeaponModelInfo::GetAnimFileIndex(void)
 {
 	// see CClumpModelInfo::GetAnimFileIndex
-	if(m_animFileIndex != -1 && (uintptr)m_animFileName > 0x10000)
-		ConvertAnimFileIndex();
+	if(m_animFileIndex == -1 || (uintptr)m_animFileName <= 0x10000)
+		return m_animFileIndex;
+	ConvertAnimFileIndex();
+	if((uintptr)m_animFileName > 0x10000)
+		return -1;	// still a name: the block table does not have it yet
 	return m_animFileIndex;
 }
 
