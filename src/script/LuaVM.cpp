@@ -2,6 +2,7 @@
 
 #include "FileMgr.h"
 #include "LuaVM.h"
+#include "luaconsole.h"
 
 extern "C" {
 #include "lua.h"
@@ -100,6 +101,7 @@ LuaLog(lua_State *L)
 		lua_pop(L, 1);
 	}
 	debug("lua: %s\n", text);
+	CLuaConsole::AddLine(text);
 	return 0;
 }
 
@@ -301,9 +303,56 @@ CLuaVM::RunString(const char *chunk, const char *chunkName, const char *logTag)
 		const char *message = lua_tostring(ms_state, -1);
 		snprintf(s_lastError, sizeof(s_lastError), "%s", message ? message : "unknown error");
 		debug("lua: %s: %s\n", logTag ? logTag : "error", s_lastError);
+		CLuaConsole::AddError(logTag, s_lastError);
 		lua_pop(ms_state, 1);
 		return false;
 	}
+	return true;
+}
+
+bool
+CLuaVM::RunConsole(const char *code, char *out, int outSize)
+{
+	if(out != nil && outSize > 0)
+		out[0] = '\0';
+	if(code == nil || code[0] == '\0')
+		return true;
+	if(!Init())
+		return false;
+
+	// an expression is what a console is usually asked for
+	char expression[600];
+	snprintf(expression, sizeof(expression), "return %s", code);
+	int status = luaL_loadbuffer(ms_state, expression, strlen(expression), "console");
+	if(status != LUA_OK){
+		lua_pop(ms_state, 1);
+		status = luaL_loadbuffer(ms_state, code, strlen(code), "console");
+	}
+	if(status == LUA_OK)
+		status = lua_pcall(ms_state, 0, LUA_MULTRET, 0);
+
+	if(status != LUA_OK){
+		const char *message = lua_tostring(ms_state, -1);
+		snprintf(out, outSize, "%s", message ? message : "unknown error");
+		lua_settop(ms_state, 0);
+		return false;
+	}
+
+	size_t used = 0;
+	int results = lua_gettop(ms_state);
+	for(int i = 1; i <= results && used + 2 < (size_t)outSize; i++){
+		size_t len;
+		const char *text = luaL_tolstring(ms_state, i, &len);
+		if(i > 1 && used + 1 < (size_t)outSize)
+			out[used++] = '\t';
+		if(len > (size_t)outSize - used - 1)
+			len = (size_t)outSize - used - 1;
+		memcpy(out + used, text, len);
+		used += len;
+		out[used] = '\0';
+		lua_pop(ms_state, 1);
+	}
+	lua_settop(ms_state, 0);
 	return true;
 }
 

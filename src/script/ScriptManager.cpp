@@ -7,6 +7,7 @@
 #include "FileMgr.h"
 #include "LuaVM.h"
 #include "ScriptManager.h"
+#include "ScriptThreads.h"
 
 // scripts/manifest.toml
 //
@@ -72,7 +73,8 @@ LoadEntry(ScriptEntry &entry)
 	if(IsFolder(entry.path))
 		file = entry.path + "/" + entry.entry;
 
-	if(CLuaVM::RunFile(file.c_str())){
+	// an entry is a thread, not a one-off call: it may wait at the top level
+	if(CScriptThreads::Start(entry.name.c_str(), file.c_str())){
 		entry.loaded = true;
 		debug("scripts: %s loaded from %s (%s, order %d)\n",
 		      entry.name.c_str(), file.c_str(), entry.kind.c_str(), entry.order);
@@ -189,6 +191,7 @@ CScriptManager::Unload(void)
 	// reload knows what to run again.
 	for(size_t i = 0; i < s_scripts.size(); i++)
 		s_scripts[i].loaded = false;
+	CScriptThreads::StopAll();
 	CLuaVM::Shutdown();
 	s_loaded = false;
 }

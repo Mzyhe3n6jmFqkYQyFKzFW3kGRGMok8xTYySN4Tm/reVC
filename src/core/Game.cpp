@@ -66,6 +66,7 @@
 #include "Rubbish.h"
 #include "SceneEdit.h"
 #include "Script.h"
+#include "ScriptThreads.h"
 #include "Shadows.h"
 #include "Skidmarks.h"
 #include "SetPieces.h"
@@ -944,6 +945,9 @@ void CGame::Process(void)
 		PUSH_MEMID(MEMID_SCRIPT);
 		CTheScripts::Process();
 		POP_MEMID();
+
+		// the Lua scripts, driven the same way: each one runs until it waits
+		CScriptThreads::Process();
 
 		CCollision::Update();
 		CScriptPaths::Update();

@@ -29,6 +29,7 @@
 
 #include "imgui.h"
 #include "imgui_rw.h"
+#include "luaconsole.h"
 
 // re3.cpp owns the settings file and the TOML parser.
 bool ReadIniIfExists(const char *cat, const char *key, bool *out);
@@ -1138,6 +1139,7 @@ DebugMenuProcess(void)
 	// We only process some input here
 
 	CPad *pad = CPad::GetPad(0);
+	CLuaConsole::Process();
 	if(CTRLJUSTDOWN('M')){
 		menuOn = !menuOn;
 		if(menuOn){
@@ -1147,7 +1149,9 @@ DebugMenuProcess(void)
 			mouseY = (screenHeight > 0 ? screenHeight : 720) * 0.5f;
 		}
 	}
-	if(!menuOn)
+	// The console takes the mouse and the keys the same way the menu does, so a
+    // script line can be typed without the camera turning or the player walking.
+	if(!menuOn && !CLuaConsole::IsOpen())
 		return;
 
 	// Do not set DisablePlayerControls here. Every car, AI ones included, is
@@ -1281,6 +1285,7 @@ DebugWindowsLoadSettings(void)
 	ReadIniIfExists("Debug", "PlayerWindow", &gbShowPlayerInfo);
 	ReadIniIfExists("Debug", "PlayerX", &sPlayerX);
 	ReadIniIfExists("Debug", "PlayerY", &sPlayerY);
+	CLuaConsole::LoadSettings();
 }
 
 void
@@ -1297,6 +1302,7 @@ DebugWindowsSaveSettings(void)
 	StoreIni("Debug", "PlayerWindow", gbShowPlayerInfo);
 	StoreIni("Debug", "PlayerX", sPlayerX);
 	StoreIni("Debug", "PlayerY", sPlayerY);
+	CLuaConsole::SaveSettings();
 }
 
 template<typename P>
@@ -1402,7 +1408,7 @@ DebugMenuRender(void)
 	ImGuiRW_NewFrame(CTimer::GetFrameDelta(), (float)screenWidth, (float)screenHeight,
 	                 mouseX, mouseY, buttondown[0], buttondown[2], buttondown[1], wheel);
 	// the game draws its own pointer while it is playing
-	ImGui::GetIO().MouseDrawCursor = menuOn;
+	ImGui::GetIO().MouseDrawCursor = menuOn || CLuaConsole::IsOpen();
 
 	if(gbShowMemoryInfo)
 		RenderMemoryInfo();
@@ -1412,6 +1418,7 @@ DebugMenuRender(void)
 	}
 	if(gbShowPlayerInfo)
 		RenderPlayerInfo();
+	CLuaConsole::Render();
 
 	if(menuOn){
 	char title[128];

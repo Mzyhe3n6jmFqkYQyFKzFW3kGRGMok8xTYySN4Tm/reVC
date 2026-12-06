@@ -22,6 +22,9 @@ public:
 	// Runs a chunk. On error the message is logged and false is returned.
 	static bool RunString(const char *chunk, const char *chunkName, const char *logTag);
 	static bool RunFile(const char *name);
+	// Runs one console line: as an expression first (so `1+2` shows 3), then as
+	// a statement. The value, or the error, comes back in `out`.
+	static bool RunConsole(const char *code, char *out, int outSize);
 
 	// Turns a script-relative name into a path under scripts/, or fails when the
 	// name tries to leave it.

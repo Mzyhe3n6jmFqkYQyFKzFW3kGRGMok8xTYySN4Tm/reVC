@@ -1,6 +1,7 @@
 #include "common.h"
 
 #include "LuaVM.h"
+#include "ScriptThreads.h"
 #include "ModelInfo.h"
 #include "ModelRegistry.h"
 #include "Ped.h"
@@ -573,4 +574,9 @@ OpenGameAPI(lua_State *L)
 	#undef REG
 
 	lua_setglobal(L, "Game");
+
+	// wait(ms) gives the frame back to the game; the scheduler resumes the
+	// script after that many milliseconds of game time
+	lua_pushcfunction(L, ScriptWait);
+	lua_setglobal(L, "wait");
 }
