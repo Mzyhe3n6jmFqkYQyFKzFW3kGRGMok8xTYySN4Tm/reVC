@@ -687,11 +687,20 @@ cMusicManager::ServiceGameMode()
 #endif
 						}
 					}
-				} else if (CPad::GetPad(0)->ChangeStationJustDown() && vehicle) {
+				} else if (CPad::GetPad(0)->ChangeStationJustDown() && vehicle
+				           && !CPad::GetPad(0)->GetMouseWheelUp() && !CPad::GetPad(0)->GetMouseWheelDown()) {
+					// A real pad button. The wheel also lands on this pad button
+					// through the binding (wheel up is cycle weapon left by
+					// default), and its notch was already counted above. Letting
+					// it through here added a press for every frame the wheel
+					// state lingered, so one notch jumped several stations - only
+					// forward, because the other wheel direction sets another
+					// button. That is what made the wheel look one way.
 					if (!UsesPoliceRadio(vehicle) && !UsesTaxiRadio(vehicle)) {
 						gNumRetunePresses++;
 						gRetuneCounter = RETUNE_TIME;
 						RadioStaticCounter = 0;
+						debug("radio: pad change station, presses %d\n", gNumRetunePresses);
 					}
 				}
 			}
