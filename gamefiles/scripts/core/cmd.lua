@@ -431,6 +431,13 @@ function Cmd.DELETE_CHAR(handle)
     Script.removePed(handle)
 end
 Cmd.ported.DELETE_CHAR = true
+
+-- CREATE_CHAR stays on the generated table for now. Peds.create is written
+-- (src/script/LuaPeds.cpp) but every test crashed: the script model id goes
+-- through CModelRegistry::ForScript, which expects the id the .scm used, and
+-- with mods moving models a value that is already a slot does not survive it.
+-- It needs a converted mission (which passes script ids) to verify.
+
 Cmd.ported.CLEAR_THIS_BIG_PRINT = true
 Cmd.ported.REMOVE_BLIP = true
 Cmd.ported.CHANGE_BLIP_SCALE = true
