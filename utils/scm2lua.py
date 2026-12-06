@@ -151,6 +151,14 @@ def decode(data, start, end, opcodes):
                 and args[0][1] < 0:
             args[0] = ("int", start + abs(args[0][1]))
 
+        # START_NEW_SCRIPT passes the new script's arguments as a list that
+        # ends with a zero type byte (Script.cpp reads it a byte at a time until
+        # ARGUMENT_END). GOSUB does not: it only jumps.
+        if info.name == "START_NEW_SCRIPT":
+            while at < end and data[at] != 0:
+                _, at = read_arg(data, at)
+            at += 1
+
         # results come after the inputs, as variable slots; Cmd.* returns them
         # instead, so only their names are kept
         outs = []
