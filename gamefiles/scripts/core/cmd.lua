@@ -402,6 +402,18 @@ function Cmd.REMOVE_SPHERE(sphere)
     Script.removeSphere(sphere)
 end
 Cmd.ported.REMOVE_SPHERE = true
+
+-- Objects: created in the world and identified by a pool handle, exactly like
+-- the byte code did.
+function Cmd.CREATE_OBJECT(model, x, y, z)
+    return Objects.create(model, x, y, z)
+end
+Cmd.ported.CREATE_OBJECT = true
+
+function Cmd.DELETE_OBJECT(handle)
+    Objects.remove(handle)
+end
+Cmd.ported.DELETE_OBJECT = true
 Cmd.ported.CLEAR_THIS_BIG_PRINT = true
 Cmd.ported.REMOVE_BLIP = true
 Cmd.ported.CHANGE_BLIP_SCALE = true
