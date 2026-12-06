@@ -147,8 +147,8 @@ def decode(data, start, end, opcodes):
         # A mission script is loaded at the mission area and its own labels are
         # negative offsets from there (Script.cpp: SetIP(SIZE_MAIN_SCRIPT - t)),
         # so a negative jump target is relative to the start of the section.
-        if number in (GOTO, GOTO_IF_FALSE) and args and args[0][0] == "int" \
-                and args[0][1] < 0:
+        if info.name in ("GOTO", "GOTO_IF_FALSE", "GOSUB") and args \
+                and args[0][0] == "int" and args[0][1] < 0:
             args[0] = ("int", start + abs(args[0][1]))
 
         # START_NEW_SCRIPT passes the new script's arguments as a list that
@@ -295,6 +295,11 @@ def emit(commands, name, sections=None, main_offset=None):
     # a condition that is still waiting for its jump
     pending = []
 
+    # offsets, so a GOSUB can find the line it jumps to
+    index_of = {c["offset"]: i for i, c in enumerate(commands)}
+    deferred = []      # subroutine bodies, emitted at the end
+    call_id = [0]
+
     for command in commands:
         info = command["info"]
         if info is None:
@@ -311,6 +316,34 @@ def emit(commands, name, sections=None, main_offset=None):
 
         if command["opcode"] == GOTO:
             out.append("goto %s" % target_label.get(command["args"][0][1], "?"))
+            continue
+
+        # GOSUB: the body is copied out of line, one copy per call, so RETURN
+        # knows where to go back to. A nested one is left as a comment.
+        if info.name == "GOSUB" and command["args"]:
+            target = command["args"][0][1]
+            start = index_of.get(target)
+            if start is None:
+                out.append("-- GOSUB %d: not a command" % target)
+                continue
+            finish = None
+            for j in range(start, len(commands)):
+                if commands[j]["info"] and commands[j]["info"].name == "RETURN":
+                    finish = j
+                    break
+            if finish is None:
+                out.append("-- GOSUB %d: no RETURN" % target)
+                continue
+            call_id[0] += 1
+            number = call_id[0]
+            out.append("goto sub_%d" % number)
+            out.append("::ret_%d::" % number)
+            deferred.append((number, start, finish))
+            continue
+
+        if info.name == "RETURN":
+            # a return outside a copied body is the end of the script
+            out.append("do return end")
             continue
 
         if command["opcode"] == GOTO_IF_FALSE:
@@ -386,6 +419,44 @@ def emit(commands, name, sections=None, main_offset=None):
             continue
 
         out.append(call)
+
+    # the copied subroutine bodies, each with its own labels
+    for number, start, finish in deferred:
+        suffix = "_c%d" % number
+        out.append("")
+        out.append("::sub_%d::" % number)
+        names = {}
+        for j in range(start, finish + 1):
+            offset = commands[j]["offset"]
+            names[offset] = "L%d%s" % (offset, suffix)
+        for j in range(start, finish + 1):
+            command = commands[j]
+            info = command["info"]
+            if info is None:
+                break
+            if command["offset"] in names:
+                out.append("::%s::" % names[command["offset"]])
+            if info.name == "RETURN":
+                out.append("goto ret_%d" % number)
+                continue
+            if command["opcode"] == GOTO:
+                target = command["args"][0][1]
+                out.append("goto %s" % names.get(target, target_label.get(target, "?")))
+                continue
+            if info.name == "GOSUB":
+                out.append("-- GOSUB inside a subroutine is not converted yet")
+                continue
+            args = [arg_text(a, info.inputs[k] if k < len(info.inputs) else OP_INT)
+                    for k, a in enumerate(command["args"])]
+            call = "Cmd.%s(%s)" % (info.name, ", ".join(args))
+            # A copied body is still flat: a condition and the jump it guards,
+            # and the variables a result goes into, are read in the next pass.
+            if info.cond:
+                out.append("-- %s: condition in a subroutine is not converted yet" % info.name)
+            elif info.outputs:
+                out.append("-- %s: result variables in a subroutine are not converted yet" % info.name)
+            else:
+                out.append(call)
 
     # a jump can land past the last command
     for offset in sorted(target_label):
