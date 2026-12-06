@@ -20,6 +20,11 @@ public:
 	static void Process(void);
 	static void Render(void);
 
+	// A window message, forwarded by the platform layer. The console owns the
+	// keyboard while it is open: the game never reads characters, and ImGui
+	// needs them. True when the message belongs to the console.
+	static bool HandleInput(unsigned int message, unsigned long long wParam);
+
 	static void LoadSettings(void);
 	static void SaveSettings(void);
 };

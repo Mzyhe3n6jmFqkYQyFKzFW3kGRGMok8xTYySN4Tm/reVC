@@ -94,6 +94,7 @@ static psGlobalType PsGlobal;
 #include "PCSave.h"
 #include "AnimViewer.h"
 #include "MemoryMgr.h"
+#include "luaconsole.h"
 
 #ifdef PS2_MENU
 #include "MemoryCard.h"
@@ -946,7 +947,12 @@ MainWndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
 	static BOOL noMemory = FALSE;
 	static bool bCursorHidden = false;
 
-	
+	// The Lua console is the only text field the game has, and the game never
+	// reads characters. It gets the keyboard first, and the game does not see
+	// the keys while it is open.
+	if(CLuaConsole::HandleInput(message, wParam))
+		return 0L;
+
 	switch( message )
 	{
 		case WM_SETCURSOR:

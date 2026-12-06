@@ -37,6 +37,63 @@ function Console._dispatch(line)
     return true
 end
 
+-- Completion for the line being typed. The word at the end is completed from
+-- the command names, or from the story names after `story `; anything else has
+-- nothing to offer. Returns the line with the word filled in as far as it is
+-- unambiguous, and every name that matched: two or more means there was a
+-- choice, and the console shows them instead of guessing.
+function Console._complete(line)
+    local head, word = string.match(line, "^(.-)([%w_%-]*)$")
+    if head == nil then
+        return line, {}
+    end
+
+    -- what is already on the line decides what the last word can be
+    local words = {}
+    for word_ in string.gmatch(string.sub(head, 1, -2), "%S+") do
+        words[#words + 1] = word_
+    end
+
+    local names
+    if #words == 0 then
+        names = Console.order
+    elseif #words == 1 and words[1] == "story" then
+        names = {}
+        for _, story in ipairs(Game.stories()) do
+            names[#names + 1] = story.name
+        end
+    else
+        return line, {}
+    end
+
+    local matches = {}
+    for _, name in ipairs(names) do
+        if string.sub(name, 1, #word) == word then
+            matches[#matches + 1] = name
+        end
+    end
+    if #matches == 0 then
+        return line, {}
+    end
+
+    local best = matches[1]
+    for i = 2, #matches do
+        local other = matches[i]
+        local same = 1
+        while same <= #best and same <= #other and string.sub(best, same, same) == string.sub(other, same, same) do
+            same = same + 1
+        end
+        best = string.sub(best, 1, same - 1)
+    end
+
+    -- the only candidate also gets the space, ready for its arguments
+    if #matches == 1 then
+        best = best .. " "
+    end
+
+    return head .. best, matches
+end
+
 function Console.list()
     local names = {}
     for _, name in ipairs(Console.order) do

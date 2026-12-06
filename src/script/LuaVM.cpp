@@ -308,6 +308,63 @@ CLuaVM::RunCommand(const char *line, char *out, int outSize)
 }
 
 bool
+CLuaVM::Complete(const char *line, char *out, int outSize,
+                 char *matches, int matchesSize)
+{
+	if(out == nil || outSize <= 0)
+		return false;
+	out[0] = '\0';
+	if(matches != nil && matchesSize > 0)
+		matches[0] = '\0';
+	if(line == nil || !Init())
+		return false;
+
+	lua_getglobal(ms_state, "Console");
+	if(!lua_istable(ms_state, -1)){
+		lua_pop(ms_state, 1);
+		return false;
+	}
+	lua_getfield(ms_state, -1, "_complete");
+	if(!lua_isfunction(ms_state, -1)){
+		lua_pop(ms_state, 2);
+		return false;
+	}
+	lua_pushstring(ms_state, line);
+	if(lua_pcall(ms_state, 1, 2, 0) != LUA_OK){
+		const char *message = lua_tostring(ms_state, -1);
+		if(message != nil)
+			debug("lua: complete: %s\n", message);
+		lua_pop(ms_state, 3);
+		return false;
+	}
+
+	// the line, then the names that matched
+	if(lua_isstring(ms_state, -2))
+		snprintf(out, outSize, "%s", lua_tostring(ms_state, -2));
+	if(matches != nil && matchesSize > 0 && lua_istable(ms_state, -1)){
+		int count = (int)lua_rawlen(ms_state, -1);
+		size_t used = 0;
+		for(int i = 1; i <= count; i++){
+			lua_rawgeti(ms_state, -1, i);
+			if(lua_isstring(ms_state, -1)){
+				const char *name = lua_tostring(ms_state, -1);
+				size_t len = strlen(name);
+				if(used + len + 2 < (size_t)matchesSize){
+					if(used > 0)
+						matches[used++] = ' ';
+					memcpy(matches + used, name, len);
+					used += len;
+					matches[used] = '\0';
+				}
+			}
+			lua_pop(ms_state, 1);
+		}
+	}
+	lua_pop(ms_state, 3);
+	return true;
+}
+
+bool
 CLuaVM::RunConsole(const char *code, char *out, int outSize)
 {
 	if(out != nil && outSize > 0)

@@ -3,6 +3,55 @@
 #include "imgui.h"
 #include "imgui_rw.h"
 
+#ifdef _WIN32
+#include <windows.h>
+
+// ImGui copies and pastes through these; without them ctrl+v did nothing.
+static char s_clipboard[4096];
+
+static const char *
+GetClipboardText(void *)
+{
+	s_clipboard[0] = '\0';
+	if(!OpenClipboard(nil))
+		return s_clipboard;
+
+	HANDLE handle = GetClipboardData(CF_UNICODETEXT);
+	if(handle != nil){
+		const wchar_t *wide = (const wchar_t*)GlobalLock(handle);
+		if(wide != nil){
+			WideCharToMultiByte(CP_UTF8, 0, wide, -1, s_clipboard, sizeof(s_clipboard), nil, nil);
+			GlobalUnlock(handle);
+		}
+	}
+	CloseClipboard();
+	return s_clipboard;
+}
+
+static void
+SetClipboardText(void *, const char *text)
+{
+	if(!OpenClipboard(nil))
+		return;
+
+	EmptyClipboard();
+	wchar_t wide[4096];
+	int length = MultiByteToWideChar(CP_UTF8, 0, text ? text : "", -1, wide, 4096);
+	if(length > 0){
+		HGLOBAL handle = GlobalAlloc(GMEM_MOVEABLE, length * sizeof(wchar_t));
+		if(handle != nil){
+			void *dest = GlobalLock(handle);
+			if(dest != nil){
+				memcpy(dest, wide, length * sizeof(wchar_t));
+				GlobalUnlock(handle);
+				SetClipboardData(CF_UNICODETEXT, handle);
+			}
+		}
+	}
+	CloseClipboard();
+}
+#endif
+
 static RwTexture *g_fontTexture;
 static RwIm2DVertex *g_vertices;
 static int g_vertexCount;
@@ -47,6 +96,12 @@ ImGuiRW_Init(void)
 	// The game hides the system cursor, so let ImGui draw one where it thinks
 	// the mouse is.
 	io.MouseDrawCursor = true;
+
+#ifdef _WIN32
+	io.GetClipboardTextFn = GetClipboardText;
+	io.SetClipboardTextFn = SetClipboardText;
+	io.ClipboardUserData = nil;
+#endif
 
 	// The game runs at 1440p and up, the 13 px default font is unreadable.
 	ImFontConfig font;

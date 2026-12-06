@@ -28,6 +28,11 @@ public:
 	// Asks the console command table (scripts/lib/console.lua) to handle a line.
 	// 1 = handled, 0 = not a command, -1 = the command failed (message in out).
 	static int32 RunCommand(const char *line, char *out, int outSize);
+	// Asks the console for the completion of a line: the line with the word
+	// filled in as far as it is unambiguous, and the names that matched (space
+	// separated), which is what a Tab with a choice shows.
+	static bool Complete(const char *line, char *out, int outSize,
+	                     char *matches, int matchesSize);
 
 	// Turns a script-relative name into a path under scripts/, or fails when the
 	// name tries to leave it.
