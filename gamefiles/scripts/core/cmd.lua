@@ -198,6 +198,48 @@ function Cmd.SET_AREA_VISIBLE(area)
     Streaming.setAreaVisible(area)
 end
 Cmd.ported.SET_AREA_VISIBLE = true
+
+-- The player. The first number is the player index, the way the opcodes take
+-- it; everything else follows it.
+function Cmd.ALTER_WANTED_LEVEL(player, level)
+    Player.setWanted(player, level)
+end
+Cmd.ported.ALTER_WANTED_LEVEL = true
+
+function Cmd.ALTER_WANTED_LEVEL_NO_DROP(player, level)
+    Player.setWantedNoDrop(player, level)
+end
+Cmd.ported.ALTER_WANTED_LEVEL_NO_DROP = true
+
+function Cmd.CLEAR_WANTED_LEVEL(player)
+    Player.clearWanted(player)
+end
+Cmd.ported.CLEAR_WANTED_LEVEL = true
+
+function Cmd.IS_WANTED_LEVEL_GREATER(player, level)
+    return Player.wanted(player) > level
+end
+Cmd.ported.IS_WANTED_LEVEL_GREATER = true
+
+function Cmd.MAKE_PLAYER_FIRE_PROOF(player, on)
+    Player.fireProof(player, on ~= 0)
+end
+Cmd.ported.MAKE_PLAYER_FIRE_PROOF = true
+
+function Cmd.INCREASE_PLAYER_MAX_HEALTH(player, amount)
+    Player.maxHealth(player, amount)
+end
+Cmd.ported.INCREASE_PLAYER_MAX_HEALTH = true
+
+function Cmd.INCREASE_PLAYER_MAX_ARMOUR(player, amount)
+    Player.maxArmour(player, amount)
+end
+Cmd.ported.INCREASE_PLAYER_MAX_ARMOUR = true
+
+function Cmd.GET_PLAYER_COORDINATES(player)
+    return Player.coords(player)
+end
+Cmd.ported.GET_PLAYER_COORDINATES = true
 Cmd.ported.CLEAR_THIS_BIG_PRINT = true
 Cmd.ported.REMOVE_BLIP = true
 Cmd.ported.CHANGE_BLIP_SCALE = true
