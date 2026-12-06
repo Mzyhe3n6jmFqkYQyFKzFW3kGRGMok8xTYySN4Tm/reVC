@@ -813,51 +813,50 @@ CPopulation::AddPedInCar(CVehicle* car, bool isDriver)
 	int preferredModel;
 
 	CTheZones::GetZoneInfoForTimeOfDay(&coors, &zoneInfo);
-	switch (car->GetModelIndex()) {
-		case MI_FIRETRUCK:
+	int32 _mi = car->GetModelIndex();
+	if (_mi == MI_FIRETRUCK)
+	{
 			preferredModel = 0;
 			pedType = PEDTYPE_FIREMAN;
-			break;
-		case MI_AMBULAN:
+	}
+	else if (_mi == MI_AMBULAN)
+	{
 			preferredModel = 0;
 			pedType = PEDTYPE_EMERGENCY;
-			break;
-		case MI_POLICE:
-		case MI_PREDATOR:
+	}
+	else if (_mi == MI_POLICE || _mi == MI_PREDATOR)
+	{
 			preferredModel = COP_STREET;
 			pedType = PEDTYPE_COP;
-			break;
-		case MI_ENFORCER:
+	}
+	else if (_mi == MI_ENFORCER)
+	{
 			preferredModel = COP_SWAT;
 			pedType = PEDTYPE_COP;
-			break;
-		case MI_RHINO:
-		case MI_BARRACKS:
+	}
+	else if (_mi == MI_RHINO || _mi == MI_BARRACKS)
+	{
 			preferredModel = COP_ARMY;
 			pedType = PEDTYPE_COP;
-			break;
-		case MI_FBIRANCH:
+	}
+	else if (_mi == MI_FBIRANCH)
+	{
 			preferredModel = COP_FBI;
 			pedType = PEDTYPE_COP;
-			break;
-		default:
-			if (car->IsTaxi()) {
-				if (isDriver) {
-					pedType = PEDTYPE_CIVMALE;
-					preferredModel = MI_TAXI_D;
-					break;
-				}
-				// fall through if not
-			} else if (car->GetModelIndex() == MI_VICECHEE) {
-				if (car->bIsLawEnforcer) {
-					preferredModel = COP_MIAMIVICE;
-					pedType = PEDTYPE_COP;
-					miamiViceIndex = (isDriver ? 2 * CCarCtrl::MiamiViceCycle : 2 * CCarCtrl::MiamiViceCycle + 1);
-					break;
-				}
-				// fall through if not
-			}
-
+	}
+	else if (car->IsTaxi() && isDriver)
+	{
+		pedType = PEDTYPE_CIVMALE;
+		preferredModel = MI_TAXI_D;
+	}
+	else if (car->GetModelIndex() == MI_VICECHEE && car->bIsLawEnforcer)
+	{
+		preferredModel = COP_MIAMIVICE;
+		pedType = PEDTYPE_COP;
+		miamiViceIndex = (isDriver ? 2 * CCarCtrl::MiamiViceCycle : 2 * CCarCtrl::MiamiViceCycle + 1);
+	}
+	else
+	{
 			int gangOfPed = 0;
 			imSureThatModelIsLoaded = false;
 
@@ -888,7 +887,6 @@ CPopulation::AddPedInCar(CVehicle* car, bool isDriver)
 
 				pedType = ((CPedModelInfo*)CModelInfo::GetModelInfo(preferredModel))->m_pedType;
 			}
-			break;
 	}
 	if (!imSureThatModelIsLoaded && !((CPedModelInfo*)CModelInfo::GetModelInfo(preferredModel))->GetRwObject()) {
 		preferredModel = defaultModel;
@@ -1249,49 +1247,20 @@ CPopulation::RemovePedsIfThePoolGetsFull(void)
 bool
 CPopulation::IsMale(int32 model)
 {
-	switch (model) {
-		case MI_HMYST:
-		case MI_HMOST:
-		case MI_HMYRI:
-		case MI_HMORI:
-		case MI_HMYBE:
-		case MI_HMOBE:
-		case MI_HMOTR:
-		case MI_HMYAP:
-		case MI_HMOCA:
-		case MI_BMODK:
-		case MI_BMYKR:
-		case MI_BMYST:
-		case MI_BMOST:
-		case MI_BMYRI:
-		case MI_BMYBE:
-		case MI_BMOBE:
-		case MI_BMYBU:
-		case MI_BMOTR:
-		case MI_BMYPI:
-		case MI_BMYBB:
-		case MI_WMYCR:
-		case MI_WMYST:
-		case MI_WMOST:
-		case MI_WMYRI:
-		case MI_WMORI:
-		case MI_WMYBE:
-		case MI_WMOBE:
-		case MI_WMYCW:
-		case MI_WMYGO:
-		case MI_WMOGO:
-		case MI_WMYLG:
-		case MI_WMYBU:
-		case MI_WMOBU:
-		case MI_WMOTR:
-		case MI_WMYPI:
-		case MI_WMOCA:
-		case MI_WMYJG:
-		case MI_WMYSK:
-
+	int32 _mi = model;
+	if (_mi == MI_HMYST || _mi == MI_HMOST || _mi == MI_HMYRI || _mi == MI_HMORI || _mi == MI_HMYBE || _mi == MI_HMOBE
+		|| _mi == MI_HMOTR || _mi == MI_HMYAP || _mi == MI_HMOCA || _mi == MI_BMODK || _mi == MI_BMYKR || _mi == MI_BMYST
+		|| _mi == MI_BMOST || _mi == MI_BMYRI || _mi == MI_BMYBE || _mi == MI_BMOBE || _mi == MI_BMYBU || _mi == MI_BMOTR
+		|| _mi == MI_BMYPI || _mi == MI_BMYBB || _mi == MI_WMYCR || _mi == MI_WMYST || _mi == MI_WMOST || _mi == MI_WMYRI
+		|| _mi == MI_WMORI || _mi == MI_WMYBE || _mi == MI_WMOBE || _mi == MI_WMYCW || _mi == MI_WMYGO || _mi == MI_WMOGO
+		|| _mi == MI_WMYLG || _mi == MI_WMYBU || _mi == MI_WMOBU || _mi == MI_WMOTR || _mi == MI_WMYPI || _mi == MI_WMOCA
+		|| _mi == MI_WMYJG || _mi == MI_WMYSK)
+	{
 		// BUG? Why no JMOTO?
 			return true;
-		default:
+	}
+	else
+	{
 			return false;
 	}
 }
@@ -1299,44 +1268,18 @@ CPopulation::IsMale(int32 model)
 bool
 CPopulation::IsFemale(int32 model)
 {
-	switch (model) {
-		case MI_HFYST:
-		case MI_HFOST:
-		case MI_HFYRI:
-		case MI_HFORI:
-		case MI_HFYBE:
-		case MI_HFOBE:
-		case MI_HFYBU:
-		case MI_HFYMD:
-		case MI_HFYCG:
-		case MI_HFYPR:
-		case MI_HFOTR:
-		case MI_BFYST:
-		case MI_BFOST:
-		case MI_BFYRI:
-		case MI_BFORI:
-		case MI_BFYBE:
-		case MI_BFOBE:
-		case MI_BFYPR:
-		case MI_BFOTR:
-		case MI_WFYST:
-		case MI_WFOST:
-		case MI_WFYRI:
-		case MI_WFORI:
-		case MI_WFYBE:
-		case MI_WFOBE:
-		case MI_WFOGO:
-		case MI_WFYLG:
-		case MI_WFYBU:
-		case MI_WFYPR:
-		case MI_WFOTR:
-		case MI_WFYJG:
-		case MI_WFYSK:
-		case MI_WFYSH:
-		case MI_WFOSH:
-		case MI_JFOTO:
+	int32 _mi = model;
+	if (_mi == MI_HFYST || _mi == MI_HFOST || _mi == MI_HFYRI || _mi == MI_HFORI || _mi == MI_HFYBE || _mi == MI_HFOBE
+		|| _mi == MI_HFYBU || _mi == MI_HFYMD || _mi == MI_HFYCG || _mi == MI_HFYPR || _mi == MI_HFOTR || _mi == MI_BFYST
+		|| _mi == MI_BFOST || _mi == MI_BFYRI || _mi == MI_BFORI || _mi == MI_BFYBE || _mi == MI_BFOBE || _mi == MI_BFYPR
+		|| _mi == MI_BFOTR || _mi == MI_WFYST || _mi == MI_WFOST || _mi == MI_WFYRI || _mi == MI_WFORI || _mi == MI_WFYBE
+		|| _mi == MI_WFOBE || _mi == MI_WFOGO || _mi == MI_WFYLG || _mi == MI_WFYBU || _mi == MI_WFYPR || _mi == MI_WFOTR
+		|| _mi == MI_WFYJG || _mi == MI_WFYSK || _mi == MI_WFYSH || _mi == MI_WFOSH || _mi == MI_JFOTO)
+	{
 			return true;
-		default:
+	}
+	else
+	{
 			return false;
 	}
 }
@@ -1344,21 +1287,14 @@ CPopulation::IsFemale(int32 model)
 bool
 CPopulation::IsSunbather(int32 model)
 {
-	switch (model) {
-		case MI_HFYBE:
-		case MI_HFOBE:
-		case MI_HMYBE:
-		case MI_HMOBE:
-		case MI_BFYBE:
-		case MI_BMYBE:
-		case MI_BFOBE:
-		case MI_BMOBE:
-		case MI_WFYBE:
-		case MI_WMYBE:
-		case MI_WFOBE:
-		case MI_WMOBE:
+	int32 _mi = model;
+	if (_mi == MI_HFYBE || _mi == MI_HFOBE || _mi == MI_HMYBE || _mi == MI_HMOBE || _mi == MI_BFYBE || _mi == MI_BMYBE
+		|| _mi == MI_BFOBE || _mi == MI_BMOBE || _mi == MI_WFYBE || _mi == MI_WMYBE || _mi == MI_WFOBE || _mi == MI_WMOBE)
+	{
 			return true;
-		default:
+	}
+	else
+	{
 			return false;
 	}
 }

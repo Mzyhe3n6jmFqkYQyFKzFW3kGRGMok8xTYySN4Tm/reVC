@@ -81,29 +81,26 @@ cBuoyancy::ProcessBuoyancyBoat(CVehicle *veh, float buoyancy, CVector *point, CV
 		for(y = m_dimMin.y; y <= m_dimMax.y; y += m_step.y){
 			CVector waterLevel(x, y, 0.0f);
 			FindWaterLevelNorm(m_positionZ, &waterLevel, &waterPosition, &waterNormal);
-			switch(veh->GetModelIndex()){
-			case MI_RIO:
+			int32 _mi = veh->GetModelIndex();
+			if (_mi == MI_RIO)
+			{
 				fVolMultiplier = fBoatVolumeDistributionCat[i];
-				break;
-			case MI_SQUALO:
-			case MI_SPEEDER:
-			case MI_JETMAX:
+			}
+			else if (_mi == MI_SQUALO || _mi == MI_SPEEDER || _mi == MI_JETMAX)
+			{
 				fVolMultiplier = fBoatVolumeDistributionSpeed[i];
-				break;
-			case MI_COASTG:
-			case MI_DINGHY:
+			}
+			else if (_mi == MI_COASTG || _mi == MI_DINGHY)
+			{
 				fVolMultiplier = fBoatVolumeDistributionDinghy[i];
-				break;
-			case MI_MARQUIS:
+			}
+			else if (_mi == MI_MARQUIS)
+			{
 				fVolMultiplier = fBoatVolumeDistributionSail[i];
-				break;
-			case MI_PREDATOR:
-			case MI_SKIMMER:
-			case MI_REEFER:
-			case MI_TROPIC:
-			default:
+			}
+			else
+			{
 				fVolMultiplier = fBoatVolumeDistribution[i];
-				break;
 			}
 			if(waterPosition != FLOATER_ABOVE_WATER){
 				float volume = SimpleSumBuoyancyData(waterLevel, waterPosition);
@@ -138,55 +135,64 @@ cBuoyancy::PreCalcSetup(CPhysical *phys, float buoyancy)
 	m_dimMax = colModel->boundingBox.max;
 
 	if(m_isBoat){
-		switch(phys->GetModelIndex()){
-		case MI_PREDATOR:
-		default:
-			m_dimMax.y *= 1.05f;
-			m_dimMin.y *= 0.9f;
-			break;
-		case MI_SPEEDER:
+		int32 _mi = phys->GetModelIndex();
+		if (_mi == MI_SPEEDER)
+		{
 			m_dimMax.y *= 1.25f;
 			m_dimMin.y *= 0.83f;
-			break;
-		case MI_REEFER:
+		}
+		else if (_mi == MI_REEFER)
+		{
 			m_dimMin.y *= 0.9f;
-			break;
-		case MI_RIO:
+		}
+		else if (_mi == MI_RIO)
+		{
 			m_dimMax.y *= 0.9f;
 			m_dimMin.y *= 0.9f;
 			m_dimMax.z += 0.25f;
 			m_dimMin.z -= 0.2f;
-			break;
-		case MI_SQUALO:
+		}
+		else if (_mi == MI_SQUALO)
+		{
 			m_dimMax.y *= 0.9f;
 			m_dimMin.y *= 0.9f;
-			break;
-		case MI_TROPIC:
+		}
+		else if (_mi == MI_TROPIC)
+		{
 			m_dimMax.y *= 1.3f;
 			m_dimMin.y *= 0.82f;
 			m_dimMin.z -= 0.2f;
-			break;
-		case MI_SKIMMER:
+		}
+		else if (_mi == MI_SKIMMER)
+		{
 			m_dimMin.y = -m_dimMax.y;
 			m_dimMax.y *= 1.2f;
-			break;
-		case MI_COASTG:
+		}
+		else if (_mi == MI_COASTG)
+		{
 			m_dimMax.y *= 1.1f;
 			m_dimMin.y *= 0.9f;
 			m_dimMin.z -= 0.3f;
-			break;
-		case MI_DINGHY:
+		}
+		else if (_mi == MI_DINGHY)
+		{
 			m_dimMax.y *= 1.3f;
 			m_dimMin.y *= 0.9f;
 			m_dimMin.z -= 0.2f;
-			break;
-		case MI_MARQUIS:
+		}
+		else if (_mi == MI_MARQUIS)
+		{
 			m_dimMax.y *= 1.3f;
 			m_dimMin.y *= 0.9f;
-			break;
-		case MI_JETMAX:
+		}
+		else if (_mi == MI_JETMAX)
+		{
 			m_dimMin.y *= 0.9f;
-			break;
+		}
+		else
+		{
+			m_dimMax.y *= 1.05f;
+			m_dimMin.y *= 0.9f;
 		}
 	}
 

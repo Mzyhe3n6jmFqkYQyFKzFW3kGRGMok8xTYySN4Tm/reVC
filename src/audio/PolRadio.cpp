@@ -465,165 +465,137 @@ cAudioManager::SetupSuspectLastSeenReport()
 					main_color = gCarColourTable[color1][1];
 					color_pre_modifier = gCarColourTable[color1][0];
 					color_post_modifier = gCarColourTable[color1][2];
-					switch (veh->GetModelIndex()) {
-					case MI_LANDSTAL:
-					case MI_PATRIOT:
-					case MI_RANCHER:
-					case MI_FBIRANCH:
-					case MI_SANDKING:
+					int32 _mi = veh->GetModelIndex();
+					if (_mi == MI_LANDSTAL || _mi == MI_PATRIOT || _mi == MI_RANCHER || _mi == MI_FBIRANCH || _mi == MI_SANDKING)
+					{
 						sample = SFX_POLICE_RADIO_OFFROAD;
-						break;
-					case MI_IDAHO:
-					case MI_MANANA:
-					case MI_ESPERANT:
-					case MI_CUBAN:
-					case MI_STALLION:
-					case MI_SABRE:
-					case MI_SABRETUR:
-					case MI_VIRGO:
-					case MI_BLISTAC:
+					}
+					else if (_mi == MI_IDAHO || _mi == MI_MANANA || _mi == MI_ESPERANT || _mi == MI_CUBAN || _mi == MI_STALLION || _mi == MI_SABRE || _mi == MI_SABRETUR || _mi == MI_VIRGO || _mi == MI_BLISTAC)
+					{
 							sample = SFX_POLICE_RADIO_TUDOOR;
-							break;
-					case MI_STINGER:
-					case MI_INFERNUS:
-					case MI_CHEETAH:
-					case MI_BANSHEE:
-					case MI_PHEONIX:
-					case MI_COMET:
-					case MI_DELUXO:
-					case MI_HOTRING:
+					}
+					else if (_mi == MI_STINGER || _mi == MI_INFERNUS || _mi == MI_CHEETAH || _mi == MI_BANSHEE || _mi == MI_PHEONIX || _mi == MI_COMET || _mi == MI_DELUXO || _mi == MI_HOTRING)
+					{
 						sample = SFX_POLICE_RADIO_SPORTS_CAR;
-						break;
-					case MI_LINERUN:
+					}
+					else if (_mi == MI_LINERUN)
+					{
 						sample = SFX_POLICE_RADIO_RIG;
-						break;
-					case MI_PEREN:
-					case MI_REGINA:
+					}
+					else if (_mi == MI_PEREN || _mi == MI_REGINA)
+					{
 						sample = SFX_POLICE_RADIO_STATION_WAGON;
-						break;
-					case MI_SENTINEL:
-					case MI_FBICAR:
-					case MI_WASHING:
-					case MI_SENTXS:
-					case MI_ADMIRAL:
-					case MI_GLENDALE:
-					case MI_OCEANIC:
-					case MI_HERMES:
-					case MI_GREENWOO:
+					}
+					else if (_mi == MI_SENTINEL || _mi == MI_FBICAR || _mi == MI_WASHING || _mi == MI_SENTXS || _mi == MI_ADMIRAL || _mi == MI_GLENDALE || _mi == MI_OCEANIC || _mi == MI_HERMES || _mi == MI_GREENWOO)
+					{
 						sample = SFX_POLICE_RADIO_SEDAN;
-						break;
-					case MI_RIO:
+					}
+					else if (_mi == MI_RIO)
+					{
 						sample = SFX_POLICE_RADIO_CRUISER;
-						break;
-					case MI_FIRETRUCK:
+					}
+					else if (_mi == MI_FIRETRUCK)
+					{
 						sample = SFX_POLICE_RADIO_FIRE_TRUCK;
-						break;
-					case MI_TRASH:
+					}
+					else if (_mi == MI_TRASH)
+					{
 						sample = SFX_POLICE_RADIO_GARBAGE_TRUCK;
-						break;
-					case MI_STRETCH:
-					case MI_LOVEFIST:
+					}
+					else if (_mi == MI_STRETCH || _mi == MI_LOVEFIST)
+					{
 						sample = SFX_POLICE_RADIO_STRETCH;
-						break;
-					case MI_VOODOO:
+					}
+					else if (_mi == MI_VOODOO)
+					{
 						sample = SFX_POLICE_RADIO_LOWRIDER;
-						break;
-					case MI_PONY:
-					case MI_MOONBEAM:
-					case MI_SECURICA:
-					case MI_RUMPO:
-					case MI_GANGBUR:
-					case MI_YANKEE:
-					case MI_TOPFUN:
-					case MI_BURRITO:
-					case MI_SPAND:
+					}
+					else if (_mi == MI_PONY || _mi == MI_MOONBEAM || _mi == MI_SECURICA || _mi == MI_RUMPO || _mi == MI_GANGBUR || _mi == MI_YANKEE || _mi == MI_TOPFUN || _mi == MI_BURRITO || _mi == MI_SPAND)
+					{
 						sample = SFX_POLICE_RADIO_VAN;
-						break;
-					case MI_MULE:
-					case MI_BARRACKS:
-					case MI_PACKER:
-					case MI_FLATBED:
+					}
+					else if (_mi == MI_MULE || _mi == MI_BARRACKS || _mi == MI_PACKER || _mi == MI_FLATBED)
+					{
 						sample = SFX_POLICE_RADIO_TRUCK;
-						break;
-					case MI_AMBULAN:
+					}
+					else if (_mi == MI_AMBULAN)
+					{
 						sample = SFX_POLICE_RADIO_AMBULANCE;
-						break;
-					case MI_TAXI:
-					case MI_CABBIE:
-					case MI_ZEBRA:
-					case MI_KAUFMAN:
+					}
+					else if (_mi == MI_TAXI || _mi == MI_CABBIE || _mi == MI_ZEBRA || _mi == MI_KAUFMAN)
+					{
 						sample = SFX_POLICE_RADIO_TAXI;
-						break;
-					case MI_BOBCAT:
-					case MI_WALTON:
+					}
+					else if (_mi == MI_BOBCAT || _mi == MI_WALTON)
+					{
 						sample = SFX_POLICE_RADIO_PICKUP;
-						break;
-					case MI_MRWHOOP:
+					}
+					else if (_mi == MI_MRWHOOP)
+					{
 						sample = SFX_POLICE_RADIO_ICE_CREAM_VAN;
-						break;
-					case MI_BFINJECT:
+					}
+					else if (_mi == MI_BFINJECT)
+					{
 						sample = SFX_POLICE_RADIO_BUGGY;
-						break;
-					case MI_HUNTER:
-					case MI_CHOPPER:
-					case MI_SEASPAR:
-					case MI_SPARROW:
-					case MI_MAVERICK:
-					case MI_VCNMAV:
-					case MI_POLMAV:
+					}
+					else if (_mi == MI_HUNTER || _mi == MI_CHOPPER || _mi == MI_SEASPAR || _mi == MI_SPARROW || _mi == MI_MAVERICK || _mi == MI_VCNMAV || _mi == MI_POLMAV)
+					{
 						sample = SFX_POLICE_RADIO_HELICOPTER;
-						break;
-					case MI_POLICE:
+					}
+					else if (_mi == MI_POLICE)
+					{
 						sample = SFX_POLICE_RADIO_POLICE_CAR;
-						break;
-					case MI_ENFORCER:
+					}
+					else if (_mi == MI_ENFORCER)
+					{
 						sample = SFX_POLICE_RADIO_SWAT_VAN;
-						break;
-					case MI_PREDATOR:
-					case MI_SQUALO:
-					case MI_SPEEDER:
+					}
+					else if (_mi == MI_PREDATOR || _mi == MI_SQUALO || _mi == MI_SPEEDER)
+					{
 						sample = SFX_POLICE_RADIO_SPEEDBOAT;
-						break;
-					case MI_BUS:
+					}
+					else if (_mi == MI_BUS)
+					{
 						sample = SFX_POLICE_RADIO_BUS;
-						break;
-					case MI_RHINO:
+					}
+					else if (_mi == MI_RHINO)
+					{
 						sample = SFX_POLICE_RADIO_TANK;
-						break;
-					case MI_ANGEL:
-					case MI_PCJ600:
-					case MI_FREEWAY:
-					case MI_SANCHEZ:
+					}
+					else if (_mi == MI_ANGEL || _mi == MI_PCJ600 || _mi == MI_FREEWAY || _mi == MI_SANCHEZ)
+					{
 						sample = SFX_POLICE_RADIO_MOTOBIKE;
-						break;
-					case MI_COACH:
+					}
+					else if (_mi == MI_COACH)
+					{
 						sample = SFX_POLICE_RADIO_COACH;
-						break;
-					case MI_ROMERO:
+					}
+					else if (_mi == MI_ROMERO)
+					{
 						sample = SFX_POLICE_RADIO_HEARSE;
-						break;
-					case MI_PIZZABOY:
-					case MI_FAGGIO:
+					}
+					else if (_mi == MI_PIZZABOY || _mi == MI_FAGGIO)
+					{
 						sample = SFX_POLICE_RADIO_MOPED;
-						break;
-					case MI_DEADDODO:
-					case MI_SKIMMER:
+					}
+					else if (_mi == MI_DEADDODO || _mi == MI_SKIMMER)
+					{
 						sample = SFX_POLICE_RADIO_PLANE;
-						break;
-					case MI_REEFER:
-					case MI_TROPIC:
-					case MI_COASTG:
-					case MI_MARQUIS:
-					case MI_JETMAX:
+					}
+					else if (_mi == MI_REEFER || _mi == MI_TROPIC || _mi == MI_COASTG || _mi == MI_MARQUIS || _mi == MI_JETMAX)
+					{
 						sample = SFX_POLICE_RADIO_BOAT;
-						break;
-					case MI_CADDY:
+					}
+					else if (_mi == MI_CADDY)
+					{
 						sample = SFX_POLICE_RADIO_GOLF_CART;
-						break;
-					case MI_DINGHY:
+					}
+					else if (_mi == MI_DINGHY)
+					{
 						sample = SFX_POLICE_RADIO_DINGHY;
-						break;
-					default:
+					}
+					else
+					{
 						//debug("\n *** UNKNOWN CAR MODEL INDEX %d *** ", veh->GetModelIndex());
 						return;
 					}

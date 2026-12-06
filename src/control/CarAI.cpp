@@ -537,24 +537,27 @@ void CCarAI::AddPoliceCarOccupants(CVehicle* pVehicle)
 	if (pVehicle->bOccupantsHaveBeenGenerated)
 		return;
 	pVehicle->bOccupantsHaveBeenGenerated = true;
-	switch (pVehicle->GetModelIndex()){
-	case MI_FBIRANCH:
-	case MI_ENFORCER:
+	int32 _mi = pVehicle->GetModelIndex();
+	if (_mi == MI_FBIRANCH || _mi == MI_ENFORCER)
+	{
 		pVehicle->SetUpDriver();
 		for (int i = 0; i < 3; i++)
 			pVehicle->SetupPassenger(i);
 		return;
-	case MI_POLICE:
-	case MI_RHINO:
-	case MI_BARRACKS:
+	}
+	else if (_mi == MI_POLICE || _mi == MI_RHINO || _mi == MI_BARRACKS)
+	{
 		pVehicle->SetUpDriver();
 		if (FindPlayerPed()->m_pWanted->GetWantedLevel() > 1)
 			pVehicle->SetupPassenger(0);
 		return;
-	case MI_PREDATOR:
+	}
+	else if (_mi == MI_PREDATOR)
+	{
 		pVehicle->SetUpDriver();
 		return;
-	case MI_VICECHEE:
+	}
+	else if (_mi == MI_VICECHEE)
 	{
 		pVehicle->SetUpDriver()->bMiamiViceCop = true;
 		pVehicle->SetupPassenger(0)->bMiamiViceCop = true;
@@ -563,7 +566,8 @@ void CCarAI::AddPoliceCarOccupants(CVehicle* pVehicle)
 		CCarCtrl::LastTimeMiamiViceGenerated = CTimer::GetTimeInMilliseconds();
 		return;
 	}
-	default:
+	else
+	{
 		return;
 	}
 }
@@ -584,17 +588,10 @@ void CCarAI::TellOccupantsToLeaveCar(CVehicle* pVehicle)
 {
 	if (pVehicle->pDriver){
 		pVehicle->pDriver->SetObjective(OBJECTIVE_LEAVE_CAR, pVehicle);
-		switch (pVehicle->GetModelIndex()) {
-		case MI_FIRETRUCK:
-		case MI_FBICAR:
-		case MI_ENFORCER:
-		case MI_BARRACKS:
-		case MI_RHINO:
-		case MI_POLICE:
-			break;
-		case MI_AMBULAN:
+		int32 _mi = pVehicle->GetModelIndex();
+		if (_mi == MI_AMBULAN)
+		{
 			pVehicle->pDriver->Say(SOUND_PED_LEAVE_VEHICLE);
-			break;
 		}
 	}
 	int timer = 100;
@@ -611,17 +608,10 @@ void CCarAI::TellOccupantsToFleeCar(CVehicle* pVehicle)
 {
 	if (pVehicle->pDriver && !pVehicle->pDriver->IsPlayer()) {
 		pVehicle->pDriver->SetObjective(OBJECTIVE_FLEE_ON_FOOT_TILL_SAFE);
-		switch (pVehicle->GetModelIndex()) {
-		case MI_FIRETRUCK:
-		case MI_FBIRANCH:
-		case MI_ENFORCER:
-		case MI_BARRACKS:
-		case MI_RHINO:
-		case MI_POLICE:
-			break;
-		case MI_AMBULAN:
+		int32 _mi = pVehicle->GetModelIndex();
+		if (_mi == MI_AMBULAN)
+		{
 			pVehicle->pDriver->Say(SOUND_PED_LEAVE_VEHICLE);
-			break;
 		}
 	}
 	int timer = 100;

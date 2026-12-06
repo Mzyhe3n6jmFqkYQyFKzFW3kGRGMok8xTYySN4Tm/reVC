@@ -1820,121 +1820,36 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 			if (model == -1)
 				continue;
 			if (CModelInfo::IsCarModel(model) || CModelInfo::IsBikeModel(model)) {
-				switch (model) {
-				case MI_LANDSTAL:
-				case MI_LINERUN:
-				case MI_RIO:
-				case MI_FIRETRUCK:
-				case MI_TRASH:
-				case MI_STRETCH:
-				case MI_VOODOO:
-				case MI_MULE:
-				case MI_AMBULAN:
-				case MI_FBICAR:
-				case MI_MRWHOOP:
-				case MI_BFINJECT:
-				case MI_HUNTER:
-				case MI_POLICE:
-				case MI_ENFORCER:
-				case MI_SECURICA:
-				case MI_PREDATOR:
-				case MI_BUS:
-				case MI_RHINO:
-				case MI_BARRACKS:
-				case MI_CUBAN:
-				case MI_CHOPPER:
-				case MI_ANGEL:
-				case MI_COACH:
-				case MI_RCBANDIT:
-				case MI_ROMERO:
-				case MI_PACKER:
-				case MI_SENTXS:
-				case MI_SQUALO:
-				case MI_SEASPAR:
-				case MI_PIZZABOY:
-				case MI_GANGBUR:
-				case MI_AIRTRAIN:
-				case MI_DEADDODO:
-				case MI_SPEEDER:
-				case MI_REEFER:
-				case MI_TROPIC:
-				case MI_FLATBED:
-				case MI_YANKEE:
-				case MI_CADDY:
-				case MI_ZEBRA:
-				case MI_TOPFUN:
-				case MI_SKIMMER:
-				case MI_RCBARON:
-				case MI_RCRAIDER:
-				case MI_SPARROW:
-				case MI_PATRIOT:
-				case MI_LOVEFIST:
-				case MI_COASTG:
-				case MI_DINGHY:
-				case MI_HERMES:
-				case MI_SABRETUR:
-				case MI_PHEONIX:
-				case MI_WALTON:
-				case MI_COMET:
-				case MI_DELUXO:
-				case MI_BURRITO:
-				case MI_SPAND:
-				case MI_MARQUIS:
-				case MI_BAGGAGE:
-				case MI_KAUFMAN:
-				case MI_MAVERICK:
-				case MI_VCNMAV:
-				case MI_RANCHER:
-				case MI_FBIRANCH:
-				case MI_JETMAX:
-				case MI_HOTRING:
-				case MI_SANDKING:
-				case MI_BLISTAC:
-				case MI_POLMAV:
-				case MI_BOXVILLE:
-				case MI_BENSON:
-				case MI_MESA:
-				case MI_RCGOBLIN:
-				case MI_HOTRINA:
-				case MI_HOTRINB:
-				case MI_BLOODRA:
-				case MI_BLOODRB:
-				case MI_VICECHEE:
+				int32 _mi = model;
+				if (_mi == MI_LANDSTAL || _mi == MI_LINERUN || _mi == MI_RIO || _mi == MI_FIRETRUCK || _mi == MI_TRASH || _mi == MI_STRETCH ||
+					_mi == MI_VOODOO || _mi == MI_MULE || _mi == MI_AMBULAN || _mi == MI_FBICAR || _mi == MI_MRWHOOP || _mi == MI_BFINJECT ||
+					_mi == MI_HUNTER || _mi == MI_POLICE || _mi == MI_ENFORCER || _mi == MI_SECURICA || _mi == MI_PREDATOR || _mi == MI_BUS ||
+					_mi == MI_RHINO || _mi == MI_BARRACKS || _mi == MI_CUBAN || _mi == MI_CHOPPER || _mi == MI_ANGEL || _mi == MI_COACH ||
+					_mi == MI_RCBANDIT || _mi == MI_ROMERO || _mi == MI_PACKER || _mi == MI_SENTXS || _mi == MI_SQUALO || _mi == MI_SEASPAR ||
+					_mi == MI_PIZZABOY || _mi == MI_GANGBUR || _mi == MI_AIRTRAIN || _mi == MI_DEADDODO || _mi == MI_SPEEDER || _mi == MI_REEFER ||
+					_mi == MI_TROPIC || _mi == MI_FLATBED || _mi == MI_YANKEE || _mi == MI_CADDY || _mi == MI_ZEBRA || _mi == MI_TOPFUN ||
+					_mi == MI_SKIMMER || _mi == MI_RCBARON || _mi == MI_RCRAIDER || _mi == MI_SPARROW || _mi == MI_PATRIOT || _mi == MI_LOVEFIST ||
+					_mi == MI_COASTG || _mi == MI_DINGHY || _mi == MI_HERMES || _mi == MI_SABRETUR || _mi == MI_PHEONIX || _mi == MI_WALTON ||
+					_mi == MI_COMET || _mi == MI_DELUXO || _mi == MI_BURRITO || _mi == MI_SPAND || _mi == MI_MARQUIS || _mi == MI_BAGGAGE ||
+					_mi == MI_KAUFMAN || _mi == MI_MAVERICK || _mi == MI_VCNMAV || _mi == MI_RANCHER || _mi == MI_FBIRANCH || _mi == MI_JETMAX ||
+					_mi == MI_HOTRING || _mi == MI_SANDKING || _mi == MI_BLISTAC || _mi == MI_POLMAV || _mi == MI_BOXVILLE || _mi == MI_BENSON ||
+					_mi == MI_MESA || _mi == MI_RCGOBLIN || _mi == MI_HOTRINA || _mi == MI_HOTRINB || _mi == MI_BLOODRA || _mi == MI_BLOODRB ||
+					_mi == MI_VICECHEE)
+				{
 					model = -1;
-					break;
-				case MI_IDAHO:
-				case MI_STINGER:
-				case MI_PEREN:
-				case MI_SENTINEL:
-				case MI_MANANA:
-				case MI_INFERNUS:
-				case MI_PONY:
-				case MI_CHEETAH:
-				case MI_MOONBEAM:
-				case MI_ESPERANT:
-				case MI_TAXI:
-				case MI_WASHING:
-				case MI_BOBCAT:
-				case MI_BANSHEE:
-				case MI_CABBIE:
-				case MI_STALLION:
-				case MI_RUMPO:
-				case MI_ADMIRAL:
-				case MI_PCJ600:
-				case MI_FAGGIO:
-				case MI_FREEWAY:
-				case MI_GLENDALE:
-				case MI_OCEANIC:
-				case MI_SANCHEZ:
-				case MI_SABRE:
-				case MI_REGINA:
-				case MI_VIRGO:
-				case MI_GREENWOO:
-					break;
-				default:
+				}
+				else if (_mi == MI_IDAHO || _mi == MI_STINGER || _mi == MI_PEREN || _mi == MI_SENTINEL || _mi == MI_MANANA || _mi == MI_INFERNUS ||
+					_mi == MI_PONY || _mi == MI_CHEETAH || _mi == MI_MOONBEAM || _mi == MI_ESPERANT || _mi == MI_TAXI || _mi == MI_WASHING ||
+					_mi == MI_BOBCAT || _mi == MI_BANSHEE || _mi == MI_CABBIE || _mi == MI_STALLION || _mi == MI_RUMPO || _mi == MI_ADMIRAL ||
+					_mi == MI_PCJ600 || _mi == MI_FAGGIO || _mi == MI_FREEWAY || _mi == MI_GLENDALE || _mi == MI_OCEANIC || _mi == MI_SANCHEZ ||
+					_mi == MI_SABRE || _mi == MI_REGINA || _mi == MI_VIRGO || _mi == MI_GREENWOO)
+				{
+					// Valid car park model, nothing to do.
+				}
+				else
+				{
 					printf("CREATE_RANDOM_CAR_FOR_CAR_PARK - Unknown car model %d\n", CStreaming::ms_vehiclesLoaded[index]);
 					model = -1;
-					break;
 				}
 			}
 			else

@@ -88,21 +88,14 @@ CAutomobile::CAutomobile(int32 id, uint8 CreatedBy)
 	SetModelIndex(id);
 
 	// Already done in CVehicle...
-	switch(GetModelIndex()){
-	case MI_HUNTER:
-	case MI_ANGEL:
-	case MI_FREEWAY:
+	int32 _mi = GetModelIndex();
+	if (_mi == MI_HUNTER || _mi == MI_ANGEL || _mi == MI_FREEWAY)
+	{
 		m_nRadioStation = V_ROCK;
-		break;
-	case MI_RCBARON:
-	case MI_RCBANDIT:
-	case MI_RCRAIDER:
-	case MI_RCGOBLIN:
-	case MI_TOPFUN:
-	case MI_CADDY:
-	case MI_BAGGAGE:
+	}
+	else if (_mi == MI_RCBARON || _mi == MI_RCBANDIT || _mi == MI_RCRAIDER || _mi == MI_RCGOBLIN || _mi == MI_TOPFUN || _mi == MI_CADDY || _mi == MI_BAGGAGE)
+	{
 		m_nRadioStation = RADIO_OFF;
-		break;
 	}
 
 	pHandling = mod_HandlingManager.GetHandlingData((tVehicleType)mi->m_handlingId);
@@ -316,13 +309,8 @@ CAutomobile::ProcessControl(void)
 	// Scan if this car sees the player committing any crimes
 	if(GetStatus() != STATUS_ABANDONED && GetStatus() != STATUS_WRECKED &&
 	   GetStatus() != STATUS_PLAYER && GetStatus() != STATUS_PLAYER_REMOTE && GetStatus() != STATUS_PLAYER_DISABLED){
-		switch(GetModelIndex())
-		case MI_FBIRANCH:
-		case MI_POLICE:
-		case MI_ENFORCER:
-		case MI_SECURICA:
-		case MI_RHINO:
-		case MI_BARRACKS:
+		int32 _mi = GetModelIndex();
+		if (_mi == MI_FBIRANCH || _mi == MI_POLICE || _mi == MI_ENFORCER || _mi == MI_SECURICA || _mi == MI_RHINO || _mi == MI_BARRACKS)
 			ScanForCrimes();
 	}
 
@@ -631,18 +619,22 @@ CAutomobile::ProcessControl(void)
 	VehicleDamage(0.0f, 0);
 
 	// special control
-	switch(GetModelIndex()){
-	case MI_FIRETRUCK:
+	int32 _mi = GetModelIndex();
+	if (_mi == MI_FIRETRUCK)
+	{
 		FireTruckControl();
-		break;
-	case MI_RHINO:
+	}
+	else if (_mi == MI_RHINO)
+	{
 		TankControl();
 		BlowUpCarsInPath();
-		break;
-	case MI_VOODOO:
+	}
+	else if (_mi == MI_VOODOO)
+	{
 		HydraulicControl();
-		break;
-	default:
+	}
+	else
+	{
 		if(CVehicle::bCheat3 || carHasNitro){
 			// Make vehicle jump when horn is sounded
 			if(GetStatus() == STATUS_PLAYER && m_vecMoveSpeed.MagnitudeSqr() > sq(0.2f) &&
@@ -685,7 +677,6 @@ CAutomobile::ProcessControl(void)
 				ApplyTurnForce(GetUp()*m_fTurnMass*0.01f*CTimer::GetTimeStepFix(), GetForward()*1.0f);
 			}
 		}
-		break;
 	}
 
 	if(GetStatus() == STATUS_PHYSICS || GetStatus() == STATUS_SIMPLE)
@@ -2076,42 +2067,43 @@ CAutomobile::PreRender(void)
 
 
 	// Siren and taxi lights
-	switch(GetModelIndex()){
-	case MI_FIRETRUCK:
-	case MI_AMBULAN:
-	case MI_POLICE:
-	case MI_ENFORCER:
+	int32 _mi = GetModelIndex();
+	if (_mi == MI_FIRETRUCK || _mi == MI_AMBULAN || _mi == MI_POLICE || _mi == MI_ENFORCER)
+	{
 		if(m_bSirenOrAlarm){
 			CVector pos1, pos2;
 			uint8 r1, g1, b1;
 			uint8 r2, g2, b2;
 			uint8 r, g, b;
 
-			switch(GetModelIndex()){
-			case MI_FIRETRUCK:
+			int32 _sirenMi = GetModelIndex();
+			if (_sirenMi == MI_FIRETRUCK)
+			{
 				pos1 = CVector(1.1f,  1.7f, 2.0f);
 				pos2 = CVector(-1.1f, 1.7f, 2.0f);
 				r1 = 255; g1 = 0; b1 = 0;
 				r2 = 255; g2 = 255; b2 = 0;
-				break;
-			case MI_AMBULAN:
+			}
+			else if (_sirenMi == MI_AMBULAN)
+			{
 				pos1 = CVector(1.1f,  0.9f, 1.6f);
 				pos2 = CVector(-1.1f, 0.9f, 1.6f);
 				r1 = 255; g1 = 0; b1 = 0;
 				r2 = 255; g2 = 255; b2 = 255;
-				break;
-			case MI_POLICE:
+			}
+			else if (_sirenMi == MI_POLICE)
+			{
 				pos1 = CVector(0.7f,  -0.4f, 1.0f);
 				pos2 = CVector(-0.7f, -0.4f, 1.0f);
 				r1 = 255; g1 = 0; b1 = 0;
 				r2 = 0; g2 = 0; b2 = 255;
-				break;
-			case MI_ENFORCER:
+			}
+			else if (_sirenMi == MI_ENFORCER)
+			{
 				pos1 = CVector(1.1f,  0.8f, 1.2f);
 				pos2 = CVector(-1.1f, 0.8f, 1.2f);
 				r1 = 255; g1 = 0; b1 = 0;
 				r2 = 0; g2 = 0; b2 = 255;
-				break;
 			}
 
 			uint32 t = CTimer::GetTimeInMilliseconds() & 0x3FF; // 1023
@@ -2179,10 +2171,9 @@ CAutomobile::PreRender(void)
 				}
 			}
 		}
-		break;
-
-	case MI_FBIRANCH:
-	case MI_VICECHEE:
+	}
+	else if (_mi == MI_FBIRANCH || _mi == MI_VICECHEE)
+	{
 		if(m_bSirenOrAlarm){
 			CVector pos = GetMatrix() * CVector(0.4f, 0.6f, 0.3f);
 			if(CTimer::GetTimeInMilliseconds() & 0x100 &&
@@ -2204,12 +2195,9 @@ CAutomobile::PreRender(void)
 			else
 				CCoronas::UpdateCoronaCoors((uintptr)this + 21, pos, 50.0f, 0.0f);
 		}
-		break;
-
-	case MI_TAXI:
-	case MI_CABBIE:
-	case MI_ZEBRA:
-	case MI_KAUFMAN:
+	}
+	else if (_mi == MI_TAXI || _mi == MI_CABBIE || _mi == MI_ZEBRA || _mi == MI_KAUFMAN)
+	{
 		if(bTaxiLight){
 			CVector pos = GetPosition() + GetUp()*0.95f;
 			CCoronas::RegisterCorona((uintptr)this + 21,
@@ -2222,7 +2210,6 @@ CAutomobile::PreRender(void)
 				pos, CVector(0.0f, 0.0f, 0.0f), 10.0f,
 				1.0f, 1.0f, 0.5f, CPointLights::FOG_NONE, true);
 		}
-		break;
 	}
 
 	if(GetModelIndex() != MI_RCBANDIT && GetModelIndex() != MI_DODO &&

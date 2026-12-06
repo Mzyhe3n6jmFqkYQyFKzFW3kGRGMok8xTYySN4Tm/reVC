@@ -1298,17 +1298,21 @@ CVehicleModelInfo::GetMaximumNumberOfPassengersFromNumberOfDoors(int id)
 {
 	int n;
 
-	switch(id){
-	case MI_TRAIN:
+	int32 _mi = id;
+	if (_mi == MI_TRAIN)
+	{
 		n = 3;
-		break;
-	case MI_FIRETRUCK:
+	}
+	else if (_mi == MI_FIRETRUCK)
+	{
 		n = 2;
-		break;
-	case MI_HUNTER:
+	}
+	else if (_mi == MI_HUNTER)
+	{
 		n = 1;
-		break;
-	default:
+	}
+	else
+	{
 		n = ((CVehicleModelInfo*)CModelInfo::GetModelInfo(id))->m_numDoors;
 	}
 

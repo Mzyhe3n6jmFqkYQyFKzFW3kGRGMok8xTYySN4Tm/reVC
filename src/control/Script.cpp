@@ -2094,33 +2094,36 @@ int8 CRunningScript::ProcessCommands100To199(int32 command)
 	case COMMAND_CREATE_CHAR:
 	{
 		CollectParameters(&m_nIp, 5);
-		switch (ScriptParams[1]) {
-		case MI_COP:
+		int32 _mi = ScriptParams[1];
+		if (_mi == MI_COP)
+		{
 			if (ScriptParams[0] == PEDTYPE_COP)
 				ScriptParams[1] = COP_STREET;
-			break;
-		case MI_SWAT:
+		}
+		else if (_mi == MI_SWAT)
+		{
 			if (ScriptParams[0] == PEDTYPE_COP)
 				ScriptParams[1] = COP_SWAT;
-			break;
-		case MI_FBI:
+		}
+		else if (_mi == MI_FBI)
+		{
 			if (ScriptParams[0] == PEDTYPE_COP)
 				ScriptParams[1] = COP_FBI;
-			break;
-		case MI_ARMY:
+		}
+		else if (_mi == MI_ARMY)
+		{
 			if (ScriptParams[0] == PEDTYPE_COP)
 				ScriptParams[1] = COP_ARMY;
-			break;
-		case MI_MEDIC:
+		}
+		else if (_mi == MI_MEDIC)
+		{
 			if (ScriptParams[0] == PEDTYPE_EMERGENCY)
 				ScriptParams[1] = PEDTYPE_EMERGENCY;
-			break;
-		case MI_FIREMAN:
+		}
+		else if (_mi == MI_FIREMAN)
+		{
 			if (ScriptParams[0] == PEDTYPE_FIREMAN)
 				ScriptParams[1] = PEDTYPE_FIREMAN;
-			break;
-		default:
-			break;
 		}
 		CPed* ped;
 		if (ScriptParams[0] == PEDTYPE_COP)
@@ -3116,33 +3119,36 @@ int8 CRunningScript::ProcessCommands200To299(int32 command)
 		CollectParameters(&m_nIp, 3);
 		CVehicle* pVehicle = CPools::GetVehiclePool()->GetAt(ScriptParams[0]);
 		script_assert(pVehicle);
-		switch (ScriptParams[2]) {
-		case MI_COP:
+		int32 _mi = ScriptParams[2];
+		if (_mi == MI_COP)
+		{
 			if (ScriptParams[1] == PEDTYPE_COP)
 				ScriptParams[2] = COP_STREET;
-			break;
-		case MI_SWAT:
+		}
+		else if (_mi == MI_SWAT)
+		{
 			if (ScriptParams[1] == PEDTYPE_COP)
 				ScriptParams[2] = COP_SWAT;
-			break;
-		case MI_FBI:
+		}
+		else if (_mi == MI_FBI)
+		{
 			if (ScriptParams[1] == PEDTYPE_COP)
 				ScriptParams[2] = COP_FBI;
-			break;
-		case MI_ARMY:
+		}
+		else if (_mi == MI_ARMY)
+		{
 			if (ScriptParams[1] == PEDTYPE_COP)
 				ScriptParams[2] = COP_ARMY;
-			break;
-		case MI_MEDIC:
+		}
+		else if (_mi == MI_MEDIC)
+		{
 			if (ScriptParams[1] == PEDTYPE_EMERGENCY)
 				ScriptParams[2] = PEDTYPE_EMERGENCY;
-			break;
-		case MI_FIREMAN:
+		}
+		else if (_mi == MI_FIREMAN)
+		{
 			if (ScriptParams[1] == PEDTYPE_FIREMAN)
 				ScriptParams[2] = PEDTYPE_FIREMAN;
-			break;
-		default:
-			break;
 		}
 		CPed* pPed;
 		if (ScriptParams[1] == PEDTYPE_COP)

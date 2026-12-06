@@ -1428,22 +1428,16 @@ void CGarages::PrintMessages()
 
 bool CGarages::IsCarSprayable(CVehicle * pVehicle)
 {
-	switch (pVehicle->GetModelIndex()) {
-	case MI_FIRETRUCK:
-	case MI_AMBULAN:
-	case MI_POLICE:
-	case MI_ENFORCER:
-	case MI_BUS:
-	case MI_RHINO:
-	case MI_BARRACKS:
-	case MI_DODO:
-	case MI_COACH:
+	int32 _mi = pVehicle->GetModelIndex();
+	if (_mi == MI_FIRETRUCK || _mi == MI_AMBULAN || _mi == MI_POLICE || _mi == MI_ENFORCER
+		|| _mi == MI_BUS || _mi == MI_RHINO || _mi == MI_BARRACKS || _mi == MI_DODO
+		|| _mi == MI_COACH
 #ifndef GTA_PS2
-	case MI_FBIRANCH:
+		|| _mi == MI_FBIRANCH
 #endif
+		)
+	{
 		return false;
-	default:
-		break;
 	}
 	return true;
 }

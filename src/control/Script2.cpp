@@ -1098,33 +1098,36 @@ int8 CRunningScript::ProcessCommands400To499(int32 command)
 		CollectParameters(&m_nIp, 4);
 		CVehicle* pVehicle = CPools::GetVehiclePool()->GetAt(ScriptParams[0]);
 		script_assert(pVehicle);
-		switch (ScriptParams[2]) {
-		case MI_COP:
+		int32 _mi = ScriptParams[2];
+		if (_mi == MI_COP)
+		{
 			if (ScriptParams[1] == PEDTYPE_COP)
 				ScriptParams[2] = COP_STREET;
-			break;
-		case MI_SWAT:
+		}
+		else if (_mi == MI_SWAT)
+		{
 			if (ScriptParams[1] == PEDTYPE_COP)
 				ScriptParams[2] = COP_SWAT;
-			break;
-		case MI_FBI:
+		}
+		else if (_mi == MI_FBI)
+		{
 			if (ScriptParams[1] == PEDTYPE_COP)
 				ScriptParams[2] = COP_FBI;
-			break;
-		case MI_ARMY:
+		}
+		else if (_mi == MI_ARMY)
+		{
 			if (ScriptParams[1] == PEDTYPE_COP)
 				ScriptParams[2] = COP_ARMY;
-			break;
-		case MI_MEDIC:
+		}
+		else if (_mi == MI_MEDIC)
+		{
 			if (ScriptParams[1] == PEDTYPE_EMERGENCY)
 				ScriptParams[2] = PEDTYPE_EMERGENCY;
-			break;
-		case MI_FIREMAN:
+		}
+		else if (_mi == MI_FIREMAN)
+		{
 			if (ScriptParams[1] == PEDTYPE_FIREMAN)
 				ScriptParams[2] = PEDTYPE_FIREMAN;
-			break;
-		default:
-			break;
 		}
 		CPed* pPed;
 		if (ScriptParams[1] == PEDTYPE_COP)

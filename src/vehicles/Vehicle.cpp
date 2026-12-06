@@ -154,24 +154,18 @@ CVehicle::CVehicle(uint8 CreatedBy)
 	if(m_audioEntityId >= 0)
 		DMAudio.SetEntityStatus(m_audioEntityId, TRUE);
 	//m_nRadioStation = CGeneral::GetRandomNumber() % NUM_RADIOS;
-	switch(GetModelIndex()){
-	case MI_HUNTER:
-	case MI_ANGEL:
-	case MI_FREEWAY:
+	int32 _mi = GetModelIndex();
+	if (_mi == MI_HUNTER || _mi == MI_ANGEL || _mi == MI_FREEWAY)
+	{
 		m_nRadioStation = V_ROCK;
-		break;
-	case MI_RCBARON:
-	case MI_RCBANDIT:
-	case MI_RCRAIDER:
-	case MI_RCGOBLIN:
-	case MI_TOPFUN:
-	case MI_CADDY:
-	case MI_BAGGAGE:
+	}
+	else if (_mi == MI_RCBARON || _mi == MI_RCBANDIT || _mi == MI_RCRAIDER || _mi == MI_RCGOBLIN || _mi == MI_TOPFUN || _mi == MI_CADDY || _mi == MI_BAGGAGE)
+	{
 		m_nRadioStation = RADIO_OFF;
-		break;
-	default:
+	}
+	else
+	{
 		m_nRadioStation = CGeneral::GetRandomNumber() % NUM_RADIOS;
-		break;
 	}
 	m_pCurGroundEntity = nil;
 	m_bRainAudioCounter = 0;
@@ -1575,16 +1569,13 @@ CVehicle::ProcessDelayedExplosion(void)
 bool
 CVehicle::IsLawEnforcementVehicle(void)
 {
-	switch(GetModelIndex()){
-	case MI_POLICE:
-	case MI_ENFORCER:
-	case MI_PREDATOR:
-	case MI_RHINO:
-	case MI_BARRACKS:
-	case MI_FBIRANCH:
-	case MI_VICECHEE:
+	int32 _mi = GetModelIndex();
+	if (_mi == MI_POLICE || _mi == MI_ENFORCER || _mi == MI_PREDATOR || _mi == MI_RHINO || _mi == MI_BARRACKS || _mi == MI_FBIRANCH || _mi == MI_VICECHEE)
+	{
 		return true;
-	default:
+	}
+	else
+	{
 		return false;
 	}
 }
@@ -1592,18 +1583,13 @@ CVehicle::IsLawEnforcementVehicle(void)
 bool
 CVehicle::UsesSiren(void)
 {
-	switch(GetModelIndex()){
-	case MI_FIRETRUCK:
-	case MI_AMBULAN:
-	case MI_FBICAR:
-	case MI_MRWHOOP:
-	case MI_POLICE:
-	case MI_ENFORCER:
-	case MI_PREDATOR:
-	case MI_FBIRANCH:
-	case MI_VICECHEE:
+	int32 _mi = GetModelIndex();
+	if (_mi == MI_FIRETRUCK || _mi == MI_AMBULAN || _mi == MI_FBICAR || _mi == MI_MRWHOOP || _mi == MI_POLICE || _mi == MI_ENFORCER || _mi == MI_PREDATOR || _mi == MI_FBIRANCH || _mi == MI_VICECHEE)
+	{
 		return true;
-	default:
+	}
+	else
+	{
 		return false;
 	}
 }
@@ -1843,31 +1829,28 @@ CVehicle::SetDriver(CPed *driver)
 
 	if(bFreebies && driver == FindPlayerPed()){
 		bFreebies = false;
-		switch(GetModelIndex()){
-		case MI_AMBULAN:
+		int32 _mi = GetModelIndex();
+		if (_mi == MI_AMBULAN)
+		{
 			FindPlayerPed()->m_fHealth = Max(FindPlayerPed()->m_fHealth, Min(FindPlayerPed()->m_fHealth + 20.0f, CWorld::Players[0].m_nMaxHealth));
-			break;
-
-		case MI_TAXI:
-		case MI_CABBIE:
-		case MI_ZEBRA:
-		case MI_KAUFMAN:
+		}
+		else if (_mi == MI_TAXI || _mi == MI_CABBIE || _mi == MI_ZEBRA || _mi == MI_KAUFMAN)
+		{
 			CWorld::Players[CWorld::PlayerInFocus].m_nMoney += 12;
-			break;
-
-		case MI_POLICE:
+		}
+		else if (_mi == MI_POLICE)
+		{
 			CStreaming::RequestModel(MI_SHOTGUN, STREAMFLAGS_DONT_REMOVE);
 			bFreebies = true;
-			break;
-
-		case MI_ENFORCER:
+		}
+		else if (_mi == MI_ENFORCER)
+		{
 			driver->m_fArmour = Max(driver->m_fArmour, CWorld::Players[0].m_nMaxArmour);
-			break;
-
-		case MI_CADDY:
+		}
+		else if (_mi == MI_CADDY)
+		{
 			if(!(driver->IsPlayer() && ((CPlayerPed*)driver)->DoesPlayerWantNewWeapon(WEAPONTYPE_GOLFCLUB, true)))
 				CStreaming::RequestModel(MI_GOLFCLUB, STREAMFLAGS_DONT_REMOVE);
-			break;
 		}
 	}
 

@@ -44,13 +44,26 @@ extern const char* scriptfile;
 
 bool CRunningScript::ThisIsAValidRandomCop(uint32 mi, int cop, int swat, int fbi, int army, int miami)
 {
-	switch (mi)
+	int32 _mi = mi;
+	if (_mi == MI_COP)
 	{
-	case MI_COP: if (cop) return true; break;
-	case MI_SWAT: if (swat) return true; break;
-	case MI_FBI: if (fbi) return true; break;
-	case MI_ARMY: if (army) return true; break;
-	default: if (mi >= MI_VICE1 && mi <= MI_VICE8 && miami) return true; break;
+		if (cop) return true;
+	}
+	else if (_mi == MI_SWAT)
+	{
+		if (swat) return true;
+	}
+	else if (_mi == MI_FBI)
+	{
+		if (fbi) return true;
+	}
+	else if (_mi == MI_ARMY)
+	{
+		if (army) return true;
+	}
+	else
+	{
+		if (_mi >= MI_VICE1 && _mi <= MI_VICE8 && miami) return true;
 	}
 	return false;
 }

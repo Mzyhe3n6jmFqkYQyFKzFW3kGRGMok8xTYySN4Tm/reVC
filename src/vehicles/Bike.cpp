@@ -67,22 +67,26 @@ CBike::CBike(int32 id, uint8 CreatedBy)
 {
 	int i;
 	CVehicleModelInfo *mi = (CVehicleModelInfo*)CModelInfo::GetModelInfo(id);
-	switch(id){
-	case MI_ANGEL:
-	case MI_FREEWAY:
+	int32 _mi = id;
+	if (_mi == MI_ANGEL || _mi == MI_FREEWAY)
+	{
 		m_bikeAnimType = ASSOCGRP_BIKE_HARLEY;
-		break;
-	case MI_PIZZABOY:
-	case MI_FAGGIO:
+	}
+	else if (_mi == MI_PIZZABOY || _mi == MI_FAGGIO)
+	{
 		m_bikeAnimType = ASSOCGRP_BIKE_VESPA;
-		break;
-	case MI_PCJ600:
+	}
+	else if (_mi == MI_PCJ600)
+	{
 		m_bikeAnimType = ASSOCGRP_BIKE_STANDARD;
-		break;
-	case MI_SANCHEZ:
+	}
+	else if (_mi == MI_SANCHEZ)
+	{
 		m_bikeAnimType = ASSOCGRP_BIKE_DIRT;
-		break;
-	default: assert(0 && "invalid bike model ID");
+	}
+	else
+	{
+		assert(0 && "invalid bike model ID");
 	}
 	m_vehType = VEHICLE_TYPE_BIKE;
 

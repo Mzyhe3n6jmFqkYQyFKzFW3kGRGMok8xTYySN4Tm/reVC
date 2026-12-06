@@ -1909,19 +1909,20 @@ cAudioManager::ProcessVehicleEngine(cVehicleParams& params)
 			else {
 				transmission = params.m_pTransmission;
 				if (transmission != nil) {
-					switch (params.m_pVehicle->GetModelIndex()) {
-					case MI_PIZZABOY:
-					case MI_FAGGIO:
+					int32 _mi = params.m_pVehicle->GetModelIndex();
+					if (_mi == MI_PIZZABOY || _mi == MI_FAGGIO)
+					{
 						isMoped = TRUE;
 						currentGear = transmission->nNumberOfGears;
-						break;
-					case MI_CADDY:
+					}
+					else if (_mi == MI_CADDY)
+					{
 						currentGear = transmission->nNumberOfGears;
 						isGolfCart = TRUE;
-						break;
-					default:
+					}
+					else
+					{
 						currentGear = params.m_pVehicle->m_nCurrentGear;
-						break;
 					}
 					switch (params.m_VehicleType) {
 					case VEHICLE_TYPE_CAR:
@@ -3443,13 +3444,10 @@ cAudioManager::ProcessVehicleOneShots(cVehicleParams& params)
 			break;
 		}
 		case SOUND_WEAPON_SHOT_FIRED:
-			switch (params.m_pVehicle->m_modelIndex) {
-			case MI_HUNTER:
-			case MI_CHOPPER:
-			case MI_SEASPAR:
-			case MI_SPARROW:
-			case MI_MAVERICK:
-			case MI_VCNMAV:
+		{
+			int32 _mi = params.m_pVehicle->m_modelIndex;
+			if (_mi == MI_HUNTER || _mi == MI_CHOPPER || _mi == MI_SEASPAR || _mi == MI_SPARROW || _mi == MI_MAVERICK || _mi == MI_VCNMAV)
+			{
 				if (params.m_pVehicle->m_modelIndex == MI_HUNTER) {
 					if (Pads[0].GetHandBrake() == 0) {
 						if (FindVehicleOfPlayer() != params.m_pVehicle) {
@@ -3479,8 +3477,8 @@ cAudioManager::ProcessVehicleOneShots(cVehicleParams& params)
 				m_sQueueSample.m_MaxDistance = VEHICLE_ONE_SHOT_WEAPON_SHOT_FIRED_MAX_DIST;
 				SET_SOUND_REFLECTION(TRUE);
 				stereo = TRUE;
-				break;
-			default:
+			}
+			else
 			{
 				maxDist = SQR(VEHICLE_ONE_SHOT_WEAPON_SHOT_FIRED_MAX_DIST);
 #ifdef FIX_BUGS
@@ -3532,10 +3530,9 @@ cAudioManager::ProcessVehicleOneShots(cVehicleParams& params)
 				m_sQueueSample.m_fSpeedMultiplier = 0.0f;
 				m_sQueueSample.m_MaxDistance = VEHICLE_ONE_SHOT_WEAPON_SHOT_FIRED_MAX_DIST;
 				SET_SOUND_REFLECTION(TRUE);
-				break;
-			}
 			}
 			break;
+		}
 #ifdef GTA_TRAIN
 		case SOUND_TRAIN_DOOR_CLOSE:
 		case SOUND_TRAIN_DOOR_OPEN:
@@ -3734,39 +3731,38 @@ cAudioManager::ProcessBoatEngine(cVehicleParams& params)
 		uint8 BaseVol;
 		uint32 BaseFreq;
 
-		switch(boat->GetModelIndex()) {
-		case MI_RIO:
+		int32 _mi = boat->GetModelIndex();
+		if (_mi == MI_RIO)
+		{
 			freqModificator = 490;
 			volModificator = 60;
 			BaseVol = 20;
 			BaseFreq = 1888;
-			break;
-		case MI_PREDATOR:
-		case MI_SQUALO:
-		case MI_SPEEDER:
-		case MI_COASTG:
-		case MI_DINGHY:
-		case MI_JETMAX:
+		}
+		else if (_mi == MI_PREDATOR || _mi == MI_SQUALO || _mi == MI_SPEEDER || _mi == MI_COASTG || _mi == MI_DINGHY || _mi == MI_JETMAX)
+		{
 			freqModificator = 6000;
 			volModificator = 60;
 			isV12 = TRUE;
 			BaseFreq = 9000;
 			BaseVol = 20;
-			break;
-		case MI_REEFER:
+		}
+		else if (_mi == MI_REEFER)
+		{
 			freqModificator = 715;
 			volModificator = 80;
 			BaseVol = 0;
 			BaseFreq = 3775;
-			break;
-		case MI_TROPIC:
-		case MI_MARQUIS:
+		}
+		else if (_mi == MI_TROPIC || _mi == MI_MARQUIS)
+		{
 			freqModificator = 463;
 			volModificator = 60;
 			BaseVol = 20;
 			BaseFreq = 1782;
-			break;
-		default:
+		}
+		else
+		{
 			return TRUE;
 		}
 
@@ -4248,25 +4244,27 @@ cAudioManager::ProcessPedOneShots(cPedParams &params)
 
 					Vol = PED_ONE_SHOT_SHIRT_FLAP_VOLUME * m_asAudioEntities[m_sQueueSample.m_nEntityIndex].m_afVolume[i];
 
-					switch (params.m_pPed->m_pMyVehicle->GetModelIndex())
+					int32 _mi = params.m_pPed->m_pMyVehicle->GetModelIndex();
+					if (_mi == MI_ANGEL || _mi == MI_FREEWAY)
 					{
-					case MI_ANGEL:
-					case MI_FREEWAY:
 						m_sQueueSample.m_nSampleIndex = SFX_CAR_WIND_17;
-						break;
-					case MI_PCJ600:
+					}
+					else if (_mi == MI_PCJ600)
+					{
 						m_sQueueSample.m_nSampleIndex = SFX_CAR_WIND_20;
-						break;
-					case MI_SANCHEZ:
+					}
+					else if (_mi == MI_SANCHEZ)
+					{
 						m_sQueueSample.m_nSampleIndex = SFX_CAR_WIND_19;
-						break;
-					case MI_PIZZABOY:
-					case MI_FAGGIO:
+					}
+					else if (_mi == MI_PIZZABOY || _mi == MI_FAGGIO)
+					{
 						m_sQueueSample.m_nSampleIndex = SFX_CAR_WIND_18;
-						break;
-					default:
+					}
+					else
+					{
 						continue;
-					};
+					}
 
 					m_sQueueSample.m_nBankIndex = SFX_BANK_0;
 					m_sQueueSample.m_nCounter = 71;
@@ -5340,135 +5338,389 @@ cAudioManager::GetPedCommentSfx(CPed *ped, uint16 sound)
 			if(sound != SOUND_PED_DAMAGE && sound != SOUND_PED_HIT && sound != SOUND_PED_LAND) return NO_SAMPLE;
 		}
 		if(ped->IsPlayer()) return GetPlayerTalkSfx(ped, sound);
-		switch(ped->GetModelIndex()) {
-		case MI_PLAYER: return GetPlayerTalkSfx(ped, sound);
-		case MI_COP: return GetCopTalkSfx(ped, sound);
-		case MI_SWAT: return GetSwatTalkSfx(ped, sound);
-		case MI_FBI: return GetFBITalkSfx(ped, sound);
-		case MI_ARMY: return GetArmyTalkSfx(ped, sound);
-		case MI_MEDIC: return GetMedicTalkSfx(ped, sound);
-		case MI_FIREMAN: return GetFiremanTalkSfx(ped, sound);
-		case MI_MALE01: return GetDefaultTalkSfx(ped, sound);
-		case MI_HFYST: return GetHFYSTTalkSfx(ped, sound);
-		case MI_HFOST: return GetHFOSTTalkSfx(ped, sound);
-		case MI_HMYST: return GetHMYSTTalkSfx(ped, sound);
-		case MI_HMOST: return GetHMOSTTalkSfx(ped, sound);
-		case MI_HFYRI: return GetHFYRITalkSfx(ped, sound);
-		case MI_HFORI: return GetHFORITalkSfx(ped, sound);
-		case MI_HMYRI: return GetHMYRITalkSfx(ped, sound);
-		case MI_HMORI: return GetHMORITalkSfx(ped, sound);
-		case MI_HFYBE: return GetHFYBETalkSfx(ped, sound);
-		case MI_HFOBE: return GetHFOBETalkSfx(ped, sound);
-		case MI_HMYBE: return GetHMYBETalkSfx(ped, sound);
-		case MI_HMOBE: return GetHMOBETalkSfx(ped, sound);
-		case MI_HFYBU: return GetHFYBUTalkSfx(ped, sound);
-		case MI_HFYMD: return GetHFYMDTalkSfx(ped, sound);
-		case MI_HFYCG: return GetHFYCGTalkSfx(ped, sound);
-		case MI_HFYPR: return GetHFYPRTalkSfx(ped, sound);
-		case MI_HFOTR: return GetHFOTRTalkSfx(ped, sound);
-		case MI_HMOTR: return GetHMOTRTalkSfx(ped, sound);
-		case MI_HMYAP: return GetHMYAPTalkSfx(ped, sound);
-		case MI_HMOCA: return GetHMOCATalkSfx(ped, sound);
-		case MI_BMODK: return GetBMODKTalkSfx(ped, sound);
-		case MI_BMYKR: return GetBMYCRTalkSfx(ped, sound);
-		case MI_BFYST: return GetBFYSTTalkSfx(ped, sound);
-		case MI_BFOST: return GetBFOSTTalkSfx(ped, sound);
-		case MI_BMYST: return GetBMYSTTalkSfx(ped, sound);
-		case MI_BMOST: return GetBMOSTTalkSfx(ped, sound);
-		case MI_BFYRI: return GetBFYRITalkSfx(ped, sound);
-		case MI_BFORI: return GetBFORITalkSfx(ped, sound);
-		case MI_BMYRI: return GetBMYRITalkSfx(ped, sound);
-		case MI_BFYBE: return GetBFYBETalkSfx(ped, sound);
-		case MI_BMYBE: return GetBMYBETalkSfx(ped, sound);
-		case MI_BFOBE: return GetBFOBETalkSfx(ped, sound);
-		case MI_BMOBE: return GetBMOBETalkSfx(ped, sound);
-		case MI_BMYBU: return GetBMYBUTalkSfx(ped, sound);
-		case MI_BFYPR: return GetBFYPRTalkSfx(ped, sound);
-		case MI_BFOTR: return GetBFOTRTalkSfx(ped, sound);
-		case MI_BMOTR: return GetBMOTRTalkSfx(ped, sound);
-		case MI_BMYPI: return GetBMYPITalkSfx(ped, sound);
-		case MI_BMYBB: return GetBMYBBTalkSfx(ped, sound);
-		case MI_WMYCR: return GetWMYCRTalkSfx(ped, sound);
-		case MI_WFYST: return GetWFYSTTalkSfx(ped, sound);
-		case MI_WFOST: return GetWFOSTTalkSfx(ped, sound);
-		case MI_WMYST: return GetWMYSTTalkSfx(ped, sound);
-		case MI_WMOST: return GetWMOSTTalkSfx(ped, sound);
-		case MI_WFYRI: return GetWFYRITalkSfx(ped, sound);
-		case MI_WFORI: return GetWFORITalkSfx(ped, sound);
-		case MI_WMYRI: return GetWMYRITalkSfx(ped, sound);
-		case MI_WMORI: return GetWMORITalkSfx(ped, sound);
-		case MI_WFYBE: return GetWFYBETalkSfx(ped, sound);
-		case MI_WMYBE: return GetWMYBETalkSfx(ped, sound);
-		case MI_WFOBE: return GetWFOBETalkSfx(ped, sound);
-		case MI_WMOBE: return GetWMOBETalkSfx(ped, sound);
-		case MI_WMYCW: return GetWMYCWTalkSfx(ped, sound);
-		case MI_WMYGO: return GetWMYGOTalkSfx(ped, sound);
-		case MI_WFOGO: return GetWFOGOTalkSfx(ped, sound);
-		case MI_WMOGO: return GetWMOGOTalkSfx(ped, sound);
-		case MI_WFYLG: return GetWFYLGTalkSfx(ped, sound);
-		case MI_WMYLG: return GetWMYLGTalkSfx(ped, sound);
-		case MI_WFYBU: return GetWFYBUTalkSfx(ped, sound);
-		case MI_WMYBU: return GetWMYBUTalkSfx(ped, sound);
-		case MI_WMOBU: return GetWMOBUTalkSfx(ped, sound);
-		case MI_WFYPR: return GetWFYPRTalkSfx(ped, sound);
-		case MI_WFOTR: return GetWFOTRTalkSfx(ped, sound);
-		case MI_WMOTR: return GetWMOTRTalkSfx(ped, sound);
-		case MI_WMYPI: return GetWMYPITalkSfx(ped, sound);
-		case MI_WMOCA: return GetWMOCATalkSfx(ped, sound);
-		case MI_WFYJG: return GetWFYJGTalkSfx(ped, sound);
-		case MI_WMYJG: return GetWMYJGTalkSfx(ped, sound);
-		case MI_WFYSK: return GetWFYSKTalkSfx(ped, sound);
-		case MI_WMYSK: return GetWMYSKTalkSfx(ped, sound);
-		case MI_WFYSH: return GetWFYSHTalkSfx(ped, sound);
-		case MI_WFOSH: return GetWFOSHTalkSfx(ped, sound);
-		case MI_JFOTO: return GetJFOTOTalkSfx(ped, sound);
-		case MI_JMOTO: return GetJMOTOTalkSfx(ped, sound);
-		case MI_CBA:
-		case MI_CBB: return GetCBTalkSfx(ped, sound);
-		case MI_HNA:
-		case MI_HNB: return GetHNTalkSfx(ped, sound);
-		case MI_SGA:
-		case MI_SGB: return GetSGTalkSfx(ped, sound);
-		case MI_CLA:
-		case MI_CLB: return GetCLTalkSfx(ped, sound);
-		case MI_GDA:
-		case MI_GDB: return GetGDTalkSfx(ped, sound);
-		case MI_BKA:
-		case MI_BKB: return GetBKTalkSfx(ped, sound);
-		case MI_PGA:
-		case MI_PGB: return GetPGTalkSfx(ped, sound);
-		case MI_VICE1:
-		case MI_VICE2:
-		case MI_VICE3:
-		case MI_VICE4:
-		case MI_VICE5:
-		case MI_VICE7:
-		case MI_VICE8: return GetViceWhiteTalkSfx(ped, sound);
-		case MI_VICE6: return GetViceBlackTalkSfx(ped, sound);
-		case MI_WFYG1: return GetWFYG1TalkSfx(ped, sound);
-		case MI_WFYG2: return GetWFYG2TalkSfx(ped, sound);
-		case MI_SPECIAL01:
-		case MI_SPECIAL02:
-		case MI_SPECIAL03:
-		case MI_SPECIAL04:
-		case MI_SPECIAL05:
-		case MI_SPECIAL06:
-		case MI_SPECIAL07:
-		case MI_SPECIAL08:
-		case MI_SPECIAL09:
-		case MI_SPECIAL10:
-		case MI_SPECIAL11:
-		case MI_SPECIAL12:
-		case MI_SPECIAL13:
-		case MI_SPECIAL14:
-		case MI_SPECIAL15:
-		case MI_SPECIAL16:
-		case MI_SPECIAL17:
-		case MI_SPECIAL18:
-		case MI_SPECIAL19:
-		case MI_SPECIAL20:
-		case MI_SPECIAL21: return GetSpecialCharacterTalkSfx(ped, ped->GetModelIndex(), sound);
-		default: return GetGenericMaleTalkSfx(ped, sound);
+		int32 _mi = ped->GetModelIndex();
+		if (_mi == MI_PLAYER)
+		{
+			return GetPlayerTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_COP)
+		{
+			return GetCopTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_SWAT)
+		{
+			return GetSwatTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_FBI)
+		{
+			return GetFBITalkSfx(ped, sound);
+		}
+		else if (_mi == MI_ARMY)
+		{
+			return GetArmyTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_MEDIC)
+		{
+			return GetMedicTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_FIREMAN)
+		{
+			return GetFiremanTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_MALE01)
+		{
+			return GetDefaultTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_HFYST)
+		{
+			return GetHFYSTTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_HFOST)
+		{
+			return GetHFOSTTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_HMYST)
+		{
+			return GetHMYSTTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_HMOST)
+		{
+			return GetHMOSTTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_HFYRI)
+		{
+			return GetHFYRITalkSfx(ped, sound);
+		}
+		else if (_mi == MI_HFORI)
+		{
+			return GetHFORITalkSfx(ped, sound);
+		}
+		else if (_mi == MI_HMYRI)
+		{
+			return GetHMYRITalkSfx(ped, sound);
+		}
+		else if (_mi == MI_HMORI)
+		{
+			return GetHMORITalkSfx(ped, sound);
+		}
+		else if (_mi == MI_HFYBE)
+		{
+			return GetHFYBETalkSfx(ped, sound);
+		}
+		else if (_mi == MI_HFOBE)
+		{
+			return GetHFOBETalkSfx(ped, sound);
+		}
+		else if (_mi == MI_HMYBE)
+		{
+			return GetHMYBETalkSfx(ped, sound);
+		}
+		else if (_mi == MI_HMOBE)
+		{
+			return GetHMOBETalkSfx(ped, sound);
+		}
+		else if (_mi == MI_HFYBU)
+		{
+			return GetHFYBUTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_HFYMD)
+		{
+			return GetHFYMDTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_HFYCG)
+		{
+			return GetHFYCGTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_HFYPR)
+		{
+			return GetHFYPRTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_HFOTR)
+		{
+			return GetHFOTRTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_HMOTR)
+		{
+			return GetHMOTRTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_HMYAP)
+		{
+			return GetHMYAPTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_HMOCA)
+		{
+			return GetHMOCATalkSfx(ped, sound);
+		}
+		else if (_mi == MI_BMODK)
+		{
+			return GetBMODKTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_BMYKR)
+		{
+			return GetBMYCRTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_BFYST)
+		{
+			return GetBFYSTTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_BFOST)
+		{
+			return GetBFOSTTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_BMYST)
+		{
+			return GetBMYSTTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_BMOST)
+		{
+			return GetBMOSTTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_BFYRI)
+		{
+			return GetBFYRITalkSfx(ped, sound);
+		}
+		else if (_mi == MI_BFORI)
+		{
+			return GetBFORITalkSfx(ped, sound);
+		}
+		else if (_mi == MI_BMYRI)
+		{
+			return GetBMYRITalkSfx(ped, sound);
+		}
+		else if (_mi == MI_BFYBE)
+		{
+			return GetBFYBETalkSfx(ped, sound);
+		}
+		else if (_mi == MI_BMYBE)
+		{
+			return GetBMYBETalkSfx(ped, sound);
+		}
+		else if (_mi == MI_BFOBE)
+		{
+			return GetBFOBETalkSfx(ped, sound);
+		}
+		else if (_mi == MI_BMOBE)
+		{
+			return GetBMOBETalkSfx(ped, sound);
+		}
+		else if (_mi == MI_BMYBU)
+		{
+			return GetBMYBUTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_BFYPR)
+		{
+			return GetBFYPRTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_BFOTR)
+		{
+			return GetBFOTRTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_BMOTR)
+		{
+			return GetBMOTRTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_BMYPI)
+		{
+			return GetBMYPITalkSfx(ped, sound);
+		}
+		else if (_mi == MI_BMYBB)
+		{
+			return GetBMYBBTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_WMYCR)
+		{
+			return GetWMYCRTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_WFYST)
+		{
+			return GetWFYSTTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_WFOST)
+		{
+			return GetWFOSTTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_WMYST)
+		{
+			return GetWMYSTTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_WMOST)
+		{
+			return GetWMOSTTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_WFYRI)
+		{
+			return GetWFYRITalkSfx(ped, sound);
+		}
+		else if (_mi == MI_WFORI)
+		{
+			return GetWFORITalkSfx(ped, sound);
+		}
+		else if (_mi == MI_WMYRI)
+		{
+			return GetWMYRITalkSfx(ped, sound);
+		}
+		else if (_mi == MI_WMORI)
+		{
+			return GetWMORITalkSfx(ped, sound);
+		}
+		else if (_mi == MI_WFYBE)
+		{
+			return GetWFYBETalkSfx(ped, sound);
+		}
+		else if (_mi == MI_WMYBE)
+		{
+			return GetWMYBETalkSfx(ped, sound);
+		}
+		else if (_mi == MI_WFOBE)
+		{
+			return GetWFOBETalkSfx(ped, sound);
+		}
+		else if (_mi == MI_WMOBE)
+		{
+			return GetWMOBETalkSfx(ped, sound);
+		}
+		else if (_mi == MI_WMYCW)
+		{
+			return GetWMYCWTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_WMYGO)
+		{
+			return GetWMYGOTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_WFOGO)
+		{
+			return GetWFOGOTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_WMOGO)
+		{
+			return GetWMOGOTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_WFYLG)
+		{
+			return GetWFYLGTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_WMYLG)
+		{
+			return GetWMYLGTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_WFYBU)
+		{
+			return GetWFYBUTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_WMYBU)
+		{
+			return GetWMYBUTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_WMOBU)
+		{
+			return GetWMOBUTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_WFYPR)
+		{
+			return GetWFYPRTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_WFOTR)
+		{
+			return GetWFOTRTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_WMOTR)
+		{
+			return GetWMOTRTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_WMYPI)
+		{
+			return GetWMYPITalkSfx(ped, sound);
+		}
+		else if (_mi == MI_WMOCA)
+		{
+			return GetWMOCATalkSfx(ped, sound);
+		}
+		else if (_mi == MI_WFYJG)
+		{
+			return GetWFYJGTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_WMYJG)
+		{
+			return GetWMYJGTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_WFYSK)
+		{
+			return GetWFYSKTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_WMYSK)
+		{
+			return GetWMYSKTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_WFYSH)
+		{
+			return GetWFYSHTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_WFOSH)
+		{
+			return GetWFOSHTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_JFOTO)
+		{
+			return GetJFOTOTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_JMOTO)
+		{
+			return GetJMOTOTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_CBA || _mi == MI_CBB)
+		{
+			return GetCBTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_HNA || _mi == MI_HNB)
+		{
+			return GetHNTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_SGA || _mi == MI_SGB)
+		{
+			return GetSGTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_CLA || _mi == MI_CLB)
+		{
+			return GetCLTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_GDA || _mi == MI_GDB)
+		{
+			return GetGDTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_BKA || _mi == MI_BKB)
+		{
+			return GetBKTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_PGA || _mi == MI_PGB)
+		{
+			return GetPGTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_VICE1 || _mi == MI_VICE2 || _mi == MI_VICE3 || _mi == MI_VICE4 || _mi == MI_VICE5 || _mi == MI_VICE7 || _mi == MI_VICE8)
+		{
+			return GetViceWhiteTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_VICE6)
+		{
+			return GetViceBlackTalkSfx(ped, sound);
+		}
+		else if (_mi == MI_WFYG1)
+		{
+			return GetWFYG1TalkSfx(ped, sound);
+		}
+		else if (_mi == MI_WFYG2)
+		{
+			return GetWFYG2TalkSfx(ped, sound);
+		}
+		else if (_mi == MI_SPECIAL01 || _mi == MI_SPECIAL02 || _mi == MI_SPECIAL03 || _mi == MI_SPECIAL04 || _mi == MI_SPECIAL05 || _mi == MI_SPECIAL06
+			|| _mi == MI_SPECIAL07 || _mi == MI_SPECIAL08 || _mi == MI_SPECIAL09 || _mi == MI_SPECIAL10 || _mi == MI_SPECIAL11 || _mi == MI_SPECIAL12
+			|| _mi == MI_SPECIAL13 || _mi == MI_SPECIAL14 || _mi == MI_SPECIAL15 || _mi == MI_SPECIAL16 || _mi == MI_SPECIAL17 || _mi == MI_SPECIAL18
+			|| _mi == MI_SPECIAL19 || _mi == MI_SPECIAL20 || _mi == MI_SPECIAL21)
+		{
+			return GetSpecialCharacterTalkSfx(ped, ped->GetModelIndex(), sound);
+		}
+		else
+		{
+			return GetGenericMaleTalkSfx(ped, sound);
 		}
 	}
 

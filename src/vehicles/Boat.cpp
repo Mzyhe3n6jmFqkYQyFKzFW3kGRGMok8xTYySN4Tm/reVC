@@ -269,21 +269,22 @@ CBoat::ProcessControl(void)
 		float speedSq = m_vecMoveSpeed.MagnitudeSqr();
 		CVector smokeDir = 0.8f*m_vecMoveSpeed;
 		CVector smokePos;
-		switch(GetModelIndex()){
-		case MI_SPEEDER:
+		int32 _mi = GetModelIndex();
+		if (_mi == MI_SPEEDER)
+		{
 			smokePos = CVector(0.4f, -2.4f, 0.8f);
 			smokeDir += 0.05f*GetRight();
 			smokeDir.z += 0.2f*m_vecMoveSpeed.z;
-			break;
-		case MI_REEFER:
+		}
+		else if (_mi == MI_REEFER)
+		{
 			smokePos = CVector(2.0f, -1.0f, 0.5f);
 			smokeDir += 0.07f*GetRight();
-			break;
-		case MI_PREDATOR:
-		default:
+		}
+		else
+		{
 			smokePos = CVector(-1.5f, -0.5f, 1.2f);
 			smokeDir += -0.08f*GetRight();
-			break;
 		}
 
 		smokePos = GetMatrix() * smokePos;
@@ -547,8 +548,9 @@ CBoat::ProcessControl(void)
 			CVector splashPos, splashDir;
 			float splashSize, front, waterLevel;
 
-			switch(GetModelIndex()){
-			case MI_RIO:
+			int32 _mi = GetModelIndex();
+			if (_mi == MI_RIO)
+			{
 				splashSize = speed;
 				front = 0.9f * GetColModel()->boundingBox.max.y;
 				splashDir = -0.5f * m_vecMoveSpeed;
@@ -556,8 +558,9 @@ CBoat::ProcessControl(void)
 				splashDir += 0.35f*speed*GetRight();
 				splashPos = GetPosition() + 1.85f*GetRight() + front*GetForward();
 				splashPos.z += 0.5f;
-				break;
-			case MI_SQUALO:
+			}
+			else if (_mi == MI_SQUALO)
+			{
 				splashSize = speed;
 				front = 0.75f * GetColModel()->boundingBox.max.y;
 				splashDir = -0.125f * m_vecMoveSpeed;
@@ -565,16 +568,18 @@ CBoat::ProcessControl(void)
 				splashDir += 0.25f*speed*GetRight();
 				splashPos = GetPosition() + m_vecBuoyancePoint + 0.5f*GetRight() + front*GetForward();
 				splashPos.z += 0.5f;
-				break;
-			case MI_REEFER:
+			}
+			else if (_mi == MI_REEFER)
+			{
 				splashSize = speed;
 				front = 0.75f * GetColModel()->boundingBox.max.y;
 				splashDir = -0.5f * m_vecMoveSpeed;
 				splashDir.z += 0.15f*speed;
 				splashDir += 0.5f*speed*GetRight();
 				splashPos = GetPosition() + m_vecBuoyancePoint + 1.3f*GetRight() + front*GetForward();
-				break;
-			case MI_COASTG:
+			}
+			else if (_mi == MI_COASTG)
+			{
 				splashSize = 0.25f*speed;
 				front = 0.8f * GetColModel()->boundingBox.max.y;
 				splashDir = 0.165f * m_vecMoveSpeed;
@@ -582,8 +587,9 @@ CBoat::ProcessControl(void)
 				splashDir += 0.15f*speed*GetRight();
 				splashPos = GetPosition() + 0.65f*GetRight() + front*GetForward();
 				splashPos.z += 0.5f;
-				break;
-			case MI_DINGHY:
+			}
+			else if (_mi == MI_DINGHY)
+			{
 				splashSize = 0.25f*speed;
 				front = 0.9f * GetColModel()->boundingBox.max.y;
 				splashDir = 0.35f * m_vecMoveSpeed;
@@ -591,15 +597,15 @@ CBoat::ProcessControl(void)
 				splashDir += 0.25f*speed*GetRight();
 				splashPos = GetPosition() + 0.6f*GetRight() + front*GetForward();
 				splashPos.z += 0.5f;
-				break;
-			default:
+			}
+			else
+			{
 				splashSize = speed;
 				front = 0.9f * GetColModel()->boundingBox.max.y;
 				splashDir = -0.5f * m_vecMoveSpeed;
 				splashDir.z += 0.25f*speed;
 				splashDir += 0.35f*speed*GetRight();
 				splashPos = GetPosition() + m_vecBuoyancePoint + 0.5f*GetRight() + front*GetForward();
-				break;
 			}
 			if(splashSize > 0.75f) splashSize = 0.75f;
 			if(AutoPilot.m_nCarMission == MISSION_CRUISE)
@@ -619,47 +625,52 @@ CBoat::ProcessControl(void)
 					0, lifeBase + splashDir.z*lifeMult);
 			}
 
-			switch(GetModelIndex()){
-			case MI_RIO:
+			int32 _rearMi = GetModelIndex();
+			if (_rearMi == MI_RIO)
+			{
 				splashDir = -0.5f * m_vecMoveSpeed;
 				splashDir.z += 0.25f*speed;
 				splashDir -= 0.35f*speed*GetRight();
 				splashPos = GetPosition() - 1.85f*GetRight() + front*GetForward();
 				splashPos.z += 0.5f;
-				break;
-			case MI_SQUALO:
+			}
+			else if (_rearMi == MI_SQUALO)
+			{
 				splashDir = -0.125f * m_vecMoveSpeed;
 				splashDir.z += 0.15f*speed;
 				splashDir -= 0.25f*speed*GetRight();
 				splashPos = GetPosition() + m_vecBuoyancePoint - 0.5f*GetRight() + front*GetForward();
 				splashPos.z += 0.5f;
-				break;
-			case MI_REEFER:
+			}
+			else if (_rearMi == MI_REEFER)
+			{
 				splashDir = -0.5f * m_vecMoveSpeed;
 				splashDir.z += 0.15f*speed;
 				splashDir -= 0.5f*speed*GetRight();
 				splashPos = GetPosition() + m_vecBuoyancePoint - 1.3f*GetRight() + front*GetForward();
-				break;
-			case MI_COASTG:
+			}
+			else if (_rearMi == MI_COASTG)
+			{
 				splashDir = 0.165f * m_vecMoveSpeed;
 				splashDir.z += 0.25f*speed;
 				splashDir -= 0.15f*speed*GetRight();
 				splashPos = GetPosition() - 0.65f*GetRight() + front*GetForward();
 				splashPos.z += 0.5f;
-				break;
-			case MI_DINGHY:
+			}
+			else if (_rearMi == MI_DINGHY)
+			{
 				splashDir = 0.35f * m_vecMoveSpeed;
 				splashDir.z += 0.25f*speed;
 				splashDir -= 0.25f*speed*GetRight();
 				splashPos = GetPosition() - 0.6f*GetRight() + front*GetForward();
 				splashPos.z += 0.5f;
-				break;
-			default:
+			}
+			else
+			{
 				splashDir = -0.5f * m_vecMoveSpeed;
 				splashDir.z += 0.25f*speed;
 				splashDir -= 0.35f*speed*GetRight();
 				splashPos = GetPosition() + m_vecBuoyancePoint - 0.5f*GetRight() + front*GetForward();
-				break;
 			}
 			if(AutoPilot.m_nCarMission == MISSION_CRUISE)
 				splashDir *= 1.5f;
@@ -1126,62 +1137,72 @@ CBoat::RenderWaterOutPolys(void)
 	RwIm3DVertexSetRGBA(&KeepWaterOutVertices[1], 255, 255, 255, 255);
 	RwIm3DVertexSetRGBA(&KeepWaterOutVertices[2], 255, 255, 255, 255);
 	RwIm3DVertexSetRGBA(&KeepWaterOutVertices[3], 255, 255, 255, 255);
-	switch (GetModelIndex()) {
-	case MI_RIO:
+	int32 _mi = GetModelIndex();
+	if (_mi == MI_RIO)
+	{
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[0], -1.3f, -1.016f, 0.51f);
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[1],  1.3f, -1.016f, 0.51f);
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[2], -1.3f, -2.832f, 0.51f);
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[3],  1.3f, -2.832f, 0.51f);
-		break;
-	case MI_SQUALO:
+	}
+	else if (_mi == MI_SQUALO)
+	{
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[0], -1.222f,  2.004f, 1.409f);
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[1],  1.222f,  2.004f, 1.409f);
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[2], -1.24f,  -1.367f, 0.846f);
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[3],  1.24f,  -1.367f, 0.846f);
-		break;
-	case MI_SPEEDER:
+	}
+	else if (_mi == MI_SPEEDER)
+	{
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[0], -1.15f, 3.61f, 1.03f);
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[1],  1.15f, 3.61f, 1.03f);
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[2], -1.15f, 0.06f, 1.03f);
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[3],  1.15f, 0.06f, 1.03f);
-		break;
-	case MI_REEFER:
+	}
+	else if (_mi == MI_REEFER)
+	{
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[0], -1.9f,   2.83f, 1.0f);
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[1],  1.9f,   2.83f, 1.0f);
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[2], -1.66f, -4.48f, 0.83f);
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[3],  1.66f, -4.48f, 0.83f);
-		break;
-	case MI_PREDATOR:
+	}
+	else if (_mi == MI_PREDATOR)
+	{
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[0], -1.45f,   1.9f, 0.96f);
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[1],  1.45f,   1.9f, 0.96f);
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[2], -1.45f, -3.75f, 0.96f);
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[3],  1.45f, -3.75f, 0.96f);
-		break;
-	case MI_TROPIC:
+	}
+	else if (_mi == MI_TROPIC)
+	{
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[0], -1.886f, -2.347f, 0.787f);
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[1],  1.886f, -2.347f, 0.787f);
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[2], -1.886f, -4.67f,  0.842f);
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[3],  1.886f, -4.67f,  0.842f);
-		break;
-	case MI_COASTG:
+	}
+	else if (_mi == MI_COASTG)
+	{
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[0], -0.663f, 3.565f, 0.382f);
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[1],  0.663f, 3.565f, 0.382f);
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[2], -1.087f, 0.83f,  0.381f);
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[3],  1.087f, 0.83f,  0.381f);
-		break;
-	case MI_DINGHY:
+	}
+	else if (_mi == MI_DINGHY)
+	{
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[0], -0.797f,  1.641f, 0.573f);
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[1],  0.797f,  1.641f, 0.573f);
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[2], -0.865f, -1.444f, 0.509f);
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[3],  0.865f, -1.444f, 0.509f);
-		break;
-	case MI_MARQUIS:
+	}
+	else if (_mi == MI_MARQUIS)
+	{
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[0], -1.246f, -1.373f, 0.787f);
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[1],  1.246f, -1.373f, 0.787f);
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[2], -1.023f, -5.322f, 0.787f);
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[3],  1.023f, -5.322f, 0.787f);
-		break;
-	default:
+	}
+	else
+	{
 		return;
 	}
 	KeepWaterOutVertices[0].u = 0.0f;
