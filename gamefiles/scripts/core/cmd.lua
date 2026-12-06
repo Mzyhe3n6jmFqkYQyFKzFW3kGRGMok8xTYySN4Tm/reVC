@@ -358,6 +358,34 @@ function Cmd.SET_CAR_HEALTH(handle, health)
     if car ~= nil then car:setHealth(health) end
 end
 Cmd.ported.SET_CAR_HEALTH = true
+
+-- Pickups. The z the script gives may be a 2D position (0 or below the map),
+-- which Pickups turns into the ground height; a create returns the handle the
+-- byte code would have stored.
+function Cmd.CREATE_MONEY_PICKUP(x, y, z, quantity)
+    return Pickups.money(x, y, z, quantity)
+end
+Cmd.ported.CREATE_MONEY_PICKUP = true
+
+function Cmd.CREATE_PICKUP(model, type, x, y, z)
+    return Pickups.create(model, type, x, y, z, 0)
+end
+Cmd.ported.CREATE_PICKUP = true
+
+function Cmd.REMOVE_PICKUP(handle)
+    Pickups.remove(handle)
+end
+Cmd.ported.REMOVE_PICKUP = true
+
+function Cmd.HAS_PICKUP_BEEN_COLLECTED(handle)
+    return Pickups.isCollected(handle)
+end
+Cmd.ported.HAS_PICKUP_BEEN_COLLECTED = true
+
+function Cmd.IS_ANY_PICKUP_AT_COORDS(x, y, z)
+    return Pickups.anyAt(x, y, z)
+end
+Cmd.ported.IS_ANY_PICKUP_AT_COORDS = true
 Cmd.ported.CLEAR_THIS_BIG_PRINT = true
 Cmd.ported.REMOVE_BLIP = true
 Cmd.ported.CHANGE_BLIP_SCALE = true
