@@ -93,10 +93,11 @@ WriteState(void)
 	        CPools::GetPtrNodePool() ? CPools::GetObjectPool()->GetNoOfUsedSpaces() : 0,
 	        CPools::GetPtrNodePool() ? CPools::GetPedPool()->GetNoOfUsedSpaces() : 0,
 	        CPools::GetPtrNodePool() ? CPools::GetVehiclePool()->GetNoOfUsedSpaces() : 0);
-	fprintf(f, "  \"memory\": {\"budgetMB\": %u, \"totalMB\": %u, \"poolsMB\": %u, \"rwMB\": %u, \"streamMB\": %u},\n",
+	fprintf(f, "  \"memory\": {\"budgetMB\": %u, \"totalMB\": %u, \"poolsMB\": %u, \"rwMB\": %u, \"videoMB\": %u, \"streamMB\": %u},\n",
 	        (uint32)(PoolBudgetUsed() / MB), (uint32)(PoolBudgetTotal() / MB),
-	        (uint32)((PoolBudgetUsed() - PoolBudgetRwUsed()) / MB),
-	        (uint32)(PoolBudgetRwUsed() / MB), (uint32)(CStreaming::ms_memoryUsed / MB));
+	        (uint32)((PoolBudgetUsed() - PoolBudgetRwUsed() - PoolBudgetVideoUsed()) / MB),
+	        (uint32)(PoolBudgetRwUsed() / MB), (uint32)(PoolBudgetVideoUsed() / MB),
+	        (uint32)(CStreaming::ms_memoryUsed / MB));
 
 	if(ped){
 		CVector pos = ped->GetPosition();

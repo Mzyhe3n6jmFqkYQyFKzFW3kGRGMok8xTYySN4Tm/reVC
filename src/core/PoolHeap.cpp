@@ -11,6 +11,7 @@
 static size_t s_budgetTotal;	// 0 = no budget
 static size_t s_budgetUsed;
 static size_t s_rwUsed;		// the part of s_budgetUsed that came from RenderWare
+static size_t s_videoUsed;	// native D3D9 textures and buffers
 
 // One address range every growable store is carved from. Reserving it once is
 // what makes the buffers share space instead of each reserving its own; the
@@ -56,6 +57,22 @@ extern "C" void PoolBudgetAccountRw(long long delta)
 }
 
 size_t PoolBudgetRwUsed(void) { return s_rwUsed; }
+
+// Native D3D9 resources are reported by librw as they are created and released.
+// They are part of what the process costs, so they count against the same
+// budget; the pool's own commits are what actually asks for eviction.
+extern "C" void PoolBudgetAccountVideo(long long delta)
+{
+	if(delta > 0)
+		s_videoUsed += (size_t)delta;
+	else {
+		size_t back = (size_t)(-delta);
+		s_videoUsed = s_videoUsed > back ? s_videoUsed - back : 0;
+	}
+	PoolBudgetAccount((int64)delta);
+}
+
+size_t PoolBudgetVideoUsed(void) { return s_videoUsed; }
 
 void PoolBudgetAccount(int64 delta)
 {

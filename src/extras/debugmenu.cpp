@@ -1321,8 +1321,9 @@ RenderMemoryInfo(void)
 
 	const uint32 MB = 1024 * 1024;
 	ImGui::Text("budget    %u / %u MB", (uint32)(PoolBudgetUsed() / MB), (uint32)(PoolBudgetTotal() / MB));
-	ImGui::Text("  pools   %u MB", (uint32)((PoolBudgetUsed() - PoolBudgetRwUsed()) / MB));
+	ImGui::Text("  pools   %u MB", (uint32)((PoolBudgetUsed() - PoolBudgetRwUsed() - PoolBudgetVideoUsed()) / MB));
 	ImGui::Text("  rw      %u MB", (uint32)(PoolBudgetRwUsed() / MB));
+	ImGui::Text("  video   %u MB", (uint32)(PoolBudgetVideoUsed() / MB));
 	// the sector size of the files that are loaded, not their heap size; the
 	// geometry and textures built from them take a good deal more
 	ImGui::Text("  files   %u MB  (cd size)", (uint32)(CStreaming::ms_memoryUsed / MB));
