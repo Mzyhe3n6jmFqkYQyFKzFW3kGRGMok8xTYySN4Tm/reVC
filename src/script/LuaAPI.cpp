@@ -5,14 +5,15 @@
 #include "ModelRegistry.h"
 #include "Ped.h"
 #include "PlayerPed.h"
+#include "Pools.h"
 #include "Streaming.h"
 #include "Vehicle.h"
 #include "Automobile.h"
 #include "Bike.h"
 #include "Boat.h"
 #include "Clock.h"
+#include "Weather.h"
 #include "World.h"
-#include "Camera.h"
 #include "Wanted.h"
 
 extern "C" {
@@ -21,46 +22,433 @@ extern "C" {
 #include "lualib.h"
 }
 
-// The engine side of the script API. Everything a script can reach is
-// registered here, one small function per operation; the Lua layer on top
-// combines them into whatever the script needs. Anything not registered is
-// simply not reachable from a script.
+// The engine API the scripts see.
+//
+// A script works with handles, never with C++ pointers: the pools reuse slots,
+// so a pointer kept in a Lua variable can outlive the object it points at. A
+// handle is resolved through the pool on every call and the call fails with a
+// normal Lua error when the object behind it is gone.
+//
+// One method here is one C++ call. The opcode layer (Cmd.*) exists only so
+// converted SCM keeps behaving the same; new scripts use these.
 
-static int
-l_Log(lua_State *L)
+#define LUA_VEHICLE	"GTA.Vehicle"
+#define LUA_PED		"GTA.Ped"
+#define LUA_OBJECT	"GTA.Object"
+
+static void
+PushVector(lua_State *L, const CVector &v)
 {
-	char text[512];
-	size_t used = 0;
-	text[0] = '\0';
-	int n = lua_gettop(L);
-	for(int i = 1; i <= n; i++){
-		size_t len;
-		const char *part = luaL_tolstring(L, i, &len);
-		size_t room = sizeof(text) - used - 2;
-		if(len > room)
-			len = room;
-		if(i > 1 && used + 1 < sizeof(text))
-			text[used++] = '\t';
-		memcpy(text + used, part, len);
-		used += len;
-		text[used] = '\0';
-		lua_pop(L, 1);
+	lua_createtable(L, 0, 3);
+	lua_pushnumber(L, v.x); lua_setfield(L, -2, "x");
+	lua_pushnumber(L, v.y); lua_setfield(L, -2, "y");
+	lua_pushnumber(L, v.z); lua_setfield(L, -2, "z");
+}
+
+static CVector
+CheckVector(lua_State *L, int index)
+{
+	if(lua_istable(L, index)){
+		lua_getfield(L, index, "x"); float x = (float)lua_tonumber(L, -1); lua_pop(L, 1);
+		lua_getfield(L, index, "y"); float y = (float)lua_tonumber(L, -1); lua_pop(L, 1);
+		lua_getfield(L, index, "z"); float z = (float)lua_tonumber(L, -1); lua_pop(L, 1);
+		return CVector(x, y, z);
 	}
-	debug("lua: %s\n", text);
-	return 0;
+	float x = (float)luaL_checknumber(L, index);
+	float y = (float)luaL_checknumber(L, index + 1);
+	float z = (float)luaL_checknumber(L, index + 2);
+	return CVector(x, y, z);
 }
 
-static int
-l_SetClock(lua_State *L)
+// ---------------------------------------------------------------- vehicles
+
+// What a script holds: a handle, not a pointer. The pools reuse slots, so the
+// handle is resolved through the pool on every call and a script that kept an
+// object from before it was deleted gets a normal Lua error.
+struct LuaHandle
 {
-	int h = (int)luaL_checkinteger(L, 1);
-	int m = (int)luaL_optinteger(L, 2, 0);
-	CClock::SetGameClock((uint8)h, (uint8)m);
+	int32 handle;
+};
+
+static void
+PushVehicle(lua_State *L, CVehicle *veh)
+{
+	LuaHandle *h = (LuaHandle*)lua_newuserdatauv(L, sizeof(LuaHandle), 0);
+	h->handle = CPools::GetVehiclePool()->GetIndex(veh);
+	luaL_setmetatable(L, LUA_VEHICLE);
+}
+
+static void
+PushPed(lua_State *L, CPed *ped)
+{
+	LuaHandle *h = (LuaHandle*)lua_newuserdatauv(L, sizeof(LuaHandle), 0);
+	h->handle = CPools::GetPedPool()->GetIndex(ped);
+	luaL_setmetatable(L, LUA_PED);
+}
+
+static CVehicle *
+ToVehicle(lua_State *L, int index)
+{
+	LuaHandle *h = (LuaHandle*)luaL_checkudata(L, index, LUA_VEHICLE);
+	CVehicle *veh = CPools::GetVehiclePool()->GetSlot(h->handle >> 8);
+	if(veh == nil || CPools::GetVehiclePool()->GetIndex(veh) != h->handle)
+		luaL_error(L, "vehicle handle %d is gone", h->handle);
+	return veh;
+}
+
+static int
+l_veh_gc(lua_State *L) { (void)L; return 0; }
+
+static int
+l_veh_name(lua_State *L)
+{
+	lua_pushstring(L, CModelInfo::GetModelInfo(ToVehicle(L, 1)->GetModelIndex())->GetModelName());
+	return 1;
+}
+
+static int
+l_veh_model(lua_State *L)
+{
+	lua_pushinteger(L, ToVehicle(L, 1)->GetModelIndex());
+	return 1;
+}
+
+static int
+l_veh_pos(lua_State *L)
+{
+	PushVector(L, ToVehicle(L, 1)->GetPosition());
+	return 1;
+}
+
+static int
+l_veh_setpos(lua_State *L)
+{
+	CVehicle *veh = ToVehicle(L, 1);
+	veh->SetPosition(CheckVector(L, 2));
 	return 0;
 }
 
 static int
-l_GetClock(lua_State *L)
+l_veh_heading(lua_State *L)
+{
+	lua_pushnumber(L, ToVehicle(L, 1)->GetForward().Heading());
+	return 1;
+}
+
+static int
+l_veh_setheading(lua_State *L)
+{
+	ToVehicle(L, 1)->SetHeading((float)luaL_checknumber(L, 2));
+	return 0;
+}
+
+static int
+l_veh_health(lua_State *L)
+{
+	lua_pushnumber(L, ToVehicle(L, 1)->m_fHealth);
+	return 1;
+}
+
+static int
+l_veh_sethealth(lua_State *L)
+{
+	ToVehicle(L, 1)->m_fHealth = (float)luaL_checknumber(L, 2);
+	return 0;
+}
+
+static int
+l_veh_speed(lua_State *L)
+{
+	PushVector(L, ToVehicle(L, 1)->GetMoveSpeed());
+	return 1;
+}
+
+static int
+l_veh_setcolour(lua_State *L)
+{
+	CVehicle *veh = ToVehicle(L, 1);
+	veh->m_currentColour1 = (uint8)luaL_checkinteger(L, 2);
+	veh->m_currentColour2 = (uint8)luaL_optinteger(L, 3, veh->m_currentColour1);
+	return 0;
+}
+
+static int
+l_veh_colour(lua_State *L)
+{
+	CVehicle *veh = ToVehicle(L, 1);
+	lua_pushinteger(L, veh->m_currentColour1);
+	lua_pushinteger(L, veh->m_currentColour2);
+	return 2;
+}
+
+static int
+l_veh_setlocked(lua_State *L)
+{
+	ToVehicle(L, 1)->bIsLocked = lua_toboolean(L, 2) != 0;
+	return 0;
+}
+
+static int
+l_veh_locked(lua_State *L)
+{
+	lua_pushboolean(L, ToVehicle(L, 1)->bIsLocked != 0);
+	return 1;
+}
+
+static int
+l_veh_setengine(lua_State *L)
+{
+	ToVehicle(L, 1)->bEngineOn = lua_toboolean(L, 2) != 0;
+	return 0;
+}
+
+static int
+l_veh_engine(lua_State *L)
+{
+	lua_pushboolean(L, ToVehicle(L, 1)->bEngineOn != 0);
+	return 1;
+}
+
+static int
+l_veh_kind(lua_State *L)
+{
+	CVehicle *veh = ToVehicle(L, 1);
+	const char *kind = "car";
+	if(veh->IsBoat()) kind = "boat";
+	else if(veh->IsBike()) kind = "bike";
+	lua_pushstring(L, kind);
+	return 1;
+}
+
+static int
+l_veh_driver(lua_State *L)
+{
+	CVehicle *veh = ToVehicle(L, 1);
+	if(veh->pDriver == nil){
+		lua_pushnil(L);
+		return 1;
+	}
+	PushPed(L, veh->pDriver);
+	return 1;
+}
+
+// --------------------------------------------------------------------- peds
+
+static CPed *
+ToPed(lua_State *L, int index)
+{
+	LuaHandle *h = (LuaHandle*)luaL_checkudata(L, index, LUA_PED);
+	CPed *ped = CPools::GetPedPool()->GetSlot(h->handle >> 8);
+	if(ped == nil || CPools::GetPedPool()->GetIndex(ped) != h->handle)
+		luaL_error(L, "ped handle %d is gone", h->handle);
+	return ped;
+}
+
+static int l_ped_gc(lua_State *L) { (void)L; return 0; }
+
+static int
+l_ped_pos(lua_State *L)
+{
+	PushVector(L, ToPed(L, 1)->GetPosition());
+	return 1;
+}
+
+static int
+l_ped_setpos(lua_State *L)
+{
+	ToPed(L, 1)->Teleport(CheckVector(L, 2));
+	return 0;
+}
+
+static int
+l_ped_health(lua_State *L)
+{
+	lua_pushnumber(L, ToPed(L, 1)->m_fHealth);
+	return 1;
+}
+
+static int
+l_ped_sethealth(lua_State *L)
+{
+	CPed *ped = ToPed(L, 1);
+	ped->m_fHealth = (float)luaL_checknumber(L, 2);
+	return 0;
+}
+
+static int
+l_ped_armour(lua_State *L)
+{
+	lua_pushnumber(L, ToPed(L, 1)->m_fArmour);
+	return 1;
+}
+
+static int
+l_ped_setarmour(lua_State *L)
+{
+	ToPed(L, 1)->m_fArmour = (float)luaL_checknumber(L, 2);
+	return 0;
+}
+
+static int
+l_ped_vehicle(lua_State *L)
+{
+	CPed *ped = ToPed(L, 1);
+	if(ped->m_pMyVehicle == nil || !ped->bInVehicle){
+		lua_pushnil(L);
+		return 1;
+	}
+	PushVehicle(L, ped->m_pMyVehicle);
+	return 1;
+}
+
+static int
+l_ped_invehicle(lua_State *L)
+{
+	lua_pushboolean(L, ToPed(L, 1)->bInVehicle != 0);
+	return 1;
+}
+
+static int
+l_ped_entervehicle(lua_State *L)
+{
+	CPed *ped = ToPed(L, 1);
+	CVehicle *veh = ToVehicle(L, 2);
+	ped->SetObjective(OBJECTIVE_ENTER_CAR_AS_DRIVER, veh);
+	ped->WarpPedIntoCar(veh);
+	return 0;
+}
+
+static int
+l_ped_leavevehicle(lua_State *L)
+{
+	CPed *ped = ToPed(L, 1);
+	if(ped->bInVehicle && ped->m_pMyVehicle){
+		ped->SetObjective(OBJECTIVE_LEAVE_CAR, ped->m_pMyVehicle);
+		ped->SetPedState(PED_EXIT_CAR);
+	}
+	return 0;
+}
+
+static int
+l_ped_wanted(lua_State *L)
+{
+	CPed *ped = ToPed(L, 1);
+	if(ped->IsPlayer() && ((CPlayerPed*)ped)->m_pWanted)
+		((CPlayerPed*)ped)->m_pWanted->SetWantedLevel((int)luaL_checkinteger(L, 2));
+	return 0;
+}
+
+// -------------------------------------------------------------------- world
+
+static int
+l_world_groundz(lua_State *L)
+{
+	lua_pushnumber(L, CWorld::FindGroundZForCoord((float)luaL_checknumber(L, 1),
+	                                             (float)luaL_checknumber(L, 2)));
+	return 1;
+}
+
+// ---------------------------------------------------------------- streaming
+
+static int
+l_stream_request(lua_State *L)
+{
+	const char *name = luaL_checkstring(L, 1);
+	int id = -1;
+	if(CModelInfo::GetModelInfo(name, &id) == nil)
+		return luaL_error(L, "no model called %s", name);
+	CStreaming::RequestModel(id, STREAMFLAGS_DONT_REMOVE);
+	lua_pushinteger(L, id);
+	return 1;
+}
+
+static int
+l_stream_load(lua_State *L)
+{
+	CStreaming::LoadAllRequestedModels(false);
+	return 0;
+}
+
+static int
+l_stream_loaded(lua_State *L)
+{
+	const char *name = luaL_checkstring(L, 1);
+	int id = -1;
+	if(CModelInfo::GetModelInfo(name, &id) == nil){
+		lua_pushboolean(L, 0);
+		return 1;
+	}
+	lua_pushboolean(L, CStreaming::HasModelLoaded(id));
+	return 1;
+}
+
+// --------------------------------------------------------------------- game
+
+static int
+l_game_player(lua_State *L)
+{
+	CPed *ped = FindPlayerPed();
+	if(ped == nil){ lua_pushnil(L); return 1; }
+	PushPed(L, ped);
+	return 1;
+}
+
+// Creates a vehicle from a model name, in the world, and returns its handle.
+static int
+l_game_createvehicle(lua_State *L)
+{
+	const char *name = luaL_checkstring(L, 1);
+	int id = -1;
+	if(CModelInfo::GetModelInfo(name, &id) == nil)
+		return luaL_error(L, "no model called %s", name);
+
+	CStreaming::RequestModel(id, STREAMFLAGS_DONT_REMOVE);
+	CStreaming::LoadAllRequestedModels(false);
+	if(!CStreaming::HasModelLoaded(id))
+		return luaL_error(L, "%s did not load", name);
+
+	CVehicle *veh;
+	if(CModelInfo::IsBoatModel(id))
+		veh = new CBoat(id, MISSION_VEHICLE);
+	else if(CModelInfo::IsBikeModel(id)){
+		veh = new CBike(id, MISSION_VEHICLE);
+		((CBike*)veh)->bIsStanding = true;
+	}else
+		veh = new CAutomobile(id, MISSION_VEHICLE);
+
+	veh->SetPosition(CheckVector(L, 2));
+	if(lua_istable(L, 2)){
+		if(lua_gettop(L) >= 3)
+			veh->SetHeading((float)luaL_checknumber(L, 3));
+	}else if(lua_gettop(L) >= 5)
+		veh->SetHeading((float)luaL_checknumber(L, 5));
+	veh->SetStatus(STATUS_ABANDONED);
+	CWorld::Add(veh);
+
+	PushVehicle(L, veh);
+	return 1;
+}
+
+static int
+l_game_vehicle(lua_State *L)
+{
+	LuaHandle *h = (LuaHandle*)lua_newuserdatauv(L, sizeof(LuaHandle), 0);
+	h->handle = (int32)luaL_checkinteger(L, 1);
+	luaL_setmetatable(L, LUA_VEHICLE);
+	return 1;
+}
+
+static int
+l_game_ped(lua_State *L)
+{
+	LuaHandle *h = (LuaHandle*)lua_newuserdatauv(L, sizeof(LuaHandle), 0);
+	h->handle = (int32)luaL_checkinteger(L, 1);
+	luaL_setmetatable(L, LUA_PED);
+	return 1;
+}
+
+static int
+l_game_clock(lua_State *L)
 {
 	lua_pushinteger(L, CClock::GetHours());
 	lua_pushinteger(L, CClock::GetMinutes());
@@ -68,50 +456,25 @@ l_GetClock(lua_State *L)
 }
 
 static int
-l_Player(lua_State *L)
+l_game_setclock(lua_State *L)
 {
-	CPed *ped = FindPlayerPed();
-	if(ped == nil){
-		lua_pushnil(L);
+	CClock::SetGameClock((uint8)luaL_checkinteger(L, 1), (uint8)luaL_optinteger(L, 2, 0));
+	return 0;
+}
+
+static int
+l_game_weather(lua_State *L)
+{
+	if(lua_gettop(L) == 0){
+		lua_pushinteger(L, CWeather::NewWeatherType);
 		return 1;
 	}
-	lua_newtable(L);
-	lua_pushnumber(L, ped->GetPosition().x); lua_setfield(L, -2, "x");
-	lua_pushnumber(L, ped->GetPosition().y); lua_setfield(L, -2, "y");
-	lua_pushnumber(L, ped->GetPosition().z); lua_setfield(L, -2, "z");
-	lua_pushinteger(L, (lua_Integer)ped->m_fHealth); lua_setfield(L, -2, "health");
-	lua_pushinteger(L, (lua_Integer)ped->m_fArmour); lua_setfield(L, -2, "armour");
-	lua_pushboolean(L, ped->bInVehicle != 0); lua_setfield(L, -2, "inVehicle");
-	return 1;
-}
-
-static int
-l_Teleport(lua_State *L)
-{
-	CPed *ped = FindPlayerPed();
-	if(ped == nil)
-		return 0;
-	CVector pos(
-		(float)luaL_checknumber(L, 1),
-		(float)luaL_checknumber(L, 2),
-		(float)luaL_checknumber(L, 3));
-	ped->Teleport(pos);
+	CWeather::ForceWeatherNow((int16)luaL_checkinteger(L, 1));
 	return 0;
 }
 
 static int
-l_Wanted(lua_State *L)
-{
-	CPlayerPed *ped = (CPlayerPed*)FindPlayerPed();
-	if(ped != nil && ped->m_pWanted != nil)
-		ped->m_pWanted->SetWantedLevel((int)luaL_checkinteger(L, 1));
-	return 0;
-}
-
-// The slot the model really has. The number in the data files is not identity
-// any more, so scripts ask for a model by name.
-static int
-l_ModelId(lua_State *L)
+l_game_modelid(lua_State *L)
 {
 	const char *name = luaL_checkstring(L, 1);
 	int32 slot = CModelRegistry::Find(name);
@@ -128,83 +491,85 @@ l_ModelId(lua_State *L)
 }
 
 static int
-l_ModelName(lua_State *L)
+l_game_modelname(lua_State *L)
 {
-	int32 id = (int32)luaL_checkinteger(L, 1);
-	CBaseModelInfo *mi = CModelInfo::GetModelInfo(id);
-	if(mi == nil)
-		lua_pushnil(L);
-	else
-		lua_pushstring(L, mi->GetModelName());
-	return 1;
-}
-
-static int
-l_SpawnVehicle(lua_State *L)
-{
-	const char *name = luaL_checkstring(L, 1);
-	int32 model = CModelRegistry::Find(name);
-	if(model < 0){
-		int id = -1;
-		if(CModelInfo::GetModelInfo(name, &id) == nil){
-			lua_pushboolean(L, 0);
-			return 1;
-		}
-		model = id;
-	}
-
-	CPed *ped = FindPlayerPed();
-	if(ped == nil){
-		lua_pushboolean(L, 0);
-		return 1;
-	}
-
-	CStreaming::RequestModel(model, STREAMFLAGS_DONT_REMOVE);
-	CStreaming::LoadAllRequestedModels(false);
-	if(!CStreaming::HasModelLoaded(model)){
-		lua_pushboolean(L, 0);
-		return 1;
-	}
-
-	CVector pos = ped->GetPosition();
-	float heading = atan2f(-ped->GetForward().x, ped->GetForward().y);
-
-	CVehicle *veh;
-	if(CModelInfo::IsBoatModel(model))
-		veh = new CBoat(model, MISSION_VEHICLE);
-	else if(CModelInfo::IsBikeModel(model)){
-		veh = new CBike(model, MISSION_VEHICLE);
-		((CBike*)veh)->bIsStanding = true;
-	}else
-		veh = new CAutomobile(model, MISSION_VEHICLE);
-
-	veh->SetPosition(pos);
-	veh->SetHeading(heading);
-	veh->bIsLocked = false;
-	CWorld::Add(veh);
-
-	ped->SetObjective(OBJECTIVE_ENTER_CAR_AS_DRIVER, veh);
-	ped->WarpPedIntoCar(veh);
-
-	lua_pushboolean(L, 1);
+	CBaseModelInfo *mi = CModelInfo::GetModelInfo((int32)luaL_checkinteger(L, 1));
+	if(mi == nil) lua_pushnil(L); else lua_pushstring(L, mi->GetModelName());
 	return 1;
 }
 
 void
 OpenGameAPI(lua_State *L)
 {
-	lua_newtable(L);	// Game
+	static const luaL_Reg vehicle[] = {
+		{ "__gc",		l_veh_gc },
+		{ "name",		l_veh_name },
+		{ "model",		l_veh_model },
+		{ "getPosition",	l_veh_pos },
+		{ "setPosition",	l_veh_setpos },
+		{ "getHeading",		l_veh_heading },
+		{ "setHeading",		l_veh_setheading },
+		{ "getHealth",		l_veh_health },
+		{ "setHealth",		l_veh_sethealth },
+		{ "getSpeed",		l_veh_speed },
+		{ "setColour",		l_veh_setcolour },
+		{ "getColour",		l_veh_colour },
+		{ "setLocked",		l_veh_setlocked },
+		{ "isLocked",		l_veh_locked },
+		{ "setEngineOn",	l_veh_setengine },
+		{ "isEngineOn",		l_veh_engine },
+		{ "kind",		l_veh_kind },
+		{ "driver",		l_veh_driver },
+		{ nil, nil }
+	};
+	luaL_newmetatable(L, LUA_VEHICLE);
+	lua_newtable(L);
+	luaL_setfuncs(L, vehicle, 0);
+	lua_setfield(L, -2, "__index");
+	lua_pop(L, 1);
 
+	static const luaL_Reg ped[] = {
+		{ "__gc",		l_ped_gc },
+		{ "getPosition",	l_ped_pos },
+		{ "setPosition",	l_ped_setpos },
+		{ "getHealth",		l_ped_health },
+		{ "setHealth",		l_ped_sethealth },
+		{ "getArmour",		l_ped_armour },
+		{ "setArmour",		l_ped_setarmour },
+		{ "getVehicle",		l_ped_vehicle },
+		{ "isInVehicle",	l_ped_invehicle },
+		{ "enterVehicle",	l_ped_entervehicle },
+		{ "leaveVehicle",	l_ped_leavevehicle },
+		{ "setWanted",		l_ped_wanted },
+		{ nil, nil }
+	};
+	luaL_newmetatable(L, LUA_PED);
+	lua_newtable(L);
+	luaL_setfuncs(L, ped, 0);
+	lua_setfield(L, -2, "__index");
+	lua_pop(L, 1);
+
+	lua_newtable(L);	// Game
 	#define REG(name, func) do { lua_pushcfunction(L, func); lua_setfield(L, -2, name); } while(0)
-	REG("log",		l_Log);
-	REG("setClock",		l_SetClock);
-	REG("getClock",		l_GetClock);
-	REG("player",		l_Player);
-	REG("teleport",		l_Teleport);
-	REG("wanted",		l_Wanted);
-	REG("modelId",		l_ModelId);
-	REG("modelName",	l_ModelName);
-	REG("spawnVehicle",	l_SpawnVehicle);
+	REG("player",			l_game_player);
+	REG("createVehicle",		l_game_createvehicle);
+	REG("vehicle",			l_game_vehicle);
+	REG("ped",			l_game_ped);
+	REG("getClock",			l_game_clock);
+	REG("setClock",			l_game_setclock);
+	REG("weather",			l_game_weather);
+	REG("modelId",			l_game_modelid);
+	REG("modelName",		l_game_modelname);
+
+	lua_newtable(L);	// Game.world
+	lua_pushcfunction(L, l_world_groundz); lua_setfield(L, -2, "groundZ");
+	lua_setfield(L, -2, "world");
+
+	lua_newtable(L);	// Game.streaming
+	lua_pushcfunction(L, l_stream_request); lua_setfield(L, -2, "request");
+	lua_pushcfunction(L, l_stream_load); lua_setfield(L, -2, "loadAll");
+	lua_pushcfunction(L, l_stream_loaded); lua_setfield(L, -2, "isLoaded");
+	lua_setfield(L, -2, "streaming");
 	#undef REG
 
 	lua_setglobal(L, "Game");
