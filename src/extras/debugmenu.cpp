@@ -1671,16 +1671,37 @@ DebugMenuEntrySetStrings(MenuEntry *e, const char **strings)
 		((MenuEntry_Int*)e)->setStrings(strings);
 }
 
+// The entries live and die with the menu that owns them, and the menu is
+// rebuilt when the game is re-initialised, so a pointer the caller kept can be
+// stale. Walking the tree is cheap enough here and turns a stale entry into a
+// no-op instead of a read of freed memory.
+static bool
+isLiveEntry(Menu *menu, MenuEntry *entry)
+{
+	for(MenuEntry *e = menu->entries; e; e = e->next){
+		if(e == entry)
+			return true;
+		if(e->type == MENUSUB){
+			Menu *sub = ((MenuEntry_Sub*)e)->submenu;
+			if(sub != nil && isLiveEntry(sub, entry))
+				return true;
+		}
+	}
+	return false;
+}
+
 void
 DebugMenuEntrySetAddress(MenuEntry *e, void *addr)
 {
+	if(e && !isLiveEntry(&toplevel, e))
+		e = nil;
 	if(e && e->type == MENUVAR){
 		MenuEntry_Var *ev = (MenuEntry_Var*)e;
 		// HACK - we know the variable field is at the same address
 		// for all int/float classes. let's hope it stays that way.
-		if(ev->vartype = MENUVAR_INT)
+		if(ev->vartype == MENUVAR_INT)
 			((MenuEntry_Int32*)e)->variable = (int32*)addr;
-		else if(ev->vartype = MENUVAR_FLOAT)
+		else if(ev->vartype == MENUVAR_FLOAT)
 			((MenuEntry_Float32*)e)->variable = (float*)addr;
 	}
 }

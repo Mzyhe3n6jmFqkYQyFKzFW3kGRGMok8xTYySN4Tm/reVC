@@ -1002,8 +1002,14 @@ void StrongGripCheat();
 void SpecialCarCheats();
 void PickUpChicksCheat();
 
-DebugMenuEntry *carCol1;
-DebugMenuEntry *carCol2;
+// What the next spawned car gets. The entries edit these two values; pointing
+// them at the freshly spawned vehicle instead (as this used to) left the menu
+// entries aimed at a car that could be deleted again.
+static int32 spawnColour1;
+static int32 spawnColour2;
+static bool8 spawnColourChosen;	// untouched entries keep the model's own colour
+
+static void SpawnColourChosen(void) { spawnColourChosen = true; }
 
 void
 SpawnCar(int id)
@@ -1023,10 +1029,10 @@ SpawnCar(int id)
 			v = new CAutomobile(id, RANDOM_VEHICLE);
 
 		v->bHasBeenOwnedByPlayer = true;
-		if(carCol1)
-			DebugMenuEntrySetAddress(carCol1, &v->m_currentColour1);
-		if(carCol2)
-			DebugMenuEntrySetAddress(carCol2, &v->m_currentColour2);
+		if(spawnColourChosen){
+			v->m_currentColour1 = Clamp(spawnColour1, 0, 255);
+			v->m_currentColour2 = Clamp(spawnColour2, 0, 255);
+		}
 
 		// always in front of the player: spawning at the nearest path node put
 		// the car somewhere else entirely, which made this menu useless
@@ -1309,9 +1315,8 @@ DebugMenuPopulate(void)
 				return;
 			SpawnCar(spawnCarId);
 		});
-		static uint8 dummy;
-		carCol1 = DebugMenuAddVar("Spawn", "First colour", &dummy, nil, 1, 0, 255, nil);
-		carCol2 = DebugMenuAddVar("Spawn", "Second colour", &dummy, nil, 1, 0, 255, nil);
+		DebugMenuAddVar("Spawn", "First colour", &spawnColour1, SpawnColourChosen, 1, 0, 255, nil);
+		DebugMenuAddVar("Spawn", "Second colour", &spawnColour2, SpawnColourChosen, 1, 0, 255, nil);
 		DebugMenuAddCmd("Spawn", "Spawn Stinger", [](){ SpawnCar(MI_STINGER); });
 		DebugMenuAddCmd("Spawn", "Spawn Infernus", [](){ SpawnCar(MI_INFERNUS); });
 		DebugMenuAddCmd("Spawn", "Spawn Cheetah", [](){ SpawnCar(MI_CHEETAH); });
