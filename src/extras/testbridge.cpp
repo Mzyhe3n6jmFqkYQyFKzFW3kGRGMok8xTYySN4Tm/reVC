@@ -1,6 +1,7 @@
 #include "common.h"
 #include "ModelRegistry.h"
 #include "LuaVM.h"
+#include "ScriptManager.h"
 
 #ifdef TESTBRIDGE
 
@@ -430,6 +431,12 @@ RunCommand(char *line)
 			else debug("testbridge: no hold called %s\n", what);
 			debug("testbridge: hold %s %s\n", what, state);
 		}
+	}else if(strcmp(line, "scripts") == 0){
+		CScriptManager::Load();
+		CScriptManager::Dump();
+	}else if(strcmp(line, "scripts reload") == 0){
+		CScriptManager::ReloadAll();
+		CScriptManager::Dump();
 	}else if(strncmp(line, "lua ", 4) == 0){
 		// the script system, driven from a test without a keyboard
 		if(strncmp(line + 4, "run ", 4) == 0){
@@ -472,7 +479,7 @@ RunCommand(char *line)
 	}else if(strcmp(line, "quit") == 0){
 		RsGlobal.quit = true;
 	}else if(strcmp(line, "help") == 0){
-		debug("testbridge: state | shot | start | freemode | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | time <h> <m> | weather <n> | wanted <n> | hold forward|left|right on|off | wheel up|down [n] | pools | models | lua <file> | lua run <chunk> | report | menu [open|close|select n|page n|key k] | quit\n");
+		debug("testbridge: state | shot | start | freemode | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | time <h> <m> | weather <n> | wanted <n> | hold forward|left|right on|off | wheel up|down [n] | pools | models | lua <file> | lua run <chunk> | scripts | scripts reload | report | menu [open|close|select n|page n|key k] | quit\n");
 	}else{
 		debug("testbridge: unknown command\n");
 	}
