@@ -38,6 +38,10 @@ public:
 	// lines, and IPL lines with no name at all) is resolved through this, so a
 	// model that had to move is still found by the number its own author used.
 	static int32 SlotFor(int32 declared);
+	// A model number that comes from a script. The scripts were written against
+	// the numbers the base game gave its models, so a vanilla model that the
+	// data moved would leave every script spawning the wrong model.
+	static int32 ForScript(int32 id);
 	static const char *NameOf(int32 slot);
 	// Which mod (or "base") a definition came from.
 	static const char *OwnerOfSlot(int32 slot);

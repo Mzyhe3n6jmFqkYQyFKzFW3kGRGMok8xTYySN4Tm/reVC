@@ -1,4 +1,5 @@
 #include "common.h"
+#include "ModelRegistry.h"
 
 #include "Script.h"
 #include "ScriptCommands.h"
@@ -2094,6 +2095,9 @@ int8 CRunningScript::ProcessCommands100To199(int32 command)
 	case COMMAND_CREATE_CHAR:
 	{
 		CollectParameters(&m_nIp, 5);
+		// the model number comes from the script, which knows the number the
+		// base game used for it
+		ScriptParams[1] = CModelRegistry::ForScript(ScriptParams[1]);
 		int32 _mi = ScriptParams[1];
 		if (_mi == MI_COP)
 		{
@@ -2328,6 +2332,7 @@ int8 CRunningScript::ProcessCommands100To199(int32 command)
 	case COMMAND_CREATE_CAR:
 	{
 		CollectParameters(&m_nIp, 4);
+		ScriptParams[0] = CModelRegistry::ForScript(ScriptParams[0]);
 		int32 handle;
 		if (CModelInfo::IsBoatModel(ScriptParams[0])) {
 			CBoat* boat = new CBoat(ScriptParams[0], MISSION_VEHICLE);
@@ -2927,7 +2932,7 @@ int8 CRunningScript::ProcessCommands200To299(int32 command)
 	case COMMAND_CREATE_OBJECT:
 	{
 		CollectParameters(&m_nIp, 4);
-		int mi = ScriptParams[0] >= 0 ? ScriptParams[0] : CTheScripts::UsedObjectArray[-ScriptParams[0]].index;
+		int mi = ScriptParams[0] >= 0 ? CModelRegistry::ForScript(ScriptParams[0]) : CTheScripts::UsedObjectArray[-ScriptParams[0]].index;
 		CObject* pObj = new CObject(mi, false);
 		pObj->ObjectCreatedBy = MISSION_OBJECT;
 		CVector pos = *(CVector*)&ScriptParams[1];
@@ -3119,6 +3124,7 @@ int8 CRunningScript::ProcessCommands200To299(int32 command)
 		CollectParameters(&m_nIp, 3);
 		CVehicle* pVehicle = CPools::GetVehiclePool()->GetAt(ScriptParams[0]);
 		script_assert(pVehicle);
+		ScriptParams[2] = CModelRegistry::ForScript(ScriptParams[2]);
 		int32 _mi = ScriptParams[2];
 		if (_mi == MI_COP)
 		{

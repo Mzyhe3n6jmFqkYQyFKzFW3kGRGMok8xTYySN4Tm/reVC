@@ -1,4 +1,5 @@
 #include "common.h"
+#include "ModelRegistry.h"
 
 #include "Script.h"
 #include "ScriptCommands.h"
@@ -138,7 +139,7 @@ int8 CRunningScript::ProcessCommands300To399(int32 command)
 			pos.z += 0.015f;
 		ScriptParams[0] = CTheCarGenerators::CreateCarGenerator(
 			pos.x, pos.y, pos.z, *(float*)&ScriptParams[3],
-			ScriptParams[4], ScriptParams[5], ScriptParams[6], ScriptParams[7],
+			CModelRegistry::ForScript(ScriptParams[4]), ScriptParams[5], ScriptParams[6], ScriptParams[7],
 			ScriptParams[8], ScriptParams[9], ScriptParams[10], ScriptParams[11]);
 		StoreParameters(&m_nIp, 1);
 		return 0;
@@ -1098,6 +1099,7 @@ int8 CRunningScript::ProcessCommands400To499(int32 command)
 		CollectParameters(&m_nIp, 4);
 		CVehicle* pVehicle = CPools::GetVehiclePool()->GetAt(ScriptParams[0]);
 		script_assert(pVehicle);
+		ScriptParams[2] = CModelRegistry::ForScript(ScriptParams[2]);
 		int32 _mi = ScriptParams[2];
 		if (_mi == MI_COP)
 		{

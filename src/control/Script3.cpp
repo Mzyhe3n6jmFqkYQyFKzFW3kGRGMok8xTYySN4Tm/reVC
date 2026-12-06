@@ -1,4 +1,5 @@
 #include "common.h"
+#include "ModelRegistry.h"
 
 #include "Script.h"
 #include "ScriptCommands.h"
@@ -1269,7 +1270,7 @@ int8 CRunningScript::ProcessCommands600To699(int32 command)
 	case COMMAND_CREATE_OBJECT_NO_OFFSET:
 	{
 		CollectParameters(&m_nIp, 4);
-		int mi = ScriptParams[0] >= 0 ? ScriptParams[0] : CTheScripts::UsedObjectArray[-ScriptParams[0]].index;
+		int mi = ScriptParams[0] >= 0 ? CModelRegistry::ForScript(ScriptParams[0]) : CTheScripts::UsedObjectArray[-ScriptParams[0]].index;
 		CObject* pObj = new CObject(mi, false);
 ;		pObj->ObjectCreatedBy = MISSION_OBJECT;
 		CVector pos = *(CVector*)&ScriptParams[1];

@@ -24,6 +24,7 @@ struct Entry
 
 std::unordered_map<std::string, int32> s_byName;	// lower case name -> slot
 std::map<std::string, int32> s_byDeclared;		// owner + declared id -> slot
+std::map<int32, std::string> s_baseDeclared;		// the number the base game uses -> name
 std::map<int32, Entry> s_bySlot;
 std::string s_source;
 std::string s_owner = "base";
@@ -201,7 +202,21 @@ CModelRegistry::Reserve(const char *name, int32 declared, int32 type)
 	e.reported = false;
 	s_byName[key] = slot;
 	s_byDeclared[s_owner + "#" + std::to_string(declared)] = slot;
+	if(s_owner == "base" && s_baseDeclared.find(declared) == s_baseDeclared.end())
+		s_baseDeclared[declared] = name;
 	return slot;
+}
+
+int32
+CModelRegistry::ForScript(int32 id)
+{
+	if(id < 0)
+		return id;
+	std::map<int32, std::string>::const_iterator it = s_baseDeclared.find(id);
+	if(it == s_baseDeclared.end())
+		return id;
+	int32 slot = Find(it->second.c_str());
+	return slot < 0 ? id : slot;
 }
 
 int32
@@ -334,6 +349,7 @@ CModelRegistry::Reset(void)
 	s_byName.clear();
 	s_bySlot.clear();
 	s_byDeclared.clear();
+	s_baseDeclared.clear();
 	s_source.clear();
 	s_nextHigh = gModelInfoSize - 1;
 	s_moved = 0;

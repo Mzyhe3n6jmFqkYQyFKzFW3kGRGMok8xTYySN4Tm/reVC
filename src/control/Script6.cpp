@@ -1,4 +1,5 @@
 #include "common.h"
+#include "ModelRegistry.h"
 
 #include "Script.h"
 #include "ScriptCommands.h"
@@ -1536,7 +1537,7 @@ int8 CRunningScript::ProcessCommands1100To1199(int32 command)
 	//case COMMAND_IS_REPLAY_PLAYING:
 	case COMMAND_IS_MODEL_AVAILABLE:
 		CollectParameters(&m_nIp, 1);
-		UpdateCompareFlag(CModelInfo::GetModelInfo(ScriptParams[0]) != nil);
+		UpdateCompareFlag(CModelInfo::GetModelInfo(CModelRegistry::ForScript(ScriptParams[0])) != nil);
 		return 0;
 	case COMMAND_SHUT_CHAR_UP:
 		CollectParameters(&m_nIp, 2);
