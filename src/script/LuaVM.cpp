@@ -231,6 +231,8 @@ CLuaVM::Init(void)
 
 	// the console commands are Lua, so they come up with the state
 	RunFile("lib/console.lua");
+	// and so is Cmd, over the generated table (CmdImpl)
+	RunFile("lib/cmd.lua");
 
 	lua_sethook(ms_state, InstructionHook, LUA_MASKCOUNT, LUA_INSTRUCTION_BUDGET);
 
