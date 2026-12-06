@@ -277,7 +277,7 @@ OpenOpcodeAPI(lua_State *L)
 	lua_pushcfunction(L, l_cmd_names);
 	lua_setfield(L, -2, "names");
 
-	// Cmd itself is scripts/lib/cmd.lua: it falls back to this table, so an
+	// Cmd itself is scripts/core/cmd.lua: it falls back to this table, so an
 	// opcode that has been rewritten in Lua just takes the name.
 	lua_setglobal(L, "CmdImpl");
 }

@@ -1,5 +1,5 @@
 -- a second, independent campaign
-local Story = require("lib.story")
+local Story = require("core.story")
 
 local story = Story.new("freeroam")
 

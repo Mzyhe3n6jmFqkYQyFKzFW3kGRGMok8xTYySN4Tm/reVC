@@ -112,7 +112,7 @@ LoadScriptSource(const char *name, char *path, int pathSize, char **source, int 
 {
 	char relative[300];
 	snprintf(relative, sizeof(relative), "%s", name);
-	// lib.story and lib/story are the same module; a name may come with the
+	// core.story and core/story are the same module; a name may come with the
 	// extension already on it
 	size_t length = strlen(relative);
 	if(length > 4 && strcasecmp(relative + length - 4, ".lua") == 0)
@@ -230,9 +230,9 @@ CLuaVM::Init(void)
 	OpenGameAPI(ms_state);
 
 	// the console commands are Lua, so they come up with the state
-	RunFile("lib/console.lua");
+	RunFile("core/console.lua");
 	// and so is Cmd, over the generated table (CmdImpl)
-	RunFile("lib/cmd.lua");
+	RunFile("core/cmd.lua");
 
 	lua_sethook(ms_state, InstructionHook, LUA_MASKCOUNT, LUA_INSTRUCTION_BUDGET);
 

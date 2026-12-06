@@ -1,6 +1,6 @@
 [[script]]
 name  = "demo"
-path  = "sys/demo"
+path  = "system/demo"
 kind  = "system"
 order = 10
 

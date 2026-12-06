@@ -1,5 +1,5 @@
 -- a story script: the position is a state name, so it can be saved and reloaded
-local Story = require("lib.story")
+local Story = require("core.story")
 
 local story = Story.new("main")
 
