@@ -696,4 +696,7 @@ OpenGameAPI(lua_State *L)
 	// script after that many milliseconds of game time
 	lua_pushcfunction(L, ScriptWait);
 	lua_setglobal(L, "wait");
+
+	// Cmd.NAME(...): the opcodes, for the converted scripts
+	OpenOpcodeAPI(L);
 }

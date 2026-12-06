@@ -11,6 +11,8 @@ struct lua_State;
 // cap and an instruction budget keep a bad script from taking the game with it.
 // Registers the engine functions the scripts can see (LuaAPI.cpp).
 void OpenGameAPI(lua_State *L);
+// Registers Cmd.*: the SCM opcodes as Lua commands (LuaOpcodes.cpp).
+void OpenOpcodeAPI(lua_State *L);
 
 class CLuaVM
 {
