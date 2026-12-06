@@ -216,6 +216,10 @@ COMPARE = {
     "NOT_EQUAL_TO": "~=",
 }
 
+# SET_VAR_FLOAT_TO_VAR_FLOAT and the rest of that family: one variable takes
+# the value of another.
+SET_FROM = re.compile(r"SET_(VAR|LVAR)_(?:INT|FLOAT)_TO_(VAR|LVAR)_(?:INT|FLOAT)$")
+
 COMPARE_NAME = re.compile(
     r"IS_(?:INT|FLOAT)_(VAR|LVAR)_(GREATER_THAN|GREATER_OR_EQUAL_TO|LESS_THAN|"
     r"LESS_OR_EQUAL_TO|NOT_EQUAL_TO|EQUAL_TO)_(NUMBER|INT_VAR|INT_LVAR|FLOAT_VAR|FLOAT_LVAR)")
@@ -311,6 +315,12 @@ def emit(commands, name):
             continue
 
         # variable writes, arithmetic and comparisons are Lua itself
+        if SET_FROM.match(info.name):
+            dest = variable(command["args"][0][0], command["args"][0][1])
+            src = arg_text(command["args"][1], OP_INT)
+            out.append("%s = %s" % (dest, src))
+            continue
+
         if info.name in ASSIGN:
             left = command["args"][0]
             value = arg_text(command["args"][1], info.inputs[1] if len(info.inputs) > 1 else OP_INT)
@@ -374,6 +384,22 @@ def main():
 
     commands = decode(data, start, end, opcodes)
     name = os.path.basename(args.script)
+
+    # A desync shows up as a jump that lands in the middle of a command: every
+    # target has to be the offset of one.
+    starts = set(c["offset"] for c in commands)
+    bad = []
+    for command in commands:
+        if command["info"] and command["opcode"] in (GOTO, GOTO_IF_FALSE) and command["args"]:
+            target = command["args"][0][1]
+            if target not in starts and target < end:
+                bad.append((command["offset"], target))
+    unknown = [c for c in commands if c["info"] is None]
+
+    print("%d commands, %d jump targets off a command boundary, %d unknown opcodes"
+          % (len(commands), len(bad), len(unknown)), file=sys.stderr)
+    for offset, target in bad[:5]:
+        print("  jump at %d -> %d (not a command)" % (offset, target), file=sys.stderr)
 
     if args.dump:
         for command in commands:
