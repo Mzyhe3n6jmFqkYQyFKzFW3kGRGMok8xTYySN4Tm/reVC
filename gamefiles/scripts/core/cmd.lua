@@ -414,6 +414,23 @@ function Cmd.DELETE_OBJECT(handle)
     Objects.remove(handle)
 end
 Cmd.ported.DELETE_OBJECT = true
+
+-- Vehicles: create is the opcode's own setup (abandoned, locked, autopilot
+-- cleared), and it returns the handle the byte code would have stored.
+function Cmd.CREATE_CAR(model, x, y, z)
+    return Vehicles.create(model, x, y, z)
+end
+Cmd.ported.CREATE_CAR = true
+
+function Cmd.DELETE_CAR(handle)
+    Vehicles.remove(handle)
+end
+Cmd.ported.DELETE_CAR = true
+
+function Cmd.DELETE_CHAR(handle)
+    Script.removePed(handle)
+end
+Cmd.ported.DELETE_CHAR = true
 Cmd.ported.CLEAR_THIS_BIG_PRINT = true
 Cmd.ported.REMOVE_BLIP = true
 Cmd.ported.CHANGE_BLIP_SCALE = true

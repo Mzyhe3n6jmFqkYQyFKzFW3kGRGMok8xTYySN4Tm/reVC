@@ -1,5 +1,6 @@
 #include "common.h"
 
+#include "Pools.h"
 #include "Script.h"
 #include "World.h"
 
@@ -49,6 +50,15 @@ l_script_removesphere(lua_State *L)
 }
 
 static int
+l_script_removeped(lua_State *L)
+{
+	CPed *ped = CPools::GetPedPool()->GetAt((int32)luaL_checkinteger(L, 1));
+	if(ped != nil)
+		CTheScripts::RemoveThisPed(ped);
+	return 0;
+}
+
+static int
 l_script_clearspace(lua_State *L)
 {
 	CVector pos;
@@ -66,6 +76,7 @@ OpenScriptAPI(lua_State *L)
 		{ "addSphere",		l_script_addsphere },
 		{ "removeSphere",	l_script_removesphere },
 		{ "clearSpace",		l_script_clearspace },
+		{ "removePed",		l_script_removeped },
 		{ nil, nil }
 	};
 

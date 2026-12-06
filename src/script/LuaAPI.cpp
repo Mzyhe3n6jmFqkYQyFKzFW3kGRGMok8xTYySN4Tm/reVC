@@ -761,6 +761,7 @@ OpenGameAPI(lua_State *L)
 	OpenPlayerAPI(L);
 	OpenPickupsAPI(L);
 	OpenObjectsAPI(L);
+	OpenVehiclesAPI(L);
 
 	// Cmd.NAME(...): the opcodes, for the converted scripts
 	OpenOpcodeAPI(L);

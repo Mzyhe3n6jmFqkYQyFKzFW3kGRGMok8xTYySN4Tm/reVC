@@ -1,0 +1,120 @@
+#include "common.h"
+
+#include "Automobile.h"
+#include "Bike.h"
+#include "Boat.h"
+#include "CarCtrl.h"
+#include "ModelInfo.h"
+#include "ModelRegistry.h"
+#include "Pools.h"
+#include "Script.h"
+#include "World.h"
+#include "Zones.h"
+
+extern "C" {
+#include "lua.h"
+#include "lauxlib.h"
+}
+
+// Vehicles: creating and removing one by handle, as Lua.
+//
+//   local handle = Vehicles.create(model, x, y, z)
+//   Vehicles.remove(handle)
+//
+// create is the opcode's own setup: the right class for a boat, a bike or a
+// car, on the ground when the z is a 2D position, abandoned and locked, and
+// for the car and the bike the autopilot fields reset so it does not try to
+// drive anywhere.
+
+static CVector
+Placement(lua_State *L, int first, CPhysical *thing)
+{
+	CVector pos;
+	pos.x = (float)luaL_checknumber(L, first);
+	pos.y = (float)luaL_checknumber(L, first + 1);
+	pos.z = (float)luaL_checknumber(L, first + 2);
+	if(pos.z <= MAP_Z_LOW_LIMIT)
+		pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
+	pos.z += thing->GetDistanceFromCentreOfMassToBaseOfModel();
+	return pos;
+}
+
+static int
+l_vehicles_create(lua_State *L)
+{
+	int32 model = CModelRegistry::ForScript((int32)luaL_checkinteger(L, 1));
+	if(CModelInfo::GetModelInfo(model) == nil)
+		return luaL_error(L, "Vehicles.create: %d is not a model", model);
+
+	int32 handle;
+
+	if(CModelInfo::IsBoatModel(model)){
+		CBoat *boat = new CBoat(model, MISSION_VEHICLE);
+		CVector pos = Placement(L, 2, boat);
+		boat->SetPosition(pos);
+		CTheScripts::ClearSpaceForMissionEntity(pos, boat);
+		boat->SetStatus(STATUS_ABANDONED);
+		boat->bIsLocked = true;
+		boat->AutoPilot.m_nCarMission = MISSION_NONE;
+		boat->AutoPilot.m_nTempAction = TEMPACT_NONE;
+		boat->AutoPilot.m_nCruiseSpeed = boat->AutoPilot.m_fMaxTrafficSpeed = 20.0f;
+		boat->bIsStaticWaitingForCollision = true;
+		CWorld::Add(boat);
+		handle = CPools::GetVehiclePool()->GetIndex(boat);
+	}else{
+		CVehicle *car;
+		if(!CModelInfo::IsBikeModel(model))
+			car = new CAutomobile(model, MISSION_VEHICLE);
+		else{
+			car = new CBike(model, MISSION_VEHICLE);
+			((CBike*)car)->bIsStanding = true;
+		}
+
+		CVector pos = Placement(L, 2, car);
+		car->SetPosition(pos);
+		CTheScripts::ClearSpaceForMissionEntity(pos, car);
+		car->SetStatus(STATUS_ABANDONED);
+		car->bIsLocked = true;
+		CCarCtrl::JoinCarWithRoadSystem(car);
+		car->AutoPilot.m_nCarMission = MISSION_NONE;
+		car->AutoPilot.m_nTempAction = TEMPACT_NONE;
+		car->AutoPilot.m_nDrivingStyle = DRIVINGSTYLE_STOP_FOR_CARS;
+		car->AutoPilot.m_nCruiseSpeed = car->AutoPilot.m_fMaxTrafficSpeed = 9.0f;
+		car->AutoPilot.m_nCurrentLane = car->AutoPilot.m_nNextLane = 0;
+		car->bEngineOn = false;
+		car->m_nZoneLevel = CTheZones::GetLevelFromPosition(&pos);
+		car->bHasBeenOwnedByPlayer = true;
+		car->bIsStaticWaitingForCollision = true;
+		CWorld::Add(car);
+		handle = CPools::GetVehiclePool()->GetIndex(car);
+	}
+
+	lua_pushinteger(L, handle);
+	return 1;
+}
+
+static int
+l_vehicles_remove(lua_State *L)
+{
+	CVehicle *car = CPools::GetVehiclePool()->GetAt((int32)luaL_checkinteger(L, 1));
+	if(car != nil){
+		CWorld::Remove(car);
+		CWorld::RemoveReferencesToDeletedObject(car);
+		delete car;
+	}
+	return 0;
+}
+
+void
+OpenVehiclesAPI(lua_State *L)
+{
+	static const luaL_Reg functions[] = {
+		{ "create",	l_vehicles_create },
+		{ "remove",	l_vehicles_remove },
+		{ nil, nil }
+	};
+
+	lua_newtable(L);
+	luaL_setfuncs(L, functions, 0);
+	lua_setglobal(L, "Vehicles");
+}

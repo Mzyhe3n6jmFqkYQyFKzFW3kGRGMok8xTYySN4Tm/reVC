@@ -23,6 +23,7 @@ void OpenPlayerAPI(lua_State *L);
 void OpenPickupsAPI(lua_State *L);
 void OpenScriptAPI(lua_State *L);
 void OpenObjectsAPI(lua_State *L);
+void OpenVehiclesAPI(lua_State *L);
 // Writes the opcode table the converter reads (id name cond args | results).
 void DumpOpcodeTable(const char *path);
 // Logs every Cmd call, for following a converted script.
