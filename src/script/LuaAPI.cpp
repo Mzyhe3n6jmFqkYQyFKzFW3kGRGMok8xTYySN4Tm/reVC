@@ -502,6 +502,19 @@ l_game_modelname(lua_State *L)
 }
 
 
+// Script.start("missions/x.lua"): another Lua script, run as its own thread.
+// This is what a converted START_NEW_SCRIPT turns into.
+static int
+l_script_start(lua_State *L)
+{
+	const char *path = luaL_checkstring(L, 1);
+	char name[64];
+	snprintf(name, sizeof(name), "lua:%s", path);
+	// the thread name is what Stop and the dump use; the path is what runs
+	lua_pushboolean(L, CScriptThreads::Start(name, path));
+	return 1;
+}
+
 static int
 l_game_eval(lua_State *L)
 {
@@ -678,6 +691,10 @@ OpenGameAPI(lua_State *L)
 	REG("stories",			l_game_stories);
 	REG("startStory",		l_game_startstory);
 	REG("selectedStory",		l_game_selectedstory);
+
+	lua_newtable(L);	// Script
+	lua_pushcfunction(L, l_script_start); lua_setfield(L, -2, "start");
+	lua_setglobal(L, "Script");
 
 	lua_newtable(L);	// Game.world
 	lua_pushcfunction(L, l_world_groundz); lua_setfield(L, -2, "groundZ");

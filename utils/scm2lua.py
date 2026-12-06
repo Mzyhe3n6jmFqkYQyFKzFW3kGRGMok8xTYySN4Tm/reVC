@@ -267,7 +267,11 @@ def compare(info, args):
     return "%s %s %s" % (lhs, COMPARE[op], rhs)
 
 
-def emit(commands, name):
+def section_file(offset, main_offset):
+    return "main.lua" if offset == main_offset else "mission_%d.lua" % offset
+
+
+def emit(commands, name, sections=None, main_offset=None):
     out = []
     out.append("-- %s, converted from a .scm by Utils/scm2lua.py" % name)
     out.append("-- every command is a Cmd.* call; labels are the original jumps")
@@ -364,6 +368,16 @@ def emit(commands, name):
             out.append("do return end")
             continue
 
+        # a script start: with the sections converted next to this file, it is
+        # another Lua script
+        if info.name == "START_NEW_SCRIPT" and command["args"]:
+            target = command["args"][0][1]
+            if sections and target in sections:
+                out.append('Script.start("%s")' % sections[target])
+            else:
+                out.append("-- START_NEW_SCRIPT %d: not a section of this file" % target)
+            continue
+
         if info.outputs:
             names = []
             for kind, index in command["outs"]:
@@ -390,6 +404,8 @@ def main():
     parser.add_argument("--output", "-o", default=None)
     parser.add_argument("--all", action="store_true",
                         help="every script section (the main one and the missions)")
+    parser.add_argument("--sections", action="store_true",
+                        help="with -o: write every section as its own .lua")
     args = parser.parse_args()
 
     data = open(args.script, "rb").read()
@@ -425,6 +441,29 @@ def main():
                       file=sys.stderr)
         print("%d sections, %d commands, %d sections with a problem"
               % (len(starts), total, failures), file=sys.stderr)
+        return
+
+    if args.sections:
+        # one file per section: the main script and each mission, named after
+        # the offset START_NEW_SCRIPT would use
+        if not args.output:
+            print("--sections needs --output (a directory)", file=sys.stderr)
+            return
+        starts = sorted(set(o for o in header["scripts"] if o))
+        sections = {}
+        for offset in starts:
+            sections[offset] = section_file(offset, header["main"])
+        os.makedirs(args.output, exist_ok=True)
+
+        for offset in starts:
+            following = [o for o in starts if o > offset]
+            section_end = min(following) if following else len(data)
+            section_commands = decode(data, offset, section_end, opcodes)
+            text = emit(section_commands, "%s at %d" % (os.path.basename(args.script), offset),
+                        sections, header["main"])
+            path = os.path.join(args.output, sections[offset])
+            open(path, "w", encoding="utf-8", newline="\n").write(text)
+        print("%d sections -> %s" % (len(starts), args.output), file=sys.stderr)
         return
 
     commands = decode(data, start, end, opcodes)
