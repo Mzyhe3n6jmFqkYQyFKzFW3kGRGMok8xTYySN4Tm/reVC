@@ -1,0 +1,535 @@
+1459 opcode bodies, 71 classes, 350 methods, 1277 class calls
+
+CPools  (4 methods, 443 calls)
+    GetPedPool                         211 opcodes
+    GetVehiclePool                     166 opcodes
+    GetObjectPool                       64 opcodes
+    GetAudioScriptObjectPool             2 opcodes
+
+CTheScripts  (33 methods, 188 calls)
+    GetTextByKeyFromScript              54 opcodes
+    SetObjectiveForAllPedsInCollective  28 opcodes
+    ReadTextLabelFromScript             22 opcodes
+    ClearSpaceForMissionEntity          13 opcodes
+    HighlightImportantArea              12 opcodes
+    Read2BytesFromScript                10 opcodes
+    DrawDebugSquare                      8 opcodes
+    DrawDebugCube                        8 opcodes
+    StartNewScript                       3 opcodes
+    RemoveThisPed                        2 opcodes
+    AddToInvisibilitySwapArray           2 opcodes
+    AddToBuildingSwapArray               2 opcodes
+    GetActualScriptSphereIndex           2 opcodes
+    AddScriptSphere                      2 opcodes
+    RemoveScriptSphere                   2 opcodes
+    Read1ByteFromScript                  1 opcodes
+    Read4BytesFromScript                 1 opcodes
+    ReadFloatFromScript                  1 opcodes
+    IsVehicleStopped                     1 opcodes
+    CleanUpThisPed                       1 opcodes
+    CleanUpThisVehicle                   1 opcodes
+    CleanUpThisObject                    1 opcodes
+    AddPedsInAreaToCollective            1 opcodes
+    AddPedsInVehicleToCollective         1 opcodes
+    IsPlayerStopped                      1 opcodes
+    IsPedStopped                         1 opcodes
+    RemoveScriptTextureDictionary        1 opcodes
+    GetNewUniqueScriptSphereIndex        1 opcodes
+    DrawScriptSpheres                    1 opcodes
+    UndoBuildingSwaps                    1 opcodes
+    UndoEntityInvisibilitySettings       1 opcodes
+    MissionSupportsMissionReplay         1 opcodes
+    OpenScript                           1 opcodes
+
+CWorld  (21 methods, 124 calls)
+    FindGroundZForCoord                 76 opcodes
+    Add                                 13 opcodes
+    Remove                               7 opcodes
+    FindGroundZFor3DCoord                3 opcodes
+    RemoveReferencesToDeletedObject      3 opcodes
+    FindObjectsOfTypeInRange             3 opcodes
+    StopAllLawEnforcersInTheirTracks     2 opcodes
+    FindObjectsIntersectingAngledCollisionBox   2 opcodes
+    FindObjectsOfTypeInRangeSectorList   2 opcodes
+    GetBigBuildingList                   2 opcodes
+    GetIsLineOfSightClear                1 opcodes
+    FindRoofZFor3DCoord                  1 opcodes
+    FindObjectsIntersectingCube          1 opcodes
+    FindMissionEntitiesIntersectingCube   1 opcodes
+    ClearExcitingStuffFromArea           1 opcodes
+    ClearCarsFromArea                    1 opcodes
+    SetAllCarsCanBeDamaged               1 opcodes
+    ExtinguishAllCarFiresInArea          1 opcodes
+    ClearPedsFromArea                    1 opcodes
+    ProcessLineOfSight                   1 opcodes
+    IsWanderPathClear                    1 opcodes
+
+CRadar  (10 methods, 57 calls)
+    GetActualBlipArrayIndex             19 opcodes
+    SetEntityBlip                       12 opcodes
+    SetBlipSprite                        8 opcodes
+    ChangeBlipScale                      7 opcodes
+    SetCoordBlip                         5 opcodes
+    SetShortRangeCoordBlip               2 opcodes
+    ClearBlip                            1 opcodes
+    ChangeBlipColour                     1 opcodes
+    ChangeBlipBrightness                 1 opcodes
+    ChangeBlipDisplay                    1 opcodes
+
+CTimer  (8 methods, 46 calls)
+    GetTimeInMilliseconds               16 opcodes
+    GetTimeStep                         12 opcodes
+    Suspend                              4 opcodes
+    Stop                                 4 opcodes
+    Update                               4 opcodes
+    Resume                               3 opcodes
+    GetTimeStepFix                       2 opcodes
+    SetTimeScale                         1 opcodes
+
+CTheZones  (11 methods, 45 calls)
+    GetLevelFromPosition                14 opcodes
+    FindZoneByLabelAndReturnIndex       10 opcodes
+    GetNavigationZone                    6 opcodes
+    PointLiesWithinZone                  5 opcodes
+    FindNextZoneByLabelAndReturnIndex    4 opcodes
+    SetZoneCarInfo                       1 opcodes
+    SetZonePedInfo                       1 opcodes
+    SetPedGroup                          1 opcodes
+    GetZoneInfoForTimeOfDay              1 opcodes
+    SetZoneCivilianCarInfo               1 opcodes
+    FindInformationZoneForPosition       1 opcodes
+
+CMessages  (18 methods, 38 calls)
+    AddBigMessageWithNumber              6 opcodes
+    AddMessageWithNumber                 6 opcodes
+    AddMessageJumpQWithNumber            6 opcodes
+    AddMessageSoonWithNumber             5 opcodes
+    InsertNumberInString                 2 opcodes
+    AddBigMessage                        1 opcodes
+    AddMessage                           1 opcodes
+    AddMessageJumpQ                      1 opcodes
+    AddMessageSoon                       1 opcodes
+    ClearMessages                        1 opcodes
+    AddBigMessageQ                       1 opcodes
+    AddBigMessageWithNumberQ             1 opcodes
+    GetWideStringLength                  1 opcodes
+    AddMessageWithString                 1 opcodes
+    AddMessageJumpQWithString            1 opcodes
+    ClearThisPrint                       1 opcodes
+    ClearThisBigPrint                    1 opcodes
+    ClearSmallMessagesOnly               1 opcodes
+
+CStats  (25 methods, 26 calls)
+    CheckPointReachedSuccessfully        2 opcodes
+    AnotherLifeSavedWithAmbulance        1 opcodes
+    AnotherCriminalCaught                1 opcodes
+    RegisterLevelAmbulanceMission        1 opcodes
+    AnotherFireExtinguished              1 opcodes
+    RegisterLongestFlightInDodo          1 opcodes
+    SetTotalNumberKillFrenzies           1 opcodes
+    AnotherKillFrenzyPassed              1 opcodes
+    SetTotalNumberMissions               1 opcodes
+    RegisterFastestTime                  1 opcodes
+    RegisterHighestScore                 1 opcodes
+    MoneySpentOnFashion                  1 opcodes
+    MoneySpentOnWeapons                  1 opcodes
+    MoneySpentOnProperty                 1 opcodes
+    NumOfStoresKnockedOff                1 opcodes
+    NumOfAssassinations                  1 opcodes
+    NumOfPizzasDelivered                 1 opcodes
+    NumOfIceCreamSold                    1 opcodes
+    AddPropertyAsOwned                   1 opcodes
+    AddNumBloodRingKills                 1 opcodes
+    LongestTimeInBloodRing               1 opcodes
+    RegisterLevelVigilanteMission        1 opcodes
+    RegisterBestPosition                 1 opcodes
+    GetPercentageProgress                1 opcodes
+    RegisterLevelFireMission             1 opcodes
+
+CPickups  (6 methods, 25 calls)
+    GenerateNewOne                      11 opcodes
+    GetActualPickupIndex                10 opcodes
+    IsPickUpPickedUp                     1 opcodes
+    RemovePickUp                         1 opcodes
+    TestForPickupsInBubble               1 opcodes
+    ModelForWeapon                       1 opcodes
+
+CStreaming  (18 methods, 24 calls)
+    LoadAllRequestedModels               4 opcodes
+    HasModelLoaded                       2 opcodes
+    RequestSpecialModel                  2 opcodes
+    RequestModel                         2 opcodes
+    RequestSpecialChar                   1 opcodes
+    HasSpecialCharLoaded                 1 opcodes
+    SetMissionDoesntRequireModel         1 opcodes
+    SetMissionDoesntRequireSpecialChar   1 opcodes
+    DeleteAllRwObjects                   1 opcodes
+    LoadScene                            1 opcodes
+    RemoveCurrentZonesModels             1 opcodes
+    RemoveUnusedBigBuildings             1 opcodes
+    RemoveUnusedBuildings                1 opcodes
+    RequestIslands                       1 opcodes
+    RequestBigBuildings                  1 opcodes
+    RemoveBuildingsNotInArea             1 opcodes
+    RequestAnim                          1 opcodes
+    RemoveAnim                           1 opcodes
+
+CGarages  (22 methods, 24 calls)
+    AddOne                               2 opcodes
+    ChangeGarageType                     2 opcodes
+    HasCarBeenCrushed                    1 opcodes
+    SetTargetCarForMissonGarage          1 opcodes
+    HasCarBeenDroppedOffYet              1 opcodes
+    SetFreeBombs                         1 opcodes
+    ActivateGarage                       1 opcodes
+    DeActivateGarage                     1 opcodes
+    QueryCarsCollected                   1 opcodes
+    HasThisCarBeenCollected              1 opcodes
+    HasResprayHappened                   1 opcodes
+    SetFreeResprays                      1 opcodes
+    OpenGarage                           1 opcodes
+    CloseGarage                          1 opcodes
+    GivePlayerDetonator                  1 opcodes
+    IsGarageOpen                         1 opcodes
+    IsGarageClosed                       1 opcodes
+    SetGarageDoorToRotate                1 opcodes
+    HasImportExportGarageCollectedThisCar   1 opcodes
+    SetLeaveCameraForThisGarage          1 opcodes
+    IsThisCarWithinGarageArea            1 opcodes
+    SetMaxNumStoredCarsForGarage         1 opcodes
+
+CGeneral  (4 methods, 16 calls)
+    GetRandomNumberInRange               6 opcodes
+    GetATanOfXY                          6 opcodes
+    GetRandomNumber                      2 opcodes
+    faststricmp                          2 opcodes
+
+CCutsceneMgr  (16 methods, 16 calls)
+    SetCutsceneOffset                    1 opcodes
+    LoadCutsceneData                     1 opcodes
+    CreateCutsceneObject                 1 opcodes
+    SetCutsceneAnim                      1 opcodes
+    GetCutsceneTimeInMilleseconds        1 opcodes
+    HasCutsceneFinished                  1 opcodes
+    DeleteCutsceneData                   1 opcodes
+    StartCutsceneProcessing              1 opcodes
+    SetCutsceneAnimToLoop                1 opcodes
+    DisableCutsceneShadows               1 opcodes
+    AttachObjectToBone                   1 opcodes
+    AttachObjectToFrame                  1 opcodes
+    RemoveEverythingFromTheWorldForTheBiggestFuckoffCutsceneEver   1 opcodes
+    AttachObjectToParent                 1 opcodes
+    LoadAnimationUncompressed            1 opcodes
+    WasCutsceneSkipped                   1 opcodes
+
+CRunningScript  (12 methods, 12 calls)
+    ProcessCommands100To199              1 opcodes
+    ProcessCommands200To299              1 opcodes
+    CanAllowMissionReplay                1 opcodes
+    ProcessCommands400To499              1 opcodes
+    ProcessCommands600To699              1 opcodes
+    ProcessCommands700To799              1 opcodes
+    ProcessCommands900To999              1 opcodes
+    LocateSniperBulletCommand            1 opcodes
+    PlayerInAreaCheckCommand             1 opcodes
+    ProcessCommands1100To1199            1 opcodes
+    UpdateCompareFlag                    1 opcodes
+    ProcessCommands1300To1399            1 opcodes
+
+CPad  (2 methods, 11 calls)
+    GetPad                              10 opcodes
+    StopPadsShaking                      1 opcodes
+
+CModelInfo  (4 methods, 10 calls)
+    GetModelInfo                         6 opcodes
+    IsBikeModel                          2 opcodes
+    IsBoatModel                          1 opcodes
+    IsCarModel                           1 opcodes
+
+CCarCtrl  (3 methods, 10 calls)
+    JoinCarWithRoadSystem                4 opcodes
+    JoinCarWithRoadSystemGotoCoors       4 opcodes
+    RemoveFromInterestingVehicleList     2 opcodes
+
+CPacManPickups  (9 methods, 9 calls)
+    StartPacManRace                      1 opcodes
+    StartPacManRecord                    1 opcodes
+    QueryPowerPillsEatenInRace           1 opcodes
+    CleanUpPacManStuff                   1 opcodes
+    StartPacManScramble                  1 opcodes
+    QueryPowerPillsCarriedByPlayer       1 opcodes
+    ResetPowerPillsCarriedByPlayer       1 opcodes
+    ResetPowerPillsEatenInRace           1 opcodes
+    GenerateOnePMPickUp                  1 opcodes
+
+CModelRegistry  (1 methods, 8 calls)
+    ForScript                            8 opcodes
+
+CTxdStore  (7 methods, 8 calls)
+    FindTxdSlot                          2 opcodes
+    PushCurrentTxd                       1 opcodes
+    SetCurrentTxd                        1 opcodes
+    PopCurrentTxd                        1 opcodes
+    AddTxdSlot                           1 opcodes
+    LoadTxd                              1 opcodes
+    AddRef                               1 opcodes
+
+CHeli  (7 methods, 7 calls)
+    ActivateHeli                         1 opcodes
+    StartCatalinaFlyBy                   1 opcodes
+    CatalinaTakeOff                      1 opcodes
+    RemoveCatalinaHeli                   1 opcodes
+    HasCatalinaBeenShotDown              1 opcodes
+    FindPointerToCatalinasHeli           1 opcodes
+    MakeCatalinaHeliFlyAway              1 opcodes
+
+CGameLogic  (5 methods, 7 calls)
+    RemoveShortCutDropOffPointForMission   2 opcodes
+    ClearShortCut                        2 opcodes
+    SetUpShortCut                        1 opcodes
+    AddShortCutPointAfterDeath           1 opcodes
+    AddShortCutDropOffPointForMission    1 opcodes
+
+CPlane  (7 methods, 7 calls)
+    CreateIncomingCesna                  1 opcodes
+    HasCesnaLanded                       1 opcodes
+    HasCesnaBeenDestroyed                1 opcodes
+    CreateDropOffCesna                   1 opcodes
+    HasDropOffCesnaBeenShotDown          1 opcodes
+    FindDropOffCesnaCoordinates          1 opcodes
+    FindDrugPlaneCoordinates             1 opcodes
+
+CClock  (6 methods, 6 calls)
+    GetHours                             1 opcodes
+    GetMinutes                           1 opcodes
+    SetGameClock                         1 opcodes
+    GetGameClockMinutesUntil             1 opcodes
+    StoreClock                           1 opcodes
+    RestoreClock                         1 opcodes
+
+CAnimManager  (4 methods, 6 calls)
+    BlendAnimation                       2 opcodes
+    GetAnimationBlockIndex               2 opcodes
+    GetAnimationBlock                    1 opcodes
+    AddAnimation                         1 opcodes
+
+CGangs  (6 methods, 6 calls)
+    GetGangInfo                          1 opcodes
+    SetGangPedModels                     1 opcodes
+    SetGangVehicleModel                  1 opcodes
+    SetGangWeapons                       1 opcodes
+    SetGangPedModelOverride              1 opcodes
+    SetWillAttackPlayerWithCops          1 opcodes
+
+CCranes  (4 methods, 6 calls)
+    ActivateCrane                        3 opcodes
+    DeActivateCrane                      1 opcodes
+    IsThisCarPickedUp                    1 opcodes
+    HaveAllCarsBeenCollectedByMilitaryCrane   1 opcodes
+
+CRestart  (4 methods, 5 calls)
+    OverrideNextRestart                  2 opcodes
+    AddHospitalRestartPoint              1 opcodes
+    AddPoliceRestartPoint                1 opcodes
+    CancelOverrideRestart                1 opcodes
+
+CDarkel  (4 methods, 5 calls)
+    StartFrenzy                          2 opcodes
+    ReadStatus                           1 opcodes
+    ResetModelsKilledByPlayer            1 opcodes
+    QueryModelsKilledByPlayer            1 opcodes
+
+CPopulation  (4 methods, 5 calls)
+    AddPedInCar                          2 opcodes
+    ChooseCivilianOccupation             1 opcodes
+    DealWithZoneChange                   1 opcodes
+    ConvertToRealObject                  1 opcodes
+
+CFileMgr  (5 methods, 5 calls)
+    ChangeDir                            1 opcodes
+    OpenFile                             1 opcodes
+    Seek                                 1 opcodes
+    Read                                 1 opcodes
+    CloseFile                            1 opcodes
+
+CExplosion  (2 methods, 4 calls)
+    AddExplosion                         2 opcodes
+    TestForExplosionInArea               2 opcodes
+
+CRecordDataForChase  (4 methods, 4 calls)
+    StartChaseScene                      1 opcodes
+    CleanUpChaseScene                    1 opcodes
+    RemoveCarFromChase                   1 opcodes
+    TurnChaseCarIntoScriptCar            1 opcodes
+
+CPlayerPed  (3 methods, 3 calls)
+    SetupPlayerPed                       1 opcodes
+    DeactivatePlayerPed                  1 opcodes
+    ReactivatePlayerPed                  1 opcodes
+
+CWeather  (3 methods, 3 calls)
+    ForceWeather                         1 opcodes
+    ForceWeatherNow                      1 opcodes
+    ReleaseWeather                       1 opcodes
+
+CCarAI  (3 methods, 3 calls)
+    TellCarToRamOtherCar                 1 opcodes
+    TellCarToBlockOtherCar               1 opcodes
+    TellOccupantsToLeaveCar              1 opcodes
+
+CHud  (1 methods, 3 calls)
+    SetHelpMessage                       3 opcodes
+
+CPedType  (3 methods, 3 calls)
+    AddThreat                            1 opcodes
+    RemoveThreat                         1 opcodes
+    IsThreat                             1 opcodes
+
+CCollision  (2 methods, 3 calls)
+    SortOutCollisionAfterLoad            2 opcodes
+    LoadCollisionScreen                  1 opcodes
+
+CCredits  (3 methods, 3 calls)
+    Start                                1 opcodes
+    Stop                                 1 opcodes
+    AreCreditsDone                       1 opcodes
+
+CRemote  (1 methods, 2 calls)
+    GivePlayerRemoteControlledCar        2 opcodes
+
+CRouteNode  (2 methods, 2 calls)
+    AddRoutePoint                        1 opcodes
+    RemoveRoute                          1 opcodes
+
+CCoronas  (1 methods, 2 calls)
+    RegisterCorona                       2 opcodes
+
+CParticleObject  (1 methods, 2 calls)
+    AddObject                            2 opcodes
+
+CWaterLevel  (1 methods, 2 calls)
+    GetWaterLevel                        2 opcodes
+
+CProjectileInfo  (1 methods, 2 calls)
+    IsProjectileInRange                  2 opcodes
+
+CPhysical  (1 methods, 2 calls)
+    PlacePhysicalRelativeToOtherPhysical   2 opcodes
+
+CBulletInfo  (1 methods, 2 calls)
+    TestForSniperBullet                  2 opcodes
+
+CSpecialParticleStuff  (2 methods, 2 calls)
+    StartBoatFoamAnimation               1 opcodes
+    UpdateBoatFoamAnimation              1 opcodes
+
+CVehicleModelInfo  (2 methods, 2 calls)
+    GetMaximumNumberOfPassengersFromNumberOfDoors   1 opcodes
+    SetComponentsToUse                   1 opcodes
+
+CRoadBlocks  (2 methods, 2 calls)
+    RegisterScriptRoadBlock              1 opcodes
+    ClearScriptRoadBlocks                1 opcodes
+
+CTimeCycle  (2 methods, 2 calls)
+    StartExtraColour                     1 opcodes
+    StopExtraColour                      1 opcodes
+
+CTheCarGenerators  (1 methods, 1 calls)
+    CreateCarGenerator                   1 opcodes
+
+CShadows  (1 methods, 1 calls)
+    StoreShadowToBeRendered              1 opcodes
+
+CWeaponInfo  (1 methods, 1 calls)
+    GetWeaponInfo                        1 opcodes
+
+CWanted  (1 methods, 1 calls)
+    SetMaximumWantedLevel                1 opcodes
+
+CPowerPoints  (1 methods, 1 calls)
+    GenerateNewOne                       1 opcodes
+
+CAutomobile  (1 methods, 1 calls)
+    SetAllTaxiLights                     1 opcodes
+
+CPointLights  (1 methods, 1 calls)
+    AddLight                             1 opcodes
+
+CRubbish  (1 methods, 1 calls)
+    SetVisibility                        1 opcodes
+
+CParticle  (1 methods, 1 calls)
+    AddParticle                          1 opcodes
+
+CSprite  (1 methods, 1 calls)
+    CalcScreenCoors                      1 opcodes
+
+CColStore  (1 methods, 1 calls)
+    RequestCollision                     1 opcodes
+
+CSetPieces  (1 methods, 1 calls)
+    AddOne                               1 opcodes
+
+CRopes  (1 methods, 1 calls)
+    CreateRopeWithSwatComingDown         1 opcodes
+
+CGlass  (1 methods, 1 calls)
+    HasGlassBeenShatteredAtCoors         1 opcodes
+
+CMBlur  (1 methods, 1 calls)
+    ClearDrunkBlur                       1 opcodes
+
+CPedAttractorManager  (1 methods, 1 calls)
+    ComputeEffectPos                     1 opcodes
+
+CWeapon  (1 methods, 1 calls)
+    AddGunFlashBigGuns                   1 opcodes
+
+CVisibilityPlugins  (1 methods, 1 calls)
+    SetClumpAlpha                        1 opcodes
+
+CVehicle  (1 methods, 1 calls)
+    HeliDustGenerate                     1 opcodes
+
+through a pointer (ped->Teleport, ...): 126 methods
+    GetPosition                         44 opcodes
+    SetObjective                        40 opcodes
+    IsWithinArea                        18 opcodes
+    GetPedState                         15 opcodes
+    GetModelIndex                       14 opcodes
+    GetMatrix                           12 opcodes
+    SetHeading                          12 opcodes
+    GetVehicleAppearance                12 opcodes
+    GetDistanceFromCentreOfMassToBaseOfModel  11 opcodes
+    SetPosition                         11 opcodes
+    SetStatus                           11 opcodes
+    IsCar                               10 opcodes
+    SetOrientation                       9 opcodes
+    GetWeapon                            9 opcodes
+    IsPedInControl                       8 opcodes
+    GetForward                           8 opcodes
+    Teleport                             7 opcodes
+    SetPedState                          7 opcodes
+    GetClump                             6 opcodes
+    AddToMovingList                      6 opcodes
+    SetIsStatic                          5 opcodes
+    UpdateRwFrame                        5 opcodes
+    SetMoveSpeed                         5 opcodes
+    GetHasCollidedWith                   5 opcodes
+    GetStatus                            4 opcodes
+    RegisterReference                    4 opcodes
+    IsBike                               4 opcodes
+    IsRealHeli                           4 opcodes
+    IsBoat                               3 opcodes
+    GetWantedLevel                       3 opcodes
+    OurPedCanSeeThisOne                  3 opcodes
+    SetMoveState                         3 opcodes
+    RestartNonPartialAnims               3 opcodes
+    SetAmmo                              3 opcodes
+    GiveWeapon                           3 opcodes
+    SetCurrentWeapon                     3 opcodes
+    SetLookFlag                          3 opcodes
+    SetLookTimer                         3 opcodes
+    ClearLookFlag                        3 opcodes
+    RestorePreviousState                 3 opcodes
