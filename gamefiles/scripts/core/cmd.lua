@@ -58,6 +58,38 @@ end
 function Cmd.REMOVE_BLIP(blip)
     Radar.remove(blip)
 end
+
+-- The text opcodes. PRINT_BIG passes a style flag and the engine takes it one
+-- lower, which is why the -1 is here and not in Messages.
+function Cmd.PRINT(key, time, pos)
+    Messages.print(key, time, pos)
+end
+Cmd.ported.PRINT = true
+
+function Cmd.PRINT_NOW(key, time, pos)
+    Messages.printJump(key, time, pos)
+end
+Cmd.ported.PRINT_NOW = true
+
+function Cmd.PRINT_BIG(key, time, style)
+    Messages.printBig(key, time, style - 1)
+end
+Cmd.ported.PRINT_BIG = true
+
+function Cmd.CLEAR_PRINTS()
+    Messages.clear()
+end
+Cmd.ported.CLEAR_PRINTS = true
+
+function Cmd.CLEAR_THIS_PRINT(key)
+    Messages.clearThis(key)
+end
+Cmd.ported.CLEAR_THIS_PRINT = true
+
+function Cmd.CLEAR_THIS_BIG_PRINT(key)
+    Messages.clearThisBig(key)
+end
+Cmd.ported.CLEAR_THIS_BIG_PRINT = true
 Cmd.ported.REMOVE_BLIP = true
 Cmd.ported.CHANGE_BLIP_SCALE = true
 Cmd.ported.CHANGE_BLIP_COLOUR = true
