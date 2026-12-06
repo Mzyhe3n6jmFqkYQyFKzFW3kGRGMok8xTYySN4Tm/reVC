@@ -156,7 +156,7 @@
 155 DELETE_CHAR 0 ped |
 156 CHAR_WANDER_DIR 0 ped int |
 157 CHAR_WANDER_RANGE 0 |
-158 CHAR_FOLLOW_PATH 0 ped float float float |
+158 CHAR_FOLLOW_PATH 0 ped float float float float int |
 159 CHAR_SET_IDLE 0 ped |
 160 GET_CHAR_COORDINATES 0 ped | float float float
 161 SET_CHAR_COORDINATES 0 ped float float float |
