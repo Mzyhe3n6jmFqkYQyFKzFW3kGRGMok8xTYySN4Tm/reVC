@@ -133,23 +133,13 @@ RunInput(void)
 		s_history.pop_front();
 	s_historyAt = -1;
 
-	// a registered command first, then plain Lua
+	// only commands: a line of Lua is `lua <code>`
 	char result[1024];
 	int32 handled = CLuaVM::RunCommand(code, result, sizeof(result));
-	if(handled < 0){
+	if(handled < 0)
 		CLuaConsole::AddError("console", result);
-		return;
-	}
-	if(handled > 0)
-		return;
-
-	if(CLuaVM::RunConsole(code, result, sizeof(result))){
-		if(result[0] != '\0'){
-			snprintf(text, sizeof(text), "< %s", result);
-			CLuaConsole::AddLine(text);
-		}
-	}else
-		CLuaConsole::AddError("lua", result);
+	else if(handled == 0)
+		CLuaConsole::AddError("console", "unknown command, try `help`");
 }
 
 void

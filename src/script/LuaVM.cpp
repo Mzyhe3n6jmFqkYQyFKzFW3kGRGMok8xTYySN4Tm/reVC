@@ -52,7 +52,6 @@ LuaAlloc(void *ud, void *ptr, size_t oldSize, size_t newSize)
 }
 
 static LuaArena s_arena;
-static char s_currentDir[200];
 
 // A script that loops without yielding would freeze the game, so it is stopped
 // with an ordinary Lua error instead.
@@ -105,37 +104,26 @@ LuaLog(lua_State *L)
 	return 0;
 }
 
-// require that cannot reach outside the scripts folder. A name is looked for
-// next to the script that asked for it first (so a script folder can hold its
-// own modules), then in scripts/lib.
+// require is rooted at scripts/: a module name is a path under it, with dots or
+// slashes, so the whole folder is the module space and scripts can be laid out
+// however the author likes.
 static bool
 LoadScriptSource(const char *name, char *path, int pathSize, char **source, int *len)
 {
 	char relative[300];
-	snprintf(relative, sizeof(relative), "%s.lua", name);
-
-	char candidate[300];
-	const char *dir = CLuaVM::CurrentDir();
-	if(dir != nil && dir[0] != '\0'){
-		snprintf(candidate, sizeof(candidate), "%s/%s", dir, relative);
-		if(CLuaVM::ResolvePath(candidate, path, pathSize) && CFileMgr::OpenFile(path, "rb") > 0){
-			int fd = CFileMgr::OpenFile(path, "rb");
-			*len = CFileMgr::GetFileLength(fd);
-			*source = (char*)malloc(*len + 1);
-			if(*source != nil && CFileMgr::Read(fd, *source, *len) == (size_t)*len){
-				(*source)[*len] = '\0';
-				CFileMgr::CloseFile(fd);
-				return true;
-			}
-			free(*source);
-			CFileMgr::CloseFile(fd);
-			return false;
-		}
-	}
-
-	snprintf(candidate, sizeof(candidate), "lib/%s", relative);
-	if(!CLuaVM::ResolvePath(candidate, path, pathSize))
+	snprintf(relative, sizeof(relative), "%s", name);
+	// lib.story and lib/story are the same module; a name may come with the
+	// extension already on it
+	size_t length = strlen(relative);
+	if(length > 4 && strcasecmp(relative + length - 4, ".lua") == 0)
+		relative[length - 4] = '\0';
+	for(char *p = relative; *p; p++)
+		if(*p == '.')
+			*p = '/';
+	strncat(relative, ".lua", sizeof(relative) - strlen(relative) - 1);
+	if(!CLuaVM::ResolvePath(relative, path, pathSize))
 		return false;
+
 	int fd = CFileMgr::OpenFile(path, "rb");
 	if(fd <= 0)
 		return false;
@@ -158,31 +146,17 @@ LuaRequire(lua_State *L)
 	char path[300];
 	char *source = nil;
 	int len = 0;
-	if(name == nil || strstr(name, "..") != nil){
-		luaL_error(L, "require: bad module name");
-		return 0;
-	}
+	if(name == nil || strstr(name, "..") != nil)
+		return luaL_error(L, "require: bad module name");
 	if(!LoadScriptSource(name, path, sizeof(path), &source, &len))
 		return luaL_error(L, "require: no module %s", name);
-
-	// remember where the module was, so what it requires resolves next to it
-	char saved[200];
-	snprintf(saved, sizeof(saved), "%s", CLuaVM::CurrentDir());
 
 	if(luaL_loadbuffer(L, source, len, path) != LUA_OK){
 		free(source);
 		return lua_error(L);
 	}
 	free(source);
-
-	char moduleDir[200];
-	snprintf(moduleDir, sizeof(moduleDir), "%s", path);
-	char *slash = strrchr(moduleDir, '/');
-	if(slash) *slash = '\0';
-	CLuaVM::SetCurrentDir(moduleDir);
-	int status = lua_pcall(L, 0, 1, 0);
-	CLuaVM::SetCurrentDir(saved);
-	if(status != LUA_OK)
+	if(lua_pcall(L, 0, 1, 0) != LUA_OK)
 		return lua_error(L);
 	return 1;
 }
@@ -262,18 +236,6 @@ CLuaVM::Init(void)
 
 	debug("lua: ready, %d KB limit\n", (int)(LUA_MEMORY_LIMIT / 1024));
 	return true;
-}
-
-void
-CLuaVM::SetCurrentDir(const char *dir)
-{
-	snprintf(s_currentDir, sizeof(s_currentDir), "%s", dir ? dir : "");
-}
-
-const char *
-CLuaVM::CurrentDir(void)
-{
-	return s_currentDir;
 }
 
 void
@@ -399,12 +361,6 @@ CLuaVM::RunFile(const char *name)
 		debug("lua: %s is outside the scripts folder\n", name);
 		return false;
 	}
-	// require() from this file looks next to it
-	char dir[200];
-	snprintf(dir, sizeof(dir), "%s", name);
-	char *slash = strrchr(dir, '/');
-	if(slash) *slash = '\0'; else dir[0] = '\0';
-	SetCurrentDir(dir);
 
 	int fd = CFileMgr::OpenFile(path, "rb");
 	if(fd <= 0){

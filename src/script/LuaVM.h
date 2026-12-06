@@ -32,9 +32,6 @@ public:
 	// Turns a script-relative name into a path under scripts/, or fails when the
 	// name tries to leave it.
 	static bool ResolvePath(const char *name, char *out, int size);
-	// The folder of the script being run, so require() can look next to it.
-	static void SetCurrentDir(const char *dir);
-	static const char *CurrentDir(void);
 
 	static int32 MemoryUsed(void);
 	static const char *LastError(void);

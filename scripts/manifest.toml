@@ -1,7 +1,19 @@
-# What the game runs, in order. A folder keeps its own modules next to it.
 [[script]]
 name  = "demo"
 path  = "sys/demo"
-entry = "main.lua"
 kind  = "system"
 order = 10
+
+[[script]]
+name  = "main"
+title = "Main story"
+path  = "story/demo"
+kind  = "story"
+order = 20
+
+[[script]]
+name  = "freeroam"
+title = "Free roam"
+path  = "story/freeroam"
+kind  = "story"
+order = 20

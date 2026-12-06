@@ -503,6 +503,53 @@ l_game_modelname(lua_State *L)
 
 
 static int
+l_game_eval(lua_State *L)
+{
+	size_t length;
+	const char *code = luaL_checklstring(L, 1, &length);
+	int base = lua_gettop(L);
+
+	// an expression first, so `1+2` shows 3
+	char expression[1024];
+	snprintf(expression, sizeof(expression), "return %s", code);
+	int status = luaL_loadbuffer(L, expression, strlen(expression), "eval");
+	if(status != LUA_OK){
+		lua_pop(L, 1);
+		status = luaL_loadbuffer(L, code, length, "eval");
+	}
+	if(status == LUA_OK)
+		status = lua_pcall(L, 0, LUA_MULTRET, 0);
+	if(status != LUA_OK){
+		const char *message = lua_tostring(L, -1);
+		char text[600];
+		snprintf(text, sizeof(text), "%s", message ? message : "unknown error");
+		lua_settop(L, base);
+		return luaL_error(L, "%s", text);
+	}
+
+	char out[1024];
+	size_t used = 0;
+	out[0] = '\0';
+	int results = lua_gettop(L) - base;
+	for(int i = 1; i <= results; i++){
+		size_t len;
+		const char *text = luaL_tolstring(L, base + i, &len);
+		size_t room = sizeof(out) - used - 2;
+		if(len > room)
+			len = room;
+		if(i > 1 && used + 1 < sizeof(out))
+			out[used++] = '\t';
+		memcpy(out + used, text, len);
+		used += len;
+		out[used] = '\0';
+		lua_pop(L, 1);
+	}
+	lua_settop(L, base);
+	lua_pushlstring(L, out, used);
+	return 1;
+}
+
+static int
 l_game_clearconsole(lua_State *L)
 {
 	(void)L;
@@ -624,6 +671,7 @@ OpenGameAPI(lua_State *L)
 	REG("weather",			l_game_weather);
 	REG("modelId",			l_game_modelid);
 	REG("modelName",		l_game_modelname);
+	REG("eval",			l_game_eval);
 	REG("clearConsole",		l_game_clearconsole);
 	REG("reloadScripts",		l_game_reloadscripts);
 	REG("scripts",			l_game_scripts);

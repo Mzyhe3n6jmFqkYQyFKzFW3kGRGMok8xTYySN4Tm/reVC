@@ -1,8 +1,8 @@
 -- Console commands.
 --
--- A line typed into the console is offered to this table first: a registered
--- name calls its function with the rest of the line as one string. Anything the
--- table does not know is evaluated as Lua, so the console is still a REPL.
+-- A line typed into the console is a command: the first word picks the
+-- function and everything after it is one string argument. A line the table
+-- does not know is an error, not Lua - to run Lua, use the `lua` command.
 
 local Console = {}
 Console.commands = {}
@@ -44,6 +44,17 @@ function Console.list()
     end
     return names
 end
+
+Console.register("lua", "lua <code> - run a line of Lua", function(arg)
+    if arg == "" then
+        print("lua: give it some code, e.g. lua 1+2")
+        return
+    end
+    local result = Game.eval(arg)
+    if result ~= "" then
+        print("< " .. result)
+    end
+end)
 
 Console.register("help", "help - list these commands", function()
     print("console commands:")
