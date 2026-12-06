@@ -236,6 +236,7 @@ enum eMenuScreen
 #endif
 #ifdef CUSTOM_FRONTEND_OPTIONS
 	MENUPAGE_MODS,
+	MENUPAGE_STORY_SELECT,
 #endif
 
 	MENUPAGE_OUTRO, // Originally 34, but CFO needs last screen to be empty to count number of menu pages
@@ -524,6 +525,9 @@ extern CMenuScreenCustom aScreens[MENUPAGES];
 // Rebuilds the Mods page for the current page and mod count. Defined next to
 // the screens in MenuScreensCustom.cpp, called before the menu is processed.
 void ModsMenuRefresh(void);
+
+// The same for the story page: its rows are the story entries of the manifest.
+void StoryMenuRefresh(void);
 #endif
 
 struct MenuTrapezoid

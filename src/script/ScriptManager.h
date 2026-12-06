@@ -9,6 +9,15 @@
 class CScriptManager
 {
 public:
+	// Reads scripts/manifest.toml without starting anything. The new game menu
+	// needs the story list before a game, so it does not have to be a running
+	// script to be listed.
+	static void Scan(void);
+
+	// The first call starts everything; later calls start the selected story
+	// again, which is what a new game means.
+	static void BeginGame(void);
+
 	static void Load(void);
 	static void Unload(void);
 	static bool Reload(const char *name);
@@ -20,6 +29,8 @@ public:
 	static const char *StoryNameAt(int32 index);
 	static const char *StoryTitleAt(int32 index);
 	static const char *SelectedStory(void);
+	// Picks the campaign without starting it: what the new game menu does.
+	static bool SelectStory(const char *name);
 	static bool StartStory(const char *name);
 
 	static int32 Count(void);

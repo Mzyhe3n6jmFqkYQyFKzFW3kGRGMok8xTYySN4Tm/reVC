@@ -31,6 +31,7 @@
 #include "CarCtrl.h"
 #include "Population.h"
 #include "ModLoader.h"
+#include "ScriptManager.h"
 
 // Menu screens array is at the bottom of the file.
 
@@ -639,6 +640,232 @@ MODS_ROW_CALLBACKS(7)
 #define MODS_ROW_ENTRY(n, key) \
 	MENUACTION_CFO_DYNAMIC, key, { new CCFODynamic(nil, nil, nil, ModsRowDraw##n, ModsRowPress##n) }, 0, 0, MENUALIGN_LEFT,
 
+// MENUPAGE_STORY_SELECT: which campaign "START NEW GAME" begins. The list is
+// the story entries of scripts/manifest.toml, so another campaign is a manifest
+// entry, not a row here. Eight per page is what the menu shows without a
+// scrollbar, the same count the mods page uses.
+#define STORY_PAGE_ROWS 8
+#define STORY_ROW_FIRST 0
+#define STORY_ROW_PAGE (STORY_ROW_FIRST + STORY_PAGE_ROWS)
+#define STORY_ROW_START (STORY_ROW_PAGE + 1)
+#define STORY_ROW_BACK (STORY_ROW_START + 1)
+
+static int storyPage;
+static wchar storyText[STORY_PAGE_ROWS][64];
+
+// The entries that do not move between rebuilds, as they are in the array.
+static CMenuScreenCustom::CMenuEntry storyEntries[STORY_ROW_BACK + 1];
+static bool storyCaptured;
+
+static int
+StoryPageCount(void)
+{
+	int count = CScriptManager::StoryCount();
+	return count > 0 ? (count + STORY_PAGE_ROWS - 1) / STORY_PAGE_ROWS : 1;
+}
+
+// The campaign on this slot of the page that is shown, or -1 past the end.
+static int
+StoryAtSlot(int slot)
+{
+	int index = storyPage * STORY_PAGE_ROWS + slot;
+	return index < CScriptManager::StoryCount() ? index : -1;
+}
+
+static wchar *
+AsciiWide(wchar *out, int size, const char *ascii)
+{
+	int i = 0;
+	for(; i < size - 1 && ascii[i] != '\0'; i++)
+		out[i] = (unsigned char)ascii[i];
+	out[i] = '\0';
+	return out;
+}
+
+static wchar *
+StoryWide(int slot, const char *ascii)
+{
+	return AsciiWide(storyText[slot], 64, ascii);
+}
+
+static int
+StoryUsedSlots(void)
+{
+	int used = 0;
+	for(int slot = 0; slot < STORY_PAGE_ROWS; slot++)
+		if(StoryAtSlot(slot) >= 0)
+			used++;
+	return used;
+}
+
+// Lays the page out for the current page and story count. Called before the
+// page is processed, never while it is being drawn.
+void
+StoryMenuRefresh(void)
+{
+	// the manifest is read here too: the page can be opened before a game has
+	// loaded the scripts
+	CScriptManager::Scan();
+
+	CMenuScreenCustom &screen = aScreens[MENUPAGE_STORY_SELECT];
+
+	if(!storyCaptured){
+		for(int i = 0; i <= STORY_ROW_BACK; i++)
+			storyEntries[i] = screen.m_aEntries[i];
+		storyCaptured = true;
+	}
+
+	int pages = StoryPageCount();
+	if(storyPage >= pages)
+		storyPage = pages - 1;
+
+	bool any = CScriptManager::StoryCount() > 0;
+
+	CMenuScreenCustom::CMenuEntry rows[NUM_MENUROWS];
+	memset(rows, 0, sizeof(rows));
+
+	int count = 0;
+	if(any){
+		for(int slot = 0; slot < STORY_PAGE_ROWS; slot++)
+			if(StoryAtSlot(slot) >= 0)
+				rows[count++] = storyEntries[STORY_ROW_FIRST + slot];
+		rows[count++] = storyEntries[STORY_ROW_PAGE];
+		rows[count++] = storyEntries[STORY_ROW_START];
+	}else{
+		// nothing to start: one row says so instead of a START that cannot
+		rows[count++] = storyEntries[STORY_ROW_FIRST];
+	}
+	rows[count++] = storyEntries[STORY_ROW_BACK];
+
+	for(int i = count; i < NUM_MENUROWS; i++)
+		rows[i].m_Action = MENUACTION_NOTHING;
+
+	// the positions are worked out again on the next draw
+	for(int i = 0; i < count; i++){
+		rows[i].m_X = i == count - 1 ? 320 : 0;	// the back row is centred
+		rows[i].m_Y = 0;
+	}
+
+	memcpy(screen.m_aEntries, rows, sizeof(rows));
+
+	FrontEndMenuManager.m_nTotalListRow = count;
+	FrontEndMenuManager.m_nFirstVisibleRowOnList = 0;
+	if(FrontEndMenuManager.m_nCurrOption >= count)
+		FrontEndMenuManager.m_nCurrOption = count - 1;
+
+	// a row that no longer exists would leave the mouse bar under the list
+	if(FrontEndMenuManager.m_nCurrScreen == MENUPAGE_STORY_SELECT &&
+	   FrontEndMenuManager.m_nOptionMouseHovering >= count)
+		FrontEndMenuManager.m_nOptionMouseHovering = -1;
+
+	// the titles and the fixed labels are not strings in the GXT
+	wchar wide[128];
+	TheText.AddCustomKey("FET_STO", AsciiWide(wide, 128, "NEW GAME"));
+	TheText.AddCustomKey("MEN_SPG", AsciiWide(wide, 128, "PAGE"));
+	TheText.AddCustomKey("MEN_SST", AsciiWide(wide, 128, "START GAME"));
+
+	for(int slot = 0; slot < STORY_PAGE_ROWS; slot++){
+		int index = StoryAtSlot(slot);
+		const char *text = "";
+		if(!any && slot == 0)
+			text = "(NO STORY SCRIPTS)";
+		else if(index >= 0)
+			text = CScriptManager::StoryTitleAt(index);
+
+		char key[8];
+		sprintf(key, "MS%02d", slot + 1);
+		TheText.AddCustomKey(key, AsciiWide(storyText[slot], 64, text));
+	}
+}
+
+// The row label is the title; the right side is the script name, and the one a
+// new game would begin says so.
+static wchar *
+StoryRowDraw(int slot, bool *disabled, bool)
+{
+	int index = StoryAtSlot(slot);
+	if(index < 0){
+		*disabled = true;
+		return StoryWide(slot, "");
+	}
+
+	const char *name = CScriptManager::StoryNameAt(index);
+	const char *selected = CScriptManager::SelectedStory();
+	char text[80];
+	snprintf(text, sizeof(text), "%s%s", name ? name : "",
+	         name != nil && strcmp(name, selected) == 0 ? "  (current)" : "");
+	return StoryWide(slot, text);
+}
+
+static void
+StoryRowPress(int slot, int8 action)
+{
+	if(action != FEOPTION_ACTION_SELECT)
+		return;
+
+	int index = StoryAtSlot(slot);
+	if(index < 0)
+		return;
+
+	const char *name = CScriptManager::StoryNameAt(index);
+	if(name == nil)
+		return;
+
+	if(CScriptManager::SelectStory(name)){
+		debug("story: %s starts the next new game\n", name);
+		StoryMenuRefresh();
+	}
+}
+
+static wchar *
+StoryPageDraw(bool *disabled, bool)
+{
+	char text[32];
+	int pages = StoryPageCount();
+	sprintf(text, "%d/%d", storyPage + 1, pages);
+	if(pages <= 1)
+		*disabled = true;
+	return StoryWide(0, text);
+}
+
+static void
+StoryPagePress(int8 action)
+{
+	if(action != FEOPTION_ACTION_SELECT && action != FEOPTION_ACTION_LEFT && action != FEOPTION_ACTION_RIGHT)
+		return;
+
+	int pages = StoryPageCount();
+	if(pages <= 1)
+		return;
+
+	int next = storyPage + (action == FEOPTION_ACTION_LEFT ? -1 : 1);
+	if(next < 0 || next >= pages)
+		return;
+
+	storyPage = next;
+	StoryMenuRefresh();
+	FrontEndMenuManager.m_nCurrOption = StoryUsedSlots();
+}
+
+// The frontend callbacks get no context, so each row gets a small wrapper that
+// knows its slot in the page.
+#define STORY_ROW_CALLBACKS(n) \
+	static wchar *StoryRowDraw##n(bool *disabled, bool hovering) { return StoryRowDraw(n, disabled, hovering); } \
+	static void StoryRowPress##n(int8 action) { StoryRowPress(n, action); }
+STORY_ROW_CALLBACKS(0)
+STORY_ROW_CALLBACKS(1)
+STORY_ROW_CALLBACKS(2)
+STORY_ROW_CALLBACKS(3)
+STORY_ROW_CALLBACKS(4)
+STORY_ROW_CALLBACKS(5)
+STORY_ROW_CALLBACKS(6)
+STORY_ROW_CALLBACKS(7)
+#undef STORY_ROW_CALLBACKS
+
+#define STORY_ROW_ENTRY(n, key) \
+	MENUACTION_CFO_DYNAMIC, key, { new CCFODynamic(nil, nil, nil, StoryRowDraw##n, StoryRowPress##n) }, 0, 0, MENUALIGN_LEFT,
+
+
 CMenuScreenCustom aScreens[] = {
 	// MENUPAGE_STATS = 0
 	{ "FEH_STA", MENUPAGE_NONE, nil, nil,
@@ -647,7 +874,7 @@ CMenuScreenCustom aScreens[] = {
 
 	// MENUPAGE_NEW_GAME = 1
 	{ "FEP_STG", MENUPAGE_NONE, nil, nil,
-		MENUACTION_CHANGEMENU, "FES_NGA", {nil, SAVESLOT_NONE, MENUPAGE_NEW_GAME_RELOAD}, 320, 155, MENUALIGN_CENTER,
+		MENUACTION_CHANGEMENU, "FES_NGA", {nil, SAVESLOT_NONE, MENUPAGE_STORY_SELECT}, 320, 155, MENUALIGN_CENTER,
 		MENUACTION_CHANGEMENU, "FES_LOA",  {nil, SAVESLOT_NONE, MENUPAGE_CHOOSE_LOAD_SLOT}, 0, 0, MENUALIGN_CENTER,
 		MENUACTION_CHANGEMENU, "FES_DEL", {nil, SAVESLOT_NONE, MENUPAGE_CHOOSE_DELETE_SLOT}, 0, 0, MENUALIGN_CENTER,
 		MENUACTION_GOBACK, "FEDS_TB", {nil, SAVESLOT_NONE, 0}, 0, 0, MENUALIGN_CENTER,
@@ -739,7 +966,7 @@ CMenuScreenCustom aScreens[] = {
 	// MENUPAGE_NEW_GAME_RELOAD = 7
 	{ "FES_NGA", MENUPAGE_NEW_GAME, nil, nil,
 		MENUACTION_LABEL,		"FESZ_QR",	{nil, SAVESLOT_NONE,	0}, 0, 0, 0,
-		MENUACTION_NO,			"FEM_NO",	{nil, SAVESLOT_NONE,	MENUPAGE_NEW_GAME}, 320, 200, MENUALIGN_CENTER,
+		MENUACTION_NO,			"FEM_NO",	{nil, SAVESLOT_NONE,	MENUPAGE_STORY_SELECT}, 320, 200, MENUALIGN_CENTER,
 		MENUACTION_NEWGAME,		"FEM_YES",	{nil, SAVESLOT_NONE,	MENUPAGE_NEW_GAME_RELOAD}, 320, 225, MENUALIGN_CENTER,
 	},
 
@@ -1078,6 +1305,23 @@ CMenuScreenCustom aScreens[] = {
 		MENUACTION_CFO_DYNAMIC, "MEN_MPR", { new CCFODynamic(nil, nil, nil, ModsReloadDraw, ModsReloadPress) }, 0, 0, MENUALIGN_LEFT,
 		MENUACTION_CFO_DYNAMIC, "MEN_MRL", { new CCFODynamic(nil, nil, nil, ModsLevelReloadDraw, ModsLevelReloadPress) }, 0, 0, MENUALIGN_LEFT,
 		MENUACTION_CFO_DYNAMIC, "MEN_MRS", { new CCFODynamic(nil, nil, nil, ModsRestartDraw, ModsRestartPress) }, 0, 0, MENUALIGN_LEFT,
+		MENUACTION_GOBACK, "FEDS_TB", {nil, SAVESLOT_NONE, MENUPAGE_NONE}, 320, 0, MENUALIGN_CENTER,
+	},
+
+	// MENUPAGE_STORY_SELECT
+	// The rows are rebuilt by StoryMenuRefresh before the page is shown; this is
+	// the layout they are rebuilt from, and the entries that do not move.
+	{ "FET_STO", MENUPAGE_NONE, new CCustomScreenLayout({40, 78, 25, true, true}), nil,
+		STORY_ROW_ENTRY(0, "MS01")
+		STORY_ROW_ENTRY(1, "MS02")
+		STORY_ROW_ENTRY(2, "MS03")
+		STORY_ROW_ENTRY(3, "MS04")
+		STORY_ROW_ENTRY(4, "MS05")
+		STORY_ROW_ENTRY(5, "MS06")
+		STORY_ROW_ENTRY(6, "MS07")
+		STORY_ROW_ENTRY(7, "MS08")
+		MENUACTION_CFO_DYNAMIC, "MEN_SPG", { new CCFODynamic(nil, nil, nil, StoryPageDraw, StoryPagePress) }, 0, 0, MENUALIGN_LEFT,
+		MENUACTION_CHANGEMENU, "MEN_SST", {nil, SAVESLOT_NONE, MENUPAGE_NEW_GAME_RELOAD}, 0, 0, MENUALIGN_LEFT,
 		MENUACTION_GOBACK, "FEDS_TB", {nil, SAVESLOT_NONE, MENUPAGE_NONE}, 320, 0, MENUALIGN_CENTER,
 	},
 

@@ -468,6 +468,13 @@ CMenuManager::SwitchToNewScreen(int8 screen)
 	if (hasNativeList(m_nPrevScreen))
 		m_nTotalListRow = 0;
 
+#ifdef CUSTOM_FRONTEND_OPTIONS
+	// The rows of the story page are the campaigns in the manifest, which is
+	// read before the page is counted.
+	if (m_nCurrScreen == MENUPAGE_STORY_SELECT)
+		StoryMenuRefresh();
+#endif
+
 	if (m_nCurrScreen == MENUPAGE_CHOOSE_SAVE_SLOT)
 		m_nCurrOption = 8;
 	if (m_nCurrScreen == MENUPAGE_MAP) {

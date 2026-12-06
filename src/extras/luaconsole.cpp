@@ -195,9 +195,13 @@ CLuaConsole::Render(void)
 		ImGui::TextUnformatted(s_lines[i].text.c_str());
 		ImGui::PopStyleColor();
 	}
-	if(s_scrollToBottom && ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 1.0f)
-		s_scrollToBottom = false;
-	if(s_scrollToBottom){
+	// Follow new output. The count is what says there is something new: by the
+	// time this runs the content has already grown, so the scroll position can
+	// no longer tell whether the view was at the bottom.
+	static size_t drawnLines = 0;
+	bool grew = drawnLines != s_lines.size();
+	drawnLines = s_lines.size();
+	if(grew || s_scrollToBottom){
 		ImGui::SetScrollY(ImGui::GetScrollMaxY());
 		s_scrollToBottom = false;
 	}
@@ -205,9 +209,12 @@ CLuaConsole::Render(void)
 
 	// Up and down walk the history while the line is focused.
 	bool run = false;
-	ImGui::SetNextItemWidth(-70.0f);
-	if(ImGui::InputText("##input", s_input, sizeof(s_input),
-	                    ImGuiInputTextFlags_EnterReturnsTrue))
+	ImGui::SetNextItemWidth(-52.0f);
+	// the hint is what makes the line visible: it is the same colour as the
+	// window otherwise
+	if(ImGui::InputTextWithHint("##input", "command, try `help` - or `lua 1+2`",
+	                           s_input, sizeof(s_input),
+	                           ImGuiInputTextFlags_EnterReturnsTrue))
 		run = true;
 
 	if(ImGui::IsItemFocused() && !ImGui::IsAnyItemActive()){
@@ -230,9 +237,6 @@ CLuaConsole::Render(void)
 	ImGui::SameLine();
 	if(ImGui::Button("Run"))
 		run = true;
-	ImGui::SameLine();
-	if(ImGui::Button("Clear"))
-		s_lines.clear();
 
 	if(run && s_input[0] != '\0')
 		RunInput();

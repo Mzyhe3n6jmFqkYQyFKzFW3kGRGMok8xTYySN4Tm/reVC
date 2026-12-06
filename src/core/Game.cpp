@@ -66,6 +66,7 @@
 #include "Rubbish.h"
 #include "SceneEdit.h"
 #include "Script.h"
+#include "ScriptManager.h"
 #include "ScriptThreads.h"
 #include "Shadows.h"
 #include "Skidmarks.h"
@@ -631,6 +632,11 @@ bool CGame::Initialise(const char* datFile)
 	VarConsole.Add("UPDATE PLAYER COORD", &VarUpdatePlayerCoords, true);
 #endif
 
+
+	// The Lua scripts start with the world: the system entries, and the
+	// campaign that was picked in the new game menu.
+	CScriptManager::BeginGame();
+	LoadPhase("lua scripts");
 
 	DMAudio.SetStartingTrackPositions(TRUE);
 	DMAudio.ChangeMusicMode(MUSICMODE_GAME);

@@ -43,6 +43,7 @@ std::string s_selectedStory;
 
 std::vector<ScriptEntry> s_scripts;
 bool s_loaded;
+bool s_scanned;
 
 std::string
 Trim(const std::string &text)
@@ -170,7 +171,7 @@ ParseManifest(void)
 
 }	// namespace
 
-// The story a new game starts: what the settings say, else the first one.
+// What the settings say, else the first story in the manifest.
 static const char *
 PickStory(void)
 {
@@ -183,22 +184,32 @@ PickStory(void)
 }
 
 void
+CScriptManager::Scan(void)
+{
+	if(s_scanned)
+		return;
+	s_scanned = true;
+
+	if(!ParseManifest())
+		return;
+
+	char selected[64];
+	if(ReadIniIfExists("Scripts", "Story", selected, sizeof(selected)))
+		s_selectedStory = selected;
+}
+
+void
 CScriptManager::Load(void)
 {
+	Scan();
+
 	if(s_loaded)
 		return;
 	if(!CLuaVM::Init()){
 		debug("scripts: no Lua state\n");
 		return;
 	}
-	if(!ParseManifest()){
-		s_loaded = true;
-		return;
-	}
 
-	char selected[64];
-	if(ReadIniIfExists("Scripts", "Story", selected, sizeof(selected)))
-		s_selectedStory = selected;
 	const char *story = PickStory();
 
 	debug("scripts: %d entries, story %s\n", (int32)s_scripts.size(),
@@ -214,6 +225,22 @@ CScriptManager::Load(void)
 			LoadEntry(s_scripts[i]);
 	}
 	s_loaded = true;
+}
+
+void
+CScriptManager::BeginGame(void)
+{
+	if(!s_loaded){
+		Load();
+		return;
+	}
+
+	// A new game starts the campaign from its first state. A saved game will
+	// put the story back where it was instead, once the save holds it; until
+	// then a load restarts it, which is at least a consistent world.
+	const char *story = SelectedStory();
+	if(story[0] != '\0')
+		StartStory(story);
 }
 
 int32
@@ -263,16 +290,38 @@ CScriptManager::SelectedStory(void)
 }
 
 bool
-CScriptManager::StartStory(const char *name)
+CScriptManager::SelectStory(const char *name)
 {
 	if(name == nil || name[0] == '\0')
 		return false;
+
+	Scan();
 
 	ScriptEntry *wanted = nil;
 	for(size_t i = 0; i < s_scripts.size(); i++)
 		if(s_scripts[i].kind == "story" && s_scripts[i].name == name)
 			wanted = &s_scripts[i];
 	if(wanted == nil)
+		return false;
+
+	s_selectedStory = name;
+	StoreIni("Scripts", "Story", (char*)name, (int)strlen(name) + 1);
+	debug("scripts: story %s selected\n", name);
+	return true;
+}
+
+bool
+CScriptManager::StartStory(const char *name)
+{
+	if(!SelectStory(name))
+		return false;
+
+	ScriptEntry *wanted = nil;
+	for(size_t i = 0; i < s_scripts.size(); i++)
+		if(s_scripts[i].kind == "story" && s_scripts[i].name == name)
+			wanted = &s_scripts[i];
+
+	if(!CLuaVM::Init())
 		return false;
 
 	// stop every story thread; only one campaign may run
@@ -282,8 +331,6 @@ CScriptManager::StartStory(const char *name)
 			s_scripts[i].loaded = false;
 		}
 
-	s_selectedStory = name;
-	StoreIni("Scripts", "Story", (char*)name, (int)strlen(name) + 1);
 	LoadEntry(*wanted);
 	return wanted->loaded;
 }
@@ -299,6 +346,8 @@ CScriptManager::Unload(void)
 	CScriptThreads::StopAll();
 	CLuaVM::Shutdown();
 	s_loaded = false;
+	// the manifest is read again on the next scan, so a changed one is seen
+	s_scanned = false;
 }
 
 bool
@@ -308,10 +357,12 @@ CScriptManager::Reload(const char *name)
 		return false;
 	for(size_t i = 0; i < s_scripts.size(); i++){
 		if(s_scripts[i].name == name){
+			// the list is read again here, so the entry is looked up by
+			// position after the reload rather than by the old reference
 			Unload();
 			Load();
-			return s_scripts[i].loaded;
-	}
+			return i < s_scripts.size() && s_scripts[i].loaded;
+		}
 	}
 	return false;
 }

@@ -91,6 +91,15 @@ WriteState(void)
 	fprintf(f, "  \"frameMs\": %.1f,\n", CTimer::GetFrameDelta() * 1000.0f);
 	fprintf(f, "  \"paused\": %s,\n", CTimer::GetIsPaused() ? "true" : "false");
 	fprintf(f, "  \"menu\": %s,\n", FrontEndMenuManager.m_bMenuActive ? "true" : "false");
+	// The frontend fades and draws itself; the counters say whether it is
+	// actually visible, which is what a black screen is usually about.
+	fprintf(f, "  \"frontend\": {\"screen\": %d, \"option\": %d, \"firstStart\": %d, \"fadeAlpha\": %d, \"sprites\": %s, \"changing\": %s, \"allowNavigation\": %s, \"gameNotLoaded\": %s},\n",
+	        FrontEndMenuManager.m_nCurrScreen, FrontEndMenuManager.m_nCurrOption,
+	        FrontEndMenuManager.m_firstStartCounter, FrontEndMenuManager.m_nMenuFadeAlpha,
+	        FrontEndMenuManager.m_bSpritesLoaded ? "true" : "false",
+	        FrontEndMenuManager.bMenuChangeOngoing ? "true" : "false",
+	        FrontEndMenuManager.m_AllowNavigation ? "true" : "false",
+	        FrontEndMenuManager.m_bGameNotLoaded ? "true" : "false");
 	fprintf(f, "  \"gameLoaded\": %s,\n", CPools::GetPtrNodePool() != nil ? "true" : "false");
 	fprintf(f, "  \"pools\": {\"buildings\": %d, \"dummies\": %d, \"objects\": %d, \"peds\": %d, \"vehicles\": %d},\n",
 	        CPools::GetPtrNodePool() ? CPools::GetBuildingPool()->GetNoOfUsedSpaces() : 0,
@@ -372,6 +381,12 @@ RunCommand(char *line)
 			MenuDump();
 		}else if(strcmp(line + 5, "open") == 0){
 			FrontEndMenuManager.m_bMenuActive = true;
+			// The real open path loads the frontend textures and fades in from
+			// black. The bridge sets the flag directly, so without these two the
+			// menu has no background sprite and the screen is black.
+			FrontEndMenuManager.LoadAllTextures();
+			FrontEndMenuManager.m_firstStartCounter = 255;
+			FrontEndMenuManager.m_nMenuFadeAlpha = 255;
 			if(CPools::GetPtrNodePool())
 				CTimer::StartUserPause();
 			MenuDump();
@@ -388,6 +403,11 @@ RunCommand(char *line)
 			if(page >= 0 && page < MENUPAGES){
 				FrontEndMenuManager.m_nCurrScreen = page;
 				FrontEndMenuManager.m_nCurrOption = 0;
+#ifdef CUSTOM_FRONTEND_OPTIONS
+				// Jumping straight to a page skips the switch that lays it out
+				if(page == MENUPAGE_STORY_SELECT)
+					StoryMenuRefresh();
+#endif
 			}
 			MenuDump();
 		}else if(strncmp(line + 5, "key ", 4) == 0){
