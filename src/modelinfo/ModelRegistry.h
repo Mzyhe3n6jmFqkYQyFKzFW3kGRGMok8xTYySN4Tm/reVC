@@ -1,0 +1,39 @@
+#ifndef __GTA_MODELREGISTRY_H__
+#define __GTA_MODELREGISTRY_H__
+
+// Model identity is the name, not the number in front of it.
+//
+// An IDE line is `id, name, txd, ...`. The id is only what the author hoped the
+// model would be called: it is a slot number, and every map that ships its own
+// models picks numbers from the same free range. Two mods that pick the same
+// number overwrite each other, which is why one map shows the other map's
+// models.
+//
+// The registry keeps one slot per name. A definition gets the slot it declares
+// when nobody else has it, and a free one when somebody does. Names keep their
+// slot for the whole session, so a reload (or turning a mod off and on) puts
+// the same model back in the same place and the entities that already exist do
+// not have to be touched.
+class CModelRegistry
+{
+public:
+	// The slot this definition has to be created in, or -1 when there is no
+	// room. `type` is a ModelInfoType; it is only kept for the dump.
+	static int32 Reserve(const char *name, int32 declared, int32 type);
+	// Which file the next definitions come from, for the dump.
+	static void SetSource(const char *path);
+	static int32 Find(const char *name);
+	// The slot a definition declared `declared` in the file being read lives
+	// in. Sections after the definition (2dfx) name the model by its declared
+	// number, which is not where it lives any more when it had to move.
+	static int32 SlotFor(int32 declared);
+	static const char *NameOf(int32 slot);
+	static const char *SourceOf(int32 slot);
+	static int32 Count(void);
+	// How many definitions had to be moved away from their declared id.
+	static int32 Moved(void);
+	static void Dump(void);
+	static void Reset(void);
+};
+
+#endif

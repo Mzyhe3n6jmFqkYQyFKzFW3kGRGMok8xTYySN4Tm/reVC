@@ -3,6 +3,7 @@
 #endif
 
 #include "common.h"
+#include "ModelRegistry.h"
 #include <ctype.h>
 #include "main.h"
 
@@ -929,6 +930,7 @@ CFileLoader::LoadObjectTypes(const char *filename)
 		base = replaced;
 	int fd = CFileMgr::OpenFile(base.c_str(), "rb");
 	if(fd > 0){
+		CModelRegistry::SetSource(base.c_str());
 		LoadObjectTypesFile(fd, st);
 		CFileMgr::CloseFile(fd);
 	}else
@@ -954,6 +956,7 @@ CFileLoader::LoadObjectTypes(const char *filename)
 			continue;
 		}
 		debug("object types: %s\n", path);
+		CModelRegistry::SetSource(path);
 		LoadObjectTypesFile(fd, st);
 		CFileMgr::CloseFile(fd);
 	}
@@ -1017,6 +1020,9 @@ CFileLoader::LoadObject(const char *line)
 		break;
 	}
 
+	id = CModelRegistry::Reserve(model, id, MITYPE_SIMPLE);
+	if(id < 0)
+		return 0;
 	mi = CModelInfo::AddSimpleModel(id);
 	mi->SetModelName(model);
 	mi->SetNumAtomics(numObjs);
@@ -1065,6 +1071,9 @@ CFileLoader::LoadTimeObject(const char *line)
 		break;
 	}
 
+	id = CModelRegistry::Reserve(model, id, MITYPE_TIME);
+	if(id < 0)
+		return 0;
 	mi = CModelInfo::AddTimeModel(id);
 	mi->SetModelName(model);
 	mi->SetNumAtomics(numObjs);
@@ -1091,6 +1100,9 @@ CFileLoader::LoadWeaponObject(const char *line)
 
 	sscanf(line, "%d %s %s %s %d %f", &id, model, txd, animFile, &numObjs, &dist);
 
+	id = CModelRegistry::Reserve(model, id, MITYPE_WEAPON);
+	if(id < 0)
+		return 0;
 	mi = CModelInfo::AddWeaponModel(id);
 	mi->SetModelName(model);
 	mi->SetNumAtomics(1);
@@ -1110,6 +1122,9 @@ CFileLoader::LoadClumpObject(const char *line)
 	CClumpModelInfo *mi;
 
 	if(sscanf(line, "%d %s %s", &id, model, txd) == 3){
+		id = CModelRegistry::Reserve(model, id, MITYPE_CLUMP);
+		if(id < 0)
+			return;
 		mi = CModelInfo::AddClumpModel(id);
 		mi->SetModelName(model);
 		mi->SetTexDictionary(txd);
@@ -1134,6 +1149,9 @@ CFileLoader::LoadVehicleObject(const char *line)
 		type, handlingId, gamename, animFile, vehclass,
 		&frequency, &level, &comprules, &misc, &wheelScale);
 
+	id = CModelRegistry::Reserve(model, id, MITYPE_VEHICLE);
+	if(id < 0)
+		return;
 	mi = CModelInfo::AddVehicleModel(id);
 	mi->SetModelName(model);
 	mi->SetTexDictionary(txd);
@@ -1213,6 +1231,9 @@ CFileLoader::LoadPedObject(const char *line)
 	          pedType, pedStats, animGroup, &carsCanDrive,
 		  animFile, &radio1, &radio2);
 
+	id = CModelRegistry::Reserve(model, id, MITYPE_PED);
+	if(id < 0)
+		return;
 	mi = CModelInfo::AddPedModel(id);
 	mi->SetModelName(model);
 	mi->SetTexDictionary(txd);
@@ -1295,7 +1316,15 @@ CFileLoader::Load2dEffect(const char *line)
 	CTxdStore::PushCurrentTxd();
 	CTxdStore::SetCurrentTxd(CTxdStore::FindTxdSlot("particle"));
 
+	// the 2dfx section names its model by the number it was defined with, which
+	// is not where it lives when the registry had to move it
+	id = CModelRegistry::SlotFor(id);
 	mi = CModelInfo::GetModelInfo(id);
+	if(mi == nil){
+		// an effect for a model this install does not define: dropping it is
+		// better than reading through nil
+		return;
+	}
 	effect = CModelInfo::Get2dEffectStore().Alloc();
 	mi->Add2dEffect(effect);
 	effect->pos = CVector(x, y, z);
@@ -1843,10 +1872,27 @@ CFileLoader::LoadObjectInstance(const char *line)
 		area = 0;
 	}
 
+	// The line carries the name of the model next to the number it was placed
+	// with, and the number is only a wish: the registry knows which slot the
+	// name really lives in. This is what keeps a map on its own models when
+	// another mod was given the same ids.
+	int32 slot = CModelRegistry::Find(name);
+	if(slot < 0)
+		slot = id;
+	else if(slot != id){
+		static int32 reported;
+		if(reported < 8){
+			reported++;
+			debug("models: %s is placed with id %d but lives in %d\n", name, id, slot);
+		}
+		id = slot;
+	}
+
 	mi = (CSimpleModelInfo*)CModelInfo::GetModelInfo(id);
 	if(mi == nil)
 		return;
-	assert(mi->IsSimple());
+	if(!mi->IsSimple())
+		return;
 
 	// IslandLOD models are the whole-map silhouette stand-ins. They exist once
 	// per world and only make sense for the vanilla map; with a bigger world the
