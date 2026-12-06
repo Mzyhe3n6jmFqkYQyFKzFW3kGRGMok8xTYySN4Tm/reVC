@@ -139,6 +139,11 @@ LoadScriptSource(const char *name, char *path, int pathSize, char **source, int 
 	return true;
 }
 
+// require keeps what a module returned, the way package.loaded does: two
+// scripts requiring the same module have to get the same table, or the shared
+// state between them is lost.
+#define REQUIRE_TABLE "gta.require"
+
 static int
 LuaRequire(lua_State *L)
 {
@@ -148,6 +153,19 @@ LuaRequire(lua_State *L)
 	int len = 0;
 	if(name == nil || strstr(name, "..") != nil)
 		return luaL_error(L, "require: bad module name");
+
+	lua_getfield(L, LUA_REGISTRYINDEX, REQUIRE_TABLE);
+	if(!lua_istable(L, -1)){
+		lua_pop(L, 1);
+		lua_newtable(L);
+		lua_pushvalue(L, -1);
+		lua_setfield(L, LUA_REGISTRYINDEX, REQUIRE_TABLE);
+	}
+	lua_getfield(L, -1, name);
+	if(!lua_isnil(L, -1))
+		return 1;	// already loaded
+	lua_pop(L, 2);
+
 	if(!LoadScriptSource(name, path, sizeof(path), &source, &len))
 		return luaL_error(L, "require: no module %s", name);
 
@@ -158,6 +176,19 @@ LuaRequire(lua_State *L)
 	free(source);
 	if(lua_pcall(L, 0, 1, 0) != LUA_OK)
 		return lua_error(L);
+
+	// store it: a module that returns nothing is true, as in Lua
+	lua_getfield(L, LUA_REGISTRYINDEX, REQUIRE_TABLE);
+	if(lua_isnil(L, -1))
+		lua_pop(L, 1);
+	else{
+		if(lua_isnil(L, -2))
+			lua_pushboolean(L, 1);
+		else
+			lua_pushvalue(L, -2);
+		lua_setfield(L, -2, name);
+		lua_pop(L, 1);
+	}
 	return 1;
 }
 
@@ -233,8 +264,6 @@ CLuaVM::Init(void)
 	RunFile("core/console.lua");
 	// and so is Cmd, over the generated table (CmdImpl)
 	RunFile("core/cmd.lua");
-	// the variable space the converted scripts share
-	RunFile("core/scm.lua");
 
 	lua_sethook(ms_state, InstructionHook, LUA_MASKCOUNT, LUA_INSTRUCTION_BUDGET);
 
