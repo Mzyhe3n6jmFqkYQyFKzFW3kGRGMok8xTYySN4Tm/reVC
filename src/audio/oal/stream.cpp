@@ -1,4 +1,5 @@
 #include "common.h"
+#include "audio_memory.h"
 
 #ifdef AUDIO_OAL
 
@@ -70,7 +71,7 @@ public:
 	~CSortStereoBuffer()
 	{
 		if (PcmBuf)
-			free(PcmBuf);
+			AudioFree(PcmBuf);
 	}
 
 	uint16* GetBuffer(size_t size)
@@ -79,12 +80,12 @@ public:
 		if (!PcmBuf)
 		{
 			BufSize = size;
-			PcmBuf = (uint16*)malloc(BufSize);
+			PcmBuf = (uint16*)AudioMalloc(BufSize);
 		}
 		else if (BufSize < size)
 		{
 			BufSize = size;
-			PcmBuf = (uint16*)realloc(PcmBuf, size);
+			PcmBuf = (uint16*)AudioRealloc(PcmBuf, size);
 		}
 		return PcmBuf;
 	}
@@ -1119,7 +1120,7 @@ void audioFileOpsThread()
 				}
 
 				if (streamToClose.second) { // pBuffer
-					free(streamToClose.second);
+					AudioFree(streamToClose.second);
 				}
 			}
 
@@ -1306,7 +1307,7 @@ bool CStream::Open(const char* filename, uint32 overrideSampleRate)
 	{
 		uint32 bufSize = m_pSoundFile->GetBufferSize();
 		if(bufSize != 0) { // Otherwise it's deferred
-			m_pBuffer = malloc(bufSize);
+			m_pBuffer = AudioMalloc(bufSize);
 			ASSERT(m_pBuffer != nil);
 
 			DEV("AvgSamplesPerSec: %d\n", m_pSoundFile->GetAvgSamplesPerSec());
@@ -1359,7 +1360,7 @@ void CStream::Close()
 
 	if ( m_pBuffer )
 	{
-		free(m_pBuffer);
+		AudioFree(m_pBuffer);
 		m_pBuffer = nil;
 	}
 #endif

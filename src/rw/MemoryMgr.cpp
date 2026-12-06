@@ -1,4 +1,5 @@
 #include "common.h"
+#include <new>
 #include "MemoryHeap.h"
 #include "MemoryMgr.h"
 
@@ -63,13 +64,15 @@ RwMemoryFunctions memFuncs = {
 	MemoryMgrCalloc
 };
 
-#ifdef USE_CUSTOM_ALLOCATOR
 // game seems to be using heap directly here, but this is nicer
-void *operator new(size_t sz) throw() { return MemoryMgrMalloc(sz); }
-void *operator new[](size_t sz) throw() { return MemoryMgrMalloc(sz); }
+// (and with the custom allocator off, it is how the game's own C++ allocations
+// get onto the heap the memory budget counts)
+void *operator new(size_t sz) { void *p = MemoryMgrMalloc(sz ? sz : 1); if(p == nil) throw std::bad_alloc(); return p; }
+void *operator new[](size_t sz) { void *p = MemoryMgrMalloc(sz ? sz : 1); if(p == nil) throw std::bad_alloc(); return p; }
 void operator delete(void *ptr) throw() { MemoryMgrFree(ptr); }
 void operator delete[](void *ptr) throw() { MemoryMgrFree(ptr); }
-#endif
+void operator delete(void *ptr, size_t) throw() { MemoryMgrFree(ptr); }
+void operator delete[](void *ptr, size_t) throw() { MemoryMgrFree(ptr); }
 
 void*
 MemoryMgrMalloc(size_t size)

@@ -31,6 +31,7 @@
 
 #include "common.h"
 #include "crossplatform.h"
+#include "audio_memory.h"
 
 #include "sampman.h"
 
@@ -1050,7 +1051,7 @@ cSampleManager::Initialise(void)
 			return FALSE;
 		}
 		
-		nSampleBankMemoryStartAddress[SFX_BANK_0] = (uintptr)malloc(nSampleBankSize[SFX_BANK_0]);
+		nSampleBankMemoryStartAddress[SFX_BANK_0] = (uintptr)AudioMalloc(nSampleBankSize[SFX_BANK_0]);
 		ASSERT(nSampleBankMemoryStartAddress[SFX_BANK_0] != 0);
 		
 		if ( nSampleBankMemoryStartAddress[SFX_BANK_0] == 0 )
@@ -1059,7 +1060,7 @@ cSampleManager::Initialise(void)
 			return FALSE;
 		}
 		
-		nSampleBankMemoryStartAddress[SFX_BANK_PED_COMMENTS] = (uintptr)malloc(PED_BLOCKSIZE*MAX_PEDSFX);
+		nSampleBankMemoryStartAddress[SFX_BANK_PED_COMMENTS] = (uintptr)AudioMalloc(PED_BLOCKSIZE*MAX_PEDSFX);
 		ASSERT(nSampleBankMemoryStartAddress[SFX_BANK_PED_COMMENTS] != 0);
 
 #ifdef FIX_BUGS
@@ -1068,7 +1069,7 @@ cSampleManager::Initialise(void)
 		for (uint32 i = PLAYER_COMMENTS_START; i <= PLAYER_COMMENTS_END; i++)
 			nMaxPedSize = Max(nMaxPedSize, m_aSamples[i].nSize);
 
-		gPlayerTalkData = malloc(nMaxPedSize);
+		gPlayerTalkData = AudioMalloc(nMaxPedSize);
 		ASSERT(gPlayerTalkData != 0);
 
 		gPlayerTalkDataSize = nMaxPedSize;
@@ -1224,20 +1225,20 @@ cSampleManager::Terminate(void)
 
 	if ( nSampleBankMemoryStartAddress[SFX_BANK_0] != 0 )
 	{
-		free((void *)nSampleBankMemoryStartAddress[SFX_BANK_0]);
+		AudioFree((void *)nSampleBankMemoryStartAddress[SFX_BANK_0]);
 		nSampleBankMemoryStartAddress[SFX_BANK_0] = 0;
 	}
 
 	if ( nSampleBankMemoryStartAddress[SFX_BANK_PED_COMMENTS] != 0 )
 	{
-		free((void *)nSampleBankMemoryStartAddress[SFX_BANK_PED_COMMENTS]);
+		AudioFree((void *)nSampleBankMemoryStartAddress[SFX_BANK_PED_COMMENTS]);
 		nSampleBankMemoryStartAddress[SFX_BANK_PED_COMMENTS] = 0;
 	}
 
 #ifdef FIX_BUGS
 	if ( gPlayerTalkData != 0 )
 	{
-		free(gPlayerTalkData);
+		AudioFree(gPlayerTalkData);
 		gPlayerTalkData = 0;
 		gPlayerTalkDataSize = 0;
 		gPlayerTalkSfx = UINT32_MAX;

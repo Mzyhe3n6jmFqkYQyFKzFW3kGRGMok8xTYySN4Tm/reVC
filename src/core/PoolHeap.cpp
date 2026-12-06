@@ -12,6 +12,7 @@ static size_t s_budgetTotal;	// 0 = no budget
 static size_t s_budgetUsed;
 static size_t s_rwUsed;		// the part of s_budgetUsed that came from RenderWare
 static size_t s_videoUsed;	// native D3D9 textures and buffers
+static size_t s_audioUsed;	// sample banks and stream buffers the mixer holds
 
 // One address range every growable store is carved from. Reserving it once is
 // what makes the buffers share space instead of each reserving its own; the
@@ -73,6 +74,21 @@ extern "C" void PoolBudgetAccountVideo(long long delta)
 }
 
 size_t PoolBudgetVideoUsed(void) { return s_videoUsed; }
+
+// The audio subsystem keeps its sample banks and decode buffers outside
+// RenderWare; they are part of what the game holds, so they get their own line.
+extern "C" void PoolBudgetAccountAudio(long long delta)
+{
+	if(delta > 0)
+		s_audioUsed += (size_t)delta;
+	else {
+		size_t back = (size_t)(-delta);
+		s_audioUsed = s_audioUsed > back ? s_audioUsed - back : 0;
+	}
+	PoolBudgetAccount((int64)delta);
+}
+
+size_t PoolBudgetAudioUsed(void) { return s_audioUsed; }
 
 void PoolBudgetAccount(int64 delta)
 {
