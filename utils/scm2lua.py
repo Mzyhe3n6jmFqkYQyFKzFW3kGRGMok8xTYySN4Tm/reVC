@@ -271,85 +271,56 @@ def section_file(offset, main_offset):
     return "main.lua" if offset == main_offset else "mission_%d.lua" % offset
 
 
-def emit(commands, name, sections=None, main_offset=None):
-    out = []
-    out.append("-- %s, converted from a .scm by Utils/scm2lua.py" % name)
-    out.append("-- every command is a Cmd.* call; labels are the original jumps")
-    out.append("local g = {}   -- script variables")
-    out.append("local l = {}   -- script locals")
-    out.append("")
 
-    # every jump target needs a label in front of it
-    target_label = {}
-    for command in commands:
-        if command["info"] is None:
+def emit_block(commands, index_of, start, end, out, name,
+               suffix="", ret_label=None, depth=0):
+    """Emit commands[start:end] with the whole translation.
+
+    The main body and a copied subroutine differ only in their labels (a copy
+    gets a suffix so two copies can share an offset) and in what RETURN means,
+    so they go through the same code. A GOSUB is copied out of line, one copy
+    per call site, which is what gives RETURN a place to go back to.
+    """
+    targets = set()
+    for i in range(start, end):
+        command = commands[i]
+        info = command["info"]
+        if info is None:
             continue
         if command["opcode"] in (GOTO, GOTO_IF_FALSE) and command["args"]:
-            kind, value = command["args"][0]
-            if kind == "int":
-                target_label.setdefault(value, "L%d" % value)
+            targets.add(command["args"][0][1])
+        elif info.name == "GOSUB" and command["args"]:
+            targets.add(command["args"][0][1])
 
-    for targets in target_label.values():
-        pass
+    def label(offset):
+        if start <= index_of.get(offset, -1) < end:
+            return "L%d%s" % (offset, suffix)
+        return "L%d" % offset
 
-    # a condition that is still waiting for its jump
     pending = []
 
-    # offsets, so a GOSUB can find the line it jumps to
-    index_of = {c["offset"]: i for i, c in enumerate(commands)}
-    deferred = []      # subroutine bodies, emitted at the end
-    call_id = [0]
-
-    for command in commands:
+    for i in range(start, end):
+        command = commands[i]
         info = command["info"]
         if info is None:
             out.append("-- unknown opcode %d at %d" % (command["opcode"], command["offset"]))
             break
 
-        if command["offset"] in target_label:
+        if command["offset"] in targets:
             out.append("")
-            out.append("::%s::" % target_label[command["offset"]])
+            out.append("::%s::" % label(command["offset"]))
 
-        args = [arg_text(a, info.inputs[i] if i < len(info.inputs) else OP_INT)
-                for i, a in enumerate(command["args"])]
+        args = [arg_text(a, info.inputs[k] if k < len(info.inputs) else OP_INT)
+                for k, a in enumerate(command["args"])]
         call = "Cmd.%s(%s)" % (info.name, ", ".join(args))
 
         if command["opcode"] == GOTO:
-            out.append("goto %s" % target_label.get(command["args"][0][1], "?"))
-            continue
-
-        # GOSUB: the body is copied out of line, one copy per call, so RETURN
-        # knows where to go back to. A nested one is left as a comment.
-        if info.name == "GOSUB" and command["args"]:
-            target = command["args"][0][1]
-            start = index_of.get(target)
-            if start is None:
-                out.append("-- GOSUB %d: not a command" % target)
-                continue
-            finish = None
-            for j in range(start, len(commands)):
-                if commands[j]["info"] and commands[j]["info"].name == "RETURN":
-                    finish = j
-                    break
-            if finish is None:
-                out.append("-- GOSUB %d: no RETURN" % target)
-                continue
-            call_id[0] += 1
-            number = call_id[0]
-            out.append("goto sub_%d" % number)
-            out.append("::ret_%d::" % number)
-            deferred.append((number, start, finish))
-            continue
-
-        if info.name == "RETURN":
-            # a return outside a copied body is the end of the script
-            out.append("do return end")
+            out.append("goto %s" % label(command["args"][0][1]))
             continue
 
         if command["opcode"] == GOTO_IF_FALSE:
             expr = pending.pop() if pending else "true"
-            target = target_label.get(command["args"][0][1], "?")
-            out.append("if not (%s) then goto %s end" % (expr, target))
+            out.append("if not (%s) then goto %s end" % (expr, label(command["args"][0][1])))
             continue
 
         if command["opcode"] == ANDOR:
@@ -363,8 +334,44 @@ def emit(commands, name, sections=None, main_offset=None):
                 out.append("-- ANDOR %d" % count)
                 continue
             taken = pending[-count:] if count <= len(pending) else pending[:]
-            del pending[len(pending) - len(taken):]
+            del pending[len(pending) - count if count <= len(pending) else 0:]
             pending.append("(" + joined.join(taken) + ")")
+            continue
+
+        if info.name == "RETURN":
+            out.append("goto %s" % ret_label if ret_label else "do return end")
+            continue
+
+        if info.name == "GOSUB" and command["args"]:
+            target = command["args"][0][1]
+            sub_start = index_of.get(target)
+            if sub_start is None or depth > 0:
+                out.append("-- GOSUB %d: not copied here" % target)
+                continue
+            sub_end = None
+            for j in range(sub_start, len(commands)):
+                if commands[j]["info"] and commands[j]["info"].name == "RETURN":
+                    sub_end = j
+                    break
+            if sub_end is None:
+                out.append("-- GOSUB %d: no RETURN" % target)
+                continue
+            number = emit_block.calls = getattr(emit_block, "calls", 0) + 1
+            out.append("goto sub_%d" % number)
+            out.append("::ret_%d::" % number)
+            deferred.append((number, sub_start, sub_end))
+            continue
+
+        if info.name in ("TERMINATE_THIS_SCRIPT", "END_THREAD"):
+            out.append("do return end")
+            continue
+
+        if info.name == "START_NEW_SCRIPT" and command["args"]:
+            target = command["args"][0][1]
+            if _sections.get(target):
+                out.append('Script.start("%s")' % _sections[target])
+            else:
+                out.append("-- START_NEW_SCRIPT %d: not a section of this file" % target)
             continue
 
         # variable writes, arithmetic and comparisons are Lua itself
@@ -378,10 +385,16 @@ def emit(commands, name, sections=None, main_offset=None):
             left = command["args"][0]
             value = arg_text(command["args"][1], info.inputs[1] if len(info.inputs) > 1 else OP_INT)
             index = left[1]
-            if "%d" in ASSIGN[info.name].replace("%d", "", 1):
-                out.append(ASSIGN[info.name] % (index, index, value))
+            template = ASSIGN[info.name]
+            if template.count("%d") == 2:
+                out.append(template % (index, index, value))
             else:
-                out.append(ASSIGN[info.name] % (index, value))
+                out.append(template % (index, value))
+            continue
+
+        if info.name == "WAIT":
+            out.append("wait(%s)" % arg_text(command["args"][0], OP_INT)
+                       if command["args"] else "wait(0)")
             continue
 
         if info.cond:
@@ -391,81 +404,47 @@ def emit(commands, name, sections=None, main_offset=None):
             pending.append(expr)
             continue
 
-        if info.name == "WAIT":
-            # the script thread yields; the scheduler resumes it
-            out.append("wait(%s)" % arg_text(command["args"][0], OP_INT)
-                       if command["args"] else "wait(0)")
-            continue
-
-        if info.name in ("TERMINATE_THIS_SCRIPT", "END_THREAD"):
-            out.append("do return end")
-            continue
-
-        # a script start: with the sections converted next to this file, it is
-        # another Lua script
-        if info.name == "START_NEW_SCRIPT" and command["args"]:
-            target = command["args"][0][1]
-            if sections and target in sections:
-                out.append('Script.start("%s")' % sections[target])
-            else:
-                out.append("-- START_NEW_SCRIPT %d: not a section of this file" % target)
-            continue
-
         if info.outputs:
-            names = []
-            for kind, index in command["outs"]:
-                names.append("g[%d]" % index)
+            names = ["g[%d]" % index for _, index in command["outs"]]
             out.append("%s = %s" % (", ".join(names), call))
             continue
 
         out.append(call)
 
+
+deferred = []
+_sections = {}	# the section offsets and their file names, for START_NEW_SCRIPT
+
+
+def emit(commands, name, sections=None, main_offset=None):
+    out = []
+    out.append("-- %s, converted from a .scm by Utils/scm2lua.py" % name)
+    out.append("-- every command is a Cmd.* call; labels are the original jumps")
+    out.append("local g = {}   -- script variables")
+    out.append("local l = {}   -- script locals")
+    out.append("")
+    out.append("::Lstart::")
+
+    global _sections
+    _sections = sections or {}
+
+    index_of = {c["offset"]: i for i, c in enumerate(commands)}
+    emit_block.calls = 0
+    emit_block(commands, index_of, 0, len(commands), out, name, "", None, 0)
+
     # the copied subroutine bodies, each with its own labels
-    for number, start, finish in deferred:
-        suffix = "_c%d" % number
+    seen = set()
+    while deferred:
+        number, start, finish = deferred.pop(0)
+        if number in seen:
+            continue
+        seen.add(number)
         out.append("")
         out.append("::sub_%d::" % number)
-        names = {}
-        for j in range(start, finish + 1):
-            offset = commands[j]["offset"]
-            names[offset] = "L%d%s" % (offset, suffix)
-        for j in range(start, finish + 1):
-            command = commands[j]
-            info = command["info"]
-            if info is None:
-                break
-            if command["offset"] in names:
-                out.append("::%s::" % names[command["offset"]])
-            if info.name == "RETURN":
-                out.append("goto ret_%d" % number)
-                continue
-            if command["opcode"] == GOTO:
-                target = command["args"][0][1]
-                out.append("goto %s" % names.get(target, target_label.get(target, "?")))
-                continue
-            if info.name == "GOSUB":
-                out.append("-- GOSUB inside a subroutine is not converted yet")
-                continue
-            args = [arg_text(a, info.inputs[k] if k < len(info.inputs) else OP_INT)
-                    for k, a in enumerate(command["args"])]
-            call = "Cmd.%s(%s)" % (info.name, ", ".join(args))
-            # A copied body is still flat: a condition and the jump it guards,
-            # and the variables a result goes into, are read in the next pass.
-            if info.cond:
-                out.append("-- %s: condition in a subroutine is not converted yet" % info.name)
-            elif info.outputs:
-                out.append("-- %s: result variables in a subroutine are not converted yet" % info.name)
-            else:
-                out.append(call)
-
-    # a jump can land past the last command
-    for offset in sorted(target_label):
-        if offset >= commands[-1]["next"] if commands else True:
-            out.append("")
-            out.append("::%s::" % target_label[offset])
+        emit_block(commands, index_of, start, finish + 1, out, name,
+                   "_c%d" % number, "ret_%d" % number, 1)
 
     return "\n".join(out) + "\n"
-
 
 def main():
     parser = argparse.ArgumentParser(description="Translate a VC script into Lua.")
