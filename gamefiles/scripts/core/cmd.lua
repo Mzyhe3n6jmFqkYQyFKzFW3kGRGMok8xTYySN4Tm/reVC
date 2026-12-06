@@ -89,6 +89,46 @@ Cmd.ported.CLEAR_THIS_PRINT = true
 function Cmd.CLEAR_THIS_BIG_PRINT(key)
     Messages.clearThisBig(key)
 end
+
+-- The stat opcodes: each one is a single call, so they are one line each.
+local statOps = {
+    ADD_MONEY_SPENT_ON_CLOTHES           = Stats.moneySpentOnClothes,
+    ADD_MONEY_SPENT_ON_WEAPONS           = Stats.moneySpentOnWeapons,
+    ADD_MONEY_SPENT_ON_PROPERTY          = Stats.moneySpentOnProperty,
+    ADD_NUMBER_OF_ASSASSINATIONS         = Stats.assassinations,
+    ADD_PIZZAS_DELIVERED                 = Stats.pizzasDelivered,
+    ADD_ICE_CREAMS_SOLD                  = Stats.iceCreamSold,
+    ADD_STORES_KNOCKED_OFF               = Stats.storesKnockedOff,
+    ADD_BLOOD_RING_KILLS                 = Stats.bloodRingKills,
+    SET_LONGEST_TIME_IN_BLOOD_RING       = Stats.bloodRingTime,
+    SET_PROPERTY_AS_OWNED                = Stats.propertyOwned,
+    SET_TOTAL_NUMBER_OF_KILL_FRENZIES    = Stats.totalKillFrenzies,
+    SET_TOTAL_NUMBER_OF_MISSIONS         = Stats.totalMissions,
+    REGISTER_FASTEST_TIME                = Stats.fastestTime,
+    REGISTER_HIGHEST_SCORE               = Stats.highestScore,
+    REGISTER_BEST_POSITION               = Stats.bestPosition,
+    REGISTER_LONGEST_DODO_FLIGHT         = Stats.dodoFlight,
+    REGISTER_CRIMINAL_CAUGHT             = Stats.criminalCaught,
+    REGISTER_LIFE_SAVED                  = Stats.lifeSaved,
+    REGISTER_FIRE_EXTINGUISHED           = Stats.fireExtinguished,
+    REGISTER_KILL_FRENZY_PASSED          = Stats.killFrenzyPassed,
+    REGISTER_MISSION_PASSED              = Stats.missionPassed,
+    REGISTER_ODDJOB_MISSION_PASSED       = Stats.missionPassed,
+    REGISTER_AMBULANCE_LEVEL             = Stats.ambulanceLevel,
+    REGISTER_FIRE_LEVEL                  = Stats.fireLevel,
+    REGISTER_VIGILANTE_LEVEL             = Stats.vigilanteLevel,
+}
+
+for name, fn in pairs(statOps) do
+    Cmd[name] = function(...) return fn(...) end
+    Cmd.ported[name] = true
+end
+
+-- the one with a result
+function Cmd.GET_PROGRESS_PERCENTAGE()
+    return Stats.progress()
+end
+Cmd.ported.GET_PROGRESS_PERCENTAGE = true
 Cmd.ported.CLEAR_THIS_BIG_PRINT = true
 Cmd.ported.REMOVE_BLIP = true
 Cmd.ported.CHANGE_BLIP_SCALE = true

@@ -717,6 +717,7 @@ OpenGameAPI(lua_State *L)
 	// the engine modules, which is what the opcodes are made of
 	OpenRadarAPI(L);
 	OpenMessagesAPI(L);
+	OpenStatsAPI(L);
 
 	// Cmd.NAME(...): the opcodes, for the converted scripts
 	OpenOpcodeAPI(L);

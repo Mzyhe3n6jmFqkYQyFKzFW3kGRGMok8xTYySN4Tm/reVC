@@ -5,6 +5,10 @@
 #   python Utils/opcode_api.py --opcode CREATE_CAR
 #   python Utils/opcode_api.py --write Utils/opcode_api.txt
 #
+# Note: this reads the sources as text, so a call inside an #ifdef the build
+# does not take is counted too. REGISTER_LONGEST_DODO_FLIGHT is such an entry:
+# its body calls a method that does not exist here, and the opcode does nothing.
+#
 # Only class qualified calls are counted (CMessages::AddBigMessage), because
 # that is the shape an export takes: one function per class, named
 # Messages.addBig or messages:addBig. Free functions and calls through a
