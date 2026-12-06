@@ -10,10 +10,12 @@ extern "C" {
 
 // The opcodes as Lua functions: `Cmd.NAME(args...)`.
 //
-// This is the compatibility half of the scripting system. New scripts call the
-// engine directly (Vehicle, Ped, Game...); a converted script calls these
-// instead, and gets the same behaviour the byte code had without the game
-// reading byte code at all.
+// This is the compatibility half of the scripting system, and it is for the
+// story: a converted .scm calls these, and gets the same behaviour the byte code
+// had without the game reading byte code at all. Ordinary scripts are not
+// meant to go through here - the object API (Vehicle, Ped, Game, ...) is the
+// one with the wider reach - but calling a Cmd function from one is allowed,
+// and is the shortest way to do something an opcode already does.
 //
 // The body of each opcode already exists (CRunningScript::ExecuteCommand and
 // the ProcessCommandsNNNToNNN families). All that is needed here is to put the
