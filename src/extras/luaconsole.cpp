@@ -38,6 +38,17 @@ char s_input[512];
 // frame (see SetInput).
 char s_pendingInput[512];
 bool s_applyPending;
+
+// Completion: the names the word at the end of the line can be, and which of
+// them Tab is on. The list survives while the line holds what Tab put there,
+// so another Tab walks it; the text the list was asked for is what says
+// whether it still applies.
+#define COMPLETE_MAX 16
+char s_completeHead[256];
+char s_completeNames[COMPLETE_MAX][64];
+int32 s_completeCount;
+int32 s_completeAt = -1;
+char s_completeFor[512];
 std::deque<std::string> s_history;
 int32 s_historyAt = -1;
 
@@ -124,6 +135,8 @@ CLuaConsole::SaveSettings(void)
 	StoreIni("Debug", "LuaHeight", s_height);
 }
 
+static void ClearCompletion(void);
+
 static void
 RunInput(void)
 {
@@ -132,6 +145,7 @@ RunInput(void)
 	// the line is done: a completion still pending must not land in the next one
 	s_input[0] = '\0';
 	s_applyPending = false;
+	ClearCompletion();
 
 	char text[700];
 	snprintf(text, sizeof(text), "> %s", code);
@@ -181,29 +195,82 @@ InputCallback(ImGuiInputTextCallbackData *data)
 	return 0;
 }
 
-// Tab completes the word at the end of the line. The console command table in
-// Lua decides what the candidates are (the command itself, or a story name
-// after `story `), so a command registered by a script completes at once.
+static void
+ClearCompletion(void)
+{
+	s_completeCount = 0;
+	s_completeAt = -1;
+	s_completeFor[0] = '\0';
+}
+
+// Asks Lua what the word at the end of the line can be, so the list under the
+// line follows what is typed. The candidates are only right for the text they
+// were asked about, which is what s_completeFor remembers.
+static void
+RefreshCompletion(void)
+{
+	snprintf(s_completeFor, sizeof(s_completeFor), "%s", s_input);
+	s_completeCount = 0;
+	s_completeAt = -1;
+
+	if(s_input[0] == '\0')
+		return;
+
+	char next[512];
+	char matched[512];
+	if(!CLuaVM::Complete(s_input, next, sizeof(next), matched, sizeof(matched)))
+		return;
+
+	// the names come space separated; a command name never holds a space
+	for(const char *p = matched; *p; ){
+		const char *end = strchr(p, ' ');
+		size_t len = end ? (size_t)(end - p) : strlen(p);
+		if(len > 0 && s_completeCount < COMPLETE_MAX){
+			snprintf(s_completeNames[s_completeCount], sizeof(s_completeNames[0]),
+			         "%.*s", (int)len, p);
+			s_completeCount++;
+		}
+		p = end ? end + 1 : p + len;
+	}
+
+	// what comes before the word, so a candidate replaces only the word and
+	// leaves the arguments in front of it alone (`story ` keeps its command)
+	const char *space = strrchr(s_input, ' ');
+	size_t head = space ? (size_t)(space - s_input) + 1 : 0;
+	snprintf(s_completeHead, sizeof(s_completeHead), "%.*s", (int)head, s_input);
+}
+
+// Puts a candidate in the line. It is written into the buffer as well as handed
+// to the field: a click takes the focus away, and then only the buffer counts.
+static void
+ApplyCandidate(int32 at)
+{
+	if(at < 0 || at >= s_completeCount)
+		return;
+
+	s_completeAt = at;
+
+	char line[512];
+	snprintf(line, sizeof(line), "%s%s ", s_completeHead, s_completeNames[at]);
+	snprintf(s_input, sizeof(s_input), "%s", line);
+	snprintf(s_completeFor, sizeof(s_completeFor), "%s", line);
+	SetInput(line);
+}
+
+// Tab walks the candidates. One of them is not a choice, so it is completed at
+// once; with more the list under the line stays and Tab moves down it.
 static void
 CompleteInput(void)
 {
-	char next[512];
-	char matched[512];
-	if(!CLuaVM::Complete(s_input, next, sizeof(next), matched, sizeof(matched))){
-		debug("console: completion of '%s' failed\n", s_input);
-		return;
-	}
-	debug("console: completion '%s' -> '%s' [%s]\n", s_input, next, matched);
+	if(strcmp(s_input, s_completeFor) != 0)
+		RefreshCompletion();
 
-	if(strcmp(next, s_input) != 0){
-		// the word grew: one candidate, or the prefix they share
-		SetInput(next);
+	if(s_completeCount == 0){
+		ClearCompletion();
 		return;
 	}
 
-	// nothing to add, so say what the prefix can be
-	if(matched[0] != '\0')
-		CLuaConsole::AddLine(matched);
+	ApplyCandidate((s_completeAt + 1) % s_completeCount);
 }
 
 bool
@@ -305,7 +372,12 @@ CLuaConsole::Render(void)
 	s_width = (int32)size.x;
 	s_height = (int32)size.y;
 
+	// the list under the line is part of the window, so the log makes room for
+	// it; it is the list from the last frame, which is one frame behind at most
+	float rows = s_completeCount > 1 ? (float)s_completeCount : 0.0f;
 	float footer = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y;
+	if(rows > 0.0f)
+		footer += ImGui::GetTextLineHeightWithSpacing() * rows + 8.0f;
 	ImGui::BeginChild("lines", ImVec2(0.0f, -footer), false, ImGuiWindowFlags_HorizontalScrollbar);
 
 	// Follow new output. The count is what says there is something new: by the
@@ -336,6 +408,22 @@ CLuaConsole::Render(void)
 	s_scrollToBottom = false;
 	ImGui::EndChild();
 
+	// The candidates, above the line: clicking one is the same as tabbing to it.
+	if(rows > 0.0f){
+		// it reads as a list that belongs to the line, not as more log
+		ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.16f, 0.18f, 0.24f, 1.0f));
+		ImGui::BeginChild("complete", ImVec2(0.0f, ImGui::GetTextLineHeightWithSpacing() * rows + 6.0f),
+		                  true, ImGuiWindowFlags_NoScrollbar);
+		for(int32 i = 0; i < s_completeCount; i++){
+			if(ImGui::Selectable(s_completeNames[i], i == s_completeAt)){
+				ApplyCandidate(i);
+				s_focusInput = true;
+			}
+		}
+		ImGui::EndChild();
+		ImGui::PopStyleColor();
+	}
+
 	// Up and down walk the history while the line is focused, tab completes.
 	bool run = false;
 	if(s_focusInput){
@@ -351,12 +439,17 @@ CLuaConsole::Render(void)
 	                           InputCallback, nil))
 		run = true;
 
+	// the list follows the line as it is typed
+	if(strcmp(s_input, s_completeFor) != 0)
+		RefreshCompletion();
+
 	if(ImGui::IsItemFocused()){
 		if(ImGui::IsKeyPressed(ImGuiKey_Tab, false))
 			CompleteInput();
 		if(ImGui::IsKeyPressed(ImGuiKey_UpArrow, false) && !s_history.empty()){
 			if(s_historyAt < 0) s_historyAt = (int32)s_history.size() - 1;
 			else if(s_historyAt > 0) s_historyAt--;
+			ClearCompletion();
 			SetInput(s_history[s_historyAt].c_str());
 		}
 		if(ImGui::IsKeyPressed(ImGuiKey_DownArrow, false)){
@@ -367,6 +460,7 @@ CLuaConsole::Render(void)
 				s_historyAt = -1;
 				SetInput("");
 			}
+			ClearCompletion();
 		}
 	}
 
