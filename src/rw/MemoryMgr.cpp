@@ -2,6 +2,35 @@
 #include "MemoryHeap.h"
 #include "MemoryMgr.h"
 
+#ifdef _WIN32
+#include <malloc.h>	// _msize
+#endif
+
+// Reported by PoolHeap.cpp, the same counter librw's own accounting uses.
+extern "C" void PoolBudgetAccountRw(long long delta);
+
+// Everything librw and the game allocate through this file is counted against
+// the engine's memory budget: these functions are what the RenderWare memory
+// functions point at, and RwMallocAlign goes through them as well. The size is
+// the one the CRT actually handed out, so freeing subtracts what was added.
+static void
+AccountAllocated(void *mem)
+{
+#ifdef _WIN32
+	if(mem != nil)
+		PoolBudgetAccountRw((long long)_msize(mem));
+#endif
+}
+
+static void
+AccountFreed(void *mem)
+{
+#ifdef _WIN32
+	if(mem != nil)
+		PoolBudgetAccountRw(-(long long)_msize(mem));
+#endif
+}
+
 
 uint8 *pMemoryTop;
 
@@ -50,6 +79,7 @@ MemoryMgrMalloc(size_t size)
 #else
 	void *mem = malloc(size);
 #endif
+	AccountAllocated(mem);
 	if((uint8*)mem + size > pMemoryTop)
 		pMemoryTop = (uint8*)mem + size ;
 	return mem;
@@ -58,10 +88,26 @@ MemoryMgrMalloc(size_t size)
 void*
 MemoryMgrRealloc(void *ptr, size_t size)
 {
+	void *mem;
 #ifdef USE_CUSTOM_ALLOCATOR
-	void *mem = gMainHeap.Realloc(ptr, size);
+	mem = gMainHeap.Realloc(ptr, size);
 #else
-	void *mem = realloc(ptr, size);
+#ifdef _WIN32
+	if(ptr == nil){
+		mem = realloc(ptr, size);
+		AccountAllocated(mem);
+	}else if(size == 0){
+		AccountFreed(ptr);
+		mem = realloc(ptr, size);
+	}else{
+		size_t old = _msize(ptr);
+		mem = realloc(ptr, size);
+		if(mem != nil)
+			PoolBudgetAccountRw((long long)_msize(mem) - (long long)old);
+	}
+#else
+	mem = realloc(ptr, size);
+#endif
 #endif
 	if((uint8*)mem + size  > pMemoryTop)
 		pMemoryTop = (uint8*)mem + size ;
@@ -76,6 +122,7 @@ MemoryMgrCalloc(size_t num, size_t size)
 #else
 	void *mem = calloc(num, size);
 #endif
+	AccountAllocated(mem);
 	if((uint8*)mem + size  > pMemoryTop)
 		pMemoryTop = (uint8*)mem + size ;
 #ifdef FIX_BUGS
@@ -94,6 +141,7 @@ MemoryMgrFree(void *ptr)
 #endif
 	gMainHeap.Free(ptr);
 #else
+	AccountFreed(ptr);
 	free(ptr);
 #endif
 }
