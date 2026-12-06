@@ -13,7 +13,11 @@
 #include "PlayerInfo.h"
 #include "Pools.h"
 #include "ModLoader.h"
+#include "CarCtrl.h"
+#include "IniFile.h"
+#include "Population.h"
 #include "Streaming.h"
+#include "Zones.h"
 #include "Timer.h"
 #include "main.h"
 #include "templates.h"
@@ -113,6 +117,24 @@ WriteState(void)
 	        (uint32)((PoolBudgetUsed() - PoolBudgetRwUsed() - PoolBudgetVideoUsed() - PoolBudgetAudioUsed()) / MB),
 	        (uint32)(PoolBudgetRwUsed() / MB), (uint32)(PoolBudgetVideoUsed() / MB),
 	        (uint32)(PoolBudgetAudioUsed() / MB), (uint32)(CStreaming::ms_memoryUsed / MB));
+	// The population, because "no pedestrians anywhere" is either the density a
+	// script set or the population deciding not to create any.
+	{
+		CZoneInfo zoneInfo;
+		CVector pos = ped ? ped->GetPosition() : CVector(0.0f, 0.0f, 0.0f);
+		CTheZones::GetZoneInfoForTimeOfDay(&pos, &zoneInfo);
+		CZone *zone = CTheZones::FindInformationZoneForPosition(&pos);
+		fprintf(f, "  \"population\": {\"pedDensity\": %.2f, \"carDensity\": %.2f, \"maxPeds\": %d, \"totalPeds\": %d, \"totalMissionPeds\": %d, "
+		           "\"pedNumber\": %.2f, \"roadDensity\": %.2f, \"zonePed\": %d, \"zoneCar\": %d, \"interior\": %s, "
+		           "\"zoneName\": \"%s\", \"zoneDay\": %d, \"zoneNight\": %d},\n",
+		        CPopulation::PedDensityMultiplier, CCarCtrl::CarDensityMultiplier,
+		        CPopulation::MaxNumberOfPedsInUse, (int)CPopulation::ms_nTotalPeds,
+		        (int)CPopulation::ms_nTotalMissionPeds,
+		        CIniFile::PedNumberMultiplier, player.m_fRoadDensity,
+		        (int)zoneInfo.pedDensity, (int)zoneInfo.carDensity,
+		        CGame::IsInInterior() ? "true" : "false",
+		        zone ? zone->name : "-", zone ? zone->zoneinfoDay : -1, zone ? zone->zoneinfoNight : -1);
+	}
 
 	if(ped){
 		CVector pos = ped->GetPosition();

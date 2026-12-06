@@ -59,6 +59,39 @@ function Cmd.REMOVE_BLIP(blip)
     Radar.remove(blip)
 end
 
+-- The mission dialogue. The opcodes number their slots from 1 and Audio from
+-- 0, so every call subtracts one; the line itself and the question "is it
+-- over" are the engine's.
+function Cmd.LOAD_MISSION_AUDIO(slot, key)
+    Audio.preload(slot - 1, key)
+end
+Cmd.ported.LOAD_MISSION_AUDIO = true
+
+function Cmd.PLAY_MISSION_AUDIO(slot)
+    Audio.play(slot - 1)
+end
+Cmd.ported.PLAY_MISSION_AUDIO = true
+
+function Cmd.HAS_MISSION_AUDIO_LOADED(slot)
+    return Audio.loaded(slot - 1)
+end
+Cmd.ported.HAS_MISSION_AUDIO_LOADED = true
+
+function Cmd.HAS_MISSION_AUDIO_FINISHED(slot)
+    return Audio.finished(slot - 1)
+end
+Cmd.ported.HAS_MISSION_AUDIO_FINISHED = true
+
+function Cmd.SET_MISSION_AUDIO_POSITION(slot, x, y, z)
+    Audio.position(slot - 1, x, y, z)
+end
+Cmd.ported.SET_MISSION_AUDIO_POSITION = true
+
+function Cmd.CLEAR_MISSION_AUDIO(slot)
+    Audio.clear(slot - 1)
+end
+Cmd.ported.CLEAR_MISSION_AUDIO = true
+
 -- The text opcodes. PRINT_BIG passes a style flag and the engine takes it one
 -- lower, which is why the -1 is here and not in Messages.
 function Cmd.PRINT(key, time, pos)

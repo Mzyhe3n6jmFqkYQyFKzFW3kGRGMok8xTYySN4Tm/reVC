@@ -202,7 +202,8 @@ l_cmd_setvar(lua_State *L)
 	int32 *var = GlobalVariable(L, "Cmd.setVar");
 	if(var == nil)
 		return 0;
-	*var = (int32)luaL_checkinteger(L, 2);
+	// an int slot truncates, the way an int32 assignment in the engine does
+	*var = (int32)luaL_checknumber(L, 2);
 	return 0;
 }
 
