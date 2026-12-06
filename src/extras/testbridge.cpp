@@ -430,16 +430,18 @@ RunCommand(char *line)
 		if(pp)
 			pp->SetWantedLevel(atoi(line + 7));
 	}else if(strcmp(line, "freemode") == 0){
-		// the R key on the start menu: load data/freeroam_miami.scm instead of
-		// main.scm, so the game comes up in free play without the intro
+		// the R key on the start menu: the freeroam story, and the .scm that
+		// came with it when the byte code runtime is on
 		CTheScripts::ScriptToLoad = 1;
+		CScriptManager::SelectStory("freeroam");
 		FrontEndMenuManager.m_bMenuActive = false;
 		CTimer::EndUserPause();
 		FrontEndMenuManager.m_bWantToRestart = true;
 	}else if(strcmp(line, "start") == 0){
+		// the same thing NEW GAME does: the main story, and the start menu
+		// asks the skeleton to shut down and start the game
 		CTheScripts::ScriptToLoad = 0;
-		// the same thing NEW GAME does: the frontend asks to be shut down and
-		// the skeleton leaves its loop and starts the game
+		CScriptManager::SelectStory("main");
 		FrontEndMenuManager.m_bMenuActive = false;
 		CTimer::EndUserPause();
 		FrontEndMenuManager.m_bWantToRestart = true;

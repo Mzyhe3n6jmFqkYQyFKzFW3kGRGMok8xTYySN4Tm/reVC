@@ -1540,11 +1540,12 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 	}
 	case COMMAND_SCRIPT_NAME:
 	{
-		strncpy(str, (char*)&CTheScripts::ScriptSpace[m_nIp], KEY_LENGTH_IN_SCRIPT);
-		for (int i = 0; i < KEY_LENGTH_IN_SCRIPT; i++)
+		CTheScripts::ReadTextLabelFromScript(&m_nIp, str);
+		for (int i = 0; i < KEY_LENGTH_IN_SCRIPT && str[i]; i++)
 			str[i] = tolower(str[i]);
 		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		strncpy(m_abScriptName, str, KEY_LENGTH_IN_SCRIPT);
+		m_abScriptName[KEY_LENGTH_IN_SCRIPT - 1] = '\0';
 		return 0;
 	}
 	/*
@@ -1950,8 +1951,8 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 	case COMMAND_LOAD_MISSION_AUDIO:
 	{
 		CollectParameters(&m_nIp, 1);
-		strncpy(str, (char*)&CTheScripts::ScriptSpace[m_nIp], KEY_LENGTH_IN_SCRIPT);
-		for (int i = 0; i < KEY_LENGTH_IN_SCRIPT; i++)
+		CTheScripts::ReadTextLabelFromScript(&m_nIp, str);
+		for (int i = 0; i < KEY_LENGTH_IN_SCRIPT && str[i]; i++)
 			str[i] = tolower(str[i]);
 		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		DMAudio.PreloadMissionAudio(ScriptParams[0] - 1, str);
@@ -2097,11 +2098,13 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 		return 0;
 	case COMMAND_PRINT_HELP:
 	{
+		char key[KEY_LENGTH_IN_SCRIPT];
+		CTheScripts::ReadTextLabelFromScript(&m_nIp, key);
 		if (CCamera::m_bUseMouse3rdPerson && (
-			strcmp((char*)&CTheScripts::ScriptSpace[m_nIp], "HELP15") == 0 ||
-			strcmp((char*)&CTheScripts::ScriptSpace[m_nIp], "GUN_2A") == 0 ||
-			strcmp((char*)&CTheScripts::ScriptSpace[m_nIp], "GUN_2C") == 0 ||
-			strcmp((char*)&CTheScripts::ScriptSpace[m_nIp], "GUN_2D") == 0)) {
+			strcmp(key, "HELP15") == 0 ||
+			strcmp(key, "GUN_2A") == 0 ||
+			strcmp(key, "GUN_2C") == 0 ||
+			strcmp(key, "GUN_2D") == 0)) {
 			m_nIp += KEY_LENGTH_IN_SCRIPT;
 			return 0;
 		}

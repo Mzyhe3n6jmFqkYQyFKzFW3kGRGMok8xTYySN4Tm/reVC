@@ -5,16 +5,16 @@
 #   python Utils/scm2lua.py data/main.scm --dump        # the decoded commands
 #
 # The layout of the file, as src/control/Script5.cpp reads it (all little
-# endian):
+# endian). The game starts at offset 0 and jumps from block to block, so the
+# real main script is not at 0; the jumps have to be followed to find it.
 #
 #   0            word 0x0002 (GOTO), byte 1 (an int32 follows), dword -> varSpace
 #   varSpace     word 0x0002, byte 1, dword -> multiScriptTable
 #   varSpace+8   word: used models, then 24 bytes each
-#   table+8      dword code offset, dword largest mission, word missions,
-#                word exclusive, then that many dword offsets
-#   code         word opcode, then per argument a one byte type tag and its
-#                value: 1 int32, 2 global, 3 local, 4 int8, 5 int16, 6 float.
-#                Strings are eight bytes with no tag.
+#   table+8      dword main script size, dword largest mission, word missions,
+#                word exclusive, then that many dword offsets (the missions)
+#   main         the main script, ending where the main script size ends
+#   missions     each offset starts a mission script, named after its offset
 #
 # The opcode numbers are the compiler's, so the names come from the table the
 # game writes (Utils/opcodes.txt, `opcodes` in the test bridge):
@@ -25,9 +25,14 @@
 #
 # The output is straight-line Lua with labels and goto, not a reconstruction of
 # the original if/while: an SCM jump becomes a jump, a condition becomes
-# `if not (cond) then goto L end`. Locals and globals become plain Lua tables
-# (l and g); a command's results are assigned to them, because Cmd.* returns
-# them instead of taking variable slots.
+# `if not (cond) then goto L end`. Locals become a Lua table (l); a global is a
+# slot in the game's variable space (core/scm.lua), because a mission has to see
+# what the main script put there.
+#
+# --sections writes every script in the file into one folder: the main script,
+# the missions in the table, and the threads the code starts by offset. A
+# START_NEW_SCRIPT or LAUNCH_MISSION becomes Script.start("missions/<file>"),
+# and a mission table index becomes the file at that offset.
 
 import argparse
 import os
@@ -85,13 +90,27 @@ def load_opcodes():
     return by_id
 
 
+def script_start(data):
+    """Where the main script's code starts: the game reaches it by jumping."""
+    at = 0
+    for _ in range(16):
+        if struct.unpack_from("<H", data, at)[0] != GOTO:
+            break
+        target = struct.unpack_from("<i", data, at + 3)[0]
+        if target <= at:
+            break
+        at = target
+    return at
+
+
 def read_header(data):
     header = {}
     header["var_space"] = struct.unpack_from("<I", data, 3)[0]
     table = struct.unpack_from("<I", data, header["var_space"] + 3)[0]
     header["table"] = table
-    main, largest, missions, exclusive = struct.unpack_from("<IIHH", data, table + 8)
-    header["main"] = main
+    main_size, largest, missions, exclusive = struct.unpack_from("<IIHH", data, table + 8)
+    header["main_start"] = script_start(data)
+    header["main_end"] = main_size
     header["largest_mission"] = largest
     header["missions"] = missions
     header["exclusive"] = exclusive
@@ -206,22 +225,42 @@ ASSIGN = {
     "SET_VAR_FLOAT": "Scm.setFloat(%d, %s)",
     "SET_LVAR_INT": "l[%d] = %s",
     "SET_LVAR_FLOAT": "l[%d] = %s",
+    # the same assignment, with the slot spelled as a variable argument
+    "SET_VAR_INT_TO_CONSTANT": "Scm.setInt(%d, %s)",
+    "SET_VAR_FLOAT_TO_CONSTANT": "Scm.setFloat(%d, %s)",
+    "SET_LVAR_INT_TO_CONSTANT": "l[%d] = %s",
+    "SET_LVAR_FLOAT_TO_CONSTANT": "l[%d] = %s",
     "ADD_VAL_TO_INT_VAR": "Scm.setInt(%d, Scm.int(%d) + %s)",
     "ADD_VAL_TO_FLOAT_VAR": "Scm.setFloat(%d, Scm.float(%d) + %s)",
     "ADD_VAL_TO_INT_LVAR": "l[%d] = l[%d] + %s",
     "ADD_VAL_TO_FLOAT_LVAR": "l[%d] = l[%d] + %s",
+    "ADD_INT_VAR_TO_INT_VAR": "Scm.setInt(%d, Scm.int(%d) + %s)",
+    "ADD_FLOAT_VAR_TO_FLOAT_VAR": "Scm.setFloat(%d, Scm.float(%d) + %s)",
+    "ADD_TIMED_VAL_TO_FLOAT_VAR": "Scm.setFloat(%d, Scm.float(%d) + %s * Game.timeStep())",
     "SUB_VAL_FROM_INT_VAR": "Scm.setInt(%d, Scm.int(%d) - %s)",
     "SUB_VAL_FROM_FLOAT_VAR": "Scm.setFloat(%d, Scm.float(%d) - %s)",
     "SUB_VAL_FROM_INT_LVAR": "l[%d] = l[%d] - %s",
     "SUB_VAL_FROM_FLOAT_LVAR": "l[%d] = l[%d] - %s",
+    "SUB_INT_VAR_FROM_INT_VAR": "Scm.setInt(%d, Scm.int(%d) - %s)",
+    "SUB_FLOAT_VAR_FROM_FLOAT_VAR": "Scm.setFloat(%d, Scm.float(%d) - %s)",
+    "SUB_FLOAT_LVAR_FROM_FLOAT_VAR": "Scm.setFloat(%d, Scm.float(%d) - %s)",
+    "SUB_TIMED_VAL_FROM_FLOAT_VAR": "Scm.setFloat(%d, Scm.float(%d) - %s * Game.timeStep())",
     "MULT_INT_VAR_BY_VAL": "Scm.setInt(%d, Scm.int(%d) * %s)",
     "MULT_FLOAT_VAR_BY_VAL": "Scm.setFloat(%d, Scm.float(%d) * %s)",
     "MULT_INT_LVAR_BY_VAL": "l[%d] = l[%d] * %s",
     "MULT_FLOAT_LVAR_BY_VAL": "l[%d] = l[%d] * %s",
+    "MULT_INT_VAR_BY_INT_VAR": "Scm.setInt(%d, Scm.int(%d) * %s)",
+    "MULT_FLOAT_VAR_BY_FLOAT_VAR": "Scm.setFloat(%d, Scm.float(%d) * %s)",
     "DIV_INT_VAR_BY_VAL": "Scm.setInt(%d, Scm.int(%d) / %s)",
     "DIV_FLOAT_VAR_BY_VAL": "Scm.setFloat(%d, Scm.float(%d) / %s)",
     "DIV_INT_LVAR_BY_VAL": "l[%d] = l[%d] / %s",
     "DIV_FLOAT_LVAR_BY_VAL": "l[%d] = l[%d] / %s",
+    "DIV_INT_VAR_BY_INT_VAR": "Scm.setInt(%d, Scm.int(%d) / %s)",
+    "DIV_FLOAT_VAR_BY_FLOAT_VAR": "Scm.setFloat(%d, Scm.float(%d) / %s)",
+    "DIV_FLOAT_LVAR_BY_FLOAT_VAR": "l[%d] = l[%d] / %s",
+    # cset: the value changes type on the way into the slot
+    "CSET_VAR_INT_TO_VAR_FLOAT": "Scm.setInt(%d, %s)",
+    "CSET_VAR_FLOAT_TO_VAR_INT": "Scm.setFloat(%d, %s)",
 }
 
 COMPARE = {
@@ -239,7 +278,11 @@ SET_FROM = re.compile(r"SET_(VAR|LVAR)_(?:INT|FLOAT)_TO_(VAR|LVAR)_(?:INT|FLOAT)
 
 COMPARE_NAME = re.compile(
     r"IS_(?:INT|FLOAT)_(VAR|LVAR)_(GREATER_THAN|GREATER_OR_EQUAL_TO|LESS_THAN|"
-    r"LESS_OR_EQUAL_TO|NOT_EQUAL_TO|EQUAL_TO)_(NUMBER|INT_VAR|INT_LVAR|FLOAT_VAR|FLOAT_LVAR)")
+    r"LESS_OR_EQUAL_TO|NOT_EQUAL_TO|EQUAL_TO)_(NUMBER|CONSTANT|INT_VAR|INT_LVAR|FLOAT_VAR|FLOAT_LVAR)")
+
+# the constant on the left: IS_NUMBER_GREATER_THAN_INT_VAR etc.
+NUMBER_COMPARE_NAME = re.compile(
+    r"IS_NUMBER_(GREATER_THAN|GREATER_OR_EQUAL_TO)_(INT|FLOAT)_(VAR|LVAR)$")
 
 
 def variable(kind, value, is_float=False):
@@ -258,6 +301,15 @@ def variable_set(kind, value, is_float=False):
 
 def compare(info, args):
     """IS_x_y_z as a Lua expression, or None when it is not a comparison."""
+    # IS_NUMBER_GREATER_THAN_INT_VAR: the number is the first argument
+    match = NUMBER_COMPARE_NAME.match(info.name)
+    if match:
+        op, kind, where = match.groups()
+        is_float = kind == "FLOAT"
+        value = number(args[0][1])
+        var = variable(where, args[1][1], is_float)
+        return "%s %s %s" % (value, COMPARE[op], var)
+
     match = COMPARE_NAME.match(info.name)
     if not match:
         return None
@@ -268,7 +320,7 @@ def compare(info, args):
 
     is_float = info.name.startswith("IS_FLOAT")
     lhs = variable(left[0], left[1], is_float)
-    if right == "NUMBER":
+    if right in ("NUMBER", "CONSTANT"):
         rhs = number(right_arg[1])
     else:
         rhs = variable(right_arg[0], right_arg[1], is_float)
@@ -276,8 +328,65 @@ def compare(info, args):
     return "%s %s %s" % (lhs, COMPARE[op], rhs)
 
 
-def section_file(offset, main_offset):
-    return "main.lua" if offset == main_offset else "mission_%d.lua" % offset
+def section_file(offset, main_start, mission_offsets):
+    """The file a section is written to: the main script, a table mission, or a
+    script the main block starts by offset."""
+    if offset == main_start:
+        return "main.lua"
+    if offset in mission_offsets:
+        return "mission_%d.lua" % offset
+    return "script_%d.lua" % offset
+
+
+def section_starts(data, header, opcodes):
+    """Every offset a script starts at.
+
+    The main script, the missions in the table, and the scripts the code starts
+    by offset (START_NEW_SCRIPT and LAUNCH_MISSION). A target found inside a
+    section splits it, and the new section can start more scripts, so this runs
+    until nothing new turns up.
+    """
+    main = header["main_start"]
+    starts = set([main] + [o for o in header["scripts"] if o])
+    while True:
+        added = False
+        ordered = sorted(starts)
+        for index, start in enumerate(ordered):
+            end = ordered[index + 1] if index + 1 < len(ordered) else len(data)
+            for command in decode(data, start, end, opcodes):
+                info = command["info"]
+                if info is None or info.name not in ("START_NEW_SCRIPT", "LAUNCH_MISSION"):
+                    continue
+                if not command["args"]:
+                    continue
+                target = command["args"][0][1]
+                if main <= target < len(data) and target not in starts:
+                    starts.add(target)
+                    added = True
+        if not added:
+            return sorted(starts)
+
+
+def section_ranges(data, header, opcodes):
+    starts = section_starts(data, header, opcodes)
+    ranges = []
+    for index, start in enumerate(starts):
+        end = starts[index + 1] if index + 1 < len(starts) else len(data)
+        ranges.append((start, end))
+    return ranges
+
+
+def decode_ranges(data, ranges, opcodes):
+    """The whole file as one command list, decoded a section at a time.
+
+    A mission's jumps are relative to the start of the mission, so a range has
+    to be decoded from its own start; the results are then put in file order so
+    a GOSUB can find a subroutine that lives in another section.
+    """
+    commands = []
+    for start, end in ranges:
+        commands.extend(decode(data, start, end, opcodes))
+    return commands
 
 
 
@@ -375,12 +484,22 @@ def emit_block(commands, index_of, start, end, out, name,
             out.append("do return end")
             continue
 
-        if info.name == "START_NEW_SCRIPT" and command["args"]:
+        if info.name == "LOAD_AND_LAUNCH_MISSION_INTERNAL" and command["args"]:
+            # the argument is an index into the mission table, not an offset
+            index = command["args"][0][1]
+            if 0 <= index < len(_missions) and _missions[index] in _sections:
+                out.append('Script.start("missions/%s")' % _sections[_missions[index]])
+            else:
+                out.append("-- LAUNCH MISSION %d: no such mission" % index)
+            continue
+
+        if info.name in ("START_NEW_SCRIPT", "LAUNCH_MISSION") and command["args"]:
             target = command["args"][0][1]
             if _sections.get(target):
-                out.append('Script.start("%s")' % _sections[target])
+                # every section is written under scripts/missions/
+                out.append('Script.start("missions/%s")' % _sections[target])
             else:
-                out.append("-- START_NEW_SCRIPT %d: not a section of this file" % target)
+                out.append("-- %s %d: not a section of this file" % (info.name, target))
             continue
 
         # variable writes, arithmetic and comparisons are Lua itself
@@ -412,6 +531,18 @@ def emit_block(commands, index_of, start, end, out, name,
                        if command["args"] else "wait(0)")
             continue
 
+        # The random opcodes write their result through a variable slot the
+        # engine reads from the byte code, which a Cmd call does not have; the
+        # table says they return it, so the slot is filled from the result.
+        if info.name in ("GENERATE_RANDOM_INT", "GENERATE_RANDOM_FLOAT"):
+            if command["outs"]:
+                _, index = command["outs"][0]
+                if info.name.endswith("FLOAT"):
+                    out.append("Scm.setFloat(%d, Game.randomFloat())" % index)
+                else:
+                    out.append("Scm.setInt(%d, Game.randomInt())" % index)
+            continue
+
         if info.cond:
             expr = compare(info, command["args"]) or call
             if command["negate"]:
@@ -426,7 +557,7 @@ def emit_block(commands, index_of, start, end, out, name,
                     "setFloat" if info.outputs[0] == OP_FLOAT else "setInt", index, call))
             else:
                 temp = ["v%d" % n for n in range(len(command["outs"]))]
-                out.append("local %s = %s" % (", ".join(temp), call))
+                out.append("%s = %s" % (", ".join(temp), call))
                 for n, (_, index) in enumerate(command["outs"]):
                     kind = info.outputs[n] if n < len(info.outputs) else OP_INT
                     out.append("Scm.%s(%d, %s)" % (
@@ -438,25 +569,29 @@ def emit_block(commands, index_of, start, end, out, name,
 
 deferred = []
 _sections = {}	# the section offsets and their file names, for START_NEW_SCRIPT
+_missions = []	# the mission table (an index, not an offset), in order
 
 
-def emit(commands, name, sections=None, main_offset=None):
+def emit(commands, index_of, start, end, name, sections=None, missions=None):
     out = []
     out.append("-- %s, converted from a .scm by Utils/scm2lua.py" % name)
     out.append("-- every command is a Cmd.* call; labels are the original jumps")
-    out.append("-- Scm.vars is the variable space shared by every converted script")
+    out.append("-- Scm is the variable space shared by every converted script")
     out.append("-- (scripts/core/scm.lua); locals stay private to this file")
     out.append("local Scm = require(\"core.scm\")")
     out.append("local l = {}   -- script locals")
     out.append("")
     out.append("::Lstart::")
+    out.append("local v0, v1, v2, v3, v4, v5, v6, v7, v8")
+    out.append("local v9, v10, v11, v12, v13, v14, v15, v16, v17")
 
-    global _sections
+    global _sections, _missions
     _sections = sections or {}
+    _missions = missions or []
 
-    index_of = {c["offset"]: i for i, c in enumerate(commands)}
+    deferred.clear()
     emit_block.calls = 0
-    emit_block(commands, index_of, 0, len(commands), out, name, "", None, 0)
+    emit_block(commands, index_of, start, end, out, name, "", None, 0)
 
     # the copied subroutine bodies, each with its own labels
     seen = set()
@@ -467,8 +602,14 @@ def emit(commands, name, sections=None, main_offset=None):
         seen.add(number)
         out.append("")
         out.append("::sub_%d::" % number)
+        # the copy has its own temporaries; a block keeps them out of the scope
+        # of the labels the other copies are entered through
+        out.append("do")
+        out.append("local v0, v1, v2, v3, v4, v5, v6, v7, v8")
+        out.append("local v9, v10, v11, v12, v13, v14, v15, v16, v17")
         emit_block(commands, index_of, start, finish + 1, out, name,
                    "_c%d" % number, "ret_%d" % number, 1)
+        out.append("end")
 
     return "\n".join(out) + "\n"
 
@@ -488,61 +629,58 @@ def main():
     header = read_header(data)
     opcodes = load_opcodes()
 
-    start = header["main"]
-    ends = [o for o in header["scripts"] if o > start]
-    end = min(ends) if ends else len(data)
+    main_start = header["main_start"]
+    main_end = header["main_end"]
+    missions = sorted(set(o for o in header["scripts"] if o))
+    ranges = section_ranges(data, header, opcodes)
+    commands = decode_ranges(data, ranges, opcodes)
+    index_of = {c["offset"]: i for i, c in enumerate(commands)}
+
+    def range_end(offset):
+        return index_of.get(offset, len(commands))
 
     if args.all:
-        # The file holds the main section and the missions, each starting at an
-        # offset in the table; every one has to decode, not just the first.
-        starts = sorted(set(o for o in header["scripts"] if o))
-        total = 0
+        # Every script has to decode, not just the main one.
         failures = 0
-        for index, section in enumerate(starts):
-            next_offsets = [o for o in starts if o > section]
-            section_end = min(next_offsets) if next_offsets else len(data)
-            section_commands = decode(data, section, section_end, opcodes)
-            total += len(section_commands)
-
+        for start, end in ranges:
+            section_commands = commands[index_of[start]:range_end(end)]
             starts_here = set(c["offset"] for c in section_commands)
             off = [c for c in section_commands
                    if c["info"] and c["opcode"] in (GOTO, GOTO_IF_FALSE) and c["args"]
-                   and c["args"][0][1] < section_end
+                   and c["args"][0][1] < end
                    and c["args"][0][1] not in starts_here]
             unknown = [c for c in section_commands if c["info"] is None]
             if off or unknown:
                 failures += 1
-                print("section %d at %d: %d commands, %d off a boundary, %d unknown"
-                      % (index, section, len(section_commands), len(off), len(unknown)),
+                print("section at %d: %d commands, %d off a boundary, %d unknown"
+                      % (start, len(section_commands), len(off), len(unknown)),
                       file=sys.stderr)
         print("%d sections, %d commands, %d sections with a problem"
-              % (len(starts), total, failures), file=sys.stderr)
+              % (len(ranges), len(commands), failures), file=sys.stderr)
         return
 
     if args.sections:
-        # one file per section: the main script and each mission, named after
-        # the offset START_NEW_SCRIPT would use
+        # one file per section: the main script, the missions in the table and
+        # the scripts the code starts by offset
         if not args.output:
             print("--sections needs --output (a directory)", file=sys.stderr)
             return
-        starts = sorted(set(o for o in header["scripts"] if o))
         sections = {}
-        for offset in starts:
-            sections[offset] = section_file(offset, header["main"])
+        for start, _ in ranges:
+            sections[start] = section_file(start, main_start, missions)
         os.makedirs(args.output, exist_ok=True)
 
-        for offset in starts:
-            following = [o for o in starts if o > offset]
-            section_end = min(following) if following else len(data)
-            section_commands = decode(data, offset, section_end, opcodes)
-            text = emit(section_commands, "%s at %d" % (os.path.basename(args.script), offset),
-                        sections, header["main"])
-            path = os.path.join(args.output, sections[offset])
+        for start, end in ranges:
+            text = emit(commands, index_of, index_of[start], range_end(end),
+                        "%s at %d" % (os.path.basename(args.script), start), sections,
+                        header["scripts"])
+            path = os.path.join(args.output, sections[start])
             open(path, "w", encoding="utf-8", newline="\n").write(text)
-        print("%d sections -> %s" % (len(starts), args.output), file=sys.stderr)
+        print("%d sections -> %s" % (len(sections), args.output), file=sys.stderr)
         return
 
-    commands = decode(data, start, end, opcodes)
+    # the main script only
+    commands = commands[index_of[main_start]:range_end(main_end)]
     name = os.path.basename(args.script)
 
     # A desync shows up as a jump that lands in the middle of a command: every
@@ -552,7 +690,7 @@ def main():
     for command in commands:
         if command["info"] and command["opcode"] in (GOTO, GOTO_IF_FALSE) and command["args"]:
             target = command["args"][0][1]
-            if target not in starts and target < end:
+            if target not in starts and target < main_end:
                 bad.append((command["offset"], target))
     unknown = [c for c in commands if c["info"] is None]
 
@@ -572,7 +710,8 @@ def main():
                                      shown))
         return
 
-    text = emit(commands, name)
+    text = emit(commands, {c["offset"]: i for i, c in enumerate(commands)},
+                0, len(commands), name, None, header["scripts"])
     if args.output:
         open(args.output, "w", encoding="utf-8", newline="\n").write(text)
         print("%s -> %s (%d commands)" % (name, args.output, len(commands)))

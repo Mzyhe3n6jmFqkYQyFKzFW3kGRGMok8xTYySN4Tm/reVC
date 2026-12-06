@@ -4,16 +4,28 @@ path  = "system/demo"
 kind  = "system"
 order = 10
 
+# The converted main.scm is the campaign: Utils/scm2lua.py --sections -o
+# scripts/missions writes main.lua and every script it starts (the missions in
+# the table and the threads the main block starts by offset).
 [[script]]
-name  = "main"
-title = "Main story"
-path  = "story/demo"
+name  = "scm"
+title = "Main story (converted main.scm)"
+path  = "missions/main.lua"
 kind  = "story"
 order = 20
+
+# A small hand-written story, kept as an example of the state-machine form.
+[[script]]
+name  = "main"
+title = "Demo story"
+path  = "story/demo"
+kind  = "story"
+order = 30
 
 [[script]]
 name  = "freeroam"
 title = "Free roam"
 path  = "story/freeroam"
+entry = "converted.lua"
 kind  = "story"
-order = 20
+order = 40

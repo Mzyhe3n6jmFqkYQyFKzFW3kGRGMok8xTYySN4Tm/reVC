@@ -12,13 +12,27 @@ class CScriptThreads
 {
 public:
 	// Loads a script file and starts it. False when the file or the chunk is bad.
-	static bool Start(const char *name, const char *path);
+	// A deferred script is queued and runs on the next frame instead of now,
+	// which is what START_NEW_SCRIPT did: the script it started first ran on
+	// the next CTheScripts::Process, not inside the command that started it.
+	static bool Start(const char *name, const char *path, bool immediate = true);
+	// Starts a function that is already in the Lua registry as a thread of its
+	// own. `argument` is passed to it when it is not nil. This is how a hook
+	// runs: the function is kept, and the thread is made when the event fires.
+	static bool StartFunction(const char *name, int32 reference, const char *argument = nil);
 	static void Process(void);
 	static void Stop(const char *name);
 	static void StopAll(void);
+	// Stops the threads a script started (Script.start), which are named
+	// "lua:<path>", and leaves the manifest's own entries alone.
+	static void StopStarted(void);
 
 	static int32 Count(void);
 	static const char *NameAt(int32 index);
+	// The thread that is running now, for the opcode trace: a converted script
+	// that stops has to be findable, and the trace alone does not say which
+	// script it was.
+	static const char *Current(void);
 	static void Dump(void);
 };
 

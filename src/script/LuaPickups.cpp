@@ -4,6 +4,8 @@
 #include "World.h"
 #include "Script.h"
 #include "ModelIndices.h"
+#include "ModelInfo.h"
+#include "ModelRegistry.h"
 
 extern "C" {
 #include "lua.h"
@@ -33,13 +35,37 @@ Position(lua_State *L, int first)
 	return pos;
 }
 
+// A script gives a model id, or a negative index into the used objects table,
+// the way the opcodes did. The registry may have moved the model since the
+// script was compiled, so a positive id goes through it; an index is read from
+// the table the .scm was compiled against.
+static int32
+ModelForScript(int32 model)
+{
+	if(model < 0){
+		int32 index = -model;
+		if(index >= MAX_NUM_USED_OBJECTS)
+			return -1;
+		return CTheScripts::UsedObjectArray[index].index;
+	}
+	return CModelRegistry::ForScript(model);
+}
+
 static int
 l_pickups_create(lua_State *L)
 {
-	int32 model = (int32)luaL_checkinteger(L, 1);
+	int32 model = ModelForScript((int32)luaL_checkinteger(L, 1));
 	int32 type = (int32)luaL_checkinteger(L, 2);
 	CVector pos = Position(L, 3);
 	uint32 quantity = (uint32)luaL_optinteger(L, 6, 0);
+
+	// A pickup whose model this install does not have cannot be made; the
+	// original code would have crashed on the nil model info.
+	if(model < 0 || CModelInfo::GetModelInfo(model) == nil){
+		debug("pickups: no model for a pickup, skipped\n");
+		lua_pushinteger(L, -1);
+		return 1;
+	}
 
 	lua_pushinteger(L, CPickups::GenerateNewOne(pos, model, (uint8)type, quantity));
 	return 1;

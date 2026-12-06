@@ -49,7 +49,9 @@ public:
 	static CBaseModelInfo *GetModelInfo(int id){
 		// the array exists from Initialise on; the mod menu is reachable before
 		// the first level load, and asking for a model then has to say nil
-		return ms_modelInfoPtrs ? ms_modelInfoPtrs[id] : nil;
+		if(ms_modelInfoPtrs == nil || id < 0 || id >= MODELINFOSIZE)
+			return nil;
+		return ms_modelInfoPtrs[id];
 	}
 	static CBaseModelInfo *GetModelInfo(const char *name, int minIndex, int maxIndex);
 	// Clears the model info that already lives at this id when it is the same

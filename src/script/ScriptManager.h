@@ -14,11 +14,18 @@ public:
 	// script to be listed.
 	static void Scan(void);
 
-	// The first call starts everything; later calls start the selected story
-	// again, which is what a new game means.
+	// Starts the Lua state and the system entries. This is called as soon as
+	// the game is up, before the world is loaded: a script's work starts with an
+	// event (Game.on) instead of at the top of the file.
+	static void Load(void);
+
+	// The world is ready and a story begins: the "init" event, then the story.
 	static void BeginGame(void);
 
-	static void Load(void);
+	// False when the Lua scripts own the game and the SCM runtime does not run.
+	// Scripts/Scm in the ini turns the old byte code back on for comparison.
+	static bool ScmEnabled(void);
+
 	static void Unload(void);
 	static bool Reload(const char *name);
 	static void ReloadAll(void);

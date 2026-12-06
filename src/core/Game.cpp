@@ -382,6 +382,12 @@ bool CGame::InitialiseOnceAfterRW(void){
 	DMAudio.SetMusicFadeVol(127);
 #endif
 	LoadPhase("text and audio");
+
+	// The script system comes up with the game, not with the world: the Lua
+	// state and the system entries are ready before the new game menu, so a
+	// script can hook the start of the game instead of being loaded after it.
+	CScriptManager::Load();
+	LoadPhase("lua");
 	return true;
 }
 
@@ -609,8 +615,17 @@ bool CGame::Initialise(const char* datFile)
 	if ( !TheMemoryCard.m_bWantToLoad )
 #endif
 	{
-		CTheScripts::StartTestScript();
-		CTheScripts::Process();
+		// The scripts take the slot the byte code had: the world is about to be
+		// ready, so this is where the story starts. CTheScripts::Process is
+		// still driven every frame for the things the engine keeps there
+		// (spheres, mission clean up); it just has no script to run when SCM is
+		// off.
+		bool scm = CScriptManager::ScmEnabled();
+		if(scm)
+			CTheScripts::StartTestScript();
+		CScriptManager::BeginGame();
+		if(scm)
+			CTheScripts::Process();
 		TheCamera.Process();
 	}
 	LoadPhase("start script");
@@ -633,10 +648,9 @@ bool CGame::Initialise(const char* datFile)
 #endif
 
 
-	// The Lua scripts start with the world: the system entries, and the
-	// campaign that was picked in the new game menu.
-	CScriptManager::BeginGame();
-	LoadPhase("lua scripts");
+	// The Lua scripts are already up: the state and the system entries are
+	// started as soon as the game opens (InitialiseOnceAfterRW), and the story
+	// itself started with the "Start script" step above.
 
 	DMAudio.SetStartingTrackPositions(TRUE);
 	DMAudio.ChangeMusicMode(MUSICMODE_GAME);

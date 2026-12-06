@@ -267,6 +267,9 @@ CModelInfo::MoveModelInfo(int from, int to)
 CBaseModelInfo*
 CModelInfo::GetModelInfo(const char *name, int *id)
 {
+	// before the first level load there is no table to look in yet
+	if(ms_modelInfoPtrs == nil)
+		return nil;
 	CBaseModelInfo *modelinfo;
 	for(int i = 0; i < MODELINFOSIZE; i++){
 		modelinfo = CModelInfo::ms_modelInfoPtrs[i];
@@ -282,7 +285,7 @@ CModelInfo::GetModelInfo(const char *name, int *id)
 CBaseModelInfo*
 CModelInfo::GetModelInfo(const char *name, int minIndex, int maxIndex)
 {
-	if (minIndex > maxIndex)
+	if (ms_modelInfoPtrs == nil || minIndex > maxIndex)
 		return 0;
 
 	CBaseModelInfo *modelinfo;

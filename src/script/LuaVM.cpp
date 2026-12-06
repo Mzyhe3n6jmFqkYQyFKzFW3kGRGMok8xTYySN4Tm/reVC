@@ -2,6 +2,7 @@
 
 #include "FileMgr.h"
 #include "LuaVM.h"
+#include "LuaHooks.h"
 #include "luaconsole.h"
 
 extern "C" {
@@ -89,6 +90,10 @@ LuaLog(lua_State *L)
 	for(int i = 1; i <= n; i++){
 		size_t len;
 		const char *part = luaL_tolstring(L, i, &len);
+		if(used + 2 >= sizeof(text)){
+			lua_pop(L, 1);
+			break;
+		}
 		size_t room = sizeof(text) - used - 2;
 		if(len > room)
 			len = room;
@@ -259,6 +264,7 @@ CLuaVM::Init(void)
 
 	OpenSandbox(ms_state);
 	OpenGameAPI(ms_state);
+	OpenHooksAPI(ms_state);
 
 	// the console commands are Lua, so they come up with the state
 	RunFile("core/console.lua");
@@ -276,6 +282,7 @@ CLuaVM::Shutdown(void)
 {
 	if(ms_state == nil)
 		return;
+	ClearHooks();
 	lua_close(ms_state);
 	ms_state = nil;
 }

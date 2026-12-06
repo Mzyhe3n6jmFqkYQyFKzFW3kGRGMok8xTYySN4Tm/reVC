@@ -6,6 +6,7 @@
 
 #include "FileMgr.h"
 #include "LuaVM.h"
+#include "LuaHooks.h"
 
 extern bool ReadIniIfExists(const char *cat, const char *key, char *out, int size);
 extern void StoreIni(const char *cat, const char *key, char *val, int size);
@@ -44,6 +45,7 @@ std::string s_selectedStory;
 std::vector<ScriptEntry> s_scripts;
 bool s_loaded;
 bool s_scanned;
+bool s_scm = false;	// the ini may ask for the SCM runtime while both exist
 
 std::string
 Trim(const std::string &text)
@@ -196,6 +198,18 @@ CScriptManager::Scan(void)
 	char selected[64];
 	if(ReadIniIfExists("Scripts", "Story", selected, sizeof(selected)))
 		s_selectedStory = selected;
+
+	// The Lua scripts run the game; the SCM runtime stays off unless the ini
+	// asks for it (Scripts/Scm=1), which is only useful while comparing the two.
+	char scm[8];
+	s_scm = ReadIniIfExists("Scripts", "Scm", scm, sizeof(scm)) && atoi(scm) != 0;
+}
+
+bool
+CScriptManager::ScmEnabled(void)
+{
+	Scan();
+	return s_scm;
 }
 
 void
@@ -210,34 +224,39 @@ CScriptManager::Load(void)
 		return;
 	}
 
-	const char *story = PickStory();
-
-	debug("scripts: %d entries, story %s\n", (int32)s_scripts.size(),
-	      story ? story : "(none)");
+	debug("scripts: %d entries\n", (int32)s_scripts.size());
 	for(size_t i = 0; i < s_scripts.size(); i++){
+		// a story starts with the game, not with the state: starting it here
+		// would run it before there is a world to act on
 		if(s_scripts[i].kind == "story"){
-			// only the selected campaign runs; the others are listed in the menu
-			if(story != nil && s_scripts[i].name == story)
-				LoadEntry(s_scripts[i]);
-			else
-				s_scripts[i].loaded = false;
-		}else
-			LoadEntry(s_scripts[i]);
+			s_scripts[i].loaded = false;
+			continue;
+		}
+		LoadEntry(s_scripts[i]);
 	}
 	s_loaded = true;
+
+	// the state and the system entries are up, the world is not
+	EmitHook("boot");
 }
 
 void
 CScriptManager::BeginGame(void)
 {
-	if(!s_loaded){
-		Load();
-		return;
-	}
+	Load();
 
 	// A new game starts the campaign from its first state. A saved game will
 	// put the story back where it was instead, once the save holds it; until
 	// then a load restarts it, which is at least a consistent world.
+	//
+	// The event comes first, so a system script that waits for "init" has its
+	// world set up before the story itself starts.
+	EmitHook("init");
+
+	// one campaign at a time: the threads the last one started go away, while
+	// the system scripts stay up
+	CScriptThreads::StopStarted();
+
 	const char *story = SelectedStory();
 	if(story[0] != '\0')
 		StartStory(story);

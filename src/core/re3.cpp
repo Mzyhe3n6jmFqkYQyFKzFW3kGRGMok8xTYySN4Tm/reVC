@@ -1561,6 +1561,18 @@ void re3_assert(const char *expr, const char *filename, unsigned int lineno, con
 	strcat_s(re3_buff, re3_buffsize, "\n" );
 	strcat_s(re3_buff, re3_buffsize, "(Press Retry to debug the application)");
 
+	// A dialog needs someone at the keyboard, which is not what a script being
+	// brought up can afford: [Debug] AssertDialog = 0 leaves the failure in the
+	// log and lets the game continue.
+	uint32 dialog = 1;
+	ReadSettingFromFile("revc.toml", "Debug", "AssertDialog", &dialog);
+	if(dialog == 0){
+		char text[re3_buffsize];
+		strcpy_s(text, re3_buffsize, re3_buff);
+		debug("[ASSERT] %s\n", text);
+		return;
+	}
+
 	// leave a dump behind even if the message box is dismissed or the process
 	// is killed from the outside
 	WriteCrashDumpNow(re3_buff);

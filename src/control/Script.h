@@ -531,6 +531,13 @@ public:
 		return Read2BytesFromScript(pIp) / 16.0f;
 	}
 	static void ReadTextLabelFromScript(uint32* pIp, char* buf) {
+		if(CRunningScript::s_directCommand){
+			// a command called from Lua: the name came with the call
+			strncpy(buf, CRunningScript::s_directText ? CRunningScript::s_directText : "",
+			        KEY_LENGTH_IN_SCRIPT);
+			buf[KEY_LENGTH_IN_SCRIPT - 1] = '\0';
+			return;
+		}
 		strncpy(buf, (const char*)&CTheScripts::ScriptSpace[*pIp], KEY_LENGTH_IN_SCRIPT);
 	}
 	static wchar* GetTextByKeyFromScript(uint32* pIp) {

@@ -18,6 +18,8 @@
 #include "Weather.h"
 #include "World.h"
 #include "Wanted.h"
+#include "General.h"
+#include "Timer.h"
 
 extern "C" {
 #include "lua.h"
@@ -533,6 +535,34 @@ l_game_modelname(lua_State *L)
 	return 1;
 }
 
+// The game's own random numbers, so a converted script draws from the same
+// stream the byte code did.
+static int
+l_game_randomint(lua_State *L)
+{
+	lua_pushinteger(L, CGeneral::GetRandomNumber());
+	return 1;
+}
+
+static int
+l_game_randomfloat(lua_State *L)
+{
+	CGeneral::GetRandomNumber();
+	CGeneral::GetRandomNumber();
+	CGeneral::GetRandomNumber();	/* To make it EXTRA random! */
+	lua_pushnumber(L, CGeneral::GetRandomNumberInRange(0.0f, 1.0f));
+	return 1;
+}
+
+// How long the last frame took, in seconds: what the timed arithmetic opcodes
+// add or subtract each frame.
+static int
+l_game_timestep(lua_State *L)
+{
+	lua_pushnumber(L, CTimer::GetTimeStep());
+	return 1;
+}
+
 
 // Script.start("missions/x.lua"): another Lua script, run as its own thread.
 // This is what a converted START_NEW_SCRIPT turns into.
@@ -543,7 +573,9 @@ l_script_start(lua_State *L)
 	char name[64];
 	snprintf(name, sizeof(name), "lua:%s", path);
 	// the thread name is what Stop and the dump use; the path is what runs
-	lua_pushboolean(L, CScriptThreads::Start(name, path));
+	// queued, not run here: a script that starts a script should not run the
+	// new one inside its own command, the way START_NEW_SCRIPT did not
+	lua_pushboolean(L, CScriptThreads::Start(name, path, false));
 	return 1;
 }
 
@@ -719,6 +751,9 @@ OpenGameAPI(lua_State *L)
 	REG("weather",			l_game_weather);
 	REG("modelId",			l_game_modelid);
 	REG("modelName",		l_game_modelname);
+	REG("randomInt",		l_game_randomint);
+	REG("randomFloat",		l_game_randomfloat);
+	REG("timeStep",			l_game_timestep);
 	REG("eval",			l_game_eval);
 	REG("clearConsole",		l_game_clearconsole);
 	REG("reloadScripts",		l_game_reloadscripts);

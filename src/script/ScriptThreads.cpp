@@ -27,6 +27,13 @@ struct ScriptThread
 };
 
 static std::vector<ScriptThread> s_threads;
+static std::string s_current;
+
+const char *
+CScriptThreads::Current(void)
+{
+	return s_current.c_str();
+}
 
 int
 ScriptWait(lua_State *L)
@@ -56,7 +63,7 @@ LoadSource(const char *path, char **source, int *length)
 }
 
 bool
-CScriptThreads::Start(const char *name, const char *path)
+CScriptThreads::Start(const char *name, const char *path, bool immediate)
 {
 	lua_State *L = CLuaVM::State();
 	if(L == nil && !CLuaVM::Init())
@@ -94,22 +101,81 @@ CScriptThreads::Start(const char *name, const char *path)
 	thread.name = name ? name : path;
 	thread.wakeAt = 0;
 	thread.dead = false;
+	size_t index = s_threads.size();
 	s_threads.push_back(thread);
 
-	// run it up to its first wait
+	// run it up to its first wait, unless it was asked to wait for a frame
 	int results = 0;
-	status = lua_resume(co, L, 0, &results);
-	if(status == LUA_YIELD){
-		s_threads.back().wakeAt = CTimer::GetTimeInMilliseconds() + (uint32)lua_tointeger(co, -1);
-		lua_pop(co, results);
-	}else if(status != LUA_OK){
-		debug("scripts: %s: %s\n", path, lua_tostring(co, -1));
-		lua_pop(co, 1);
-		s_threads.back().dead = true;
-	}else
-		s_threads.back().dead = true;	// finished on the spot
+	if(immediate){
+		s_current = thread.name;
+		status = lua_resume(co, L, 0, &results);
+		// the script may have started more of them already, so s_threads.back()
+		// is not necessarily this one any more
+		if(index < s_threads.size() && s_threads[index].co == co){
+			if(status == LUA_YIELD){
+				s_threads[index].wakeAt = CTimer::GetTimeInMilliseconds() + (uint32)lua_tointeger(co, -1);
+				lua_pop(co, results);
+			}else if(status != LUA_OK){
+				debug("scripts: %s: %s\n", path, lua_tostring(co, -1));
+				lua_pop(co, 1);
+				s_threads[index].dead = true;
+			}else
+				s_threads[index].dead = true;	// finished on the spot
+		}
+	}
 
-	debug("scripts: started %s\n", thread.name.c_str());
+	debug("scripts: started %s%s\n", thread.name.c_str(), immediate ? "" : " (next frame)");
+	return true;
+}
+
+bool
+CScriptThreads::StartFunction(const char *name, int32 reference, const char *argument)
+{
+	lua_State *L = CLuaVM::State();
+	if(L == nil)
+		return false;
+
+	// the function from the registry, moved onto a thread of its own
+	lua_rawgeti(L, LUA_REGISTRYINDEX, reference);
+	if(!lua_isfunction(L, -1)){
+		lua_pop(L, 1);
+		return false;
+	}
+	lua_State *co = lua_newthread(L);
+	lua_insert(L, -2);
+	lua_xmove(L, co, 1);
+
+	ScriptThread thread;
+	thread.co = co;
+	thread.reference = luaL_ref(L, LUA_REGISTRYINDEX);	// pops the thread
+	thread.name = name ? name : "function";
+	thread.wakeAt = 0;
+	thread.dead = false;
+	size_t index = s_threads.size();
+	s_threads.push_back(thread);
+
+	int nargs = 0;
+	if(argument != nil){
+		lua_pushstring(co, argument);
+		nargs = 1;
+	}
+
+	int results = 0;
+	s_current = thread.name;
+	int status = lua_resume(co, L, nargs, &results);
+	if(index < s_threads.size() && s_threads[index].co == co){
+		if(status == LUA_YIELD){
+			s_threads[index].wakeAt = CTimer::GetTimeInMilliseconds() + (uint32)lua_tointeger(co, -1);
+			lua_pop(co, results);
+		}else if(status != LUA_OK){
+			debug("scripts: %s: %s\n", thread.name.c_str(), lua_tostring(co, -1));
+			CLuaConsole::AddError(thread.name.c_str(), lua_tostring(co, -1));
+			lua_pop(co, 1);
+			s_threads[index].dead = true;
+		}else
+			s_threads[index].dead = true;
+	}
+
 	return true;
 }
 
@@ -122,23 +188,40 @@ CScriptThreads::Process(void)
 
 	uint32 now = CTimer::GetTimeInMilliseconds();
 	for(size_t i = 0; i < s_threads.size(); i++){
-		ScriptThread &thread = s_threads[i];
-		if(thread.dead || now < thread.wakeAt)
+		if(s_threads[i].dead || now < s_threads[i].wakeAt)
 			continue;
+		// A script can start another one (Script.start) or stop one while it
+		// runs, so the vector may grow or shrink under this loop. Only the
+		// index and the coroutine are kept across the resume, and the thread is
+		// found again by the coroutine afterwards.
+		lua_State *co = s_threads[i].co;
+		s_current = s_threads[i].name;
 
 		int results = 0;
-		int status = lua_resume(thread.co, L, 0, &results);
+		int status = lua_resume(co, L, 0, &results);
+
+		size_t at = s_threads.size();
+		for(size_t j = 0; j < s_threads.size(); j++){
+			if(s_threads[j].co == co){
+				at = j;
+				break;
+			}
+		}
+		if(at >= s_threads.size())
+			continue;	// the thread stopped itself while it ran
+
+		ScriptThread &thread = s_threads[at];
 		if(status == LUA_YIELD){
-			int32 delay = (int32)lua_tointeger(thread.co, -1);
+			int32 delay = (int32)lua_tointeger(co, -1);
 			if(delay < 0) delay = 0;
 			thread.wakeAt = now + (uint32)delay;
-			lua_pop(thread.co, results);
+			lua_pop(co, results);
 		}else if(status == LUA_OK){
 			thread.dead = true;
 		}else{
-			debug("scripts: %s: %s\n", thread.name.c_str(), lua_tostring(thread.co, -1));
-			CLuaConsole::AddError(thread.name.c_str(), lua_tostring(thread.co, -1));
-			lua_pop(thread.co, 1);
+			debug("scripts: %s: %s\n", thread.name.c_str(), lua_tostring(co, -1));
+			CLuaConsole::AddError(thread.name.c_str(), lua_tostring(co, -1));
+			lua_pop(co, 1);
 			thread.dead = true;
 		}
 	}
@@ -173,6 +256,20 @@ void
 CScriptThreads::StopAll(void)
 {
 	Stop(nil);
+}
+
+void
+CScriptThreads::StopStarted(void)
+{
+	lua_State *L = CLuaVM::State();
+	for(size_t i = 0; i < s_threads.size(); ){
+		if(s_threads[i].name.compare(0, 4, "lua:") == 0){
+			if(L != nil)
+				luaL_unref(L, LUA_REGISTRYINDEX, s_threads[i].reference);
+			s_threads.erase(s_threads.begin() + i);
+		}else
+			i++;
+	}
 }
 
 int32

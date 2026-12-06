@@ -2,6 +2,7 @@
 
 #include "Script.h"
 #include "ScriptCommands.h"
+#include "ScriptThreads.h"
 
 extern "C" {
 #include "lua.h"
@@ -118,7 +119,15 @@ l_cmd_call(lua_State *L)
 	}
 
 	if(s_trace)
-		debug("cmd: %s\n", info->name);
+		debug("cmd: %s %s\n", CScriptThreads::Current(), info->name);
+
+	// Some commands read a variable slot from the instruction stream instead of
+	// from the parameter list (DISPLAY_ONSCREEN_TIMER_WITH_STRING and friends).
+	// A direct call has no stream, so the dummy is placed at the start of the
+	// script space: a fixed, harmless value, rather than wherever the last
+	// command left the position.
+	s_script.SetIP(0);
+
 	CRunningScript::s_directCommand = true;
 	s_script.m_bNotFlag = false;
 	s_script.m_bCondResult = false;

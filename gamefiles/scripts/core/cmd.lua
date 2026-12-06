@@ -372,6 +372,12 @@ function Cmd.CREATE_PICKUP(model, type, x, y, z)
 end
 Cmd.ported.CREATE_PICKUP = true
 
+-- the ammo is the quantity, so the two forms only differ in which slot it is in
+function Cmd.CREATE_PICKUP_WITH_AMMO(model, type, ammo, x, y, z)
+    return Pickups.create(model, type, x, y, z, ammo)
+end
+Cmd.ported.CREATE_PICKUP_WITH_AMMO = true
+
 function Cmd.REMOVE_PICKUP(handle)
     Pickups.remove(handle)
 end
