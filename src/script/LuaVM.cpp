@@ -1,0 +1,295 @@
+#include "common.h"
+
+#include "FileMgr.h"
+#include "LuaVM.h"
+
+extern "C" {
+#include "lua.h"
+#include "lauxlib.h"
+#include "lualib.h"
+}
+
+// How much a script may allocate and how many instructions it may run before it
+// has to give the game a frame back. Both are ceilings, not targets.
+#define LUA_MEMORY_LIMIT	(24u * 1024 * 1024)
+#define LUA_INSTRUCTION_BUDGET	(8000000)
+
+lua_State *CLuaVM::ms_state;
+static char s_lastError[512];
+
+struct LuaArena
+{
+	size_t used;
+	size_t limit;
+};
+
+static void *
+LuaAlloc(void *ud, void *ptr, size_t oldSize, size_t newSize)
+{
+	LuaArena *arena = (LuaArena*)ud;
+
+	if(newSize == 0){
+		if(ptr != nil)
+			arena->used -= oldSize;
+		free(ptr);
+		return nil;
+	}
+
+	size_t grown = newSize - (ptr ? oldSize : 0);
+	if(ptr == nil)
+		grown = newSize;
+	else if(newSize <= oldSize)
+		grown = 0;
+
+	if(arena->used + grown > arena->limit)
+		return nil;		// Lua turns this into a normal "not enough memory" error
+
+	void *p = realloc(ptr, newSize);
+	if(p != nil)
+		arena->used += grown;
+	return p;
+}
+
+static LuaArena s_arena;
+
+// A script that loops without yielding would freeze the game, so it is stopped
+// with an ordinary Lua error instead.
+static void
+InstructionHook(lua_State *L, lua_Debug *ar)
+{
+	(void)ar;
+	luaL_error(L, "script ran too long without yielding");
+}
+
+// Only the scripts folder, and never through a parent directory.
+bool
+CLuaVM::ResolvePath(const char *name, char *out, int size)
+{
+	if(name == nil || name[0] == '\0')
+		return false;
+	if(name[0] == '/' || name[0] == '\\' || (name[0] && name[1] == ':'))
+		return false;
+	for(const char *p = name; *p; p++){
+		if(*p == '../' || (*p == '.' && p[1] == '.'))
+			return false;
+	}
+	snprintf(out, size, "scripts/lua/%s", name);
+	return true;
+}
+
+static int
+LuaLog(lua_State *L)
+{
+	// print keeps its usual shape: every argument, separated by a tab
+	char text[512];
+	size_t used = 0;
+	text[0] = '\0';
+	int n = lua_gettop(L);
+	for(int i = 1; i <= n; i++){
+		size_t len;
+		const char *part = luaL_tolstring(L, i, &len);
+		size_t room = sizeof(text) - used - 2;
+		if(len > room)
+			len = room;
+		if(i > 1 && used + 1 < sizeof(text))
+			text[used++] = '\t';
+		memcpy(text + used, part, len);
+		used += len;
+		text[used] = '\0';
+		lua_pop(L, 1);
+	}
+	debug("lua: %s\n", text);
+	return 0;
+}
+
+// require that cannot reach outside the scripts folder.
+static int
+LuaRequire(lua_State *L)
+{
+	const char *name = luaL_checkstring(L, 1);
+	char path[260];
+	char resolved[300];
+	if(name == nil || strstr(name, "..") != nil){
+		luaL_error(L, "require: bad module name");
+		return 0;
+	}
+	snprintf(resolved, sizeof(resolved), "%s.lua", name);
+	if(!CLuaVM::ResolvePath(resolved, path, sizeof(path)))
+		luaL_error(L, "require: %s is outside the scripts folder", name);
+
+	int fd = CFileMgr::OpenFile(path, "rb");
+	if(fd <= 0){
+		luaL_error(L, "require: no module %s", name);
+		return 0;
+	}
+	int len = CFileMgr::GetFileLength(fd);
+	char *source = (char*)malloc(len + 1);
+	if(source == nil || CFileMgr::Read(fd, source, len) != (size_t)len){
+		free(source);
+		CFileMgr::CloseFile(fd);
+		luaL_error(L, "require: cannot read %s", name);
+		return 0;
+	}
+	source[len] = '\0';
+	CFileMgr::CloseFile(fd);
+
+	if(luaL_loadbuffer(L, source, len, path) != LUA_OK){
+		free(source);
+		return lua_error(L);
+	}
+	free(source);
+	lua_call(L, 0, 1);
+	return 1;
+}
+
+static int
+LuaCollect(lua_State *L)
+{
+	// collecting is fine, turning the collector off is not
+	int what = luaL_optinteger(L, 1, LUA_GCCOLLECT);
+	if(what == LUA_GCSTOP)
+		return 0;
+	lua_gc(L, what, (int)luaL_optinteger(L, 2, 0));
+	return 0;
+}
+
+static void
+OpenSandbox(lua_State *L)
+{
+	luaL_requiref(L, LUA_GNAME, luaopen_base, 1);
+	luaL_requiref(L, LUA_STRLIBNAME, luaopen_string, 1);
+	luaL_requiref(L, LUA_TABLIBNAME, luaopen_table, 1);
+	luaL_requiref(L, LUA_MATHLIBNAME, luaopen_math, 1);
+	luaL_requiref(L, LUA_COLIBNAME, luaopen_coroutine, 1);
+	luaL_requiref(L, LUA_UTF8LIBNAME, luaopen_utf8, 1);
+	lua_pop(L, 6);
+
+	// remove everything that could read a file, reach the machine, load code or
+	// turn the collector off
+	const char *removed[] = {
+		"dofile", "loadfile", "load", "collectgarbage", "require", "print",
+		nil
+	};
+	for(int i = 0; removed[i]; i++){
+		lua_pushnil(L);
+		lua_setglobal(L, removed[i]);
+	}
+
+	lua_pushcfunction(L, LuaLog);
+	lua_setglobal(L, "print");
+
+	lua_pushcfunction(L, LuaRequire);
+	lua_setglobal(L, "require");
+
+	lua_pushcfunction(L, LuaCollect);
+	lua_setglobal(L, "collectgarbage");
+
+	// no io/os/package/debug is opened at all, but make sure a stray global
+	// cannot be reached through _G either
+	lua_pushnil(L); lua_setglobal(L, "io");
+	lua_pushnil(L); lua_setglobal(L, "os");
+	lua_pushnil(L); lua_setglobal(L, "package");
+	lua_pushnil(L); lua_setglobal(L, "debug");
+}
+
+bool
+CLuaVM::Init(void)
+{
+	if(ms_state != nil)
+		return true;
+
+	s_arena.used = 0;
+	s_arena.limit = LUA_MEMORY_LIMIT;
+
+	ms_state = lua_newstate(LuaAlloc, &s_arena);
+	if(ms_state == nil){
+		debug("lua: cannot create a state\n");
+		return false;
+	}
+
+	OpenSandbox(ms_state);
+	OpenGameAPI(ms_state);
+
+	lua_sethook(ms_state, InstructionHook, LUA_MASKCOUNT, LUA_INSTRUCTION_BUDGET);
+
+	debug("lua: ready, %d KB limit\n", (int)(LUA_MEMORY_LIMIT / 1024));
+	return true;
+}
+
+void
+CLuaVM::Shutdown(void)
+{
+	if(ms_state == nil)
+		return;
+	lua_close(ms_state);
+	ms_state = nil;
+}
+
+lua_State *
+CLuaVM::State(void)
+{
+	return ms_state;
+}
+
+bool
+CLuaVM::RunString(const char *chunk, const char *chunkName, const char *logTag)
+{
+	if(!Init())
+		return false;
+
+	s_lastError[0] = '\0';
+	int status = luaL_loadbuffer(ms_state, chunk, strlen(chunk), chunkName ? chunkName : "chunk");
+	if(status == LUA_OK)
+		status = lua_pcall(ms_state, 0, 0, 0);
+
+	if(status != LUA_OK){
+		const char *message = lua_tostring(ms_state, -1);
+		snprintf(s_lastError, sizeof(s_lastError), "%s", message ? message : "unknown error");
+		debug("lua: %s: %s\n", logTag ? logTag : "error", s_lastError);
+		lua_pop(ms_state, 1);
+		return false;
+	}
+	return true;
+}
+
+bool
+CLuaVM::RunFile(const char *name)
+{
+	char path[260];
+	if(!ResolvePath(name, path, sizeof(path))){
+		debug("lua: %s is outside the scripts folder\n", name);
+		return false;
+	}
+
+	int fd = CFileMgr::OpenFile(path, "rb");
+	if(fd <= 0){
+		debug("lua: no script %s\n", path);
+		return false;
+	}
+	int len = CFileMgr::GetFileLength(fd);
+	char *source = (char*)malloc(len + 1);
+	if(source == nil || CFileMgr::Read(fd, source, len) != (size_t)len){
+		free(source);
+		CFileMgr::CloseFile(fd);
+		debug("lua: cannot read %s\n", path);
+		return false;
+	}
+	source[len] = '\0';
+	CFileMgr::CloseFile(fd);
+
+	bool ok = RunString(source, path, path);
+	free(source);
+	return ok;
+}
+
+int32
+CLuaVM::MemoryUsed(void)
+{
+	return (int32)s_arena.used;
+}
+
+const char *
+CLuaVM::LastError(void)
+{
+	return s_lastError;
+}

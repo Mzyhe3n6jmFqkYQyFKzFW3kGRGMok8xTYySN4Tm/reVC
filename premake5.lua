@@ -44,6 +44,8 @@ newoption {
 
 require("autoconf")
 
+Vendor = "vendor"
+
 if(_OPTIONS["with-librw"]) then
 	Librw = "vendor/librw"
 else
@@ -465,6 +467,7 @@ project "reVC"
 	files { addSrcFiles("src/math") }
 	files { addSrcFiles("src/modelinfo") }
 	files { addSrcFiles("src/objects") }
+	files { addSrcFiles("src/script") }
 	files { addSrcFiles("src/peds") }
 	files { addSrcFiles("src/renderer") }
 	files { addSrcFiles("src/rw") }
@@ -475,6 +478,12 @@ project "reVC"
 	files { addSrcFiles("src/vehicles") }
 	files { addSrcFiles("src/weapons") }
 	files { addSrcFiles("src/extras") }
+
+	-- Lua, the script system. Only the library is compiled; lua.c/luac.c are the
+	-- standalone tools and ltests.c is Lua's own test harness.
+	files { path.join(Vendor, "lua/*.c") }
+	removefiles { path.join(Vendor, "lua/lua.c"), path.join(Vendor, "lua/luac.c"),
+	              path.join(Vendor, "lua/onelua.c"), path.join(Vendor, "lua/ltests.c") }
 	-- ImGui lives with librw and is only used by the debug menu, so it is
 	-- compiled into the game instead of the engine.
 	files {
@@ -502,6 +511,7 @@ project "reVC"
 	includedirs { "src/math" }
 	includedirs { "src/modelinfo" }
 	includedirs { "src/objects" }
+	includedirs { "src/script" }
 	includedirs { "src/peds" }
 	includedirs { "src/renderer" }
 	includedirs { "src/rw" }
@@ -513,6 +523,7 @@ project "reVC"
 	includedirs { "src/weapons" }
 	includedirs { "src/extras" }
 	includedirs { path.join(Librw, "skeleton/imgui") }
+	includedirs { path.join(Vendor, "lua") }
 
 	filter "action:xcode4"
 		externalincludedirs { "src/audio/eax", "src/fakerw", Librw }

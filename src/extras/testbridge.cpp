@@ -1,5 +1,6 @@
 #include "common.h"
 #include "ModelRegistry.h"
+#include "LuaVM.h"
 
 #ifdef TESTBRIDGE
 
@@ -429,6 +430,15 @@ RunCommand(char *line)
 			else debug("testbridge: no hold called %s\n", what);
 			debug("testbridge: hold %s %s\n", what, state);
 		}
+	}else if(strncmp(line, "lua ", 4) == 0){
+		// the script system, driven from a test without a keyboard
+		if(strncmp(line + 4, "run ", 4) == 0){
+			bool ok = CLuaVM::RunString(line + 8, "bridge", "bridge");
+			debug("testbridge: lua chunk %s\n", ok ? "ok" : "error");
+		}else{
+			bool ok = CLuaVM::RunFile(line + 4);
+			debug("testbridge: lua file %s %s\n", line + 4, ok ? "ok" : "error");
+		}
 	}else if(strcmp(line, "models") == 0){
 		// which slot every definition ended up in, and how many had to move
 		CModelRegistry::Dump();
@@ -462,7 +472,7 @@ RunCommand(char *line)
 	}else if(strcmp(line, "quit") == 0){
 		RsGlobal.quit = true;
 	}else if(strcmp(line, "help") == 0){
-		debug("testbridge: state | shot | start | freemode | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | time <h> <m> | weather <n> | wanted <n> | hold forward|left|right on|off | wheel up|down [n] | pools | models | report | menu [open|close|select n|page n|key k] | quit\n");
+		debug("testbridge: state | shot | start | freemode | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | time <h> <m> | weather <n> | wanted <n> | hold forward|left|right on|off | wheel up|down [n] | pools | models | lua <file> | lua run <chunk> | report | menu [open|close|select n|page n|key k] | quit\n");
 	}else{
 		debug("testbridge: unknown command\n");
 	}

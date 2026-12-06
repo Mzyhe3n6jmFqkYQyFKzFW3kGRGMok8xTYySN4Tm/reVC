@@ -1,0 +1,37 @@
+#ifndef __GTA_LUAVM_H__
+#define __GTA_LUAVM_H__
+
+struct lua_State;
+
+// The script system: a Lua state that can only see what we hand it.
+//
+// Nothing from the standard library that can reach the machine is opened (no
+// io, os, package or debug), load/dofile/loadfile are removed, and require is
+// replaced by one that only looks inside the game's scripts folder. A memory
+// cap and an instruction budget keep a bad script from taking the game with it.
+// Registers the engine functions the scripts can see (LuaAPI.cpp).
+void OpenGameAPI(lua_State *L);
+
+class CLuaVM
+{
+public:
+	static bool Init(void);
+	static void Shutdown(void);
+	static lua_State *State(void);
+
+	// Runs a chunk. On error the message is logged and false is returned.
+	static bool RunString(const char *chunk, const char *chunkName, const char *logTag);
+	static bool RunFile(const char *name);
+
+	// Turns a script-relative name into a path under scripts/lua, or fails when
+	// the name tries to leave it.
+	static bool ResolvePath(const char *name, char *out, int size);
+
+	static int32 MemoryUsed(void);
+	static const char *LastError(void);
+
+private:
+	static lua_State *ms_state;
+};
+
+#endif
