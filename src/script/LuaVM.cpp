@@ -233,6 +233,8 @@ CLuaVM::Init(void)
 	RunFile("core/console.lua");
 	// and so is Cmd, over the generated table (CmdImpl)
 	RunFile("core/cmd.lua");
+	// the variable space the converted scripts share
+	RunFile("core/scm.lua");
 
 	lua_sethook(ms_state, InstructionHook, LUA_MASKCOUNT, LUA_INSTRUCTION_BUDGET);
 

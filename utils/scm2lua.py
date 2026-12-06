@@ -189,7 +189,7 @@ def arg_text(arg, expected):
     if kind == "string":
         return '"%s"' % value.replace("\\", "\\\\").replace('"', '\\"')
     if kind == "global":
-        return "g[%d]" % value
+        return "G[%d]" % value
     if kind == "local":
         return "l[%d]" % value
     if kind == "float" or expected == OP_FLOAT:
@@ -201,24 +201,24 @@ def arg_text(arg, expected):
 # writes a variable, does arithmetic or compares. A Lua script writes those
 # directly, so they never reach Cmd.*.
 ASSIGN = {
-    "SET_VAR_INT": "g[%d] = %s",
-    "SET_VAR_FLOAT": "g[%d] = %s",
+    "SET_VAR_INT": "G[%d] = %s",
+    "SET_VAR_FLOAT": "G[%d] = %s",
     "SET_LVAR_INT": "l[%d] = %s",
     "SET_LVAR_FLOAT": "l[%d] = %s",
-    "ADD_VAL_TO_INT_VAR": "g[%d] = g[%d] + %s",
-    "ADD_VAL_TO_FLOAT_VAR": "g[%d] = g[%d] + %s",
+    "ADD_VAL_TO_INT_VAR": "G[%d] = G[%d] + %s",
+    "ADD_VAL_TO_FLOAT_VAR": "G[%d] = G[%d] + %s",
     "ADD_VAL_TO_INT_LVAR": "l[%d] = l[%d] + %s",
     "ADD_VAL_TO_FLOAT_LVAR": "l[%d] = l[%d] + %s",
-    "SUB_VAL_FROM_INT_VAR": "g[%d] = g[%d] - %s",
-    "SUB_VAL_FROM_FLOAT_VAR": "g[%d] = g[%d] - %s",
+    "SUB_VAL_FROM_INT_VAR": "G[%d] = G[%d] - %s",
+    "SUB_VAL_FROM_FLOAT_VAR": "G[%d] = G[%d] - %s",
     "SUB_VAL_FROM_INT_LVAR": "l[%d] = l[%d] - %s",
     "SUB_VAL_FROM_FLOAT_LVAR": "l[%d] = l[%d] - %s",
-    "MULT_INT_VAR_BY_VAL": "g[%d] = g[%d] * %s",
-    "MULT_FLOAT_VAR_BY_VAL": "g[%d] = g[%d] * %s",
+    "MULT_INT_VAR_BY_VAL": "G[%d] = G[%d] * %s",
+    "MULT_FLOAT_VAR_BY_VAL": "G[%d] = G[%d] * %s",
     "MULT_INT_LVAR_BY_VAL": "l[%d] = l[%d] * %s",
     "MULT_FLOAT_LVAR_BY_VAL": "l[%d] = l[%d] * %s",
-    "DIV_INT_VAR_BY_VAL": "g[%d] = g[%d] / %s",
-    "DIV_FLOAT_VAR_BY_VAL": "g[%d] = g[%d] / %s",
+    "DIV_INT_VAR_BY_VAL": "G[%d] = G[%d] / %s",
+    "DIV_FLOAT_VAR_BY_VAL": "G[%d] = G[%d] / %s",
     "DIV_INT_LVAR_BY_VAL": "l[%d] = l[%d] / %s",
     "DIV_FLOAT_LVAR_BY_VAL": "l[%d] = l[%d] / %s",
 }
@@ -245,7 +245,7 @@ def variable(kind, value):
     """Where a variable slot lives in the converted script."""
     if kind == "local":
         return "l[%d]" % value
-    return "g[%d]" % value
+    return "G[%d]" % value
 
 
 def compare(info, args):
@@ -405,7 +405,7 @@ def emit_block(commands, index_of, start, end, out, name,
             continue
 
         if info.outputs:
-            names = ["g[%d]" % index for _, index in command["outs"]]
+            names = ["G[%d]" % index for _, index in command["outs"]]
             out.append("%s = %s" % (", ".join(names), call))
             continue
 
@@ -420,7 +420,8 @@ def emit(commands, name, sections=None, main_offset=None):
     out = []
     out.append("-- %s, converted from a .scm by Utils/scm2lua.py" % name)
     out.append("-- every command is a Cmd.* call; labels are the original jumps")
-    out.append("local g = {}   -- script variables")
+    out.append("-- G is the script variable space, shared by every converted script")
+    out.append("-- (scripts/core/scm.lua); locals stay private to this file")
     out.append("local l = {}   -- script locals")
     out.append("")
     out.append("::Lstart::")
