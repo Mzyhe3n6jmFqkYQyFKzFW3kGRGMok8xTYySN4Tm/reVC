@@ -258,16 +258,32 @@ function Cmd.SET_CHAR_COORDINATES(handle, x, y, z)
 end
 Cmd.ported.SET_CHAR_COORDINATES = true
 
+-- Headings: the byte code works in degrees, 0..360, and the object API works in
+-- radians. The conversion lives here so the object API keeps one unit.
+local function degrees(radians)
+    local deg = math.deg(radians)
+    if deg < 0.0 then deg = deg + 360.0 end
+    if deg > 360.0 then deg = deg - 360.0 end
+    return deg
+end
+
 function Cmd.GET_CHAR_HEADING(handle)
     local ped = Game.ped(handle)
     if ped == nil then return 0.0 end
-    return ped:getHeading()
+    if ped:isInVehicle() then
+        local car = ped:getVehicle()
+        if car ~= nil then return degrees(car:getHeading()) end
+    end
+    return degrees(ped:getHeading())
 end
 Cmd.ported.GET_CHAR_HEADING = true
 
 function Cmd.SET_CHAR_HEADING(handle, heading)
     local ped = Game.ped(handle)
-    if ped ~= nil then ped:setHeading(heading) end
+    -- a ped in a car does not turn, the car does
+    if ped ~= nil and not ped:isInVehicle() then
+        ped:setHeading(math.rad(heading))
+    end
 end
 Cmd.ported.SET_CHAR_HEADING = true
 
@@ -320,13 +336,13 @@ Cmd.ported.SET_CAR_COORDINATES = true
 function Cmd.GET_CAR_HEADING(handle)
     local car = Game.vehicle(handle)
     if car == nil then return 0.0 end
-    return car:getHeading()
+    return degrees(car:getHeading())
 end
 Cmd.ported.GET_CAR_HEADING = true
 
 function Cmd.SET_CAR_HEADING(handle, heading)
     local car = Game.vehicle(handle)
-    if car ~= nil then car:setHeading(heading) end
+    if car ~= nil then car:setHeading(math.rad(heading)) end
 end
 Cmd.ported.SET_CAR_HEADING = true
 

@@ -538,17 +538,27 @@ TestBridgeProcess(void)
 	char path[FILEMGR_PATH_SIZE];
 	snprintf(path, sizeof(path), "%sopencode-cmd.txt", CFileMgr::GetRootDirName());
 
-	FILE *f = fopen(path, "r");
-	if(f == nil)
-		return;
+	// Take the file out of the way before reading it. Reading it and then
+	// removing it by name loses a command that is written in between: the
+	// harness writes, the game deletes, nothing runs, and it looks as if the
+	// bridge had stopped listening.
+	char pending[FILEMGR_PATH_SIZE];
+	snprintf(pending, sizeof(pending), "%sopencode-cmd.read", CFileMgr::GetRootDirName());
 
-	char line[256];
-	while(fgets(line, sizeof(line), f))
-		RunCommand(line);
-	fclose(f);
+	remove(pending);
+	if(rename(path, pending) != 0)
+		return;	// nothing to do, or the writer still has it open
 
-	// the command file is the harness's outbox; deleting it is the ack
-	remove(path);
+	FILE *f = fopen(pending, "r");
+	if(f != nil){
+		// a lua line the harness sends can be long; 256 split it in two and the
+	// halves ran as separate commands
+	char line[1024];
+		while(fgets(line, sizeof(line), f))
+			RunCommand(line);
+		fclose(f);
+	}
+	remove(pending);
 }
 
 void
