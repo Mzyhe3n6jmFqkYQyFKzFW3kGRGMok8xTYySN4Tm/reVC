@@ -156,6 +156,48 @@ function Cmd.RESTORE_CLOCK()
     Clock.restore()
 end
 Cmd.ported.RESTORE_CLOCK = true
+
+-- The streaming requests. The model id is the script's own: a negative one
+-- names an entry in the object table, which Streaming.request resolves.
+function Cmd.REQUEST_MODEL(model)
+    Streaming.request(model)
+end
+Cmd.ported.REQUEST_MODEL = true
+
+function Cmd.MARK_MODEL_AS_NO_LONGER_NEEDED(model)
+    Streaming.release(model)
+end
+Cmd.ported.MARK_MODEL_AS_NO_LONGER_NEEDED = true
+
+function Cmd.LOAD_ALL_MODELS_NOW()
+    Streaming.loadAll()
+end
+Cmd.ported.LOAD_ALL_MODELS_NOW = true
+
+function Cmd.HAS_MODEL_LOADED(model)
+    return Streaming.isLoaded(model)
+end
+Cmd.ported.HAS_MODEL_LOADED = true
+
+function Cmd.LOAD_SCENE(x, y, z)
+    Streaming.loadScene(x, y, z)
+end
+Cmd.ported.LOAD_SCENE = true
+
+function Cmd.REQUEST_ANIMATION(key)
+    Streaming.requestAnim(key)
+end
+Cmd.ported.REQUEST_ANIMATION = true
+
+function Cmd.REMOVE_ANIMATION(key)
+    Streaming.removeAnim(key)
+end
+Cmd.ported.REMOVE_ANIMATION = true
+
+function Cmd.SET_AREA_VISIBLE(area)
+    Streaming.setAreaVisible(area)
+end
+Cmd.ported.SET_AREA_VISIBLE = true
 Cmd.ported.CLEAR_THIS_BIG_PRINT = true
 Cmd.ported.REMOVE_BLIP = true
 Cmd.ported.CHANGE_BLIP_SCALE = true
