@@ -189,7 +189,8 @@ def arg_text(arg, expected):
     if kind == "string":
         return '"%s"' % value.replace("\\", "\\\\").replace('"', '\\"')
     if kind == "global":
-        return "Scm.vars[%d]" % value
+        # a slot is an int or the bits of a float, and the opcode says which
+        return "Scm.%s(%d)" % ("float" if expected == OP_FLOAT else "int", value)
     if kind == "local":
         return "l[%d]" % value
     if kind == "float" or expected == OP_FLOAT:
@@ -201,24 +202,24 @@ def arg_text(arg, expected):
 # writes a variable, does arithmetic or compares. A Lua script writes those
 # directly, so they never reach Cmd.*.
 ASSIGN = {
-    "SET_VAR_INT": "Scm.vars[%d] = %s",
-    "SET_VAR_FLOAT": "Scm.vars[%d] = %s",
+    "SET_VAR_INT": "Scm.setInt(%d, %s)",
+    "SET_VAR_FLOAT": "Scm.setFloat(%d, %s)",
     "SET_LVAR_INT": "l[%d] = %s",
     "SET_LVAR_FLOAT": "l[%d] = %s",
-    "ADD_VAL_TO_INT_VAR": "Scm.vars[%d] = Scm.vars[%d] + %s",
-    "ADD_VAL_TO_FLOAT_VAR": "Scm.vars[%d] = Scm.vars[%d] + %s",
+    "ADD_VAL_TO_INT_VAR": "Scm.setInt(%d, Scm.int(%d) + %s)",
+    "ADD_VAL_TO_FLOAT_VAR": "Scm.setFloat(%d, Scm.float(%d) + %s)",
     "ADD_VAL_TO_INT_LVAR": "l[%d] = l[%d] + %s",
     "ADD_VAL_TO_FLOAT_LVAR": "l[%d] = l[%d] + %s",
-    "SUB_VAL_FROM_INT_VAR": "Scm.vars[%d] = Scm.vars[%d] - %s",
-    "SUB_VAL_FROM_FLOAT_VAR": "Scm.vars[%d] = Scm.vars[%d] - %s",
+    "SUB_VAL_FROM_INT_VAR": "Scm.setInt(%d, Scm.int(%d) - %s)",
+    "SUB_VAL_FROM_FLOAT_VAR": "Scm.setFloat(%d, Scm.float(%d) - %s)",
     "SUB_VAL_FROM_INT_LVAR": "l[%d] = l[%d] - %s",
     "SUB_VAL_FROM_FLOAT_LVAR": "l[%d] = l[%d] - %s",
-    "MULT_INT_VAR_BY_VAL": "Scm.vars[%d] = Scm.vars[%d] * %s",
-    "MULT_FLOAT_VAR_BY_VAL": "Scm.vars[%d] = Scm.vars[%d] * %s",
+    "MULT_INT_VAR_BY_VAL": "Scm.setInt(%d, Scm.int(%d) * %s)",
+    "MULT_FLOAT_VAR_BY_VAL": "Scm.setFloat(%d, Scm.float(%d) * %s)",
     "MULT_INT_LVAR_BY_VAL": "l[%d] = l[%d] * %s",
     "MULT_FLOAT_LVAR_BY_VAL": "l[%d] = l[%d] * %s",
-    "DIV_INT_VAR_BY_VAL": "Scm.vars[%d] = Scm.vars[%d] / %s",
-    "DIV_FLOAT_VAR_BY_VAL": "Scm.vars[%d] = Scm.vars[%d] / %s",
+    "DIV_INT_VAR_BY_VAL": "Scm.setInt(%d, Scm.int(%d) / %s)",
+    "DIV_FLOAT_VAR_BY_VAL": "Scm.setFloat(%d, Scm.float(%d) / %s)",
     "DIV_INT_LVAR_BY_VAL": "l[%d] = l[%d] / %s",
     "DIV_FLOAT_LVAR_BY_VAL": "l[%d] = l[%d] / %s",
 }
@@ -241,11 +242,18 @@ COMPARE_NAME = re.compile(
     r"LESS_OR_EQUAL_TO|NOT_EQUAL_TO|EQUAL_TO)_(NUMBER|INT_VAR|INT_LVAR|FLOAT_VAR|FLOAT_LVAR)")
 
 
-def variable(kind, value):
-    """Where a variable slot lives in the converted script."""
+def variable(kind, value, is_float=False):
+    """Read a variable slot: the game space for a global, a Lua table locally."""
     if kind == "local":
         return "l[%d]" % value
-    return "Scm.vars[%d]" % value
+    return "Scm.%s(%d)" % ("float" if is_float else "int", value)
+
+
+def variable_set(kind, value, is_float=False):
+    """Start of a write to a slot; the caller adds the value and the bracket."""
+    if kind == "local":
+        return "l[%d] = " % value
+    return "Scm.%s(%d, " % ("setFloat" if is_float else "setInt", value) + "%s)"
 
 
 def compare(info, args):
@@ -258,11 +266,12 @@ def compare(info, args):
     left = args[0]
     right_arg = args[1] if len(args) > 1 else ("int", 0)
 
-    lhs = variable(left[0], left[1])
+    is_float = info.name.startswith("IS_FLOAT")
+    lhs = variable(left[0], left[1], is_float)
     if right == "NUMBER":
         rhs = number(right_arg[1])
     else:
-        rhs = variable(right_arg[0], right_arg[1])
+        rhs = variable(right_arg[0], right_arg[1], is_float)
 
     return "%s %s %s" % (lhs, COMPARE[op], rhs)
 
@@ -376,9 +385,15 @@ def emit_block(commands, index_of, start, end, out, name,
 
         # variable writes, arithmetic and comparisons are Lua itself
         if SET_FROM.match(info.name):
-            dest = variable(command["args"][0][0], command["args"][0][1])
-            src = arg_text(command["args"][1], OP_INT)
-            out.append("%s = %s" % (dest, src))
+            is_float = "FLOAT" in info.name
+            dest = command["args"][0]
+            src = arg_text(command["args"][1],
+                           OP_FLOAT if is_float else OP_INT)
+            if dest[0] == "local":
+                out.append("l[%d] = %s" % (dest[1], src))
+            else:
+                out.append("Scm.%s(%d, %s)" % (
+                    "setFloat" if is_float else "setInt", dest[1], src))
             continue
 
         if info.name in ASSIGN:
@@ -405,8 +420,17 @@ def emit_block(commands, index_of, start, end, out, name,
             continue
 
         if info.outputs:
-            names = ["Scm.vars[%d]" % index for _, index in command["outs"]]
-            out.append("%s = %s" % (", ".join(names), call))
+            if len(command["outs"]) == 1:
+                _, index = command["outs"][0]
+                out.append("Scm.%s(%d, %s)" % (
+                    "setFloat" if info.outputs[0] == OP_FLOAT else "setInt", index, call))
+            else:
+                temp = ["v%d" % n for n in range(len(command["outs"]))]
+                out.append("local %s = %s" % (", ".join(temp), call))
+                for n, (_, index) in enumerate(command["outs"]):
+                    kind = info.outputs[n] if n < len(info.outputs) else OP_INT
+                    out.append("Scm.%s(%d, %s)" % (
+                        "setFloat" if kind == OP_FLOAT else "setInt", index, temp[n]))
             continue
 
         out.append(call)
