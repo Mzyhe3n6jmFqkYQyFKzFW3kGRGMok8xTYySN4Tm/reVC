@@ -1,6 +1,8 @@
 #include "common.h"
 
 #include "DMAudio.h"
+#include "ScriptThreads.h"
+#include "Timer.h"
 
 extern "C" {
 #include "lua.h"
@@ -68,7 +70,11 @@ l_audio_playing(lua_State *L)
 static int
 l_audio_finished(lua_State *L)
 {
-	lua_pushboolean(L, DMAudio.IsMissionAudioSampleFinished(Slot(L, 1)) != 0);
+	uint8 slot = Slot(L, 1);
+	bool finished = DMAudio.IsMissionAudioSampleFinished(slot) != 0;
+	debug("audio: finished(%d) = %d at %d ms from %s\n", slot, finished ? 1 : 0,
+	      CTimer::GetTimeInMilliseconds(), CScriptThreads::Current());
+	lua_pushboolean(L, finished);
 	return 1;
 }
 

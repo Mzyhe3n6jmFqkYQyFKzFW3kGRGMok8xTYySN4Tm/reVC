@@ -42,6 +42,7 @@
 #include "WindModifiers.h"
 #include "Fluff.h"
 #include "Script.h"
+#include "ScriptThreads.h"
 #include "Wanted.h"
 #include "debugmenu.h"
 
@@ -10262,6 +10263,7 @@ cAudioManager::PreloadMissionAudio(uint8 slot, Const char *name)
 			m_nMissionAudioLoadingStatus[slot] = LOADING_STATUS_NOT_LOADED;
 			m_nMissionAudioPlayStatus[slot] = PLAY_STATUS_STOPPED;
 			m_bIsMissionAudioPlaying[slot] = FALSE;
+			debug("audio: load %d \"%s\" sample %d\n", slot, name, missionAudioSfx);
 #ifdef GTA_PS2
 			m_nMissionAudioFramesToPlay[slot] = m_nTimeSpent * SampleManager.GetSampleLength(missionAudioSfx) / SampleManager.GetSampleBaseFrequency(missionAudioSfx);
 			m_nMissionAudioFramesToPlay[slot] = 11 * m_nMissionAudioFramesToPlay[slot] / 10;
@@ -10300,6 +10302,9 @@ cAudioManager::PlayLoadedMissionAudio(uint8 slot)
 	if (m_bIsInitialised && slot < MISSION_AUDIO_SLOTS && m_nMissionAudioSampleIndex[slot] != NO_SAMPLE && m_nMissionAudioLoadingStatus[slot] == LOADING_STATUS_LOADED &&
 	    m_nMissionAudioPlayStatus[slot] == PLAY_STATUS_STOPPED)
 		m_bIsMissionAudioAllowedToPlay[slot] = TRUE;
+	debug("audio: play %d sample %d loaded %d status %d from %s\n", slot,
+	      m_nMissionAudioSampleIndex[slot], m_nMissionAudioLoadingStatus[slot],
+	      m_nMissionAudioPlayStatus[slot], CScriptThreads::Current());
 }
 
 bool8
@@ -10517,6 +10522,7 @@ cAudioManager::ProcessMissionAudioSlot(uint8 slot)
 #endif
 				}
 				m_nMissionAudioPlayStatus[slot] = PLAY_STATUS_PLAYING;
+				debug("audio: start %d at %d ms\n", slot, CTimer::GetTimeInMilliseconds());
 				nCheckPlayingDelay[slot] = 30;
 				if (m_nMissionAudioSampleIndex[slot] >= SFX_MISSION_MOB_01A && m_nMissionAudioSampleIndex[slot] <= SFX_MISSION_MOB_99A)
 					m_bIsMissionAudioPhoneCall[slot] = TRUE;
@@ -10541,6 +10547,7 @@ cAudioManager::ProcessMissionAudioSlot(uint8 slot)
 							nCheckPlayingDelay[slot]--;
 						} else if ((g_bMissionAudioLoadFailed[slot] && m_nMissionAudioFramesToPlay[slot]-- == 0) || GetMissionScriptPoliceAudioPlayingStatus() == PLAY_STATUS_FINISHED) {
 							m_nMissionAudioPlayStatus[slot] = PLAY_STATUS_FINISHED;
+							debug("audio: finish %d (police) at %d ms\n", slot, CTimer::GetTimeInMilliseconds());
 							if (m_nMissionAudioSampleIndex[slot] >= SFX_MISSION_MOB_01A && m_nMissionAudioSampleIndex[slot] <= SFX_MISSION_MOB_99A)
 								m_bIsMissionAudioPhoneCall[slot] = FALSE;
 							m_nMissionAudioSampleIndex[slot] = NO_SAMPLE;
@@ -10576,6 +10583,7 @@ cAudioManager::ProcessMissionAudioSlot(uint8 slot)
 #endif // !GTA_PS2
 						{
 							m_nMissionAudioPlayStatus[slot] = PLAY_STATUS_FINISHED;
+							debug("audio: finish %d at %d ms\n", slot, CTimer::GetTimeInMilliseconds());
 							if (m_nMissionAudioSampleIndex[slot] >= SFX_MISSION_MOB_01A && m_nMissionAudioSampleIndex[slot] <= SFX_MISSION_MOB_99A)
 								m_bIsMissionAudioPhoneCall[slot] = FALSE;
 							m_nMissionAudioSampleIndex[slot] = NO_SAMPLE;

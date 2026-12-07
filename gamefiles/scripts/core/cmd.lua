@@ -92,6 +92,19 @@ function Cmd.CLEAR_MISSION_AUDIO(slot)
 end
 Cmd.ported.CLEAR_MISSION_AUDIO = true
 
+-- The mission bookkeeping. DECLARE_MISSION_FLAG names the slot the byte code
+-- kept "on a mission" in, and MISSION_HAS_FINISHED ends the mission and takes
+-- away what it created.
+function Cmd.DECLARE_MISSION_FLAG(slot)
+    Missions.declareFlag(slot)
+end
+Cmd.ported.DECLARE_MISSION_FLAG = true
+
+function Cmd.MISSION_HAS_FINISHED()
+    Missions.hasFinished()
+end
+Cmd.ported.MISSION_HAS_FINISHED = true
+
 -- The text opcodes. PRINT_BIG passes a style flag and the engine takes it one
 -- lower, which is why the -1 is here and not in Messages.
 function Cmd.PRINT(key, time, pos)

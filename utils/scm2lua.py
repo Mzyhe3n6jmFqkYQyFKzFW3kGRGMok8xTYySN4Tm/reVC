@@ -296,6 +296,8 @@ SLOT_FIRST = frozenset((
     "DISPLAY_NTH_ONSCREEN_COUNTER_WITH_STRING",
     "CLEAR_ONSCREEN_TIMER",
     "CLEAR_ONSCREEN_COUNTER",
+    # the mission flag's slot is spelled the same way
+    "DECLARE_MISSION_FLAG",
 ))
 
 

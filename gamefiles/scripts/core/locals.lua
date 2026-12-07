@@ -10,12 +10,16 @@ local Locals = {}
 
 local TIMER_A = 16
 local TIMER_B = 17
+-- The byte code's script has sixteen ordinary local slots and clears them all
+-- at start, so a slot a script has not written yet reads as 0, not nil.
+local LOCAL_COUNT = 16
 
 function Locals.new()
     return setmetatable({}, {
         __index = function(_, key)
             if key == TIMER_A then return Script.timer(0) end
             if key == TIMER_B then return Script.timer(1) end
+            if type(key) == "number" and key >= 0 and key < LOCAL_COUNT then return 0 end
             return nil
         end,
         __newindex = function(table, key, value)
