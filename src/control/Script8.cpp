@@ -120,7 +120,7 @@ int8 CRunningScript::ProcessCommands1400To1499(int32 command)
 		CPlayerInfo* pPlayerInfo = &CWorld::Players[ScriptParams[0]];
 		char key[KEY_LENGTH_IN_SCRIPT];
 		memset(key, 0, KEY_LENGTH_IN_SCRIPT);
-		CTheScripts::ReadTextLabelFromScript(&m_nIp, key);
+		CTheScripts::ReadTextLabelFromScript(key);
 		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		CVector pos = pPlayerInfo->GetPos();
 		CZone* infoZone = CTheZones::FindInformationZoneForPosition(&pos);

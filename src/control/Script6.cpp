@@ -763,7 +763,7 @@ int8 CRunningScript::ProcessCommands1100To1199(int32 command)
 		return 0;
 	*/
 	case COMMAND_LOAD_SPLASH_SCREEN:
-		CTheScripts::ReadTextLabelFromScript(&m_nIp, tmp);
+		CTheScripts::ReadTextLabelFromScript(tmp);
 		// the 8 byte label is not necessarily terminated, and the name is
 		// used to build a file name below
 		tmp[KEY_LENGTH_IN_SCRIPT] = '\0';
@@ -1199,7 +1199,7 @@ int8 CRunningScript::ProcessCommands1100To1199(int32 command)
 	case COMMAND_LOCATE_CHAR_ANY_MEANS_OBJECT_3D:
 	case COMMAND_LOCATE_CHAR_ON_FOOT_OBJECT_3D:
 	case COMMAND_LOCATE_CHAR_IN_CAR_OBJECT_3D:
-		LocateCharObjectCommand(command, &m_nIp);
+		LocateCharObjectCommand(command);
 		return 0;
 	case COMMAND_SET_CAR_TEMP_ACTION:
 	{
@@ -1237,7 +1237,7 @@ int8 CRunningScript::ProcessCommands1100To1199(int32 command)
 	/*
 	case COMMAND_LOCATE_SNIPER_BULLET_2D:
 	case COMMAND_LOCATE_SNIPER_BULLET_3D:
-		LocateSniperBulletCommand(command, &m_nIp);
+		LocateSniperBulletCommand(command);
 		return 0;
 	*/
 	case COMMAND_GET_NUMBER_OF_SEATS_IN_MODEL:
@@ -1481,7 +1481,7 @@ int8 CRunningScript::ProcessCommands1100To1199(int32 command)
 		CVector pos = *(CVector*)&ScriptParams[0];
 		if (pos.z <= MAP_Z_LOW_LIMIT)
 			pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y) + PICKUP_PLACEMENT_OFFSET;
-		CPickups::GetActualPickupIndex(CollectNextParameterWithoutIncreasingPC(m_nIp));
+		CPickups::GetActualPickupIndex(CollectNextParameterWithoutIncreasingPC());
 		ScriptParams[0] = CPickups::GenerateNewOne(pos, MI_PICKUP_REVENUE, PICKUP_ASSET_REVENUE, ScriptParams[3], ScriptParams[4]);
 		return 0;
 	}

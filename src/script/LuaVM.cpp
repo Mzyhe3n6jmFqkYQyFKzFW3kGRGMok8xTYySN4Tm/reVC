@@ -287,6 +287,9 @@ CLuaVM::Init(void)
 	RunFile("core/cmd.lua");
 	// wait(ms) and the thread list: the scripts own their own scheduling
 	RunFile("core/scheduler.lua");
+	// the save module: the engine carries the bytes, this decides what is in
+	// them, and the menu asks it to write and read a slot
+	RunFile("core/save.lua");
 
 	lua_sethook(ms_state, InstructionHook, LUA_MASKCOUNT, LUA_INSTRUCTION_BUDGET);
 

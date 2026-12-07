@@ -6,10 +6,16 @@
 -- The save file: one Lua table, turned into bytes by core/serialize and
 -- written by the engine.
 --
---   save.write(slot)   -- 0..99, saves/slot<N>.vsav
+--   save.write(slot)   -- 1..100, saves/<story>-slot<N>.vsav
 --   save.read(slot)    -- true when a save was there and was read
 --   save.exists(slot)
 --   save.remove(slot)
+--   save.slots()       -- the story's saves: slot, mission, date, money
+--
+-- A save belongs to the story it was made in, and the name says so:
+-- saves/main-slot1.vsav next to saves/freeroam-slot1.vsav. The story is the
+-- name the manifest gives it (scripts/manifest.toml), so two campaigns have two
+-- lists and cannot overwrite each other.
 --
 -- A save is a set of sections, each registered by the thing that owns the
 -- data:
@@ -96,7 +102,9 @@ end
 ---@return boolean ok
 function save.write(slot)
     local bytes = serialize.encode(save.snapshot())
-    return rawWrite(slot, bytes)
+    -- the engine writes the header the slot list shows: which story, the
+    -- mission it was made in, and the money
+    return rawWrite(slot, bytes, save.story.mission or "", cmd.STORE_SCORE(0))
 end
 
 --- Reads a slot and restores it.

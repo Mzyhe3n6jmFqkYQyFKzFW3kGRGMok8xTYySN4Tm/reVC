@@ -95,7 +95,7 @@ int8 CRunningScript::ProcessCommands800To899(int32 command)
 	case COMMAND_SET_ZONE_GROUP:
 	{
 		char zone[KEY_LENGTH_IN_SCRIPT];
-		CTheScripts::ReadTextLabelFromScript(&m_nIp, zone);
+		CTheScripts::ReadTextLabelFromScript(zone);
 		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		int zone_id = CTheZones::FindZoneByLabelAndReturnIndex(zone, ZONE_INFO);
 		if (zone_id < 0) {
@@ -158,7 +158,7 @@ int8 CRunningScript::ProcessCommands800To899(int32 command)
 	case COMMAND_GET_RANDOM_CAR_OF_TYPE_IN_ZONE:
 	{
 		char zone[KEY_LENGTH_IN_SCRIPT];
-		CTheScripts::ReadTextLabelFromScript(&m_nIp, zone);
+		CTheScripts::ReadTextLabelFromScript(zone);
 		int zone_id = CTheZones::FindZoneByLabelAndReturnIndex(zone, ZONE_DEFAULT);
 		if (zone_id != -1)
 			m_nIp += KEY_LENGTH_IN_SCRIPT;
@@ -207,7 +207,7 @@ int8 CRunningScript::ProcessCommands800To899(int32 command)
 		CVector pos = *(CVector*)&ScriptParams[3];
 		if (pos.z <= MAP_Z_LOW_LIMIT)
 			pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y) + PICKUP_PLACEMENT_OFFSET;
-		CPickups::GetActualPickupIndex(CollectNextParameterWithoutIncreasingPC(m_nIp));
+		CPickups::GetActualPickupIndex(CollectNextParameterWithoutIncreasingPC());
 		ScriptParams[0] = CPickups::GenerateNewOne(pos, model, ScriptParams[1], ScriptParams[2]);
 		return 0;
 	}
@@ -498,7 +498,7 @@ int8 CRunningScript::ProcessCommands800To899(int32 command)
 		CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
 		script_assert(pPed);
 		char name[KEY_LENGTH_IN_SCRIPT];
-		CTheScripts::ReadTextLabelFromScript(&m_nIp, name);
+		CTheScripts::ReadTextLabelFromScript(name);
 		for (int i = 0; i < KEY_LENGTH_IN_SCRIPT; i++)
 			name[i] = tolower(name[i]);
 		m_nIp += KEY_LENGTH_IN_SCRIPT;
@@ -549,7 +549,7 @@ int8 CRunningScript::ProcessCommands800To899(int32 command)
 	case COMMAND_IS_EXPLOSION_IN_ZONE:
 	{
 		char zone[KEY_LENGTH_IN_SCRIPT];
-		CTheScripts::ReadTextLabelFromScript(&m_nIp, zone);
+		CTheScripts::ReadTextLabelFromScript(zone);
 		int zone_id = CTheZones::FindZoneByLabelAndReturnIndex(zone, ZONE_DEFAULT);
 		if (zone_id != -1)
 			m_nIp += KEY_LENGTH_IN_SCRIPT;
@@ -752,7 +752,7 @@ int8 CRunningScript::ProcessCommands800To899(int32 command)
 	/*
 	case COMMAND_START_KILL_FRENZY_HEADSHOT:
 	{
-		wchar* text = CTheScripts::GetTextByKeyFromScript(&m_nIp);
+		wchar* text = CTheScripts::GetTextByKeyFromScript();
 		CDarkel::StartFrenzy((eWeaponType)ScriptParams[0], ScriptParams[1], ScriptParams[2],
 			ScriptParams[3], text, ScriptParams[4], ScriptParams[5],
 			ScriptParams[6], ScriptParams[7] != 0, true);
@@ -803,32 +803,32 @@ int8 CRunningScript::ProcessCommands800To899(int32 command)
 	//case COMMAND_SET_AUDIO_STREAM:
 	case COMMAND_PRINT_WITH_2_NUMBERS_BIG:
 	{
-		wchar* text = CTheScripts::GetTextByKeyFromScript(&m_nIp);
+		wchar* text = CTheScripts::GetTextByKeyFromScript();
 		CMessages::AddBigMessageWithNumber(text, ScriptParams[2], ScriptParams[3] - 1, ScriptParams[0], ScriptParams[1], -1, -1, -1, -1);
 		return 0;
 	}
 	/*
 	case COMMAND_PRINT_WITH_3_NUMBERS_BIG:
 	{
-		wchar* text = CTheScripts::GetTextByKeyFromScript(&m_nIp);
+		wchar* text = CTheScripts::GetTextByKeyFromScript();
 		CMessages::AddBigMessageWithNumber(text, ScriptParams[3], ScriptParams[4] - 1, ScriptParams[0], ScriptParams[1], ScriptParams[2], -1, -1, -1);
 		return 0;
 	}
 	case COMMAND_PRINT_WITH_4_NUMBERS_BIG:
 	{
-		wchar* text = CTheScripts::GetTextByKeyFromScript(&m_nIp);
+		wchar* text = CTheScripts::GetTextByKeyFromScript();
 		CMessages::AddBigMessageWithNumber(text, ScriptParams[4], ScriptParams[5] - 1, ScriptParams[0], ScriptParams[1], ScriptParams[2], ScriptParams[3], -1, -1);
 		return 0;
 	}
 	case COMMAND_PRINT_WITH_5_NUMBERS_BIG:
 	{
-		wchar* text = CTheScripts::GetTextByKeyFromScript(&m_nIp);
+		wchar* text = CTheScripts::GetTextByKeyFromScript();
 		CMessages::AddBigMessageWithNumber(text, ScriptParams[5], ScriptParams[6] - 1, ScriptParams[0], ScriptParams[1], ScriptParams[2], ScriptParams[3], ScriptParams[4], -1);
 		return 0;
 	}
 	case COMMAND_PRINT_WITH_6_NUMBERS_BIG:
 	{
-		wchar* text = CTheScripts::GetTextByKeyFromScript(&m_nIp);
+		wchar* text = CTheScripts::GetTextByKeyFromScript();
 		CMessages::AddBigMessageWithNumber(text, ScriptParams[6], ScriptParams[7] - 1, ScriptParams[0], ScriptParams[1], ScriptParams[2], ScriptParams[3], ScriptParams[4], ScriptParams[5]);
 		return 0;
 	}
@@ -849,8 +849,8 @@ int8 CRunningScript::ProcessCommands800To899(int32 command)
 		return 0;
 	case COMMAND_PRINT_STRING_IN_STRING:
 	{
-		wchar* text = CTheScripts::GetTextByKeyFromScript(&m_nIp);
-		wchar* string = CTheScripts::GetTextByKeyFromScript(&m_nIp);
+		wchar* text = CTheScripts::GetTextByKeyFromScript();
+		wchar* string = CTheScripts::GetTextByKeyFromScript();
 		CMessages::AddMessageWithString(text, ScriptParams[0], ScriptParams[1], string);
 		return 0;
 	}
@@ -905,49 +905,49 @@ int8 CRunningScript::ProcessCommands800To899(int32 command)
 	/*
 	case COMMAND_SET_2_REPEATED_PHONE_MESSAGES:
 	{
-		wchar* text1 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
-		wchar* text2 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
+		wchar* text1 = CTheScripts::GetTextByKeyFromScript();
+		wchar* text2 = CTheScripts::GetTextByKeyFromScript();
 		gPhoneInfo.SetPhoneMessage_Repeatedly(ScriptParams[0], text1, text2, nil, nil, nil, nil);
 		return 0;
 	}
 	case COMMAND_SET_2_PHONE_MESSAGES:
 	{
-		wchar* text1 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
-		wchar* text2 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
+		wchar* text1 = CTheScripts::GetTextByKeyFromScript();
+		wchar* text2 = CTheScripts::GetTextByKeyFromScript();
 		gPhoneInfo.SetPhoneMessage_JustOnce(ScriptParams[0], text1, text2, nil, nil, nil, nil);
 		return 0;
 	}
 	case COMMAND_SET_3_REPEATED_PHONE_MESSAGES:
 	{
-		wchar* text1 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
-		wchar* text2 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
-		wchar* text3 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
+		wchar* text1 = CTheScripts::GetTextByKeyFromScript();
+		wchar* text2 = CTheScripts::GetTextByKeyFromScript();
+		wchar* text3 = CTheScripts::GetTextByKeyFromScript();
 		gPhoneInfo.SetPhoneMessage_Repeatedly(ScriptParams[0], text1, text2, text3, nil, nil, nil);
 		return 0;
 	}
 	case COMMAND_SET_3_PHONE_MESSAGES:
 	{
-		wchar* text1 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
-		wchar* text2 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
-		wchar* text3 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
+		wchar* text1 = CTheScripts::GetTextByKeyFromScript();
+		wchar* text2 = CTheScripts::GetTextByKeyFromScript();
+		wchar* text3 = CTheScripts::GetTextByKeyFromScript();
 		gPhoneInfo.SetPhoneMessage_JustOnce(ScriptParams[0], text1, text2, text3, nil, nil, nil);
 		return 0;
 	}
 	case COMMAND_SET_4_REPEATED_PHONE_MESSAGES:
 	{
-		wchar* text1 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
-		wchar* text2 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
-		wchar* text3 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
-		wchar* text4 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
+		wchar* text1 = CTheScripts::GetTextByKeyFromScript();
+		wchar* text2 = CTheScripts::GetTextByKeyFromScript();
+		wchar* text3 = CTheScripts::GetTextByKeyFromScript();
+		wchar* text4 = CTheScripts::GetTextByKeyFromScript();
 		gPhoneInfo.SetPhoneMessage_Repeatedly(ScriptParams[0], text1, text2, text3, text4, nil, nil);
 		return 0;
 	}
 	case COMMAND_SET_4_PHONE_MESSAGES:
 	{
-		wchar* text1 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
-		wchar* text2 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
-		wchar* text3 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
-		wchar* text4 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
+		wchar* text1 = CTheScripts::GetTextByKeyFromScript();
+		wchar* text2 = CTheScripts::GetTextByKeyFromScript();
+		wchar* text3 = CTheScripts::GetTextByKeyFromScript();
+		wchar* text4 = CTheScripts::GetTextByKeyFromScript();
 		gPhoneInfo.SetPhoneMessage_JustOnce(ScriptParams[0], text1, text2, text3, text4, nil, nil);
 		return 0;
 	}
@@ -1023,8 +1023,8 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 	switch (command) {
 	case COMMAND_PRINT_STRING_IN_STRING_NOW:
 	{
-		wchar* source = CTheScripts::GetTextByKeyFromScript(&m_nIp);
-		wchar* pstr = CTheScripts::GetTextByKeyFromScript(&m_nIp);
+		wchar* source = CTheScripts::GetTextByKeyFromScript();
+		wchar* pstr = CTheScripts::GetTextByKeyFromScript();
 		CMessages::AddMessageJumpQWithString(source, ScriptParams[0], ScriptParams[1], pstr);
 		return 0;
 	}
@@ -1032,43 +1032,43 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 	/*
 	case COMMAND_SET_5_REPEATED_PHONE_MESSAGES:
 	{
-		wchar* text1 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
-		wchar* text2 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
-		wchar* text3 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
-		wchar* text4 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
-		wchar* text5 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
+		wchar* text1 = CTheScripts::GetTextByKeyFromScript();
+		wchar* text2 = CTheScripts::GetTextByKeyFromScript();
+		wchar* text3 = CTheScripts::GetTextByKeyFromScript();
+		wchar* text4 = CTheScripts::GetTextByKeyFromScript();
+		wchar* text5 = CTheScripts::GetTextByKeyFromScript();
 		gPhoneInfo.SetPhoneMessage_Repeatedly(ScriptParams[0], text1, text2, text3, text4, text5, nil);
 		return 0;
 	}
 	case COMMAND_SET_5_PHONE_MESSAGES:
 	{
-		wchar* text1 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
-		wchar* text2 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
-		wchar* text3 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
-		wchar* text4 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
-		wchar* text5 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
+		wchar* text1 = CTheScripts::GetTextByKeyFromScript();
+		wchar* text2 = CTheScripts::GetTextByKeyFromScript();
+		wchar* text3 = CTheScripts::GetTextByKeyFromScript();
+		wchar* text4 = CTheScripts::GetTextByKeyFromScript();
+		wchar* text5 = CTheScripts::GetTextByKeyFromScript();
 		gPhoneInfo.SetPhoneMessage_JustOnce(ScriptParams[0], text1, text2, text3, text4, text5, nil);
 		return 0;
 	}
 	case COMMAND_SET_6_REPEATED_PHONE_MESSAGES:
 	{
-		wchar* text1 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
-		wchar* text2 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
-		wchar* text3 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
-		wchar* text4 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
-		wchar* text5 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
-		wchar* text6 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
+		wchar* text1 = CTheScripts::GetTextByKeyFromScript();
+		wchar* text2 = CTheScripts::GetTextByKeyFromScript();
+		wchar* text3 = CTheScripts::GetTextByKeyFromScript();
+		wchar* text4 = CTheScripts::GetTextByKeyFromScript();
+		wchar* text5 = CTheScripts::GetTextByKeyFromScript();
+		wchar* text6 = CTheScripts::GetTextByKeyFromScript();
 		gPhoneInfo.SetPhoneMessage_Repeatedly(ScriptParams[0], text1, text2, text3, text4, text5, text6);
 		return 0;
 	}
 	case COMMAND_SET_6_PHONE_MESSAGES:
 	{
-		wchar* text1 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
-		wchar* text2 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
-		wchar* text3 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
-		wchar* text4 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
-		wchar* text5 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
-		wchar* text6 = CTheScripts::GetTextByKeyFromScript(&m_nIp);
+		wchar* text1 = CTheScripts::GetTextByKeyFromScript();
+		wchar* text2 = CTheScripts::GetTextByKeyFromScript();
+		wchar* text3 = CTheScripts::GetTextByKeyFromScript();
+		wchar* text4 = CTheScripts::GetTextByKeyFromScript();
+		wchar* text5 = CTheScripts::GetTextByKeyFromScript();
+		wchar* text6 = CTheScripts::GetTextByKeyFromScript();
 		gPhoneInfo.SetPhoneMessage_JustOnce(ScriptParams[0], text1, text2, text3, text4, text5, text6);
 		return 0;
 	}
@@ -1321,7 +1321,7 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 	}
 	case COMMAND_SCRIPT_NAME:
 	{
-		CTheScripts::ReadTextLabelFromScript(&m_nIp, str);
+		CTheScripts::ReadTextLabelFromScript(str);
 		for (int i = 0; i < KEY_LENGTH_IN_SCRIPT && str[i]; i++)
 			str[i] = tolower(str[i]);
 		m_nIp += KEY_LENGTH_IN_SCRIPT;
@@ -1527,28 +1527,28 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 	*/
 	case COMMAND_DISPLAY_ONSCREEN_TIMER_WITH_STRING:
 	{
-		uint16 var = (uint16)CTheScripts::DirectSlotOrScript(&m_nIp, ScriptParams[0]);
+		uint16 var = (uint16)ScriptParams[0];
 		int32 flag;
 		if(CRunningScript::s_directCommand){
 			flag = ScriptParams[1];
 		}else{
 			flag = ScriptParams[0];
 		}
-		CTheScripts::ReadTextLabelFromScript(&m_nIp, onscreen_str);
+		CTheScripts::ReadTextLabelFromScript(onscreen_str);
 		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		CUserDisplay::OnscnTimer.AddClock(var, onscreen_str, flag != 0);
 		return 0;
 	}
 	case COMMAND_DISPLAY_ONSCREEN_COUNTER_WITH_STRING:
 	{
-		uint16 var = (uint16)CTheScripts::DirectSlotOrScript(&m_nIp, ScriptParams[0]);
+		uint16 var = (uint16)ScriptParams[0];
 		int32 flag;
 		if(CRunningScript::s_directCommand){
 			flag = ScriptParams[1];
 		}else{
 			flag = ScriptParams[0];
 		}
-		CTheScripts::ReadTextLabelFromScript(&m_nIp, onscreen_str);
+		CTheScripts::ReadTextLabelFromScript(onscreen_str);
 		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		CUserDisplay::OnscnTimer.AddCounter(var, flag, onscreen_str, 0);
 		return 0;
@@ -1689,7 +1689,7 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 		return 0;
 	case COMMAND_LOAD_MISSION_AUDIO:
 	{
-		CTheScripts::ReadTextLabelFromScript(&m_nIp, str);
+		CTheScripts::ReadTextLabelFromScript(str);
 		for (int i = 0; i < KEY_LENGTH_IN_SCRIPT && str[i]; i++)
 			str[i] = tolower(str[i]);
 		m_nIp += KEY_LENGTH_IN_SCRIPT;
@@ -1726,13 +1726,13 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 	}
 	case COMMAND_CLEAR_THIS_PRINT:
 	{
-		wchar* text = CTheScripts::GetTextByKeyFromScript(&m_nIp);
+		wchar* text = CTheScripts::GetTextByKeyFromScript();
 		CMessages::ClearThisPrint(text);
 		return 0;
 	}
 	case COMMAND_CLEAR_THIS_BIG_PRINT:
 	{
-		wchar* text = CTheScripts::GetTextByKeyFromScript(&m_nIp);
+		wchar* text = CTheScripts::GetTextByKeyFromScript();
 		CMessages::ClearThisBigPrint(text);
 		return 0;
 	}
@@ -1760,7 +1760,7 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 	case COMMAND_ADD_BLIP_FOR_PICKUP_OLD:
 	{
 		CObject* pObject = CPickups::aPickUps[CPickups::GetActualPickupIndex(ScriptParams[0])].m_pObject;
-		CRadar::GetActualBlipArrayIndex(CollectNextParameterWithoutIncreasingPC(m_nIp));
+		CRadar::GetActualBlipArrayIndex(CollectNextParameterWithoutIncreasingPC());
 		ScriptParams[0] = CRadar::SetEntityBlip(BLIP_OBJECT, CPools::GetObjectPool()->GetIndex(pObject), ScriptParams[1], (eBlipDisplay)ScriptParams[2]);
 		return 0;
 	}
@@ -1768,7 +1768,7 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 	case COMMAND_ADD_BLIP_FOR_PICKUP:
 	{
 		CObject* pObject = CPickups::aPickUps[CPickups::GetActualPickupIndex(ScriptParams[0])].m_pObject;
-		CRadar::GetActualBlipArrayIndex(CollectNextParameterWithoutIncreasingPC(m_nIp));
+		CRadar::GetActualBlipArrayIndex(CollectNextParameterWithoutIncreasingPC());
 		int handle = CRadar::SetEntityBlip(BLIP_OBJECT, CPools::GetObjectPool()->GetIndex(pObject), 6, BLIP_DISPLAY_BOTH);
 		CRadar::ChangeBlipScale(handle, 3);
 		ScriptParams[0] = handle;
@@ -1778,7 +1778,7 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 	case COMMAND_ADD_SPRITE_BLIP_FOR_PICKUP:
 	{
 		CObject* pObject = CPickups::aPickUps[CPickups::GetActualPickupIndex(ScriptParams[0])].m_pObject;
-		CRadar::GetActualBlipArrayIndex(CollectNextParameterWithoutIncreasingPC(m_nIp));
+		CRadar::GetActualBlipArrayIndex(CollectNextParameterWithoutIncreasingPC());
 		int handle = CRadar::SetEntityBlip(BLIP_OBJECT, CPools::GetObjectPool()->GetIndex(pObject), 6, BLIP_DISPLAY_BOTH);
 		CRadar::SetBlipSprite(handle, ScriptParams[1]);
 		ScriptParams[0] = handle;
@@ -1813,7 +1813,7 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 	case COMMAND_PRINT_HELP:
 	{
 		char key[KEY_LENGTH_IN_SCRIPT];
-		CTheScripts::ReadTextLabelFromScript(&m_nIp, key);
+		CTheScripts::ReadTextLabelFromScript(key);
 		if (CCamera::m_bUseMouse3rdPerson && (
 			strcmp(key, "HELP15") == 0 ||
 			strcmp(key, "GUN_2A") == 0 ||
@@ -1822,7 +1822,7 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 			m_nIp += KEY_LENGTH_IN_SCRIPT;
 			return 0;
 		}
-		wchar* text = CTheScripts::GetTextByKeyFromScript(&m_nIp);
+		wchar* text = CTheScripts::GetTextByKeyFromScript();
 		CHud::SetHelpMessage(text, false);
 		return 0;
 	}

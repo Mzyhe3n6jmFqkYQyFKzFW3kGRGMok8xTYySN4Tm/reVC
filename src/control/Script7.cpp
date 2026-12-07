@@ -126,7 +126,7 @@ int8 CRunningScript::ProcessCommands1200To1299(int32 command)
 	case COMMAND_SET_CUTSCENE_ANIM_TO_LOOP:
 	{
 		char key[KEY_LENGTH_IN_SCRIPT];
-		CTheScripts::ReadTextLabelFromScript(&m_nIp, key);
+		CTheScripts::ReadTextLabelFromScript(key);
 		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		CCutsceneMgr::SetCutsceneAnimToLoop(key);
 		return 0;
@@ -221,7 +221,7 @@ int8 CRunningScript::ProcessCommands1200To1299(int32 command)
 		CVector pos = *(CVector*)&ScriptParams[0];
 		if (pos.z <= MAP_Z_LOW_LIMIT)
 			pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
-		CRadar::GetActualBlipArrayIndex(CollectNextParameterWithoutIncreasingPC(m_nIp));
+		CRadar::GetActualBlipArrayIndex(CollectNextParameterWithoutIncreasingPC());
 		int id = CRadar::SetShortRangeCoordBlip(BLIP_COORD, pos, 5, BLIP_DISPLAY_BOTH);
 		CRadar::SetBlipSprite(id, ScriptParams[3]);
 		ScriptParams[0] = id;
@@ -363,7 +363,7 @@ int8 CRunningScript::ProcessCommands1200To1299(int32 command)
 	}
 	case COMMAND_LOCATE_OBJECT_2D:
 	case COMMAND_LOCATE_OBJECT_3D:
-		LocateObjectCommand(command, &m_nIp);
+		LocateObjectCommand(command);
 		return 0;
 	case COMMAND_IS_OBJECT_IN_WATER:
 	{
@@ -375,7 +375,7 @@ int8 CRunningScript::ProcessCommands1200To1299(int32 command)
 	//case COMMAND_SET_CHAR_OBJ_STEAL_ANY_CAR_EVEN_MISSION_CAR:
 	case COMMAND_IS_OBJECT_IN_AREA_2D:
 	case COMMAND_IS_OBJECT_IN_AREA_3D:
-		ObjectInAreaCheckCommand(command, &m_nIp);
+		ObjectInAreaCheckCommand(command);
 		return 0;
 	case COMMAND_SET_CHAR_CROUCH:
 	{
@@ -398,7 +398,7 @@ int8 CRunningScript::ProcessCommands1200To1299(int32 command)
 		int16 boatDensities[CCarCtrl::NUM_BOAT_CLASSES] = { 0 };
 		int i;
 
-		CTheScripts::ReadTextLabelFromScript(&m_nIp, label);
+		CTheScripts::ReadTextLabelFromScript(label);
 		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		for (i = 0; i < CCarCtrl::NUM_CAR_CLASSES; i++)
 			carDensities[i] = ScriptParams[i + 1];
@@ -418,7 +418,7 @@ int8 CRunningScript::ProcessCommands1200To1299(int32 command)
 	case COMMAND_REQUEST_ANIMATION:
 	{
 		char key[KEY_LENGTH_IN_SCRIPT];
-		CTheScripts::ReadTextLabelFromScript(&m_nIp, key);
+		CTheScripts::ReadTextLabelFromScript(key);
 		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		CStreaming::RequestAnim(CAnimManager::GetAnimationBlockIndex(key), STREAMFLAGS_SCRIPTOWNED);
 		return 0;
@@ -426,7 +426,7 @@ int8 CRunningScript::ProcessCommands1200To1299(int32 command)
 	case COMMAND_HAS_ANIMATION_LOADED:
 	{
 		char key[KEY_LENGTH_IN_SCRIPT];
-		CTheScripts::ReadTextLabelFromScript(&m_nIp, key);
+		CTheScripts::ReadTextLabelFromScript(key);
 		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		UpdateCompareFlag(CAnimManager::GetAnimationBlock(key)->isLoaded);
 		return 0;
@@ -434,7 +434,7 @@ int8 CRunningScript::ProcessCommands1200To1299(int32 command)
 	case COMMAND_REMOVE_ANIMATION:
 	{
 		char key[KEY_LENGTH_IN_SCRIPT];
-		CTheScripts::ReadTextLabelFromScript(&m_nIp, key);
+		CTheScripts::ReadTextLabelFromScript(key);
 		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		CStreaming::RemoveAnim(CAnimManager::GetAnimationBlockIndex(key));
 		return 0;
@@ -484,7 +484,7 @@ int8 CRunningScript::ProcessCommands1200To1299(int32 command)
 	case COMMAND_DISPLAY_NTH_ONSCREEN_COUNTER_WITH_STRING:
 	{
 		char onscreen_str[12];
-		uint16 var = (uint16)CTheScripts::DirectSlotOrScript(&m_nIp, ScriptParams[0]);
+		uint16 var = (uint16)ScriptParams[0];
 		int32 counter, order;
 		if(CRunningScript::s_directCommand){
 			counter = ScriptParams[1];
@@ -493,7 +493,7 @@ int8 CRunningScript::ProcessCommands1200To1299(int32 command)
 			counter = ScriptParams[0];
 			order = ScriptParams[1];
 		}
-		CTheScripts::ReadTextLabelFromScript(&m_nIp, onscreen_str);
+		CTheScripts::ReadTextLabelFromScript(onscreen_str);
 		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		CUserDisplay::OnscnTimer.AddCounter(var, counter, onscreen_str, order - 1);
 		return 0;
@@ -560,7 +560,7 @@ int8 CRunningScript::ProcessCommands1200To1299(int32 command)
 	case COMMAND_IS_PLAYER_WEARING:
 	{
 		char key[12];
-		CTheScripts::ReadTextLabelFromScript(&m_nIp, key);
+		CTheScripts::ReadTextLabelFromScript(key);
 		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		for (int i = 0; i < KEY_LENGTH_IN_SCRIPT; i++)
 			key[i] = tolower(key[i]);
@@ -654,7 +654,7 @@ int8 CRunningScript::ProcessCommands1200To1299(int32 command)
 	//case COMMAND_PRINT_HELP_WITH_NUMBER:
 	case COMMAND_PRINT_HELP_FOREVER:
 	{
-		wchar* text = CTheScripts::GetTextByKeyFromScript(&m_nIp);
+		wchar* text = CTheScripts::GetTextByKeyFromScript();
 		CHud::SetHelpMessage(text, false, true);
 		return 0;
 	}
@@ -689,10 +689,10 @@ int8 CRunningScript::ProcessCommands1300To1399(int32 command)
 		if (pos.z <= MAP_Z_LOW_LIMIT)
 			pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y) + PICKUP_PLACEMENT_OFFSET;
 		char key[KEY_LENGTH_IN_SCRIPT];
-		CTheScripts::ReadTextLabelFromScript(&m_nIp, key);
+		CTheScripts::ReadTextLabelFromScript(key);
 		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		// TheText.Get(key);
-		CPickups::GetActualPickupIndex(CollectNextParameterWithoutIncreasingPC(m_nIp));
+		CPickups::GetActualPickupIndex(CollectNextParameterWithoutIncreasingPC());
 		ScriptParams[0] = CPickups::GenerateNewOne(pos, MI_PICKUP_PROPERTY, PICKUP_PROPERTY_LOCKED, 0, 0, false, key);
 		return 0;
 	}
@@ -702,10 +702,10 @@ int8 CRunningScript::ProcessCommands1300To1399(int32 command)
 		if (pos.z <= MAP_Z_LOW_LIMIT)
 			pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y) + PICKUP_PLACEMENT_OFFSET;
 		char key[KEY_LENGTH_IN_SCRIPT];
-		CTheScripts::ReadTextLabelFromScript(&m_nIp, key);
+		CTheScripts::ReadTextLabelFromScript(key);
 		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		// TheText.Get(key);
-		CPickups::GetActualPickupIndex(CollectNextParameterWithoutIncreasingPC(m_nIp));
+		CPickups::GetActualPickupIndex(CollectNextParameterWithoutIncreasingPC());
 		ScriptParams[0] = CPickups::GenerateNewOne(pos, MI_PICKUP_PROPERTY_FORSALE, PICKUP_PROPERTY_FORSALE, ScriptParams[3], 0, false, key);
 		return 0;
 	}
@@ -772,7 +772,7 @@ int8 CRunningScript::ProcessCommands1300To1399(int32 command)
 		CObject *obj2 = CPools::GetObjectPool()->GetAt(ScriptParams[1]);
 
 		char key[KEY_LENGTH_IN_SCRIPT];
-		CTheScripts::ReadTextLabelFromScript(&m_nIp, key);
+		CTheScripts::ReadTextLabelFromScript(key);
 		m_nIp += KEY_LENGTH_IN_SCRIPT;
 
 		CCutsceneMgr::AttachObjectToFrame(obj1, obj2, key);
@@ -969,7 +969,7 @@ int8 CRunningScript::ProcessCommands1300To1399(int32 command)
 	case COMMAND_LOAD_MISSION_TEXT:
 	{
 		char key[8];
-		CTheScripts::ReadTextLabelFromScript(&m_nIp, key);
+		CTheScripts::ReadTextLabelFromScript(key);
 		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		TheText.LoadMissionText(key);
 		return 0;
@@ -1030,7 +1030,7 @@ int8 CRunningScript::ProcessCommands1300To1399(int32 command)
 		CVector pos = *(CVector*)&ScriptParams[0];
 		if (pos.z <= MAP_Z_LOW_LIMIT)
 			pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y) + PICKUP_PLACEMENT_OFFSET;
-		CPickups::GetActualPickupIndex(CollectNextParameterWithoutIncreasingPC(m_nIp));
+		CPickups::GetActualPickupIndex(CollectNextParameterWithoutIncreasingPC());
 		ScriptParams[0] = CPickups::GenerateNewOne(pos, MI_PICKUP_CLOTHES, PICKUP_ON_STREET, ScriptParams[3]);
 		return 0;
 	}
@@ -1167,7 +1167,7 @@ int8 CRunningScript::ProcessCommands1300To1399(int32 command)
 	case COMMAND_LOAD_UNCOMPRESSED_ANIM:
 	{
 		char key[KEY_LENGTH_IN_SCRIPT];
-		CTheScripts::ReadTextLabelFromScript(&m_nIp, key);
+		CTheScripts::ReadTextLabelFromScript(key);
 		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		CCutsceneMgr::LoadAnimationUncompressed(key);
 		return 0;
@@ -1203,7 +1203,7 @@ int8 CRunningScript::ProcessCommands1300To1399(int32 command)
 		CVector pos = *(CVector*)&ScriptParams[0];
 		if (pos.z <= MAP_Z_LOW_LIMIT)
 			pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
-		CRadar::GetActualBlipArrayIndex(CollectNextParameterWithoutIncreasingPC(m_nIp));
+		CRadar::GetActualBlipArrayIndex(CollectNextParameterWithoutIncreasingPC());
 		int id = CRadar::SetShortRangeCoordBlip(BLIP_COORD, pos, 2, BLIP_DISPLAY_BOTH);
 		CRadar::SetBlipSprite(id, ScriptParams[3]);
 		ScriptParams[0] = id;

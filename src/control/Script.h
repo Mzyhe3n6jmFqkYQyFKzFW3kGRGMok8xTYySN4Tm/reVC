@@ -276,7 +276,7 @@ public:
 
 	static const uint32 nSaveStructSize;
 
-	int32 CollectNextParameterWithoutIncreasingPC(uint32);
+	int32 CollectNextParameterWithoutIncreasingPC(void);
 	int32* GetPointerToScriptVariable(uint32*, int16);
 
 	void UpdateCompareFlag(bool);
@@ -298,28 +298,28 @@ public:
 	int8 ProcessCommands1300To1399(int32);
 	int8 ProcessCommands1400To1499(int32);
 
-	void LocatePlayerCommand(int32, uint32*);
-	void LocatePlayerCharCommand(int32, uint32*);
-	void LocatePlayerCarCommand(int32, uint32*);
-	void LocateCharCommand(int32, uint32*);
-	void LocateCharCharCommand(int32, uint32*);
-	void LocateCharCarCommand(int32, uint32*);
-	void LocateCharObjectCommand(int32, uint32*);
-	void LocateCarCommand(int32, uint32*);
-	void LocateSniperBulletCommand(int32, uint32*);
-	void PlayerInAreaCheckCommand(int32, uint32*);
-	void PlayerInAngledAreaCheckCommand(int32, uint32*);
-	void CharInAreaCheckCommand(int32, uint32*);
-	void CarInAreaCheckCommand(int32, uint32*);
-	void LocateObjectCommand(int32, uint32*);
-	void ObjectInAreaCheckCommand(int32, uint32*);
+	void LocatePlayerCommand(int32);
+	void LocatePlayerCharCommand(int32);
+	void LocatePlayerCarCommand(int32);
+	void LocateCharCommand(int32);
+	void LocateCharCharCommand(int32);
+	void LocateCharCarCommand(int32);
+	void LocateCharObjectCommand(int32);
+	void LocateCarCommand(int32);
+	void LocateSniperBulletCommand(int32);
+	void PlayerInAreaCheckCommand(int32);
+	void PlayerInAngledAreaCheckCommand(int32);
+	void CharInAreaCheckCommand(int32);
+	void CarInAreaCheckCommand(int32);
+	void LocateObjectCommand(int32);
+	void ObjectInAreaCheckCommand(int32);
 
 #ifdef GTA_SCRIPT_COLLECTIVE
-	void LocateCollectiveCommand(int32, uint32*);
-	void LocateCollectiveCharCommand(int32, uint32*);
-	void LocateCollectiveCarCommand(int32, uint32*);
-	void LocateCollectivePlayerCommand(int32, uint32*);
-	void CollectiveInAreaCheckCommand(int32, uint32*);
+	void LocateCollectiveCommand(int32);
+	void LocateCollectiveCharCommand(int32);
+	void LocateCollectiveCarCommand(int32);
+	void LocateCollectivePlayerCommand(int32);
+	void CollectiveInAreaCheckCommand(int32);
 #endif
 
 #ifdef MISSION_REPLAY
@@ -458,36 +458,15 @@ public:
 	static float ReadFloatFromScript(uint32* pIp) {
 		return Read2BytesFromScript(pIp) / 16.0f;
 	}
-	static void ReadTextLabelFromScript(uint32* pIp, char* buf) {
-		if(CRunningScript::s_directCommand){
-			// a command called from Lua: the name came with the call
-			strncpy(buf, CRunningScript::s_directText ? CRunningScript::s_directText : "",
-			        KEY_LENGTH_IN_SCRIPT);
-			buf[KEY_LENGTH_IN_SCRIPT - 1] = '\0';
-			return;
-		}
-		strncpy(buf, (const char*)&CTheScripts::ScriptSpace[*pIp], KEY_LENGTH_IN_SCRIPT);
+	// The text key a command was called with, kept as the eight characters the
+	// old script space held.
+	static void ReadTextLabelFromScript(char* buf) {
+		strncpy(buf, CRunningScript::s_directText ? CRunningScript::s_directText : "",
+		        KEY_LENGTH_IN_SCRIPT);
+		buf[KEY_LENGTH_IN_SCRIPT - 1] = '\0';
 	}
-	// A variable slot that the byte code spells as an argument of its own (the
-	// on-screen timer and counter commands). A direct call passes the slot in
-	// its parameter list instead, and the position does not move.
-	static int32 DirectSlotOrScript(uint32* pIp, int32 directValue) {
-		if(CRunningScript::s_directCommand)
-			return directValue;
-		script_assert(CTheScripts::ScriptSpace[*pIp] == ARGUMENT_GLOBALVAR);
-		(*pIp)++;
-		return (uint16)CTheScripts::Read2BytesFromScript(pIp);
-	}
-	static wchar* GetTextByKeyFromScript(uint32* pIp) {
-		if(CRunningScript::s_directCommand){
-			// a command called from Lua: the key came with the call, not from
-			// the stream
-			const char *key = CRunningScript::s_directText ? CRunningScript::s_directText : "";
-			return TheText.Get(key);
-		}
-		wchar* text = TheText.Get((const char*)&CTheScripts::ScriptSpace[*pIp]);
-		*pIp += KEY_LENGTH_IN_SCRIPT;
-		return text;
+	static wchar* GetTextByKeyFromScript() {
+		return TheText.Get(CRunningScript::s_directText ? CRunningScript::s_directText : "");
 	}
 	static int32 GetSizeOfVariableSpace()
 	{

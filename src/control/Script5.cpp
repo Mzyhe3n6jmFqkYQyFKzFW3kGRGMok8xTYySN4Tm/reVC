@@ -47,7 +47,7 @@ void CRunningScript::UpdateCompareFlag(bool flag)
 	m_nAndOrState--;
 }
 
-void CRunningScript::LocatePlayerCommand(int32 command, uint32* pIp)
+void CRunningScript::LocatePlayerCommand(int32 command)
 {
 	bool b3D, result, debug, decided = false;
 	float X, Y, Z, dX, dY, dZ;
@@ -147,7 +147,7 @@ void CRunningScript::LocatePlayerCommand(int32 command, uint32* pIp)
 	}
 }
 
-void CRunningScript::LocatePlayerCharCommand(int32 command, uint32* pIp)
+void CRunningScript::LocatePlayerCharCommand(int32 command)
 {
 	bool b3D, result, debug;
 	float X, Y, Z, dX, dY, dZ;
@@ -233,7 +233,7 @@ void CRunningScript::LocatePlayerCharCommand(int32 command, uint32* pIp)
 	}
 }
 
-void CRunningScript::LocatePlayerCarCommand(int32 command, uint32* pIp)
+void CRunningScript::LocatePlayerCarCommand(int32 command)
 {
 	bool b3D, result, debug;
 	float X, Y, Z, dX, dY, dZ;
@@ -309,7 +309,7 @@ void CRunningScript::LocatePlayerCarCommand(int32 command, uint32* pIp)
 	}
 }
 
-void CRunningScript::LocateCharCommand(int32 command, uint32* pIp)
+void CRunningScript::LocateCharCommand(int32 command)
 {
 	bool b3D, result, debug, decided = false;
 	float X, Y, Z, dX, dY, dZ;
@@ -412,7 +412,7 @@ void CRunningScript::LocateCharCommand(int32 command, uint32* pIp)
 	}
 }
 
-void CRunningScript::LocateCharCharCommand(int32 command, uint32* pIp)
+void CRunningScript::LocateCharCharCommand(int32 command)
 {
 	bool b3D, result, debug;
 	float X, Y, Z, dX, dY, dZ;
@@ -500,7 +500,7 @@ void CRunningScript::LocateCharCharCommand(int32 command, uint32* pIp)
 	}
 }
 
-void CRunningScript::LocateCharCarCommand(int32 command, uint32* pIp)
+void CRunningScript::LocateCharCarCommand(int32 command)
 {
 	bool b3D, result, debug;
 	float X, Y, Z, dX, dY, dZ;
@@ -577,7 +577,7 @@ void CRunningScript::LocateCharCarCommand(int32 command, uint32* pIp)
 	}
 }
 
-void CRunningScript::LocateCharObjectCommand(int32 command, uint32* pIp)
+void CRunningScript::LocateCharObjectCommand(int32 command)
 {
 	bool b3D, result, debug;
 	float X, Y, Z, dX, dY, dZ;
@@ -654,7 +654,7 @@ void CRunningScript::LocateCharObjectCommand(int32 command, uint32* pIp)
 	}
 }
 
-void CRunningScript::LocateCarCommand(int32 command, uint32* pIp)
+void CRunningScript::LocateCarCommand(int32 command)
 {
 	bool b3D, result, debug, decided = false;
 	float X, Y, Z, dX, dY, dZ;
@@ -725,7 +725,7 @@ void CRunningScript::LocateCarCommand(int32 command, uint32* pIp)
 	}
 }
 
-void CRunningScript::LocateObjectCommand(int32 command, uint32* pIp)
+void CRunningScript::LocateObjectCommand(int32 command)
 {
 	bool b3D, result, debug;
 	float X, Y, Z, dX, dY, dZ;
@@ -782,7 +782,7 @@ void CRunningScript::LocateObjectCommand(int32 command, uint32* pIp)
 	}
 }
 
-void CRunningScript::LocateSniperBulletCommand(int32 command, uint32* pIp)
+void CRunningScript::LocateSniperBulletCommand(int32 command)
 {
 	bool b3D, result, debug;
 	float X, Y, Z, dX, dY, dZ;
@@ -820,7 +820,7 @@ void CRunningScript::LocateSniperBulletCommand(int32 command, uint32* pIp)
 	}
 }
 
-void CRunningScript::PlayerInAreaCheckCommand(int32 command, uint32* pIp)
+void CRunningScript::PlayerInAreaCheckCommand(int32 command)
 {
 	bool b3D, result, debug, decided = false;
 	float infX, infY, infZ, supX, supY, supZ;
@@ -936,7 +936,7 @@ void CRunningScript::PlayerInAreaCheckCommand(int32 command, uint32* pIp)
 	}
 }
 
-void CRunningScript::PlayerInAngledAreaCheckCommand(int32 command, uint32* pIp)
+void CRunningScript::PlayerInAngledAreaCheckCommand(int32 command)
 {
 	bool b3D, result, debug, decided = false;
 	float infX, infY, infZ, supX, supY, supZ, side2length;
@@ -1060,7 +1060,7 @@ void CRunningScript::PlayerInAngledAreaCheckCommand(int32 command, uint32* pIp)
 	}
 }
 
-void CRunningScript::CharInAreaCheckCommand(int32 command, uint32* pIp)
+void CRunningScript::CharInAreaCheckCommand(int32 command)
 {
 	bool b3D, result, debug, decided = false;
 	float infX, infY, infZ, supX, supY, supZ;
@@ -1177,7 +1177,7 @@ void CRunningScript::CharInAreaCheckCommand(int32 command, uint32* pIp)
 	}
 }
 
-void CRunningScript::CarInAreaCheckCommand(int32 command, uint32* pIp)
+void CRunningScript::CarInAreaCheckCommand(int32 command)
 {
 	bool b3D, result, debug, decided = false;
 	float infX, infY, infZ, supX, supY, supZ;
@@ -1274,7 +1274,7 @@ void CRunningScript::CarInAreaCheckCommand(int32 command, uint32* pIp)
 	}
 }
 
-void CRunningScript::ObjectInAreaCheckCommand(int32 command, uint32* pIp)
+void CRunningScript::ObjectInAreaCheckCommand(int32 command)
 {
 	bool b3D, result, debug;
 	float infX, infY, infZ, supX, supY, supZ;
@@ -1385,7 +1385,7 @@ int16 CRunningScript::GetPadState(uint16 pad, uint16 button)
 }
 
 #ifdef GTA_SCRIPT_COLLECTIVE
-void CRunningScript::LocateCollectiveCommand(int32 command, uint32* pIp)
+void CRunningScript::LocateCollectiveCommand(int32 command)
 {
 	bool b3D, result, debug, decided = false;
 	float X, Y, Z, dX, dY, dZ;
@@ -1488,7 +1488,7 @@ void CRunningScript::LocateCollectiveCommand(int32 command, uint32* pIp)
 	}
 }
 
-void CRunningScript::LocateCollectiveCharCommand(int32 command, uint32* pIp)
+void CRunningScript::LocateCollectiveCharCommand(int32 command)
 {
 	bool b3D, result, debug;
 	float X, Y, Z, dX, dY, dZ;
@@ -1578,7 +1578,7 @@ void CRunningScript::LocateCollectiveCharCommand(int32 command, uint32* pIp)
 	}
 }
 
-void CRunningScript::LocateCollectiveCarCommand(int32 command, uint32* pIp)
+void CRunningScript::LocateCollectiveCarCommand(int32 command)
 {
 	bool b3D, result, debug;
 	float X, Y, Z, dX, dY, dZ;
@@ -1661,7 +1661,7 @@ void CRunningScript::LocateCollectiveCarCommand(int32 command, uint32* pIp)
 	}
 }
 
-void CRunningScript::LocateCollectivePlayerCommand(int32 command, uint32* pIp)
+void CRunningScript::LocateCollectivePlayerCommand(int32 command)
 {
 	bool b3D, result, debug;
 	float X, Y, Z, dX, dY, dZ;
@@ -1743,7 +1743,7 @@ void CRunningScript::LocateCollectivePlayerCommand(int32 command, uint32* pIp)
 	}
 }
 
-void CRunningScript::CollectiveInAreaCheckCommand(int32 command, uint32* pIp)
+void CRunningScript::CollectiveInAreaCheckCommand(int32 command)
 {
 	bool b3D, result, debug, decided = false;
 	float infX, infY, infZ, supX, supY, supZ;

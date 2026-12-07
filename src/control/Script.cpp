@@ -637,34 +637,14 @@ const char *CRunningScript::s_directText;
 int32 CRunningScript::s_directOut[18];
 int32 CRunningScript::s_directOutAt;
 
-int32 CRunningScript::CollectNextParameterWithoutIncreasingPC(uint32 ip)
+// The result slot a command writes into, which the byte code spelled as the
+// first argument of the next command. A command called from Lua has no such
+// slot: the value went back with the call, so the slot is empty.
+int32 CRunningScript::CollectNextParameterWithoutIncreasingPC(void)
 {
-	if(s_directCommand){
-		// a command called from Lua: the result slot is empty, and nothing is
-		// read from the byte code
-		if(s_directOutAt < 18)
-			return s_directOut[s_directOutAt++];
-		return 0;
-	}
-	uint32* pIp = &ip;
-	switch (CTheScripts::Read1ByteFromScript(pIp))
-	{
-	case ARGUMENT_INT32:
-		return CTheScripts::Read4BytesFromScript(pIp);
-	case ARGUMENT_GLOBALVAR:
-		return *((int32*)&CTheScripts::ScriptSpace[(uint16)CTheScripts::Read2BytesFromScript(pIp)]);
-	case ARGUMENT_LOCALVAR:
-		return m_anLocalVariables[CTheScripts::Read2BytesFromScript(pIp)];
-	case ARGUMENT_INT8:
-		return CTheScripts::Read1ByteFromScript(pIp);
-	case ARGUMENT_INT16:
-		return CTheScripts::Read2BytesFromScript(pIp);
-	case ARGUMENT_FLOAT:
-		return CTheScripts::Read4BytesFromScript(pIp);
-	default:
-		script_assert(0);
-	}
-	return -1;
+	if(s_directOutAt < 18)
+		return s_directOut[s_directOutAt++];
+	return 0;
 }
 
 int32 *CRunningScript::GetPointerToScriptVariable(uint32* pIp, int16 type)
@@ -2284,7 +2264,7 @@ int8 CRunningScript::ProcessCommands100To199(int32 command)
 		return 0;
 	case COMMAND_PRINT_BIG:
 	{
-		wchar* key = CTheScripts::GetTextByKeyFromScript(&m_nIp);
+		wchar* key = CTheScripts::GetTextByKeyFromScript();
 #ifdef MISSION_REPLAY
 		if (strcmp((char*)&CTheScripts::ScriptSpace[m_nIp - KEY_LENGTH_IN_SCRIPT], "M_FAIL") == 0) {
 			if (AllowMissionReplay == MISSION_RETRY_STAGE_WAIT_FOR_TIMER_AFTER_RESTART)
@@ -2298,20 +2278,20 @@ int8 CRunningScript::ProcessCommands100To199(int32 command)
 	}
 	case COMMAND_PRINT:
 	{
-		wchar* key = CTheScripts::GetTextByKeyFromScript(&m_nIp);
+		wchar* key = CTheScripts::GetTextByKeyFromScript();
 		CMessages::AddMessage(key, ScriptParams[0], ScriptParams[1]);
 		return 0;
 	}
 	case COMMAND_PRINT_NOW:
 	{
-		wchar* key = CTheScripts::GetTextByKeyFromScript(&m_nIp);
+		wchar* key = CTheScripts::GetTextByKeyFromScript();
 		CMessages::AddMessageJumpQ(key, ScriptParams[0], ScriptParams[1]);
 		return 0;
 	}
 	/*
 	case COMMAND_PRINT_SOON:
 	{
-		wchar* key = CTheScripts::GetTextByKeyFromScript(&m_nIp);
+		wchar* key = CTheScripts::GetTextByKeyFromScript();
 		CMessages::AddMessageSoon(key, ScriptParams[0], ScriptParams[1]);
 		return 0;
 	}
@@ -2555,12 +2535,12 @@ int8 CRunningScript::ProcessCommands200To299(int32 command)
 	case COMMAND_LOCATE_STOPPED_PLAYER_ANY_MEANS_2D:
 	case COMMAND_LOCATE_STOPPED_PLAYER_ON_FOOT_2D:
 	case COMMAND_LOCATE_STOPPED_PLAYER_IN_CAR_2D:
-		LocatePlayerCommand(command, &m_nIp);
+		LocatePlayerCommand(command);
 		return 0;
 	case COMMAND_LOCATE_PLAYER_ANY_MEANS_CHAR_2D:
 	case COMMAND_LOCATE_PLAYER_ON_FOOT_CHAR_2D:
 	case COMMAND_LOCATE_PLAYER_IN_CAR_CHAR_2D:
-		LocatePlayerCharCommand(command, &m_nIp);
+		LocatePlayerCharCommand(command);
 		return 0;
 	case COMMAND_LOCATE_CHAR_ANY_MEANS_2D:
 	case COMMAND_LOCATE_CHAR_ON_FOOT_2D:
@@ -2568,12 +2548,12 @@ int8 CRunningScript::ProcessCommands200To299(int32 command)
 	case COMMAND_LOCATE_STOPPED_CHAR_ANY_MEANS_2D:
 	case COMMAND_LOCATE_STOPPED_CHAR_ON_FOOT_2D:
 	case COMMAND_LOCATE_STOPPED_CHAR_IN_CAR_2D:
-		LocateCharCommand(command, &m_nIp);
+		LocateCharCommand(command);
 		return 0;
 	case COMMAND_LOCATE_CHAR_ANY_MEANS_CHAR_2D:
 	case COMMAND_LOCATE_CHAR_ON_FOOT_CHAR_2D:
 	case COMMAND_LOCATE_CHAR_IN_CAR_CHAR_2D:
-		LocateCharCharCommand(command, &m_nIp);
+		LocateCharCharCommand(command);
 		return 0;
 	case COMMAND_LOCATE_PLAYER_ANY_MEANS_3D:
 	case COMMAND_LOCATE_PLAYER_ON_FOOT_3D:
@@ -2581,12 +2561,12 @@ int8 CRunningScript::ProcessCommands200To299(int32 command)
 	case COMMAND_LOCATE_STOPPED_PLAYER_ANY_MEANS_3D:
 	case COMMAND_LOCATE_STOPPED_PLAYER_ON_FOOT_3D:
 	case COMMAND_LOCATE_STOPPED_PLAYER_IN_CAR_3D:
-		LocatePlayerCommand(command, &m_nIp);
+		LocatePlayerCommand(command);
 		return 0;
 	case COMMAND_LOCATE_PLAYER_ANY_MEANS_CHAR_3D:
 	case COMMAND_LOCATE_PLAYER_ON_FOOT_CHAR_3D:
 	case COMMAND_LOCATE_PLAYER_IN_CAR_CHAR_3D:
-		LocatePlayerCharCommand(command, &m_nIp);
+		LocatePlayerCharCommand(command);
 		return 0;
 	case COMMAND_LOCATE_CHAR_ANY_MEANS_3D:
 	case COMMAND_LOCATE_CHAR_ON_FOOT_3D:
@@ -2594,12 +2574,12 @@ int8 CRunningScript::ProcessCommands200To299(int32 command)
 	case COMMAND_LOCATE_STOPPED_CHAR_ANY_MEANS_3D:
 	case COMMAND_LOCATE_STOPPED_CHAR_ON_FOOT_3D:
 	case COMMAND_LOCATE_STOPPED_CHAR_IN_CAR_3D:
-		LocateCharCommand(command, &m_nIp);
+		LocateCharCommand(command);
 		return 0;
 	case COMMAND_LOCATE_CHAR_ANY_MEANS_CHAR_3D:
 	case COMMAND_LOCATE_CHAR_ON_FOOT_CHAR_3D:
 	case COMMAND_LOCATE_CHAR_IN_CAR_CHAR_3D:
-		LocateCharCharCommand(command, &m_nIp);
+		LocateCharCharCommand(command);
 		return 0;
 	case COMMAND_CREATE_OBJECT:
 	{
@@ -2728,7 +2708,7 @@ int8 CRunningScript::ProcessCommands200To299(int32 command)
 	{
 		CPlayerInfo* pPlayer = &CWorld::Players[ScriptParams[0]];
 		char label[12];
-		CTheScripts::ReadTextLabelFromScript(&m_nIp, label);
+		CTheScripts::ReadTextLabelFromScript(label);
 		int zoneToCheck = CTheZones::FindZoneByLabelAndReturnIndex(label, ZONE_DEFAULT);
 		if (zoneToCheck != -1)
 			m_nIp += KEY_LENGTH_IN_SCRIPT; /* why only if zone != -1? */

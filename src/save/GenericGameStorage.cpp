@@ -17,6 +17,8 @@
 #include "Gangs.h"
 #include "Garages.h"
 #include "GenericGameStorage.h"
+#include "LuaSave.h"
+#include "ScriptManager.h"
 #include "Pad.h"
 #include "Particle.h"
 #include "ParticleObject.h"
@@ -282,9 +284,19 @@ GenericSave(int file)
 	return true;
 }
 
+// The slot the menu picked, in the new format; -1 when it picked an old .b.
+int32 NewFormatSaveSlot = -1;
+
 bool
 GenericLoad()
 {
+	// the new format: ask the save module to put the state back
+	if (NewFormatSaveSlot >= 0) {
+		int32 slot = NewFormatSaveSlot + 1;
+		NewFormatSaveSlot = -1;
+		return LuaSaveCall("read", slot);
+	}
+
 	uint8 *buf;
 	int32 file;
 	uint32 size;
@@ -486,6 +498,14 @@ bool
 CheckSlotDataValid(int32 slot)
 {
 	PcSaveHelper.nErrorCode = SAVESTATUS_SUCCESSFUL;
+
+	LuaSaveInfo info;
+	if (LuaSaveHeader(CScriptManager::SelectedStory(), slot + 1, &info)) {
+		NewFormatSaveSlot = slot;
+		CStreaming::DeleteAllRwObjects();
+		return true;
+	}
+
 	if (CheckDataNotCorrupt(slot, LoadFileName)) {
 		CStreaming::DeleteAllRwObjects();
 		return true;
@@ -606,6 +626,11 @@ CheckDataNotCorrupt(int32 slot, char *name)
 bool
 RestoreForStartLoad()
 {
+	// a save of the new format has no level in its header: the game starts the
+	// way the story does and the script puts the player back afterwards
+	if (NewFormatSaveSlot >= 0)
+		return true;
+
 	uint8 buf[999];
 
 	int file = CFileMgr::OpenFile(LoadFileName, "rb");
