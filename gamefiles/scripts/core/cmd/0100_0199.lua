@@ -23,7 +23,7 @@
 --             left alone rather than reimplemented with a guessed calling
 --             convention. Note that the ones that do not name both sides
 --             explicitly (SUB_*_LVAR_*, MULT_*_LVAR_*, DIV_*_LVAR_*, ABS_*,
---             CSET_*_LVAR_*) are also missing from the converter's task table,
+--             CSET_*_LVAR_*) are also missing from the converter's ASSIGN table,
 --             so an .scm that used one would call nothing that works today.
 --   153       GENERATE_RANDOM_INT: its FIX_BUGS body is
 --             CGeneral::GetRandomNumberInRange(0, 65535), which is not
@@ -58,7 +58,8 @@
 --             pHandling->Transmission.fMaxCruiseVelocity, which nothing in the
 --             object API reads.
 --   178..185  SPECIAL_0..7: script_assert(0) in the C++ switch, nothing to write.
---   186..193  PRINT_BIG, PRINT, PRINT_NOW, GET/SET_TIME_OF_DAY,
+--   186..188, 190..193
+--             PRINT_BIG, PRINT, PRINT_NOW, CLEAR_PRINTS, GET/SET_TIME_OF_DAY,
 --             GET_MINUTES_TO_TIME_OF_DAY: written in core/cmd.lua.
 --   189       PRINT_SOON: commented out in the C++ switch; CMessages has
 --             AddMessageSoon and the messages module has no method for it.
