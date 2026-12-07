@@ -1,6 +1,8 @@
 #include "common.h"
 
+#include "PlayerInfo.h"
 #include "Stats.h"
+#include "World.h"
 
 extern "C" {
 #include "lua.h"
@@ -10,10 +12,40 @@ extern "C" {
 // Stats: the numbers a script reports to the player's record, as Lua. Every one
 // of these is one call, so the names follow the engine and the opcodes that
 // used to be the only way to reach them become plain Lua calls.
+//
+// The money is the player's own purse, not a statistic: the index is a player
+// slot, the way the score opcodes take it.
 
 static int32 Count(lua_State *L, int index)
 {
 	return (int32)luaL_checkinteger(L, index);
+}
+
+static CPlayerInfo *
+PlayerAt(lua_State *L, int index)
+{
+	int32 player = Count(L, index);
+	if(player < 0 || player >= NUMPLAYERS)
+		luaL_error(L, "stats: %d is not a player slot", player);
+	return &CWorld::Players[player];
+}
+
+// STORE_SCORE: the money the player has.
+static int
+l_stats_money(lua_State *L)
+{
+	lua_pushinteger(L, PlayerAt(L, 1)->m_nMoney);
+	return 1;
+}
+
+// ADD_SCORE is a plain addition that stops at zero; a setter is what a script
+// that already worked the amount out needs, and it stops at zero the same way.
+static int
+l_stats_setmoney(lua_State *L)
+{
+	int32 amount = Count(L, 2);
+	PlayerAt(L, 1)->m_nMoney = amount < 0 ? 0 : amount;
+	return 0;
 }
 
 static int
@@ -194,6 +226,8 @@ void
 OpenStatsAPI(lua_State *L)
 {
 	static const luaL_Reg functions[] = {
+		{ "money",			l_stats_money },
+		{ "setMoney",			l_stats_setmoney },
 		{ "moneySpentOnClothes",	l_stats_moneyspentonclothes },
 		{ "moneySpentOnWeapons",	l_stats_moneyspentonweapons },
 		{ "moneySpentOnProperty",	l_stats_moneyspentonproperty },

@@ -20,11 +20,14 @@ extern "C" {
 #include "lauxlib.h"
 }
 
-// Vehicles: creating and removing one by handle, as Lua.
+// Vehicles: creating, removing and reading one by handle, as Lua.
 //
 //   local handle = Vehicles.create(model, x, y, z, heading?, health?)
 //   Vehicles.remove(handle)
-//   Vehicles.exists(handle)
+//   Vehicles.release(handle)          -- hand it back to the traffic
+//   if Vehicles.exists(handle) then ... end
+//   if Vehicles.isDead(handle) then ... end
+//   local count, seats = Vehicles.passengers(handle)
 //   local list = Vehicles.list()
 //
 // create is the opcode's own setup: the right class for a boat, a bike or a
@@ -33,6 +36,10 @@ extern "C" {
 // drive anywhere. The heading and the health are there for a load, which puts
 // a car back the way it was; a script that does not pass them gets the create's
 // own no rotation and the model's own health.
+//
+// The state calls are the opcode bodies, with the same exceptions as the ped
+// module: a handle that no longer names a car is an error everywhere except
+// isDead, and release treats a missing car as nothing to do.
 //
 // list is what a save writes: every car a script made, not the traffic. The
 // engine's own funded vehicles (PARKED_VEHICLE from a car generator,
@@ -162,6 +169,94 @@ l_vehicles_remove(lua_State *L)
 	return 0;
 }
 
+// The car a handle names, or a Lua error: every opcode body below asserted the
+// pointer, and the assert is the error. A negative handle is not an index and
+// the pool would read behind its own flags for one.
+static CVehicle *
+VehicleAt(lua_State *L, int index)
+{
+	int32 handle = (int32)luaL_checkinteger(L, index);
+	CVehicle *car = handle >= 0 ? CPools::GetVehiclePool()->GetAt(handle) : nil;
+	if(car == nil)
+		luaL_error(L, "vehicles: vehicle handle %d is gone", handle);
+	return car;
+}
+
+// IS_CAR_DEAD: a wreck, or a car whose occupants are drowning in it. A handle
+// that no longer names a car is dead too, which is the one place the opcode
+// treated a gone handle as an answer and not an error.
+static int
+l_vehicles_isdead(lua_State *L)
+{
+	int32 handle = (int32)luaL_checkinteger(L, 1);
+	CVehicle *car = handle >= 0 ? CPools::GetVehiclePool()->GetAt(handle) : nil;
+	lua_pushboolean(L, car == nil || car->GetStatus() == STATUS_WRECKED || car->bIsDrowning);
+	return 1;
+}
+
+// IS_CAR_STOPPED: the car has moved less than a hundredth of a tick's worth of
+// distance since the last check, which is CTheScripts::IsVehicleStopped.
+static int
+l_vehicles_isstopped(lua_State *L)
+{
+	lua_pushboolean(L, CTheScripts::IsVehicleStopped(VehicleAt(L, 1)));
+	return 1;
+}
+
+// MARK_CAR_AS_NO_LONGER_NEEDED: the traffic system takes the car over - it is
+// unlocked, dropped from the interesting list and counted as a random car
+// instead of a mission one. A handle that is already gone releases nothing and
+// is not an error, as the opcode had it, and the cleanup entry goes either way.
+static int
+l_vehicles_release(lua_State *L)
+{
+	int32 handle = (int32)luaL_checkinteger(L, 1);
+	CVehicle *car = handle >= 0 ? CPools::GetVehiclePool()->GetAt(handle) : nil;
+	CTheScripts::CleanUpThisVehicle(car);
+	if(CScriptThreads::CurrentIsMission())
+		CTheScripts::MissionCleanUp.RemoveEntityFromList(handle, CLEANUP_CAR);
+	return 0;
+}
+
+// GET_NUMBER_OF_PASSENGERS and GET_MAXIMUM_NUMBER_OF_PASSENGERS in one call:
+// how many are in it, and how many seats it has. The driver is not a passenger.
+static int
+l_vehicles_passengers(lua_State *L)
+{
+	CVehicle *car = VehicleAt(L, 1);
+	lua_pushinteger(L, car->m_nNumPassengers);
+	lua_pushinteger(L, car->m_nNumMaxPassengers);
+	return 2;
+}
+
+// SET_CAR_HEAVY: three times the mass and five times the turn mass, which makes
+// the car move anything it meets and be moved by nothing. Off puts the model's
+// own handling back.
+static int
+l_vehicles_setheavy(lua_State *L)
+{
+	CVehicle *car = VehicleAt(L, 1);
+	if(lua_toboolean(L, 2)){
+		car->bIsHeavy = true;
+		car->m_fMass = 3.0f * car->pHandling->fMass;
+		car->m_fTurnMass = 5.0f * car->pHandling->fTurnMass;
+	}else{
+		car->bIsHeavy = false;
+		car->m_fMass = car->pHandling->fMass;
+		car->m_fTurnMass = car->pHandling->fTurnMass;
+	}
+	return 0;
+}
+
+// SET_CAR_DENSITY_MULTIPLIER: how much traffic the game spawns, as a factor of
+// the normal density. It is the population's number, not one car's.
+static int
+l_vehicles_setdensitymultiplier(lua_State *L)
+{
+	CCarCtrl::CarDensityMultiplier = (float)luaL_checknumber(L, 1);
+	return 0;
+}
+
 // Whether a handle still names a car. game.vehicle wraps a handle without
 // looking, and every call through the metatable raises when the car is gone, so
 // this is the question a table of handles kept across ticks has to ask first
@@ -211,6 +306,12 @@ OpenVehiclesAPI(lua_State *L)
 	static const luaL_Reg functions[] = {
 		{ "create",	l_vehicles_create },
 		{ "remove",	l_vehicles_remove },
+		{ "isDead",	l_vehicles_isdead },
+		{ "isStopped",	l_vehicles_isstopped },
+		{ "release",	l_vehicles_release },
+		{ "passengers",	l_vehicles_passengers },
+		{ "setHeavy",	l_vehicles_setheavy },
+		{ "setDensityMultiplier",	l_vehicles_setdensitymultiplier },
 		{ "exists",	l_vehicles_exists },
 		{ "list",	l_vehicles_list },
 		{ nil, nil }

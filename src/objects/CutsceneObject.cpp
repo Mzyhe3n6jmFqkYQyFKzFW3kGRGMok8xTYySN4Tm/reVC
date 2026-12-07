@@ -13,6 +13,10 @@
 #include "Timecycle.h"
 #include "CutsceneShadow.h"
 #include "CutsceneObject.h"
+#include "CutsceneMgr.h"
+#include "Directory.h"
+#include "FileMgr.h"
+#include "Streaming.h"
 #include "ModelIndices.h"
 #include "RpAnimBlend.h"
 
@@ -179,4 +183,131 @@ void
 CCutsceneObject::RemoveLighting(bool reset)
 {
 	CRenderer::RemoveVehiclePedLights(this, reset);
+}
+
+CCutsceneHead::CCutsceneHead(CObject *parent)
+{
+	m_pParentObject = parent;
+	m_pParentHead = nil;
+	m_bParentSkinned = false;
+
+	if(parent == nil || parent->GetClump() == nil){
+		debug("Cutscene head: the body has no clump\n");
+		return;
+	}
+
+	// A skinned body carries its head in the skin hierarchy, so the head bone
+	// matrix is all there is to follow and there is no separate head atomic to
+	// switch off. A plain clump has a "Shead" node whose atomic is hidden, the
+	// way the original game did it.
+	if(IsClumpSkinned(parent->GetClump())){
+		m_bParentSkinned = true;
+		debug("Cutscene head: the body is skinned, its own head stays visible\n");
+	}else if(AnimBlendFrameData *frame = RpAnimBlendClumpFindFrame(parent->GetClump(), "Shead")){
+		m_pParentHead = frame->frame;
+		if(RpAtomic *atomic = (RpAtomic*)GetFirstObject(m_pParentHead))
+			RpAtomicSetFlags(atomic, RpAtomicGetFlags(atomic) & ~rpATOMICRENDER);
+	}else{
+		debug("Cutscene head: the body has no Shead node\n");
+	}
+}
+
+// Puts the head where the body's head is. The 90 degrees about Y is the
+// original's correction for the head model's own axes.
+void
+CCutsceneHead::PlaceOnParentHead(void)
+{
+	if(m_pParentObject == nil)
+		return;
+
+	CMatrix rotateY;
+	rotateY.SetRotateY(HALFPI);
+
+	if(m_bParentSkinned){
+		RpHAnimHierarchy *hier = GetAnimHierarchyFromSkinClump(m_pParentObject->GetClump());
+		if(hier == nil)
+			return;
+		RwInt32 head = RpHAnimIDGetIndex(hier, BONE_head);
+		if(head < 0)
+			return;
+		GetMatrix() = CMatrix(&RpHAnimHierarchyGetMatrixArray(hier)[head]) * rotateY;
+	}else{
+		if(m_pParentHead == nil)
+			return;
+		GetMatrix() = CMatrix(RwFrameGetLTM(m_pParentHead)) * rotateY;
+	}
+	UpdateRwFrame();
+}
+
+void
+CCutsceneHead::ProcessControl(void)
+{
+	CPhysical::ProcessControl();
+	PlaceOnParentHead();
+
+	// the head plays a separate .anm through the skin hierarchy, not the
+	// cutscene's IFP, so its clock is advanced here
+	if(RpHAnimHierarchy *hier = GetAnimHierarchyFromSkinClump(GetClump()))
+		RpHAnimHierarchyAddAnimTime(hier, CTimer::GetTimeStepNonClippedInSeconds());
+}
+
+void
+CCutsceneHead::PreRender(void)
+{
+	PlaceOnParentHead();
+}
+
+void
+CCutsceneHead::Render(void)
+{
+	PlaceOnParentHead();
+	if(RpHAnimHierarchy *hier = GetAnimHierarchyFromSkinClump(GetClump()))
+		RpHAnimHierarchyUpdateMatrices(hier);
+	CObject::Render();
+}
+
+// Loads one face animation and plays it on the head's own hierarchy. The file
+// is <animName>.anm in CUTS.IMG, a separate file from the cutscene's IFP, so a
+// missing one is a note in the log rather than a crash.
+void
+CCutsceneHead::PlayAnimation(const char *animName)
+{
+	if(GetFirstAtomic(GetClump()) == nil){
+		debug("Cutscene head: no atomic for %s\n", animName);
+		return;
+	}
+
+	RpHAnimHierarchy *hier = GetAnimHierarchyFromSkinClump(GetClump());
+	if(hier == nil){
+		debug("Cutscene head: %s is not skinned, its animation cannot play\n", animName);
+		return;
+	}
+
+	char file[32];
+	sprintf(file, "%s.anm", animName);
+
+	uint32 offset, size;
+	if(CCutsceneMgr::ms_pCutsceneDir == nil || !CCutsceneMgr::ms_pCutsceneDir->FindItem(file, offset, size)){
+		debug("Cutscene head: CUTS.IMG has no %s\n", file);
+		return;
+	}
+
+	RwStream *stream = RwStreamOpen(rwSTREAMFILENAME, rwSTREAMREAD, "ANIM\\CUTS.IMG");
+	if(stream == nil){
+		debug("Cutscene head: cannot open ANIM\\CUTS.IMG\n");
+		return;
+	}
+
+	CStreaming::MakeSpaceFor(size << 11);
+	CStreaming::ImGonnaUseStreamingMemory();
+	RwStreamSkip(stream, offset << 11);
+	if(RwStreamFindChunk(stream, rwID_HANIMANIMATION, nil, nil)){
+		RpHAnimAnimation *anim = RpHAnimAnimationStreamRead(stream);
+		if(anim != nil){
+			RpHAnimHierarchySetCurrentAnim(hier, anim);
+			debug("Cutscene head: playing %s\n", file);
+		}
+	}
+	CStreaming::IHaveUsedStreamingMemory();
+	RwStreamClose(stream, nil);
 }

@@ -355,10 +355,51 @@ CCutsceneMgr::SetCutsceneAnimToLoop(const char* animName)
 	ms_cutsceneAssociations.GetAnimation(animName)->flags |= ASSOC_REPEAT;
 }
 
+// The head's animation is a file of its own, named after the cutscene and the
+// animation: INT_B and "TOMMY" is INT_B_TOMMY.anm.
+void
+CCutsceneMgr::SetHeadAnim(const char *animName, CObject *pObject)
+{
+	char name[CUTSCENENAMESIZE * 2];
+
+	sprintf(name, "%s_%s", ms_cutsceneName, animName);
+	debug("Give cutscene head anim %s\n", name);
+	((CCutsceneHead*)pObject)->PlayAnimation(name);
+}
+
+// A head is one more cutscene object: it is made from a body object and a
+// model, and goes into the same list CLEAR_CUTSCENE empties.
 CCutsceneHead *
 CCutsceneMgr::AddCutsceneHead(CObject *pObject, int modelId)
 {
-	return nil;
+	if(pObject == nil){
+		debug("AddCutsceneHead: there is no body to put a head on\n");
+		return nil;
+	}
+
+	CBaseModelInfo *pModelInfo = CModelInfo::GetModelInfo(modelId);
+	if(pModelInfo == nil){
+		debug("AddCutsceneHead: there is no model %d\n", modelId);
+		return nil;
+	}
+
+	uint8 type = pModelInfo->GetModelType();
+	if(type != MITYPE_CLUMP && type != MITYPE_PED && type != MITYPE_VEHICLE){
+		debug("AddCutsceneHead: %d is not a clump model\n", modelId);
+		return nil;
+	}
+
+	if(!CStreaming::HasModelLoaded(modelId)){
+		debug("AddCutsceneHead: model %d is not loaded\n", modelId);
+		return nil;
+	}
+
+	CCutsceneHead *pCutsceneHead = new CCutsceneHead(pObject);
+	pCutsceneHead->SetModelIndex(modelId);
+	CWorld::Add(pCutsceneHead);
+	ms_pCutsceneObjects[ms_numCutsceneObjs++] = pCutsceneHead;
+	debug("Created cutscene head %s\n", pModelInfo->GetModelName());
+	return pCutsceneHead;
 }
 
 void UpdateCutsceneObjectBoundingBox(RpClump* clump, int modelId)

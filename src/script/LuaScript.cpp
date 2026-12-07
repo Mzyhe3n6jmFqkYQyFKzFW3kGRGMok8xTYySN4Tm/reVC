@@ -16,6 +16,8 @@ extern "C" {
 //
 //   Script.drawSphere(handle, x, y, z, radius)
 //   Script.drawRect(rectangle)
+//   Script.clearSpace(x, y, z, entity)
+//   Script.highlightArea(id, x1, y1, x2, y2, z)
 //
 // A sphere is a trigger volume: the mission script watches whether something
 // is inside it, and the list of them is scripts/core/spheres.lua. This is only
@@ -23,6 +25,10 @@ extern "C" {
 // identified one by the address of the next command, so two spheres from
 // different commands never shared a marker; the handle the list hands out is
 // the same idea, a slot and a generation, and it is what goes here.
+//
+// clearSpace and highlightArea are the two things an area test does besides
+// testing: move the traffic out of the way of a mission entity, and draw the
+// ground indicator the script debugger shows for an area.
 
 static CVector
 Position(lua_State *L, int first)
@@ -123,6 +129,12 @@ l_script_removeped(lua_State *L)
 	return 0;
 }
 
+// CLEAR_SPACE: the engine's placement helper, which moves the traffic out of
+// the way of a mission entity about to be put down. It reads the entity's own
+// bound radius and colmodel on its first line, so there is nothing safe to pass
+// when the script does not say which entity it means: the call without one
+// does nothing. The entity is a ped, a vehicle or an object, as its userdata or
+// as its handle.
 static int
 l_script_clearspace(lua_State *L)
 {
@@ -130,7 +142,33 @@ l_script_clearspace(lua_State *L)
 	pos.x = (float)luaL_checknumber(L, 1);
 	pos.y = (float)luaL_checknumber(L, 2);
 	pos.z = (float)luaL_checknumber(L, 3);
-	CTheScripts::ClearSpaceForMissionEntity(pos, nil);
+
+	if(lua_isnoneornil(L, 4))
+		return 0;
+
+	CEntity *entity = LuaEntity(L, 4);
+	if(entity == nil)
+		return luaL_error(L, "script.clearSpace: %d is not an entity",
+		                  (int32)luaL_checkinteger(L, 4));
+	CTheScripts::ClearSpaceForMissionEntity(pos, entity);
+	return 0;
+}
+
+// IS_*_IN_AREA's debug flag: CTheScripts::HighlightImportantArea puts the
+// ground indicator where a mission wants the player. The byte code used the
+// script's own address as the id, so two areas never shared one; from Lua the
+// id is the caller's to choose (a sphere's handle, a number of its own). A z at
+// or below the map floor means the ground, which the engine does itself.
+static int
+l_script_highlightarea(lua_State *L)
+{
+	uint32 id = (uint32)luaL_checkinteger(L, 1);
+	float x1 = (float)luaL_checknumber(L, 2);
+	float y1 = (float)luaL_checknumber(L, 3);
+	float x2 = (float)luaL_checknumber(L, 4);
+	float y2 = (float)luaL_checknumber(L, 5);
+	float z = (float)luaL_optnumber(L, 6, (double)MAP_Z_LOW_LIMIT);
+	CTheScripts::HighlightImportantArea(id, x1, y1, x2, y2, z);
 	return 0;
 }
 
@@ -158,6 +196,7 @@ OpenScriptAPI(lua_State *L)
 		{ "drawSphere",		l_script_drawsphere },
 		{ "drawRect",		l_script_drawrect },
 		{ "clearSpace",		l_script_clearspace },
+		{ "highlightArea",	l_script_highlightarea },
 		{ "removePed",		l_script_removeped },
 		{ "enter",		l_script_enter },
 		{ "leave",		l_script_leave },

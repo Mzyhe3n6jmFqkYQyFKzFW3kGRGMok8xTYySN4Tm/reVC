@@ -62,6 +62,20 @@ function cutscene.nearClip(distance)
     cmd.SET_NEAR_CLIP(distance)
 end
 
+--- Takes the controls off a player and puts them out of harm's way for the
+--- cutscene: make_player_safe_for_cutscene. LOAD_CUTSCENE does it for player 0
+--- already; the opcode is for a cutscene that names the player itself.
+---@param player integer player slot, 0 in single player
+function cutscene.makePlayerSafe(player)
+    cmd.MAKE_PLAYER_SAFE_FOR_CUTSCENE(player)
+end
+
+--- Stops the cutscene's peds from casting the game's own shadows, for a set
+--- whose light a baked shadow would fight: disable_cutscene_shadows.
+function cutscene.disableShadows()
+    cmd.DISABLE_CUTSCENE_SHADOWS()
+end
+
 --- One object taking part in the cutscene: create it from a model, give it its
 --- animation, and hand back the handle the other cutscene opcodes take.
 ---
@@ -79,9 +93,79 @@ function cutscene.object(model, anim)
     return handle
 end
 
+--- Makes one of the cutscene's animations repeat instead of stopping at its
+--- end: set_cutscene_anim 'X' to_loop. It is named the way SET_CUTSCENE_ANIM
+--- names it, since it changes an animation a cutscene object already has.
+---@param anim string animation name in the cutscene's IFP
+function cutscene.loop(anim)
+    cmd.SET_CUTSCENE_ANIM_TO_LOOP(anim)
+end
+
+--- A head of its own for a cutscene object, for the case where the body is one
+--- model and the face another: create_cutscene_head. The opcodes take the body
+--- object first and the head model second, and hand back the head's handle.
+---
+--- The face does not animate out of the cutscene's IFP: SET_CUTSCENE_HEAD_ANIM
+--- loads <cutscene>_<anim>.anm out of CUTS.IMG, one file per face, which is why
+--- the animation is a method of its own here.
+---@param body integer handle of the cutscene object the head belongs to
+---@param model integer the head model, streamed like any other model
+---@param anim? string face animation name, e.g. "TOMMY" for INT_B_TOMMY.anm
+---@return integer handle
+function cutscene.head(body, model, anim)
+    local handle = cmd.CREATE_CUTSCENE_HEAD(body, model)
+    if anim ~= nil and handle ~= -1 then
+        cutscene.headAnim(handle, anim)
+    end
+    return handle
+end
+
+--- Gives a cutscene head its face animation: set_cutscene_head_anim. The
+--- engine looks for <cutscene>_<anim>.anm in CUTS.IMG and plays it on the
+--- head's own hierarchy, so it runs beside the body's animation.
+---@param handle integer a CREATE_CUTSCENE_HEAD handle
+---@param anim string face animation name
+function cutscene.headAnim(handle, anim)
+    cmd.SET_CUTSCENE_HEAD_ANIM(handle, anim)
+end
+
+--- Hangs a cutscene object off one bone of another, so it moves with the body:
+--- attach_cutscene_object_to_bone. The bone is a bone tag, 5 being the head.
+---@param object integer handle of the cutscene object being attached
+---@param body integer handle of the cutscene object it hangs from
+---@param bone integer bone tag, e.g. 5 for the head
+function cutscene.attachToBone(object, body, bone)
+    cmd.ATTACH_CUTSCENE_OBJECT_TO_BONE(object, body, bone)
+end
+
+--- Hangs a cutscene object off a named frame of another object, for a body that
+--- is a plain clump rather than a skinned one:
+--- attach_cutscene_object_to_component.
+---@param object integer handle of the cutscene object being attached
+---@param body integer handle of the object it hangs from
+---@param frame string frame name in the body's clump
+function cutscene.attachToComponent(object, body, frame)
+    cmd.ATTACH_CUTSCENE_OBJECT_TO_COMPONENT(object, body, frame)
+end
+
+--- Hangs a cutscene object off a vehicle, for the shots where something is
+--- carried by a car: attach_cutscene_object_to_vehicle.
+---@param object integer handle of the cutscene object being attached
+---@param vehicle integer vehicle handle
+function cutscene.attachToVehicle(object, vehicle)
+    cmd.ATTACH_CUTSCENE_OBJECT_TO_VEHICLE(object, vehicle)
+end
+
 --- Starts the camera spline and the animations: start_cutscene.
 function cutscene.start()
     cmd.START_CUTSCENE()
+end
+
+--- Marks where the cutscene starts, for the builds whose streaming budget is
+--- told what the sequence will need: mark_cutscene_start. The PC build has no
+--- body for it, so it costs nothing here.
+function cutscene.markStart()
+    cmd.MARK_CUTSCENE_START()
 end
 
 --- The cutscene's clock, in milliseconds since it started. This is the value
@@ -96,6 +180,14 @@ end
 ---@return boolean
 function cutscene.finished()
     return cmd.HAS_CUTSCENE_FINISHED()
+end
+
+--- Whether the player skipped this cutscene: was_cutscene_skipped. The next
+--- LOAD_CUTSCENE clears the flag, so a mission reads it before it starts the
+--- next one.
+---@return boolean
+function cutscene.skipped()
+    return cmd.WAS_CUTSCENE_SKIPPED()
 end
 
 --- Waits until the cutscene's clock reaches a mark, replacing the byte code's
@@ -126,6 +218,25 @@ end
 --- Empties the subtitles on screen, the clear_prints a cutscene ends with.
 function cutscene.clearPrints()
     cmd.CLEAR_PRINTS()
+end
+
+--- The end mark of a cutscene, the other half of markStart: mark_cutscene_end.
+--- A no-op on PC, where only the mobile builds have a body for it.
+function cutscene.markEnd()
+    cmd.MARK_CUTSCENE_END()
+end
+
+--- The mobile builds' scrolling pass over the cutscene's objects, run between
+--- the two marks. A no-op on PC.
+function cutscene.scroll()
+    cmd.CUTSCENE_SCROLL()
+end
+
+--- Empties the world for a cutscene that needs all of it: every ped and vehicle
+--- that can be deleted goes, collision is dropped and streaming stops until
+--- CLEAR_CUTSCENE puts the world back. remove_everything_for_huge_cutscene.
+function cutscene.removeEverything()
+    cmd.REMOVE_EVERYTHING_FOR_HUGE_CUTSCENE()
 end
 
 --- Deletes every object the cutscene created, drops the animation file, stops

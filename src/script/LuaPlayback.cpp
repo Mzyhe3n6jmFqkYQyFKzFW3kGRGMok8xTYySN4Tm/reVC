@@ -19,6 +19,10 @@ extern "C" {
 //   Playback.behindPlayer()
 //   Playback.restoreJumpcut()
 //
+//   camera.shake(force)
+//   camera.shakeAt(force, x, y, z)
+//   if camera.sphereVisible(x, y, z, radius) then ... end
+//
 // These are the pieces a cutscene is made of, and they used to be opcodes with
 // their arguments in slots. The dialogue itself (a subtitle and its sound) is
 // core/playback.lua on top of these and Audio.
@@ -99,6 +103,47 @@ l_playback_restorejumpcut(lua_State *L)
 	return 0;
 }
 
+// --------------------------------------------------------------------- camera
+//
+// The camera as its own table, so a script can shake it or ask it what it can
+// see without going through playback. The two shakes are the byte code's:
+// SHAKE_CAM shakes the whole view, SHAKE_CAM_WITH_POINT shakes it as if the
+// force came from a place. The force is what the opcode took, thousandths of
+// the engine's own, so the argument is the number a script writes down.
+
+static int
+l_camera_shake(lua_State *L)
+{
+	CamShakeNoPos(&TheCamera, (float)luaL_checknumber(L, 1) / 1000.0f);
+	return 0;
+}
+
+static int
+l_camera_shakeat(lua_State *L)
+{
+	float force = (float)luaL_checknumber(L, 1);
+	float x = (float)luaL_checknumber(L, 2);
+	float y = (float)luaL_checknumber(L, 3);
+	float z = (float)luaL_checknumber(L, 4);
+	TheCamera.CamShake(force / 1000.0f, x, y, z);
+	return 0;
+}
+
+// IS_POINT_ON_SCREEN: whether a sphere at that place and size is in the view.
+// A z at or below the map floor means the ground here, as it did in the opcode.
+static int
+l_camera_spherevisible(lua_State *L)
+{
+	CVector pos((float)luaL_checknumber(L, 1),
+	            (float)luaL_checknumber(L, 2),
+	            (float)luaL_checknumber(L, 3));
+	float radius = (float)luaL_checknumber(L, 4);
+	if(pos.z <= MAP_Z_LOW_LIMIT)
+		pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
+	lua_pushboolean(L, TheCamera.IsSphereVisible(pos, radius));
+	return 1;
+}
+
 void
 OpenPlaybackAPI(lua_State *L)
 {
@@ -117,4 +162,12 @@ OpenPlaybackAPI(lua_State *L)
 	lua_newtable(L);
 	luaL_setfuncs(L, functions, 0);
 	lua_setglobal(L, "playback");
+
+	// The camera's own calls. The table is made here so the opcode layer (which
+	// fills the names a module is still missing) finds it and leaves these.
+	lua_newtable(L);
+	lua_pushcfunction(L, l_camera_shake); lua_setfield(L, -2, "shake");
+	lua_pushcfunction(L, l_camera_shakeat); lua_setfield(L, -2, "shakeAt");
+	lua_pushcfunction(L, l_camera_spherevisible); lua_setfield(L, -2, "sphereVisible");
+	lua_setglobal(L, "camera");
 }

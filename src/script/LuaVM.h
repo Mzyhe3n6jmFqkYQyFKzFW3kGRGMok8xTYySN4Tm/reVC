@@ -2,6 +2,14 @@
 #define __GTA_LUAVM_H__
 
 struct lua_State;
+struct CEntity;
+
+// The metatable names of the entity userdata the object API hands out
+// (LuaAPI.cpp). They are here because more than one module reads one: a call
+// that takes any of the three kinds asks a userdata which pool it belongs to.
+#define LUA_VEHICLE	"GTA.Vehicle"
+#define LUA_PED		"GTA.Ped"
+#define LUA_OBJECT	"GTA.Object"
 
 // The script system: a Lua state that can only see what we hand it.
 //
@@ -11,6 +19,11 @@ struct lua_State;
 // cap and an instruction budget keep a bad script from taking the game with it.
 // Registers the engine functions the scripts can see (LuaAPI.cpp).
 void OpenGameAPI(lua_State *L);
+
+// The entity a handle or the userdata around one names, or nil. A userdata says
+// which pool it belongs to; a bare number is looked up in the ped pool first,
+// then the vehicles, then the objects (LuaAPI.cpp).
+CEntity *LuaEntity(lua_State *L, int index);
 // Registers Cmd.*: the SCM opcodes as Lua commands (LuaOpcodes.cpp).
 void OpenOpcodeAPI(lua_State *L);
 // The engine modules the opcodes are made of (LuaRadar.cpp, ...).

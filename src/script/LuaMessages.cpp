@@ -14,8 +14,10 @@ extern "C" {
 // Messages: the text the script puts on screen, as Lua.
 //
 //   Messages.print(key, time, pos)
+//   Messages.printSoon(key, time, pos)
 //   Messages.printBig(key, time, pos)
 //   Messages.printWithNumber(key, time, pos, n1, ...)
+//   Messages.printWithNumberJump(key, time, pos, n1, ...)
 //
 // The key is a GXT name, not a string of text: the game owns the wording and
 // the language, and the scripts only name it.
@@ -51,6 +53,17 @@ l_messages_printbig(lua_State *L)
 	return 0;
 }
 
+// PRINT_SOON: the message waits for the ones already on screen instead of
+// replacing them. The opcode's own case is commented out in the switch; this is
+// what it was, CMessages::AddMessageSoon.
+static int
+l_messages_printsoon(lua_State *L)
+{
+	CMessages::AddMessageSoon(Key(L, 1), (uint32)luaL_checkinteger(L, 2),
+	                          (uint16)luaL_checkinteger(L, 3));
+	return 0;
+}
+
 static int
 l_messages_printbigjump(lua_State *L)
 {
@@ -78,6 +91,21 @@ l_messages_printnumber(lua_State *L)
 	                                (uint16)luaL_checkinteger(L, 3),
 	                                numbers[0], numbers[1], numbers[2],
 	                                numbers[3], numbers[4], numbers[5]);
+	return 0;
+}
+
+// PRINT_WITH_NUMBER_NOW: the numbered message, replacing what is showing rather
+// than waiting its turn. Same argument order as printWithNumber: the key, how
+// long it stays, the style, and then the numbers the placeholders take.
+static int
+l_messages_printnumberjump(lua_State *L)
+{
+	int32 numbers[6];
+	ReadNumbers(L, 4, numbers);
+	CMessages::AddMessageJumpQWithNumber(Key(L, 1), (uint32)luaL_checkinteger(L, 2),
+	                                     (uint16)luaL_checkinteger(L, 3),
+	                                     numbers[0], numbers[1], numbers[2],
+	                                     numbers[3], numbers[4], numbers[5]);
 	return 0;
 }
 
@@ -272,9 +300,11 @@ OpenMessagesAPI(lua_State *L)
 	static const luaL_Reg functions[] = {
 		{ "print",		l_messages_print },
 		{ "printJump",		l_messages_printjump },
+		{ "printSoon",		l_messages_printsoon },
 		{ "printBig",		l_messages_printbig },
 		{ "printBigJump",	l_messages_printbigjump },
 		{ "printWithNumber",	l_messages_printnumber },
+		{ "printWithNumberJump",	l_messages_printnumberjump },
 		{ "printBigWithNumber",	l_messages_printbignumber },
 		{ "clear",		l_messages_clear },
 		{ "clearSmall",		l_messages_clearsmall },

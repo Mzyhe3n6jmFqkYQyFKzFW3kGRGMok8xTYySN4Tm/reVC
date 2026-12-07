@@ -6,14 +6,19 @@
 #include "luaconsole.h"
 #include "ModelInfo.h"
 #include "ModelRegistry.h"
+#include "Object.h"
+#include "Pad.h"
+#include "PathFind.h"
 #include "Ped.h"
 #include "PlayerPed.h"
 #include "Pools.h"
+#include "Script.h"
 #include "Streaming.h"
 #include "Vehicle.h"
 #include "Automobile.h"
 #include "Bike.h"
 #include "Boat.h"
+#include "CarCtrl.h"
 #include "Clock.h"
 #include "Weather.h"
 #include "World.h"
@@ -36,10 +41,9 @@ extern "C" {
 //
 // One method here is one C++ call. The opcode layer (Cmd.*) exists only so
 // converted SCM keeps behaving the same; new scripts use these.
-
-#define LUA_VEHICLE	"GTA.Vehicle"
-#define LUA_PED		"GTA.Ped"
-#define LUA_OBJECT	"GTA.Object"
+//
+// The metatable names of the three entity kinds are in LuaVM.h: LuaScript.cpp
+// reads them too, for the calls that take any of the three.
 
 static void
 PushVector(lua_State *L, const CVector &v)
@@ -63,6 +67,17 @@ CheckVector(lua_State *L, int index)
 	float y = (float)luaL_checknumber(L, index + 1);
 	float z = (float)luaL_checknumber(L, index + 2);
 	return CVector(x, y, z);
+}
+
+// One number field of a table, with the fallback a script's own table had for
+// the field it left out.
+static float
+TableNumber(lua_State *L, int table, const char *name, float fallback)
+{
+	lua_getfield(L, table, name);
+	float value = lua_isnumber(L, -1) ? (float)lua_tonumber(L, -1) : fallback;
+	lua_pop(L, 1);
+	return value;
 }
 
 // ---------------------------------------------------------------- vehicles
@@ -298,6 +313,41 @@ l_ped_setheading(lua_State *L)
 	return 0;
 }
 
+// The opcode for a heading sets the rotation the ped is turning to as well as
+// the heading itself; a ped that only got SetHeading keeps its old turn and
+// snaps back over the next frames. A script that means "face this way now"
+// wants both.
+static int
+l_ped_setrotation(lua_State *L)
+{
+	CPed *ped = ToPed(L, 1);
+	float heading = (float)luaL_checknumber(L, 2);
+	ped->m_fRotationCur = heading;
+	ped->m_fRotationDest = heading;
+	ped->SetHeading(heading);
+	return 0;
+}
+
+// SET_CHAR_HEALTH with zero is not "health is zero", it is the opcode's way of
+// killing a character: in a car the ped is SetDead and flagged for destruction,
+// on foot SetDie. Two names, so a script says which it means.
+static int
+l_ped_setdead(lua_State *L)
+{
+	CPed *ped = ToPed(L, 1);
+	ped->SetDead();
+	if(!ped->IsPlayer())
+		ped->FlagToDestroyWhenNextProcessed();
+	return 0;
+}
+
+static int
+l_ped_setdie(lua_State *L)
+{
+	ToPed(L, 1)->SetDie();
+	return 0;
+}
+
 static int
 l_ped_health(lua_State *L)
 {
@@ -376,6 +426,137 @@ l_ped_wanted(lua_State *L)
 	return 0;
 }
 
+// ------------------------------------------------------------------- objects
+
+// An object is the third kind of handle a script keeps, and it is wrapped the
+// same way a ped and a vehicle are: game.object(handle) makes the userdata and
+// the handle is resolved on every call, so an object that has been deleted
+// cannot be used through a stale one.
+static CObject *
+ToObject(lua_State *L, int index)
+{
+	LuaHandle *h = (LuaHandle*)luaL_checkudata(L, index, LUA_OBJECT);
+	CObject *obj = CPools::GetObjectPool()->GetSlot(h->handle >> 8);
+	if(obj == nil || CPools::GetObjectPool()->GetIndex(obj) != h->handle)
+		luaL_error(L, "object handle %d is gone", h->handle);
+	return obj;
+}
+
+static int l_obj_gc(lua_State *L) { (void)L; return 0; }
+
+static int
+l_obj_pos(lua_State *L)
+{
+	PushVector(L, ToObject(L, 1)->GetPosition());
+	return 1;
+}
+
+// SET_OBJECT_COORDINATES: a z at or below the map floor means the ground here,
+// then the object is put there and the traffic around it is pushed aside. The
+// teleport itself takes it out of the world, moves its matrix and puts it back.
+static int
+l_obj_setpos(lua_State *L)
+{
+	CObject *obj = ToObject(L, 1);
+	CVector pos = CheckVector(L, 2);
+	if(pos.z <= MAP_Z_LOW_LIMIT)
+		pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
+	obj->Teleport(pos);
+	CTheScripts::ClearSpaceForMissionEntity(pos, obj);
+	return 0;
+}
+
+static int
+l_obj_heading(lua_State *L)
+{
+	lua_pushnumber(L, ToObject(L, 1)->GetForward().Heading());
+	return 1;
+}
+
+// SET_OBJECT_HEADING in radians, the unit the rest of this API uses: the opcode
+// took degrees and converted them, the object is taken out of the world while
+// its matrix turns so the render and the collision box agree afterwards.
+static int
+l_obj_setheading(lua_State *L)
+{
+	CObject *obj = ToObject(L, 1);
+	float heading = (float)luaL_checknumber(L, 2);
+	CWorld::Remove(obj);
+	obj->SetHeading(heading);
+	obj->GetMatrix().UpdateRW();
+	obj->UpdateRwFrame();
+	CWorld::Add(obj);
+	return 0;
+}
+
+// SET_OBJECT_VELOCITY: metres per second, the unit a script writes down; the
+// engine's own speed is per tick per game speed, so it converts.
+static int
+l_obj_setvelocity(lua_State *L)
+{
+	CObject *obj = ToObject(L, 1);
+	obj->SetMoveSpeed(CheckVector(L, 2) * METERS_PER_SECOND_TO_GAME_SPEED);
+	return 0;
+}
+
+// SET_OBJECT_COLLISION: whether the object takes part in collision at all.
+static int
+l_obj_setcollision(lua_State *L)
+{
+	ToObject(L, 1)->bUsesCollision = lua_toboolean(L, 2) != 0;
+	return 0;
+}
+
+static int
+l_obj_visible(lua_State *L)
+{
+	lua_pushboolean(L, ToObject(L, 1)->bIsVisible != 0);
+	return 1;
+}
+
+static int
+l_obj_setvisible(lua_State *L)
+{
+	ToObject(L, 1)->bIsVisible = lua_toboolean(L, 2) != 0;
+	return 0;
+}
+
+// HAS_OBJECT_BEEN_DAMAGED: the two ways the engine shows an object hit - the
+// damaged model swap, or being hidden by a script - are the whole answer.
+static int
+l_obj_damaged(lua_State *L)
+{
+	CObject *obj = ToObject(L, 1);
+	lua_pushboolean(L, obj->bRenderDamaged || !obj->bIsVisible);
+	return 1;
+}
+
+// The entity a handle or the userdata around one names, or nil. A userdata says
+// which pool it belongs to; a bare number is looked up in the ped pool first,
+// then the vehicles and the objects, which only matters when two pools hold the
+// same number (a userdata is the unambiguous form).
+CEntity *
+LuaEntity(lua_State *L, int index)
+{
+	if(luaL_testudata(L, index, LUA_PED) != nil)
+		return ToPed(L, index);
+	if(luaL_testudata(L, index, LUA_VEHICLE) != nil)
+		return ToVehicle(L, index);
+	if(luaL_testudata(L, index, LUA_OBJECT) != nil)
+		return ToObject(L, index);
+
+	int32 handle = (int32)luaL_checkinteger(L, index);
+	if(handle < 0)
+		return nil;
+	CPed *ped = CPools::GetPedPool()->GetAt(handle);
+	if(ped != nil)
+		return ped;
+	CVehicle *veh = CPools::GetVehiclePool()->GetAt(handle);
+	if(veh != nil)
+		return veh;
+	return CPools::GetObjectPool()->GetAt(handle);
+}
+
 // -------------------------------------------------------------------- world
 
 static int
@@ -384,6 +565,48 @@ l_world_groundz(lua_State *L)
 	lua_pushnumber(L, CWorld::FindGroundZForCoord((float)luaL_checknumber(L, 1),
 	                                             (float)luaL_checknumber(L, 2)));
 	return 1;
+}
+
+// One corner of an area, read either as six numbers or as the fields of one
+// table: SWITCH_ROADS_ON/OFF and the other box opcodes take the corners in
+// either order, so nothing here insists on the low one first.
+static void
+ReadArea(lua_State *L, int first, float *x1, float *y1, float *z1,
+         float *x2, float *y2, float *z2)
+{
+	if(lua_istable(L, first)){
+		*x1 = TableNumber(L, first, "x1", 0.0f);
+		*y1 = TableNumber(L, first, "y1", 0.0f);
+		*z1 = TableNumber(L, first, "z1", 0.0f);
+		*x2 = TableNumber(L, first, "x2", 0.0f);
+		*y2 = TableNumber(L, first, "y2", 0.0f);
+		*z2 = TableNumber(L, first, "z2", 0.0f);
+		return;
+	}
+	*x1 = (float)luaL_checknumber(L, first);
+	*y1 = (float)luaL_checknumber(L, first + 1);
+	*z1 = (float)luaL_checknumber(L, first + 2);
+	*x2 = (float)luaL_checknumber(L, first + 3);
+	*y2 = (float)luaL_checknumber(L, first + 4);
+	*z2 = (float)luaL_checknumber(L, first + 5);
+}
+
+// SWITCH_ROADS_ON and SWITCH_ROADS_OFF are one call with the flag the other
+// way round: the road nodes in the box stop carrying traffic, or start again.
+// The two opcodes sorted their corners themselves; so does this.
+static int
+l_world_switchroads(lua_State *L)
+{
+	float x1, y1, z1, x2, y2, z2;
+	ReadArea(L, 1, &x1, &y1, &z1, &x2, &y2, &z2);
+	bool off = lua_toboolean(L, lua_istable(L, 1) ? 2 : 7) != 0;
+
+	if(x1 > x2){ float t = x1; x1 = x2; x2 = t; }
+	if(y1 > y2){ float t = y1; y1 = y2; y2 = t; }
+	if(z1 > z2){ float t = z1; z1 = z2; z2 = t; }
+
+	ThePaths.SwitchRoadsOffInArea(x1, x2, y1, y2, z1, z2, off);
+	return 0;
 }
 
 // ---------------------------------------------------------------- streaming
@@ -481,6 +704,10 @@ l_game_handle(lua_State *L)
 		lua_pushinteger(L, CPools::GetPedPool()->GetIndex(ToPed(L, 1)));
 		return 1;
 	}
+	if(luaL_testudata(L, 1, LUA_OBJECT) != nil){
+		lua_pushinteger(L, CPools::GetObjectPool()->GetIndex(ToObject(L, 1)));
+		return 1;
+	}
 	lua_pushnil(L);
 	return 1;
 }
@@ -500,6 +727,16 @@ l_game_ped(lua_State *L)
 	LuaHandle *h = (LuaHandle*)lua_newuserdatauv(L, sizeof(LuaHandle), 0);
 	h->handle = (int32)luaL_checkinteger(L, 1);
 	luaL_setmetatable(L, LUA_PED);
+	return 1;
+}
+
+// game.object(handle): the third entity kind, wrapped like a ped and a vehicle.
+static int
+l_game_object(lua_State *L)
+{
+	LuaHandle *h = (LuaHandle*)lua_newuserdatauv(L, sizeof(LuaHandle), 0);
+	h->handle = (int32)luaL_checkinteger(L, 1);
+	luaL_setmetatable(L, LUA_OBJECT);
 	return 1;
 }
 
@@ -580,6 +817,51 @@ l_game_timestep(lua_State *L)
 {
 	lua_pushnumber(L, CTimer::GetTimeStep());
 	return 1;
+}
+
+// GET_GAME_TIMER's number: milliseconds since the game started, counting
+// through a load. The generated shell of that name is this opcode; this is what
+// the clock is called outside the opcode table.
+static int
+l_game_timer(lua_State *L)
+{
+	lua_pushinteger(L, CTimer::GetTimeInMilliseconds());
+	return 1;
+}
+
+// The angle of a 2D vector, in radians: what the turned-to-face commands and
+// the heading arithmetic use.
+static int
+l_game_atanofxy(lua_State *L)
+{
+	lua_pushnumber(L, CGeneral::GetATanOfXY((float)luaL_checknumber(L, 1),
+	                                        (float)luaL_checknumber(L, 2)));
+	return 1;
+}
+
+// GENERATE_RANDOM_INT's FIX_BUGS body: a whole number from low to high, drawn
+// from the game's own stream. game.randomInt is the bare draw (0..32767), which
+// is the unfixed body; a script that means the range says so.
+//
+// The opcode GENERATE_RANDOM_INT_IN_RANGE is the same call with the range given
+// by the script, so it is registered under its own generated name as well and
+// that shell goes away with it.
+static int
+l_game_randomintinrange(lua_State *L)
+{
+	int32 low = (int32)luaL_checkinteger(L, 1);
+	int32 high = (int32)luaL_checkinteger(L, 2);
+	lua_pushinteger(L, CGeneral::GetRandomNumberInRange(low, high));
+	return 1;
+}
+
+// DEBUG_ON and DEBUG_OFF: the script debugger's own flag, which the engine
+// clears at the start of every frame and which the game logic draws by.
+static int
+l_game_setdebugdraw(lua_State *L)
+{
+	CTheScripts::DbgFlag = lua_toboolean(L, 1) != 0;
+	return 0;
 }
 
 
@@ -719,6 +1001,117 @@ l_game_selectedstory(lua_State *L)
 	return 1;
 }
 
+// --------------------------------------------------------------------- input
+//
+// The pad questions, as Lua: what a button or stick did this frame, and the
+// three answers a mission asks about the pad itself.
+//
+//   input.isButtonPressed(player, key)   IS_BUTTON_PRESSED
+//   input.getPadState(player, key)       GET_PAD_STATE
+//   input.hasPadInHands()                HAS_PAD_IN_HANDS
+//   input.isPressingHorn(player)         IS_PLAYER_PRESSING_HORN
+//   input.applyBrakes(player, on)        APPLY_BRAKES_TO_PLAYERS_CAR
+//   input.isAffectedByController()       whether the last input came from a pad
+//
+// The key numbers are the byte code's own (0 left stick X, 1 left stick Y, ...
+// 16 cross, 17 circle); the table is the one CRunningScript::GetPadState reads,
+// which is a member of a script object and so cannot be called from here.
+
+static CPad *
+PadAt(lua_State *L, int index)
+{
+	int32 pad = (int32)luaL_checkinteger(L, index);
+	if(pad < 0 || pad >= NUMPLAYERS)
+		luaL_error(L, "input: %d is not a player slot", pad);
+	return CPad::GetPad(pad);
+}
+
+static int16
+PadValue(CPad *pad, int32 key)
+{
+	switch(key){
+	case 0: return pad->NewState.LeftStickX;
+	case 1: return pad->NewState.LeftStickY;
+	case 2: return pad->NewState.RightStickX;
+	case 3: return pad->NewState.RightStickY;
+	case 4: return pad->NewState.LeftShoulder1;
+	case 5: return pad->NewState.LeftShoulder2;
+	case 6: return pad->NewState.RightShoulder1;
+	case 7: return pad->NewState.RightShoulder2;
+	case 8: return pad->NewState.DPadUp;
+	case 9: return pad->NewState.DPadDown;
+	case 10: return pad->NewState.DPadLeft;
+	case 11: return pad->NewState.DPadRight;
+	case 12: return pad->NewState.Start;
+	case 13: return pad->NewState.Select;
+	case 14: return pad->NewState.Square;
+	case 15: return pad->NewState.Triangle;
+	case 16: return pad->NewState.Cross;
+	case 17: return pad->NewState.Circle;
+	case 18: return pad->NewState.LeftShock;
+	case 19: return pad->NewState.RightShock;
+	default: break;
+	}
+	return 0;
+}
+
+static int
+l_input_isbuttonpressed(lua_State *L)
+{
+	CPad *pad = PadAt(L, 1);
+	int32 key = (int32)luaL_checkinteger(L, 2);
+	lua_pushboolean(L, PadValue(pad, key) != 0);
+	return 1;
+}
+
+static int
+l_input_getpadstate(lua_State *L)
+{
+	CPad *pad = PadAt(L, 1);
+	int32 key = (int32)luaL_checkinteger(L, 2);
+	lua_pushinteger(L, PadValue(pad, key));
+	return 1;
+}
+
+// HAS_PAD_IN_HANDS: the pad is the one being used, not the keyboard and mouse.
+static int
+l_input_haspadinhands(lua_State *L)
+{
+	(void)L;
+	lua_pushboolean(L, CPad::GetPad(0)->IsAffectedByController);
+	return 1;
+}
+
+// IS_PLAYER_PRESSING_HORN: he is driving, and the horn is down.
+static int
+l_input_ispressinghorn(lua_State *L)
+{
+	CPad *pad = PadAt(L, 1);
+	CPlayerInfo *info = &CWorld::Players[(int32)luaL_checkinteger(L, 1)];
+	lua_pushboolean(L, info->m_pPed != nil
+	                   && info->m_pPed->GetPedState() == PED_DRIVING
+	                   && pad->GetHorn());
+	return 1;
+}
+
+// APPLY_BRAKES_TO_PLAYERS_CAR: the handbrake, put on by a script.
+static int
+l_input_applybrakes(lua_State *L)
+{
+	PadAt(L, 1)->bApplyBrakes = lua_toboolean(L, 2) != 0;
+	return 0;
+}
+
+// Whether the last input came from a controller at all: what the game asks
+// before it reads a pad's analogue sticks.
+static int
+l_input_isaffectedbycontroller(lua_State *L)
+{
+	(void)L;
+	lua_pushboolean(L, CPad::GetPad(0)->IsAffectedByController);
+	return 1;
+}
+
 void
 OpenGameAPI(lua_State *L)
 {
@@ -757,6 +1150,9 @@ OpenGameAPI(lua_State *L)
 		{ "setPosition",	l_ped_setpos },
 		{ "getHeading",		l_ped_heading },
 		{ "setHeading",		l_ped_setheading },
+		{ "setRotation",	l_ped_setrotation },
+		{ "setDead",		l_ped_setdead },
+		{ "setDie",		l_ped_setdie },
 		{ "getHealth",		l_ped_health },
 		{ "setHealth",		l_ped_sethealth },
 		{ "getArmour",		l_ped_armour },
@@ -774,6 +1170,25 @@ OpenGameAPI(lua_State *L)
 	lua_setfield(L, -2, "__index");
 	lua_pop(L, 1);
 
+	static const luaL_Reg object[] = {
+		{ "__gc",		l_obj_gc },
+		{ "getPosition",	l_obj_pos },
+		{ "setPosition",	l_obj_setpos },
+		{ "getHeading",		l_obj_heading },
+		{ "setHeading",		l_obj_setheading },
+		{ "setVelocity",	l_obj_setvelocity },
+		{ "setCollision",	l_obj_setcollision },
+		{ "isVisible",		l_obj_visible },
+		{ "setVisible",		l_obj_setvisible },
+		{ "hasBeenDamaged",	l_obj_damaged },
+		{ nil, nil }
+	};
+	luaL_newmetatable(L, LUA_OBJECT);
+	lua_newtable(L);
+	luaL_setfuncs(L, object, 0);
+	lua_setfield(L, -2, "__index");
+	lua_pop(L, 1);
+
 	lua_newtable(L);	// Game
 	#define REG(name, func) do { lua_pushcfunction(L, func); lua_setfield(L, -2, name); } while(0)
 	REG("player",			l_game_player);
@@ -781,6 +1196,7 @@ OpenGameAPI(lua_State *L)
 	REG("vehicle",			l_game_vehicle);
 	REG("handle",			l_game_handle);
 	REG("ped",			l_game_ped);
+	REG("object",			l_game_object);
 	REG("getClock",			l_game_clock);
 	REG("setClock",			l_game_setclock);
 	REG("weather",			l_game_weather);
@@ -788,7 +1204,12 @@ OpenGameAPI(lua_State *L)
 	REG("modelName",		l_game_modelname);
 	REG("randomInt",		l_game_randomint);
 	REG("randomFloat",		l_game_randomfloat);
+	REG("randomIntInRange",		l_game_randomintinrange);
+	REG("generateRandomIntInRange",	l_game_randomintinrange);
+	REG("timer",			l_game_timer);
 	REG("timeStep",			l_game_timestep);
+	REG("atanOfXY",			l_game_atanofxy);
+	REG("setDebugDraw",		l_game_setdebugdraw);
 	REG("eval",			l_game_eval);
 	REG("clearConsole",		l_game_clearconsole);
 	REG("reloadScripts",		l_game_reloadscripts);
@@ -807,6 +1228,7 @@ OpenGameAPI(lua_State *L)
 
 	lua_newtable(L);	// Game.world
 	lua_pushcfunction(L, l_world_groundz); lua_setfield(L, -2, "groundZ");
+	lua_pushcfunction(L, l_world_switchroads); lua_setfield(L, -2, "switchRoads");
 	lua_setfield(L, -2, "world");
 
 	lua_newtable(L);	// Game.streaming
@@ -817,6 +1239,15 @@ OpenGameAPI(lua_State *L)
 	#undef REG
 
 	lua_setglobal(L, "game");
+
+	lua_newtable(L);	// Input
+	lua_pushcfunction(L, l_input_isbuttonpressed); lua_setfield(L, -2, "isButtonPressed");
+	lua_pushcfunction(L, l_input_getpadstate); lua_setfield(L, -2, "getPadState");
+	lua_pushcfunction(L, l_input_haspadinhands); lua_setfield(L, -2, "hasPadInHands");
+	lua_pushcfunction(L, l_input_ispressinghorn); lua_setfield(L, -2, "isPressingHorn");
+	lua_pushcfunction(L, l_input_applybrakes); lua_setfield(L, -2, "applyBrakes");
+	lua_pushcfunction(L, l_input_isaffectedbycontroller); lua_setfield(L, -2, "isAffectedByController");
+	lua_setglobal(L, "input");
 
 	// the engine modules, which is what the opcodes are made of
 	OpenRadarAPI(L);

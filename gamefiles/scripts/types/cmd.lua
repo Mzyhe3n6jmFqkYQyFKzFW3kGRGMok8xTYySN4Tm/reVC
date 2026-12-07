@@ -4601,6 +4601,7 @@ function cmd.START_CUTSCENE() end
 function cmd.GET_CUTSCENE_TIME() end
 
 -- HAS_CUTSCENE_FINISHED
+---@return boolean
 function cmd.HAS_CUTSCENE_FINISHED() end
 
 -- CLEAR_CUTSCENE

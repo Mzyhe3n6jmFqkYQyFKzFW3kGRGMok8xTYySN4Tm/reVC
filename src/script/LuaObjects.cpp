@@ -20,12 +20,17 @@ extern "C" {
 //
 //   local handle = Objects.create(model, x, y, z, heading?)
 //   Objects.remove(handle)
+//   Objects.release(handle)          -- leave it to the engine's debris cleanup
 //   local list = Objects.list()
 //
 // The model is the script's own id, so the same value CREATE_OBJECT took works
 // here. The y/z placement is the opcode's: a z at or below the map floor means
 // the ground, and the model's own base offset is added so it sits on it. The
 // heading is for a load, which puts an object back the way it was.
+//
+// The object itself, once a script has one, is game.object(handle): position,
+// heading, velocity, collision and visibility are its own methods, the way a
+// vehicle's are.
 //
 // list is what a save writes: every object a script made. GAME_OBJECT is the
 // map's (and the engine's temporary debris is TEMP_OBJECT), and a pickup is the
@@ -94,6 +99,22 @@ l_objects_remove(lua_State *L)
 	return 0;
 }
 
+// MARK_OBJECT_AS_NO_LONGER_NEEDED: the object stops being a mission's and
+// becomes temporary debris with the engine's own long end-of-life time, so it
+// is cleaned up with the rest of the debris rather than kept alive. A handle
+// that is already gone releases nothing and is not an error, as the opcode had
+// it, and the cleanup entry goes either way.
+static int
+l_objects_release(lua_State *L)
+{
+	int32 handle = (int32)luaL_checkinteger(L, 1);
+	CObject *obj = handle >= 0 ? CPools::GetObjectPool()->GetAt(handle) : nil;
+	CTheScripts::CleanUpThisObject(obj);
+	if(CScriptThreads::CurrentIsMission())
+		CTheScripts::MissionCleanUp.RemoveEntityFromList(handle, CLEANUP_OBJECT);
+	return 0;
+}
+
 // One record per object a script made, for the save to write and put back. An
 // object has no health to keep: the model's own collision and the flags around
 // it are not something a script sets through these bindings.
@@ -126,6 +147,7 @@ OpenObjectsAPI(lua_State *L)
 	static const luaL_Reg functions[] = {
 		{ "create",	l_objects_create },
 		{ "remove",	l_objects_remove },
+		{ "release",	l_objects_release },
 		{ "list",	l_objects_list },
 		{ nil, nil }
 	};

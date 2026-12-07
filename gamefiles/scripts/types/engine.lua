@@ -43,6 +43,27 @@ function script.drawSphere(handle, x, y, z, radius) end
 ---@param rectangle table texture, left, top, right, bottom, red, green, blue, alpha
 function script.drawRect(rectangle) end
 
+--- CLEAR_SPACE: moves the traffic out of the way of an entity about to be put
+--- at that place. The entity is a ped, a vehicle or an object, as its userdata
+--- or as its handle; without one the call does nothing, because the engine
+--- reads the entity's own size on its first line.
+---@param x number
+---@param y number
+---@param z number
+---@param entity? GTA.Ped|GTA.Vehicle|GTA.Object|integer
+function script.clearSpace(x, y, z, entity) end
+
+--- CTheScripts::HighlightImportantArea: the ground indicator a mission draws
+--- where it wants the player. The id is the caller's; two areas with the same
+--- id share one indicator.
+---@param id integer
+---@param x1 number
+---@param y1 number
+---@param x2 number
+---@param y2 number
+---@param z? number below the map floor means the ground
+function script.highlightArea(id, x1, y1, x2, y2, z) end
+
 --[[--------------------------------------------------------------------------
     rects: the rectangles a script draws for a frame
 --------------------------------------------------------------------------]]
@@ -197,6 +218,29 @@ function audio.position(slot, x, y, z) end
 ---@param slot integer
 function audio.clear(slot) end
 
+--- ADD_ONE_OFF_SOUND: one sound from a place, played once. The id is the script
+--- sound number (0 a bank alarm loop, 3 a cell door clunk, ...). Eight of them
+--- are front end samples instead of placed sounds (the mission passed jingle,
+--- the race countdown, the Ammu-Nation sale), which play as they are.
+---@param x number
+---@param y number
+---@param z number
+---@param id integer
+function audio.oneOff(x, y, z, id) end
+
+--- ADD_CONTINUOUS_SOUND: a looping sound at a place, until removeLooping.
+---@param x number
+---@param y number
+---@param z number
+---@param id integer
+---@return integer handle -1 when there is no audio device
+function audio.looping(x, y, z, id) end
+
+--- REMOVE_SOUND: stop a looping sound and free its slot. A handle that names
+--- nothing does nothing.
+---@param handle integer
+function audio.removeLooping(handle) end
+
 --[[--------------------------------------------------------------------------
     playback: fades and the camera
 --------------------------------------------------------------------------]]
@@ -246,11 +290,53 @@ function playback.behindPlayer() end
 function playback.restoreJumpcut() end
 
 --[[--------------------------------------------------------------------------
+    camera: the view itself
+--------------------------------------------------------------------------]]
+
+---@class camera
+camera = {}
+
+--- SHAKE_CAM: shakes the whole view. The force is the opcode's number, in
+--- thousandths.
+---@param force number
+function camera.shake(force) end
+
+--- SHAKE_CAM_WITH_POINT: the same shake, as if the force came from that place.
+---@param force number
+---@param x number
+---@param y number
+---@param z number
+function camera.shakeAt(force, x, y, z) end
+
+--- IS_POINT_ON_SCREEN: whether a sphere at that place and size is in the view.
+---@param x number
+---@param y number
+---@param z number below the map floor means the ground
+---@param radius number
+---@return boolean
+function camera.sphereVisible(x, y, z, radius) end
+
+--[[--------------------------------------------------------------------------
     radar: blips
 --------------------------------------------------------------------------]]
 
 ---@class radar
 radar = {}
+
+-- What a blip is, the numbers addCoord and addShortRange take as `kind`:
+--   radar.coord    a marker at a place
+--   radar.contact  a contact point: the game's own mission icon, the one the
+--                  SCM's ADD_SPRITE_BLIP_FOR_CONTACT_POINT made, and what
+--                  core/contact.lua puts on the map
+--   radar.car      follows a car
+--   radar.char     follows a character
+--   radar.object   follows an object
+--
+-- How much of it shows, the `display` argument:
+--   radar.neither       nothing
+--   radar.both          the radar icon and the marker in the world
+--   radar.blipOnly      the radar icon only
+--   radar.markerOnly    the marker in the world only
 
 ---@param x number
 ---@param y number
@@ -344,6 +430,13 @@ function messages.print(key, time, style) end
 ---@param style integer
 function messages.printJump(key, time, style) end
 
+--- PRINT_SOON: waits for the messages already showing instead of replacing
+--- them.
+---@param key string
+---@param time integer
+---@param style integer
+function messages.printSoon(key, time, style) end
+
 --- The big centred message.
 ---@param key string
 ---@param time integer
@@ -355,18 +448,27 @@ function messages.printBig(key, time, style) end
 ---@param style integer
 function messages.printBigJump(key, time, style) end
 
---- A message with a number inserted where the text has a placeholder.
+--- A message with a number inserted where the text has a placeholder. More
+--- numbers may follow (n1..n6), in the order the placeholders expect them.
 ---@param key string
----@param number integer
 ---@param time integer
 ---@param style integer
-function messages.printWithNumber(key, number, time, style) end
+---@param number integer
+function messages.printWithNumber(key, time, style, number) end
 
+--- PRINT_WITH_NUMBER_NOW: the numbered message, replacing what is showing.
 ---@param key string
----@param number integer
 ---@param time integer
 ---@param style integer
-function messages.printBigWithNumber(key, number, time, style) end
+---@param number integer
+function messages.printWithNumberJump(key, time, style, number) end
+
+--- The big message with a number in it, same argument order.
+---@param key string
+---@param time integer
+---@param style integer
+---@param number integer
+function messages.printBigWithNumber(key, time, style, number) end
 
 function messages.clear() end
 function messages.clearSmall() end
@@ -390,6 +492,40 @@ function messages.drawText(line) end
 ---@class player
 player = {}
 
+--- The ped the player is, as a handle, or nil while he has none (wasted, and
+--- between that and the respawn). Every other call that needs him as a ped
+--- takes the index, like the health calls below.
+---@param index integer 0 is the player
+---@return integer|nil handle
+function player.ped(index) end
+
+--- IS_PLAYER_PLAYING: is this player in the game, as opposed to wasted, busted
+--- or in the middle of a critical mission's restart.
+---@param index integer
+---@return boolean
+function player.isPlaying(index) end
+
+--- GET_PLAYER_HEALTH: the health he has left.
+---@param index integer
+---@return number
+function player.health(index) end
+
+--- SET_PLAYER_HEALTH: sets the health, and never above his maximum.
+---@param index integer
+---@param health number
+function player.setHealth(index, health) end
+
+--- The most health he can be given.
+---@param index integer
+---@return integer
+function player.getMaxHealth(index) end
+
+--- SET_PLAYER_MAX_HEALTH: the maximum itself. A health above it comes down
+--- with it; unlike maxHealth it does not fill him up.
+---@param index integer
+---@param value integer
+function player.setMaxHealth(index, value) end
+
 ---@param level integer
 function player:setWanted(level) end
 
@@ -404,6 +540,8 @@ function player:wanted() end
 ---@param on boolean
 function player:fireProof(on) end
 
+--- INCREASE_PLAYER_MAX_HEALTH: raises the maximum by that much and fills him to
+--- the new one. The plain maximum is getMaxHealth.
 ---@param health integer
 function player:maxHealth(health) end
 
@@ -435,6 +573,68 @@ function peds.create(pedType, model, x, y, z, heading, health) end
 ---@param handle integer
 function peds.remove(handle) end
 
+--- MARK_CHAR_AS_NO_LONGER_NEEDED: he stops being the script's. The population
+--- may keep him, drive him away and forget him again, and the mission cleanup
+--- list drops him. A handle that is already gone does nothing.
+---@param handle integer
+function peds.release(handle) end
+
+--- IS_CHAR_DEAD: dying or dead, and true for a handle that no longer names a
+--- character - the one place the byte code answered instead of failing.
+---@param handle integer
+---@return boolean
+function peds.isDead(handle) end
+
+--- IS_CHAR_STOPPED: not moving at all this frame (the move state, not in the
+--- air, standing, and an animation that has not moved him). In a car it is the
+--- car's own answer.
+---@param handle integer
+---@return boolean
+function peds.isStopped(handle) end
+
+--- CLEAR_CHAR_THREAT_SEARCH: he stops looking for things to fear.
+---@param handle integer
+function peds.clearThreats(handle) end
+
+--- GIVE_WEAPON_TO_CHAR: gives the weapon and ammo and makes it the one in his
+--- hand. In a car the hand model is put away again, as the opcode did.
+---@param handle integer
+---@param type integer weapon type
+---@param ammo integer
+function peds.giveWeapon(handle, type, ammo) end
+
+--- SET_CURRENT_CHAR_WEAPON: makes a type he already carries the one in his
+--- hand. A type he does not carry changes nothing.
+---@param handle integer
+---@param type integer weapon type
+function peds.selectWeapon(handle, type) end
+
+--- SET_CHAR_OBJ_*: gives the character an objective, by the opcode's own name:
+---
+---   setObjective(h, "killPlayerOnFoot", playerIndex)
+---   setObjective(h, "killCharOnFoot", targetHandle)
+---   setObjective(h, "gotoCoordOnFoot", x, y)
+---   setObjective(h, "runToCoord", x, y)
+---   setObjective(h, "gotoAreaOnFoot", x1, y1, x2, y2)
+---
+--- The z of a coordinate is the ground there, and the area's corners may come
+--- in either order.
+---@param handle integer
+---@param objective string
+---@param target? integer|number
+---@param ... number
+function peds.setObjective(handle, objective, target, ...) end
+
+--- SET_CHAR_OBJ_NO_OBJ: nothing to do, and the objective-passed answer starts
+--- over as false.
+---@param handle integer
+function peds.clearObjective(handle) end
+
+--- IS_CHAR_OBJECTIVE_PASSED: whether he reached what he was sent to do.
+---@param handle integer
+---@return boolean
+function peds.objectivePassed(handle) end
+
 --- One ped a script created.
 ---@class pedRecord
 ---@field handle integer the handle it has now
@@ -465,6 +665,41 @@ function vehicles.create(model, x, y, z, heading, health) end
 
 ---@param handle integer
 function vehicles.remove(handle) end
+
+--- MARK_CAR_AS_NO_LONGER_NEEDED: the traffic system takes it over - unlocked,
+--- dropped from the interesting list, counted as a random car. A handle that is
+--- already gone does nothing.
+---@param handle integer
+function vehicles.release(handle) end
+
+--- IS_CAR_DEAD: a wreck, or a car its occupants are drowning in. True for a
+--- handle that no longer names a car, as the opcode answered.
+---@param handle integer
+---@return boolean
+function vehicles.isDead(handle) end
+
+--- IS_CAR_STOPPED: it has not moved a measurable distance this tick.
+---@param handle integer
+---@return boolean
+function vehicles.isStopped(handle) end
+
+--- How many passengers are in it and how many seats it has. The driver is not a
+--- passenger.
+---@param handle integer
+---@return integer passengers
+---@return integer seats
+function vehicles.passengers(handle) end
+
+--- SET_CAR_HEAVY: three times the mass and five times the turn mass, or the
+--- model's own handling again.
+---@param handle integer
+---@param on boolean
+function vehicles.setHeavy(handle, on) end
+
+--- SET_CAR_DENSITY_MULTIPLIER: how much traffic the game spawns, as a factor of
+--- the normal density. It is the whole population's number, not one car's.
+---@param multiplier number
+function vehicles.setDensityMultiplier(multiplier) end
 
 --- Whether a handle still names a car. game.vehicle wraps a handle without
 --- looking, and every call through it raises once the car is gone, so a table
@@ -525,6 +760,26 @@ function objects.create(model, x, y, z, heading) end
 
 ---@param handle integer
 function objects.remove(handle) end
+
+--- MARK_OBJECT_AS_NO_LONGER_NEEDED: it stops being a mission's and becomes the
+--- engine's temporary debris, to be cleaned up with the rest of it. A handle
+--- that is already gone does nothing.
+---@param handle integer
+function objects.release(handle) end
+
+--- An object a script has, as game.object returns it. Every call resolves the
+--- handle again and raises when the slot holds something else now, so ask
+--- whether it still exists first if the handle was kept.
+---@class GTA.Object
+---@field getPosition fun(self: GTA.Object): { x: number, y: number, z: number }
+---@field setPosition fun(self: GTA.Object, x: number, y: number, z: number) puts it there and clears the space
+---@field getHeading fun(self: GTA.Object): number radians
+---@field setHeading fun(self: GTA.Object, heading: number)
+---@field setVelocity fun(self: GTA.Object, x: number, y: number, z: number) metres per second
+---@field setCollision fun(self: GTA.Object, on: boolean)
+---@field isVisible fun(self: GTA.Object): boolean
+---@field setVisible fun(self: GTA.Object, on: boolean)
+---@field hasBeenDamaged fun(self: GTA.Object): boolean
 
 --- One object a script made.
 ---@class objectRecord
@@ -594,6 +849,16 @@ function game.fired(event) end
 ---@return integer handle player ped
 function game.player() end
 
+--- The object a handle names, as a GTA.Object. Every call resolves the handle
+--- again and raises when the object is gone.
+---@param handle integer
+---@return GTA.Object
+function game.object(handle) end
+
+--- GET_GAME_TIMER: milliseconds since the game started, counting through a load.
+---@return integer
+function game.timer() end
+
 ---@return integer hours
 ---@return integer minutes
 function game.getClock() end
@@ -616,13 +881,139 @@ function game.modelName(id) end
 ---@return integer 0..65535, the game's own stream
 function game.randomInt() end
 
+--- GENERATE_RANDOM_INT's fixed body: a whole number from low to high, from the
+--- game's own stream. randomInt is the bare draw (0..32767). This is also the
+--- body of GENERATE_RANDOM_INT_IN_RANGE, under the same name (the generated
+--- generateRandomIntInRange is the same function).
+---@param low integer
+---@param high integer
+---@return integer
+function game.randomIntInRange(low, high) end
+
 ---@return number 0..1
 function game.randomFloat() end
 
 ---@return number the last tick's length in the units GetTimeStep uses
 function game.timeStep() end
 
+--- The angle of a 2D vector, in radians.
+---@param x number
+---@param y number
+---@return number
+function game.atanOfXY(x, y) end
+
+--- DEBUG_ON and DEBUG_OFF: the script debugger's own drawing, which the game
+--- clears at the start of every frame - a script that wants it on sets it every
+--- frame.
+---@param on boolean
+function game.setDebugDraw(on) end
+
 ---@param code string a Lua expression to run in the console
 function game.eval(code) end
 
 function game.reloadScripts() end
+
+--[[--------------------------------------------------------------------------
+    game.world: the map itself
+--------------------------------------------------------------------------]]
+
+---@class gameWorld
+game.world = {}
+
+--- The height of the ground at that place.
+---@param x number
+---@param y number
+---@return number
+function game.world.groundZ(x, y) end
+
+--- SWITCH_ROADS_ON and SWITCH_ROADS_OFF: the road nodes in the box stop
+--- carrying traffic (off true) or start again (off false). The area is a table
+--- {x1, y1, z1, x2, y2, z2}, or the six numbers with the flag last.
+---@param area { x1: number, y1: number, z1: number, x2: number, y2: number, z2: number }
+---@param off boolean
+function game.world.switchRoads(area, off) end
+
+--[[--------------------------------------------------------------------------
+    streaming: models and the scene
+--------------------------------------------------------------------------]]
+
+---@class streaming
+streaming = {}
+
+--- Requests a script model id (negative ids name the script's object table).
+---@param model integer
+function streaming.request(model) end
+
+---@param model integer
+---@return boolean
+function streaming.isLoaded(model) end
+
+--- LOAD_SPECIAL_CHARACTER: streams one of the special character models into a
+--- slot the script names it in. The slot is the engine's, 0-based; the opcode's
+--- was one more. The model is renamed to the key, lower case.
+---@param index integer
+---@param key string
+function streaming.requestSpecialChar(index, key) end
+
+--- HAS_SPECIAL_CHARACTER_LOADED for the same slot.
+---@param index integer
+---@return boolean
+function streaming.hasSpecialCharLoaded(index) end
+
+--[[--------------------------------------------------------------------------
+    stats: the player's record
+--------------------------------------------------------------------------]]
+
+---@class stats
+stats = {}
+
+--- STORE_SCORE: the money the player has.
+---@param index integer player slot
+---@return integer
+function stats.money(index) end
+
+--- ADD_SCORE's field, as a setter: the money, and never below zero.
+---@param index integer player slot
+---@param amount integer
+function stats.setMoney(index, amount) end
+
+--[[--------------------------------------------------------------------------
+    input: the pad
+--------------------------------------------------------------------------]]
+
+---@class input
+input = {}
+
+--- IS_BUTTON_PRESSED: a key was pressed this frame. The key numbers are the byte
+--- code's: 0 left stick X, 1 left stick Y, 2/3 the right stick, 4..7 the
+--- shoulders, 8..11 the d-pad, 12 start, 13 select, 14 square, 15 triangle,
+--- 16 cross, 17 circle, 18/19 the shocks.
+---@param player integer player slot
+---@param key integer
+---@return boolean
+function input.isButtonPressed(player, key) end
+
+--- GET_PAD_STATE: the same key's value this frame, not just whether it is down.
+---@param player integer
+---@param key integer
+---@return integer
+function input.getPadState(player, key) end
+
+--- HAS_PAD_IN_HANDS: the pad being used is a controller, not the keyboard and
+--- mouse.
+---@return boolean
+function input.hasPadInHands() end
+
+--- IS_PLAYER_PRESSING_HORN: he is driving, and the horn is down.
+---@param player integer
+---@return boolean
+function input.isPressingHorn(player) end
+
+--- APPLY_BRAKES_TO_PLAYERS_CAR: the handbrake, put on by a script.
+---@param player integer
+---@param on boolean
+function input.applyBrakes(player, on) end
+
+--- Whether the last input came from a controller at all.
+---@return boolean
+function input.isAffectedByController() end

@@ -1872,8 +1872,23 @@ int8 CRunningScript::ProcessCommands700To799(int32 command)
 		CStreaming::RequestSpecialModel(ScriptParams[0], name, STREAMFLAGS_DEPENDENCY | STREAMFLAGS_SCRIPTOWNED);
 		return 0;
 	}
-	//case COMMAND_CREATE_CUTSCENE_HEAD:
-	//case COMMAND_SET_CUTSCENE_HEAD_ANIM:
+	case COMMAND_CREATE_CUTSCENE_HEAD:
+	{
+		CObject* pObject = CPools::GetObjectPool()->GetAt(ScriptParams[0]);
+		script_assert(pObject);
+		CCutsceneHead* pCutsceneHead = CCutsceneMgr::AddCutsceneHead(pObject, ScriptParams[1]);
+		ScriptParams[0] = pCutsceneHead ? CPools::GetObjectPool()->GetIndex(pCutsceneHead) : -1;
+		return 0;
+	}
+	case COMMAND_SET_CUTSCENE_HEAD_ANIM:
+	{
+		char name[KEY_LENGTH_IN_SCRIPT];
+		CObject* pObject = CPools::GetObjectPool()->GetAt(ScriptParams[0]);
+		script_assert(pObject);
+		CTheScripts::ReadTextLabelFromScript(name);
+		CCutsceneMgr::SetHeadAnim(name, pObject);
+		return 0;
+	}
 	case COMMAND_SIN:
 		*(float*)&ScriptParams[0] = Sin(DEGTORAD(*(float*)&ScriptParams[0]));
 		return 0;
