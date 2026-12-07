@@ -753,7 +753,7 @@ void CHud::Draw()
 					}
 					break;
 				case 2:
-					m_ZoneFadeTimer += CTimer::GetTimeStepInMilliseconds();
+					m_ZoneFadeTimer += CTimer::GetFrameDeltaInMilliseconds();
 					if (m_ZoneFadeTimer > 1000.0f) {
 						m_ZoneState = 1;
 						m_ZoneFadeTimer = 1000;
@@ -761,7 +761,7 @@ void CHud::Draw()
 					fZoneAlpha = m_ZoneFadeTimer * 0.001f * 255.0f;
 					break;
 				case 3:
-					m_ZoneFadeTimer -= CTimer::GetTimeStepInMilliseconds();
+					m_ZoneFadeTimer -= CTimer::GetFrameDeltaInMilliseconds();
 					if (m_ZoneFadeTimer < 0.0f) {
 						m_ZoneState = 0;
 						m_ZoneFadeTimer = 0;
@@ -769,7 +769,7 @@ void CHud::Draw()
 					fZoneAlpha = m_ZoneFadeTimer * 0.001f * 255.0f;
 					break;
 				case 4:
-					m_ZoneFadeTimer -= CTimer::GetTimeStepInMilliseconds();
+					m_ZoneFadeTimer -= CTimer::GetFrameDeltaInMilliseconds();
 					if (m_ZoneFadeTimer < 0.0f) {
 						m_ZoneFadeTimer = 0;
 						m_ZoneToPrint = m_pLastZoneName;
@@ -784,7 +784,7 @@ void CHud::Draw()
 
 				if (!m_Message[0] && BigMessageInUse[1] == 0.0f && BigMessageInUse[2] == 0.0f) {
 
-					m_ZoneNameTimer += CTimer::GetTimeStepInMilliseconds();
+					m_ZoneNameTimer += CTimer::GetFrameDeltaInMilliseconds();
 					CFont::SetJustifyOff();
 					CFont::SetPropOn();
 					CFont::SetBackgroundOff();
@@ -854,7 +854,7 @@ void CHud::Draw()
 					fVehicleAlpha = 255.0f;
 					break;
 				case 2:
-					m_VehicleFadeTimer += CTimer::GetTimeStepInMilliseconds();
+					m_VehicleFadeTimer += CTimer::GetFrameDeltaInMilliseconds();
 					if (m_VehicleFadeTimer > 1000) {
 						m_VehicleState = 1;
 						m_VehicleFadeTimer = 1000;
@@ -862,7 +862,7 @@ void CHud::Draw()
 					fVehicleAlpha = m_VehicleFadeTimer * 0.001f * 255.0f;
 					break;
 				case 3:
-					m_VehicleFadeTimer -= CTimer::GetTimeStepInMilliseconds();
+					m_VehicleFadeTimer -= CTimer::GetFrameDeltaInMilliseconds();
 					if (m_VehicleFadeTimer < 0) {
 						m_VehicleState = 0;
 						m_VehicleFadeTimer = 0;
@@ -870,7 +870,7 @@ void CHud::Draw()
 					fVehicleAlpha = m_VehicleFadeTimer * 0.001f * 255.0f;
 					break;
 				case 4:
-					m_VehicleFadeTimer -= CTimer::GetTimeStepInMilliseconds();
+					m_VehicleFadeTimer -= CTimer::GetFrameDeltaInMilliseconds();
 					if (m_VehicleFadeTimer < 0) {
 						m_VehicleFadeTimer = 0;
 						m_pVehicleNameToPrint = m_pLastVehicleName;
@@ -884,7 +884,7 @@ void CHud::Draw()
 				}
 
 				if (!m_Message[0]) {
-					m_VehicleNameTimer += CTimer::GetTimeStepInMilliseconds();
+					m_VehicleNameTimer += CTimer::GetFrameDeltaInMilliseconds();
 					CFont::SetJustifyOff();
 					CFont::SetPropOn();
 					CFont::SetBackgroundOff();
@@ -1262,6 +1262,8 @@ void CHud::Draw()
 					if (!m_HelpMessageDisplayForever && m_HelpMessageTimer > m_HelpMessageDisplayTime * 1000.0f ||
 						m_HelpMessageQuick && m_HelpMessageTimer > 1500.0f) {
 
+						debug("hud: help message done after %u ms (was to stay %.0f)\n",
+						      m_HelpMessageTimer, m_HelpMessageDisplayTime * 1000.0f);
 						m_HelpMessageFadeTimer = 600;
 						m_HelpMessageState = 3;
 					}
@@ -1270,7 +1272,7 @@ void CHud::Draw()
 					if (TheCamera.m_WideScreenOn)
 						break;
 
-					m_HelpMessageFadeTimer += 2 * CTimer::GetTimeStepInMilliseconds();
+					m_HelpMessageFadeTimer += 2 * CTimer::GetFrameDeltaInMilliseconds();
 					if (m_HelpMessageFadeTimer > 0) {
 						m_HelpMessageState = 1;
 						m_HelpMessageFadeTimer = 0;
@@ -1278,7 +1280,7 @@ void CHud::Draw()
 					fAlpha = m_HelpMessageFadeTimer * 0.001f * 225.0f;
 					break;
 				case 3:
-					m_HelpMessageFadeTimer -= 2 * CTimer::GetTimeStepInMilliseconds();
+					m_HelpMessageFadeTimer -= 2 * CTimer::GetFrameDeltaInMilliseconds();
 					if (m_HelpMessageFadeTimer < 0 || TheCamera.m_WideScreenOn) {
 						m_HelpMessageState = 0;
 						m_HelpMessageFadeTimer = 0;
@@ -1286,7 +1288,7 @@ void CHud::Draw()
 					fAlpha = m_HelpMessageFadeTimer * 0.001f * 225.0f;
 					break;
 				case 4:
-					m_HelpMessageFadeTimer -= 2 * CTimer::GetTimeStepInMilliseconds();
+					m_HelpMessageFadeTimer -= 2 * CTimer::GetFrameDeltaInMilliseconds();
 					if (m_HelpMessageFadeTimer < 0) {
 						m_HelpMessageState = 2;
 						m_HelpMessageFadeTimer = 0;
@@ -1299,7 +1301,7 @@ void CHud::Draw()
 				}
 
 				if (!TheCamera.m_WideScreenOn) {
-					m_HelpMessageTimer += CTimer::GetTimeStepInMilliseconds();
+					m_HelpMessageTimer += CTimer::GetFrameDeltaInMilliseconds();
 
 					CFont::SetAlphaFade(fAlpha);
 					CFont::SetCentreOff();
@@ -1364,7 +1366,7 @@ void CHud::Draw()
 
 					if (BigMessageInUse[0] >= 120.0f) {
 						BigMessageInUse[0] = 120.0f;
-						BigMessageAlpha[0] -= (CTimer::GetTimeStepInMilliseconds() * 0.3f);
+						BigMessageAlpha[0] -= (CTimer::GetFrameDeltaInMilliseconds() * 0.3f);
 					}
 
 					if (BigMessageAlpha[0] <= 0.0f) {
@@ -1373,8 +1375,8 @@ void CHud::Draw()
 					}
 				}
 				else {
-					BigMessageX[0] += SCREEN_SCALE_X((CTimer::GetTimeStepInMilliseconds() * 0.3f));
-					BigMessageAlpha[0] += (CTimer::GetTimeStepInMilliseconds() * 0.3f);
+					BigMessageX[0] += SCREEN_SCALE_X((CTimer::GetFrameDeltaInMilliseconds() * 0.3f));
+					BigMessageAlpha[0] += (CTimer::GetFrameDeltaInMilliseconds() * 0.3f);
 
 					if (BigMessageAlpha[0] > 255.0f)
 						BigMessageAlpha[0] = 255.0f;
@@ -1398,7 +1400,7 @@ void CHud::Draw()
 		// WastedBustedText
 		if (m_BigMessage[2][0]) {
 			if (BigMessageInUse[2] != 0.0f) {
-				BigMessageAlpha[2] += (CTimer::GetTimeStepInMilliseconds() * 0.4f);
+				BigMessageAlpha[2] += (CTimer::GetFrameDeltaInMilliseconds() * 0.4f);
 
 				if (BigMessageAlpha[2] > 255.0f)
 					BigMessageAlpha[2] = 255.0f;
@@ -1536,7 +1538,7 @@ void CHud::DrawAfterFade()
 
 	// Oddjob result
 	if (OddJob2OffTimer > 0)
-		OddJob2OffTimer -= CTimer::GetTimeStepInMilliseconds();
+		OddJob2OffTimer -= CTimer::GetFrameDeltaInMilliseconds();
 
 	float fStep;
 	if (m_BigMessage[5][0] && OddJob2OffTimer <= 0.0f) {
@@ -1556,7 +1558,7 @@ void CHud::DrawAfterFade()
 				}
 				break;
 			case 2:
-				OddJob2Timer += CTimer::GetTimeStepInMilliseconds();
+				OddJob2Timer += CTimer::GetFrameDeltaInMilliseconds();
 				if (OddJob2Timer > 1500) {
 					OddJob2On = 3;
 				}
@@ -1615,7 +1617,7 @@ void CHud::DrawAfterFade()
 
 				if (BigMessageInUse[1] >= 120.0f) {
 					BigMessageInUse[1] = 120.0f;
-					BigMessageAlpha[1] -= CTimer::GetTimeStepInMilliseconds();
+					BigMessageAlpha[1] -= CTimer::GetFrameDeltaInMilliseconds();
 				}
 				if (BigMessageAlpha[1] <= 0.0f) {
 					m_BigMessage[1][0] = 0;
@@ -1623,8 +1625,8 @@ void CHud::DrawAfterFade()
 					BigMessageAlpha[1] = 0.0f;
 				}
 			} else {
-				BigMessageX[1] += SCREEN_SCALE_X((CTimer::GetTimeStepInMilliseconds() * 0.3f));
-				BigMessageAlpha[1] += CTimer::GetTimeStepInMilliseconds();
+				BigMessageX[1] += SCREEN_SCALE_X((CTimer::GetFrameDeltaInMilliseconds() * 0.3f));
+				BigMessageAlpha[1] += CTimer::GetFrameDeltaInMilliseconds();
 
 				if (BigMessageAlpha[1] > 255.0f)
 					BigMessageAlpha[1] = 255.0f;
@@ -2034,7 +2036,7 @@ float CHud::DrawFadeState(DRAW_FADE_STATE fadingElement, int forceFadingIn)
 				}
 				break;
 			case FADING_IN:
-				fadeTimer += CTimer::GetTimeStepInMilliseconds();
+				fadeTimer += CTimer::GetFrameDeltaInMilliseconds();
 				if (fadeTimer > 1000.0f) {
 					operation = START_FADE_OUT;
 					fadeTimer = 1000;
@@ -2042,7 +2044,7 @@ float CHud::DrawFadeState(DRAW_FADE_STATE fadingElement, int forceFadingIn)
 				alpha = fadeTimer / 1000.0f * 255.0f;
 				break;
 			case FADING_OUT:
-				fadeTimer -= CTimer::GetTimeStepInMilliseconds();
+				fadeTimer -= CTimer::GetFrameDeltaInMilliseconds();
 				if (fadeTimer < 0.0f) {
 					fadeTimer = 0;
 					operation = FADED_OUT;
@@ -2052,7 +2054,7 @@ float CHud::DrawFadeState(DRAW_FADE_STATE fadingElement, int forceFadingIn)
 			default:
 				break;
 		}
-		timer += CTimer::GetTimeStepInMilliseconds();
+		timer += CTimer::GetFrameDeltaInMilliseconds();
 	}
 
 	switch (fadingElement) {

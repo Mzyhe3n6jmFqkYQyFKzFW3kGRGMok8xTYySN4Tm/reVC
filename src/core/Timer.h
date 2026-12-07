@@ -40,6 +40,10 @@ public:
 	static void SetTimeStep(float ts) { ms_fTimeStep = ts; }
 	static float GetTimeStepInSeconds() { return ms_fTimeStep / 50.0f; }
 	static uint32 GetTimeStepInMilliseconds() { return ms_fTimeStep / 50.0f * 1000.0f; }
+	// The real time the last frame took. GetTimeStepInMilliseconds is one logic
+	// tick, which is right inside a tick but not for something drawn once per
+	// frame: at a high frame rate that would run several times too fast.
+	static float GetFrameDeltaInMilliseconds(void) { return m_fFrameDelta * 1000.0f; }
 	static const float &GetTimeStepNonClipped(void) { return ms_fTimeStepNonClipped; }
 	static float GetTimeStepNonClippedInSeconds(void) { return ms_fTimeStepNonClipped / 50.0f; }
 	static float GetTimeStepNonClippedInMilliseconds(void) { return ms_fTimeStepNonClipped / 50.0f * 1000.0f; }

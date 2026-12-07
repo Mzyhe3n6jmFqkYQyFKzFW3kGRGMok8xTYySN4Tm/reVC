@@ -130,7 +130,7 @@ COnscreenTimerEntry::Process()
 	int32* timerPtr = CTheScripts::GetPointerToScriptVariable(m_nClockOffset);
 	int32 oldTime = *timerPtr;
 	if (m_bClockGoingDown) {
-		int32 newTime = oldTime - int32(CTimer::GetTimeStepInMilliseconds());
+		int32 newTime = oldTime - int32(CTimer::GetFrameDeltaInMilliseconds());
 		*timerPtr = newTime;
 		if (newTime < 0) {
 			*timerPtr = 0;
@@ -146,7 +146,7 @@ COnscreenTimerEntry::Process()
 		}
 	}
 	else
-		*timerPtr = oldTime + int32(CTimer::GetTimeStepInMilliseconds());
+		*timerPtr = oldTime + int32(CTimer::GetFrameDeltaInMilliseconds());
 }
 
 void
