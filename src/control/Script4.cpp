@@ -1925,6 +1925,7 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 	{
 		CollectParameters(&m_nIp, 3);
 		CVector pos = *(CVector*)&ScriptParams[0];
+		debug("script: load_scene %.1f %.1f %.1f\n", pos.x, pos.y, pos.z);
 #ifdef FIX_BUGS
 		CTimer::Suspend();
 #else
@@ -1932,7 +1933,7 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 #endif
 		CStreaming::LoadScene(pos);
 #ifdef FIX_BUGS
-		CTimer::Suspend();
+		CTimer::Resume();
 #else
 		CTimer::Update();
 #endif

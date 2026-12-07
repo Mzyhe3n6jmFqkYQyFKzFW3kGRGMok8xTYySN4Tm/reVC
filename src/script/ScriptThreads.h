@@ -33,6 +33,9 @@ public:
 
 	static int32 Count(void);
 	static const char *NameAt(int32 index);
+	// Logs where each running thread is: a converted script is one long chunk,
+	// so the line number is the only thing that says what it is waiting on.
+	static void Trace(void);
 	// The thread that is running now, for the opcode trace: a converted script
 	// that stops has to be findable, and the trace alone does not say which
 	// script it was.

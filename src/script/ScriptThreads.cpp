@@ -371,6 +371,25 @@ CScriptThreads::NameAt(int32 index)
 }
 
 void
+CScriptThreads::Trace(void)
+{
+	lua_State *L = CLuaVM::State();
+	if(L == nil)
+		return;
+	for(size_t i = 0; i < s_threads.size(); i++){
+		if(s_threads[i].dead)
+			continue;
+		// The innermost frames are the C function the script waits in, so the
+		// traceback, not the top frame, is what says where it is: the last
+		// "lines/missions/..." entry of it is the line it stopped on.
+		luaL_traceback(L, s_threads[i].co, nil, 1);
+		debug("scripts: %s%s: %s\n", s_threads[i].name.c_str(),
+		      s_threads[i].mission ? " (mission)" : "", lua_tostring(L, -1));
+		lua_pop(L, 1);
+	}
+}
+
+void
 CScriptThreads::Dump(void)
 {
 	uint32 now = CTimer::GetTimeInMilliseconds();

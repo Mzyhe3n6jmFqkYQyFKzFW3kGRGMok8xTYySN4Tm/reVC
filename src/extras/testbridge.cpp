@@ -9,6 +9,7 @@
 
 #include "FileMgr.h"
 #include "Frontend.h"
+#include "Game.h"
 #include "World.h"
 #include "PlayerInfo.h"
 #include "Pools.h"
@@ -106,6 +107,15 @@ WriteState(void)
 	        FrontEndMenuManager.m_AllowNavigation ? "true" : "false",
 	        FrontEndMenuManager.m_bGameNotLoaded ? "true" : "false");
 	fprintf(f, "  \"gameLoaded\": %s,\n", CPools::GetPtrNodePool() != nil ? "true" : "false");
+	// The interior the game thinks it is in, and the scripts still running:
+	// "the door did nothing" is usually an area the game never left.
+	fprintf(f, "  \"area\": %d,\n", CGame::currArea);
+	{
+		fprintf(f, "  \"scripts\": [");
+		for(int i = 0; i < CScriptThreads::Count(); i++)
+			fprintf(f, "%s\"%s\"", i ? ", " : "", CScriptThreads::NameAt(i));
+		fprintf(f, "],\n");
+	}
 	fprintf(f, "  \"pools\": {\"buildings\": %d, \"dummies\": %d, \"objects\": %d, \"peds\": %d, \"vehicles\": %d},\n",
 	        CPools::GetPtrNodePool() ? CPools::GetBuildingPool()->GetNoOfUsedSpaces() : 0,
 	        CPools::GetPtrNodePool() ? CPools::GetDummyPool()->GetNoOfUsedSpaces() : 0,
@@ -379,6 +389,8 @@ RunCommand(char *line)
 
 	if(strcmp(line, "state") == 0){
 		WriteState();
+	}else if(strcmp(line, "trace") == 0){
+		CScriptThreads::Trace();
 	}else if(strncmp(line, "shot", 4) == 0){
 		strncpy(s_shotName, "opencode-shot.png", sizeof(s_shotName) - 1);
 		s_shotName[sizeof(s_shotName) - 1] = '\0';
