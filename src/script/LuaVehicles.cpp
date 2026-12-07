@@ -67,6 +67,10 @@ l_vehicles_create(lua_State *L)
 		handle = CPools::GetVehiclePool()->GetIndex(boat);
 		if(mission)
 			CTheScripts::MissionCleanUp.AddEntityToList(handle, CLEANUP_CAR);
+	}else if(!CModelInfo::IsCarModel(model) && !CModelInfo::IsBikeModel(model)){
+		// a model that is neither a car nor a bike would be built as the wrong
+		// class and crash on its model info; say which one instead
+		return luaL_error(L, "Vehicles.create: %d is not a vehicle model", model);
 	}else{
 		CVehicle *car;
 		// A Lua script runs with the world already loaded, so the vehicle is
