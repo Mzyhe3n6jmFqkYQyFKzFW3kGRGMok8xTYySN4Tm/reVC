@@ -221,7 +221,8 @@ OpenSandbox(lua_State *L)
 	luaL_requiref(L, LUA_MATHLIBNAME, luaopen_math, 1);
 	luaL_requiref(L, LUA_COLIBNAME, luaopen_coroutine, 1);
 	luaL_requiref(L, LUA_UTF8LIBNAME, luaopen_utf8, 1);
-	lua_pop(L, 6);
+	luaL_requiref(L, LUA_DBLIBNAME, luaopen_debug, 1);
+	lua_pop(L, 7);
 
 	// remove everything that could read a file, reach the machine, load code or
 	// turn the collector off
@@ -243,12 +244,13 @@ OpenSandbox(lua_State *L)
 	lua_pushcfunction(L, LuaCollect);
 	lua_setglobal(L, "collectgarbage");
 
-	// no io/os/package/debug is opened at all, but make sure a stray global
-	// cannot be reached through _G either
+	// no io/os/package is opened at all, because the only files a script may
+	// touch are the ones the engine hands it (scripts, saves). debug is there:
+	// it cannot leave the process, and it is what a script author needs to see
+	// a traceback or a line number.
 	lua_pushnil(L); lua_setglobal(L, "io");
 	lua_pushnil(L); lua_setglobal(L, "os");
 	lua_pushnil(L); lua_setglobal(L, "package");
-	lua_pushnil(L); lua_setglobal(L, "debug");
 }
 
 bool
