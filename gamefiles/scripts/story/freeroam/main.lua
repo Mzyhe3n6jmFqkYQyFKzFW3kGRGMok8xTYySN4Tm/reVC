@@ -1,7 +1,7 @@
 -- a second, independent campaign
-local Story = require("core.story")
+local story = require("core.story")
 
-local story = Story.new("freeroam")
+local story = story.new("freeroam")
 
 story:define("start", function(self)
     print("freeroam: started")

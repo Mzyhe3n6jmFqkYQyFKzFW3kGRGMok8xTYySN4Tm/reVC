@@ -14,7 +14,7 @@
 ---
 --- The format is deliberately flat: a value the writer did not mean to write
 --- (a function, a userdata) is an error, not a silently empty field.
-local Serialize = {}
+local serialize = {}
 
 local T_NIL = 0
 local T_FALSE = 1
@@ -64,7 +64,7 @@ end
 --- The bytes of a value.
 ---@param value any
 ---@return string
-function Serialize.encode(value)
+function serialize.encode(value)
     local out = {}
     encodeValue(value, out, 0)
     return table.concat(out)
@@ -115,7 +115,7 @@ end
 ---@param bytes string
 ---@return any value
 ---@return string|nil error
-function Serialize.decode(bytes)
+function serialize.decode(bytes)
     if type(bytes) ~= "string" then
         return nil, "not a string"
     end
@@ -129,4 +129,4 @@ function Serialize.decode(bytes)
     return value
 end
 
-return Serialize
+return serialize

@@ -21,14 +21,14 @@
 -- wherever it likes, and reads top to bottom the way the mission plays:
 --
 --   local Mission = require("core.mission")
---   local Dialogue = require("core.dialogue")
+--   local dialogue = require("core.dialogue")
 --
 --   Mission.run{
 --       id = "old_friend",
 --       title = "An Old Friend",
 --       money = 100,
 --       body = function(m)
---           Dialogue.line("INTRO1", 0)          -- subtitle and sound, in step
+--           dialogue.line("INTRO1", 0)          -- subtitle and sound, in step
 --           m:objective("M_OBJ1", 100.0, -200.0, 11.0)
 --           m:waitUntil(function() return m:playerInArea(100.0, -200.0, 11.0, 4.0) end)
 --           m:passed()
@@ -46,7 +46,7 @@
 --     failure shows the failed screen and finishes the same way;
 --   * MISSION_HAS_FINISHED runs in this one place, so the entities go.
 --
--- The block is a coroutine, so anything that waits (Dialogue.line, m:waitUntil,
+-- The block is a coroutine, so anything that waits (dialogue.line, m:waitUntil,
 -- playback.fade) is a plain call and the next statement happens after it.
 
 local scm = require("core.scm")
@@ -71,16 +71,16 @@ function wait(ms)
     end
 end
 
-local Ctx = {}
-Ctx.__index = Ctx
+local ctx = {}
+ctx.__index = ctx
 
 ---@return integer milliseconds, the game clock
-function Ctx:now()
+function ctx:now()
     return cmd.GET_GAME_TIMER()
 end
 
 ---@param ms integer
-function Ctx:wait(ms)
+function ctx:wait(ms)
     wait(ms)
 end
 
@@ -89,7 +89,7 @@ end
 ---@param cond fun(): boolean
 ---@param timeout? integer milliseconds
 ---@return boolean
-function Ctx:waitUntil(cond, timeout)
+function ctx:waitUntil(cond, timeout)
     local started = self:now()
     while not cond() do
         if timeout ~= nil and self:now() - started > timeout then
@@ -102,12 +102,12 @@ end
 
 --- The failure path: unwinds the body, and the runner does the rest.
 ---@param reason string
-function Ctx:fail(reason)
+function ctx:fail(reason)
     error({ mission = self.def.id, failed = true, reason = reason }, 0)
 end
 
 -- Called after every wait, and by the runner at the end.
-function Ctx:check()
+function ctx:check()
     if not cmd.IS_PLAYER_PLAYING(0) then
         self:fail("the player is not playing")
     end
@@ -121,12 +121,12 @@ function Ctx:check()
 end
 
 ---@param key string text key
-function Ctx:help(key)
+function ctx:help(key)
     cmd.PRINT_HELP(key)
 end
 
 ---@param amount integer
-function Ctx:money(amount)
+function ctx:money(amount)
     cmd.ADD_SCORE(0, amount)
 end
 
@@ -134,13 +134,13 @@ end
 ---@param y number
 ---@param z number
 ---@return integer blip
-function Ctx:blip(x, y, z)
+function ctx:blip(x, y, z)
     self:clearBlip()
     self.blipHandle = radar.addCoord(x, y, z)
     return self.blipHandle
 end
 
-function Ctx:clearBlip()
+function ctx:clearBlip()
     if self.blipHandle ~= nil then
         radar.remove(self.blipHandle)
         self.blipHandle = nil
@@ -152,7 +152,7 @@ end
 ---@param x? number
 ---@param y? number
 ---@param z? number
-function Ctx:objective(key, x, y, z)
+function ctx:objective(key, x, y, z)
     if key ~= nil then
         self:help(key)
     end
@@ -167,14 +167,14 @@ end
 ---@param z number
 ---@param radius number
 ---@return boolean
-function Ctx:playerInArea(x, y, z, radius)
+function ctx:playerInArea(x, y, z, radius)
     local px, py, pz = cmd.GET_PLAYER_COORDINATES(0)
     local dx, dy, dz = px - x, py - y, pz - z
     return dx * dx + dy * dy + dz * dz <= radius * radius
 end
 
 --- Ends the mission as passed: pays, and shows the passed screen.
-function Ctx:passed()
+function ctx:passed()
     local def = self.def
     self:clearBlip()
     self.didPass = true
@@ -199,7 +199,7 @@ function Mission.run(def)
         thread = coroutine.running(),
         blipHandle = nil,
         didPass = false,
-    }, Ctx)
+    }, ctx)
 
     current = ctx
     cmd.DECLARE_MISSION_FLAG(Mission.flagSlot)

@@ -6,7 +6,7 @@
 -- so a table that only the script writes would leave them at zero and the
 -- script would wait forever. Those two go to the running thread's timers.
 
-local Locals = {}
+local locals = {}
 
 local TIMER_A = 16
 local TIMER_B = 17
@@ -14,7 +14,7 @@ local TIMER_B = 17
 -- at start, so a slot a script has not written yet reads as 0, not nil.
 local LOCAL_COUNT = 16
 
-function Locals.new()
+function locals.new()
     return setmetatable({}, {
         __index = function(_, key)
             if key == TIMER_A then return scheduler.timer(0) end
@@ -34,4 +34,4 @@ function Locals.new()
     })
 end
 
-return Locals
+return locals

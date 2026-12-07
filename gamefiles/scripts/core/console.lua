@@ -1,32 +1,32 @@
--- Console commands.
+-- console commands.
 --
 -- A line typed into the console is a command: the first word picks the
 -- function and everything after it is one string argument. A line the table
 -- does not know is an error, not Lua - to run Lua, use the `lua` command.
 
-local Console = {}
-Console.commands = {}
-Console.order = {}
+local console = {}
+console.commands = {}
+console.order = {}
 
-function Console.register(name, help, fn)
+function console.register(name, help, fn)
     if fn == nil then
         fn = help
         help = ""
     end
-    if Console.commands[name] == nil then
-        table.insert(Console.order, name)
+    if console.commands[name] == nil then
+        table.insert(console.order, name)
     end
-    Console.commands[name] = { help = help or "", fn = fn }
-    return Console
+    console.commands[name] = { help = help or "", fn = fn }
+    return console
 end
 
 -- true when a command took the line, false when it is not a command
-function Console._dispatch(line)
+function console._dispatch(line)
     local name, rest = string.match(line, "^(%S+)%s*(.*)$")
     if name == nil then
         return false
     end
-    local command = Console.commands[name]
+    local command = console.commands[name]
     if command == nil then
         return false
     end
@@ -42,7 +42,7 @@ end
 -- nothing to offer. Returns the line with the word filled in as far as it is
 -- unambiguous, and every name that matched: two or more means there was a
 -- choice, and the console shows them instead of guessing.
-function Console._complete(line)
+function console._complete(line)
     local head, word = string.match(line, "^(.-)([%w_%-]*)$")
     if head == nil then
         return line, {}
@@ -56,7 +56,7 @@ function Console._complete(line)
 
     local names
     if #words == 0 then
-        names = Console.order
+        names = console.order
     elseif #words == 1 and words[1] == "story" then
         names = {}
         for _, story in ipairs(game.stories()) do
@@ -94,15 +94,15 @@ function Console._complete(line)
     return head .. best, matches
 end
 
-function Console.list()
+function console.list()
     local names = {}
-    for _, name in ipairs(Console.order) do
+    for _, name in ipairs(console.order) do
         names[#names + 1] = name
     end
     return names
 end
 
-Console.register("lua", "lua <code> - run a line of Lua", function(arg)
+console.register("lua", "lua <code> - run a line of Lua", function(arg)
     if arg == "" then
         print("lua: give it some code, e.g. lua 1+2")
         return
@@ -113,18 +113,18 @@ Console.register("lua", "lua <code> - run a line of Lua", function(arg)
     end
 end)
 
-Console.register("help", "help - list these commands", function()
+console.register("help", "help - list these commands", function()
     print("console commands:")
-    for _, name in ipairs(Console.order) do
-        print(string.format("  %-12s %s", name, Console.commands[name].help))
+    for _, name in ipairs(console.order) do
+        print(string.format("  %-12s %s", name, console.commands[name].help))
     end
 end)
 
-Console.register("clear", "clear - empty the console", function()
+console.register("clear", "clear - empty the console", function()
     game.clearConsole()
 end)
 
-Console.register("scripts", "scripts [reload] - list the scripts, or reload them", function(arg)
+console.register("scripts", "scripts [reload] - list the scripts, or reload them", function(arg)
     if arg == "reload" then
         game.reloadScripts()
         print("scripts reloaded")
@@ -136,14 +136,14 @@ Console.register("scripts", "scripts [reload] - list the scripts, or reload them
     end
 end)
 
-Console.register("stories", "stories - list the story scripts", function()
+console.register("stories", "stories - list the story scripts", function()
     for _, story in ipairs(game.stories()) do
         local mark = story.name == game.selectedStory() and " *" or ""
         print(string.format("  %-16s %s%s", story.name, story.title, mark))
     end
 end)
 
-Console.register("story", "story <name> - start a story script", function(arg)
+console.register("story", "story <name> - start a story script", function(arg)
     if arg == "" then
         print("story: name one, see `stories`")
         return
@@ -155,5 +155,5 @@ Console.register("story", "story <name> - start a story script", function(arg)
     end
 end)
 
-_G.Console = Console
-return Console
+_G.console = console
+return console

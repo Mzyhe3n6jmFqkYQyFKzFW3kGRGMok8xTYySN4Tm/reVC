@@ -14,15 +14,15 @@
 -- A save is a set of sections, each registered by the thing that owns the
 -- data:
 --
---   save.register("story", function() return { phase = Story.phase } end,
---                           function(data) Story.phase = data.phase end)
+--   save.register("story", function() return { phase = story.phase } end,
+--                           function(data) story.phase = data.phase end)
 --
 -- What is stored is the state, never the code: a mission is an id, not a line
 -- of a script, and a model is a name, not the slot number the IDE happened to
 -- give it. Changing a mission's script therefore does not invalidate a save.
 --
 -- The old format and its files (GTAVCsf*.b) are not read or written at all.
-local Serialize = require("core.serialize")
+local serialize = require("core.serialize")
 
 local save = save
 local rawWrite, rawRead = save.write, save.read
@@ -95,7 +95,7 @@ end
 ---@param slot integer
 ---@return boolean ok
 function save.write(slot)
-    local bytes = Serialize.encode(save.snapshot())
+    local bytes = serialize.encode(save.snapshot())
     return rawWrite(slot, bytes)
 end
 
@@ -107,7 +107,7 @@ function save.read(slot)
     if bytes == nil then
         return false
     end
-    local data, err = Serialize.decode(bytes)
+    local data, err = serialize.decode(bytes)
     if data == nil then
         print("save: " .. tostring(err))
         return false
@@ -161,7 +161,7 @@ end, function(data)
     end
 end)
 
--- Story progress: ids and flags, never code.
+-- story progress: ids and flags, never code.
 save.story = save.story or { phase = "free", mission = nil, completed = {}, money = 0 }
 save.register("story", function()
     return save.story
