@@ -247,10 +247,19 @@ OpenSandbox(lua_State *L)
 	// no io/os/package is opened at all, because the only files a script may
 	// touch are the ones the engine hands it (scripts, saves). debug is there:
 	// it cannot leave the process, and it is what a script author needs to see
-	// a traceback or a line number.
+	// a traceback or a line number. Two things are taken out of it because both
+	// end in a frozen picture rather than an error: sethook can turn the
+	// instruction budget off, and debug() waits on stdin.
 	lua_pushnil(L); lua_setglobal(L, "io");
 	lua_pushnil(L); lua_setglobal(L, "os");
 	lua_pushnil(L); lua_setglobal(L, "package");
+
+	lua_getglobal(L, "debug");
+	if(lua_istable(L, -1)){
+		lua_pushnil(L); lua_setfield(L, -2, "sethook");
+		lua_pushnil(L); lua_setfield(L, -2, "debug");
+	}
+	lua_pop(L, 1);
 }
 
 bool
