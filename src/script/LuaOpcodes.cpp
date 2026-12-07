@@ -62,6 +62,18 @@ struct OpcodeInfo
 
 #include "OpcodeTable.inc"
 
+// Where each opcode lives in the engine API: module.method. Generated with the
+// table, so the two arrays are in the same order.
+struct OpcodeModule
+{
+	const char *module;
+	const char *method;
+};
+
+static const OpcodeModule s_opcodeModules[] = {
+#include "OpcodeModules.inc"
+};
+
 // The commands run on their own script object: it is the arguments, the
 // condition flag and the AndOr state of the one command being run, and nothing
 // else. The class's own defaults are the state it starts in.
@@ -289,7 +301,40 @@ OpenOpcodeAPI(lua_State *L)
 	lua_pushcfunction(L, l_cmd_names);
 	lua_setfield(L, -2, "names");
 
-	// Cmd itself is scripts/core/cmd.lua: it falls back to this table, so an
-	// opcode that has been rewritten in Lua just takes the name.
+	// The engine API's own name for every opcode: peds.isDead(handle),
+	// vehicles.setCruiseSpeed(car, speed), and so on. Cmd is Lua
+	// (scripts/core/cmd.lua) and its functions call these; a body that can be
+	// written in Lua moves there and the function here goes unused.
+	//
+	// A name a module already implements by hand is left alone: the hand
+	// version is the better one.
+	for(int32 i = 0; i < s_numOpcodes && i < (int32)ARRAY_SIZE(s_opcodeModules); i++){
+		const char *module = s_opcodeModules[i].module;
+		const char *method = s_opcodeModules[i].method;
+
+		lua_getglobal(L, module);
+		if(!lua_istable(L, -1)){
+			lua_pop(L, 1);
+			lua_newtable(L);
+			lua_pushvalue(L, -1);
+			lua_setglobal(L, module);
+		}
+
+		lua_getfield(L, -1, method);
+		bool missing = lua_isnil(L, -1);
+		lua_pop(L, 1);
+
+		if(missing){
+			lua_pushlightuserdata(L, (void*)&s_opcodes[i]);
+			lua_pushcclosure(L, l_cmd_call, 1);
+			lua_setfield(L, -2, method);
+		}
+		lua_pop(L, 1);
+	}
+
+	// Cmd is scripts/core/cmd.lua, which is Lua all the way down. This table is
+	// its old implementation, kept for nothing: a script that still reaches
+	// for it gets the same functions, but the cmd table does not fall back to
+	// it any more.
 	lua_setglobal(L, "cmdImpl");
 }
