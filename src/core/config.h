@@ -340,7 +340,6 @@ enum Config {
 // Just debug menu entries
 #ifdef DEBUGMENU
 #define RELOADABLES			// some debug menu options to reload TXD files
-#define MISSION_SWITCHER // from debug menu
 #endif
 
 #ifdef ANDROID

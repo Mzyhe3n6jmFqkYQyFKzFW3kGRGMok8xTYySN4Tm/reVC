@@ -1370,33 +1370,6 @@ void CRunningScript::ObjectInAreaCheckCommand(int32 command, uint32* pIp)
 	}
 }
 
-void CRunningScript::DoDeatharrestCheck()
-{
-	if (!m_bDeatharrestEnabled)
-		return;
-	if (!CTheScripts::IsPlayerOnAMission())
-		return;
-	CPlayerInfo* pPlayer = &CWorld::Players[CWorld::PlayerInFocus];
-	if (!pPlayer->IsRestartingAfterDeath() && !pPlayer->IsRestartingAfterArrest())
-		return;
-#ifdef MISSION_REPLAY
-	if (AllowMissionReplay != MISSION_RETRY_STAGE_WAIT_FOR_TIMER_AFTER_RESTART && AllowMissionReplay != MISSION_RETRY_STAGE_NORMAL)
-		return;
-	if (AllowMissionReplay == MISSION_RETRY_STAGE_WAIT_FOR_TIMER_AFTER_RESTART)
-		AllowMissionReplay = MISSION_RETRY_STAGE_NORMAL;
-	if (CanAllowMissionReplay())
-		AllowMissionReplay = MISSION_RETRY_STAGE_WAIT_FOR_SCRIPT_TO_TERMINATE;
-#endif
-	script_assert(m_nStackPointer > 0);
-	while (m_nStackPointer > 1)
-		--m_nStackPointer;
-	m_nIp = m_anStack[--m_nStackPointer];
-	CMessages::ClearSmallMessagesOnly();
-	*(int32*)&CTheScripts::ScriptSpace[CTheScripts::OnAMissionFlag] = 0;
-	m_bDeatharrestExecuted = true;
-	m_nWakeTime = 0;
-}
-
 int16 CRunningScript::GetPadState(uint16 pad, uint16 button)
 {
 	CPad* pPad = CPad::GetPad(pad);

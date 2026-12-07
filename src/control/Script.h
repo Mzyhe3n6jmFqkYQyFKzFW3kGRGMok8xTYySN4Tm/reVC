@@ -257,13 +257,7 @@ public:
 	void Save(uint8*& buf);
 	void Load(uint8*& buf);
 
-	void UpdateTimers(float timeStep) {
-		m_anLocalVariables[NUM_LOCAL_VARS] += timeStep;
-		m_anLocalVariables[NUM_LOCAL_VARS + 1] += timeStep;
-	}
-
 	void Init();
-	void Process();
 
 	// One command, with the arguments already in ScriptParams and the results
 	// left there. This is what the Lua side calls: no byte code is read.
@@ -292,8 +286,6 @@ public:
 	int32* GetPointerToScriptVariable(uint32*, int16);
 	void StoreParameters(uint32*, int16);
 
-	int8 ProcessOneCommand();
-	void DoDeatharrestCheck();
 	void UpdateCompareFlag(bool);
 	int16 GetPadState(uint16, uint16);
 
@@ -547,9 +539,6 @@ public:
 	static void RemoveThisPed(CPed* pPed);
 
 	static uint32& GetLastMissionPassedTime() { return LastMissionPassedTime; }
-#ifdef MISSION_SWITCHER
-	static void SwitchToMission(int32 mission);
-#endif
 
 #ifdef GTA_SCRIPT_COLLECTIVE
 	static void AdvanceCollectiveIndex()

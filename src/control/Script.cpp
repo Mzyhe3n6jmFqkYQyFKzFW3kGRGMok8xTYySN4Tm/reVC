@@ -911,7 +911,6 @@ void CTheScripts::Process()
 		return;
 	CommandsExecuted = 0;
 	ScriptsUpdated = 0;
-	float timeStep = CTimer::GetTimeStepInMilliseconds();
 	UpsideDownCars.UpdateTimers();
 	StuckCars.Process();
 	MissionCleanUp.CheckIfCollisionHasLoadedForMissionObjects();
@@ -982,16 +981,9 @@ void CTheScripts::Process()
 	LogBeforeScriptProcessing();
 #endif
 
-	CRunningScript* script = pActiveScripts;
-	while (script != nil){
-		CRunningScript* next = script->GetNext();
-		++ScriptsUpdated;
-		script->UpdateTimers(timeStep);
-		script->Process();
-		script = next;
-		if (script && !script->m_bIsActive)
-			script = nil;
-	}
+	// The byte code loop that used to be here ran the SCM threads: the script
+	// threads are Lua's now (CScriptThreads::Process, called from CGame next to
+	// this), and nothing feeds the old list any more.
 	DbgFlag = false;
 
 #ifdef USE_ADVANCED_SCRIPT_DEBUG_OUTPUT
@@ -1018,40 +1010,6 @@ bool CTheScripts::IsPlayerOnAMission()
 void CTheScripts::SetPlayerOnAMission(bool on)
 {
 	s_luaOnMission = on;
-}
-
-void CRunningScript::Process()
-{
-#ifdef USE_ADVANCED_SCRIPT_DEBUG_OUTPUT
-	LogOnStartProcessing();
-#endif
-	if (m_bIsMissionScript)
-		DoDeatharrestCheck();
-	if (m_bMissionFlag && CTheScripts::FailCurrentMission == 1 && m_nStackPointer == 1)
-		SetIP(m_anStack[--m_nStackPointer]);
-	if (CTimer::GetTimeInMilliseconds() >= m_nWakeTime){
-		while (!ProcessOneCommand())
-			;
-		return;
-	}
-	if (!m_bSkipWakeTime)
-		return;
-	if (!CPad::GetPad(0)->GetCrossJustDown())
-		return;
-	m_nWakeTime = 0;
-	for (int i = 0; i < NUMBIGMESSAGES; i++){
-		if (CMessages::BIGMessages[i].m_Stack[0].m_pText != nil)
-			CMessages::BIGMessages[i].m_Stack[0].m_nStartTime = 0;
-	}
-	if (CMessages::BriefMessages[0].m_pText != nil)
-		CMessages::BriefMessages[0].m_nStartTime = 0;
-}
-
-int8 CRunningScript::ProcessOneCommand()
-{
-	int32 command = (uint16)CTheScripts::Read2BytesFromScript(&m_nIp);
-	m_bNotFlag = (command & 0x8000);
-	return ExecuteCommand(command & 0x7FFF);
 }
 
 // The command bodies, without the byte code: the opcode is already known and
