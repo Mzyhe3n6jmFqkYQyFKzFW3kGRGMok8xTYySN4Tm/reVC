@@ -1,5 +1,6 @@
 #include "common.h"
 
+#include <chrono>
 #include <string>
 #include <vector>
 
@@ -79,6 +80,21 @@ CScriptThreads::SetTimer(int which, double value)
 	thread->timerAt = CTimer::GetTimeInMilliseconds();
 }
 
+// A script that failed: say where. A converted script is one long chunk with
+// goto, so the line numbers in the traceback are the only thing that says which
+// loop ran away.
+static void
+LogScriptError(lua_State *co, const char *name, const char *message)
+{
+	debug("scripts: %s: %s\n", name, message ? message : "unknown error");
+	if(message != nil && strstr(message, "ran too long") != nil){
+		luaL_traceback(co, co, message, 1);
+		debug("scripts: %s: %s\n", name, lua_tostring(co, -1));
+		lua_pop(co, 1);
+	}
+	CLuaConsole::AddError(name, message ? message : "unknown error");
+}
+
 int
 ScriptWait(lua_State *L)
 {
@@ -130,8 +146,16 @@ CScriptThreads::Start(const char *name, const char *path, bool immediate, bool m
 	lua_State *co = lua_newthread(L);
 	int32 reference = luaL_ref(L, LUA_REGISTRYINDEX);
 
+	auto compileAt = std::chrono::steady_clock::now();
 	int status = luaL_loadbuffer(co, source, length, resolved);
 	free(source);
+	// A converted main.scm is one enormous chunk; say how long compiling it
+	// took, since that is load time the player feels. The game clock does not
+	// advance while a level is loading, so this is a wall clock.
+	auto compiled = (uint32)std::chrono::duration_cast<std::chrono::milliseconds>(
+		std::chrono::steady_clock::now() - compileAt).count();
+	if(length >= 256 * 1024 || compiled >= 20)
+		debug("scripts: %s compiled in %u ms (%d KB)\n", path, compiled, length / 1024);
 	if(status != LUA_OK){
 		debug("scripts: %s: %s\n", path, lua_tostring(co, -1));
 		lua_pop(co, 1);
@@ -165,7 +189,7 @@ CScriptThreads::Start(const char *name, const char *path, bool immediate, bool m
 				s_threads[index].wakeAt = CTimer::GetTimeInMilliseconds() + (uint32)lua_tointeger(co, -1);
 				lua_pop(co, results);
 			}else if(status != LUA_OK){
-				debug("scripts: %s: %s\n", path, lua_tostring(co, -1));
+				LogScriptError(co, thread.name.c_str(), lua_tostring(co, -1));
 				lua_pop(co, 1);
 				s_threads[index].dead = true;
 			}else
@@ -223,8 +247,7 @@ CScriptThreads::StartFunction(const char *name, int32 reference, const char *arg
 			s_threads[index].wakeAt = CTimer::GetTimeInMilliseconds() + (uint32)lua_tointeger(co, -1);
 			lua_pop(co, results);
 		}else if(status != LUA_OK){
-			debug("scripts: %s: %s\n", thread.name.c_str(), lua_tostring(co, -1));
-			CLuaConsole::AddError(thread.name.c_str(), lua_tostring(co, -1));
+			LogScriptError(co, thread.name.c_str(), lua_tostring(co, -1));
 			lua_pop(co, 1);
 			s_threads[index].dead = true;
 		}else
@@ -281,8 +304,7 @@ CScriptThreads::Process(void)
 		}else if(status == LUA_OK){
 			thread.dead = true;
 		}else{
-			debug("scripts: %s: %s\n", thread.name.c_str(), lua_tostring(co, -1));
-			CLuaConsole::AddError(thread.name.c_str(), lua_tostring(co, -1));
+			LogScriptError(co, thread.name.c_str(), lua_tostring(co, -1));
 			lua_pop(co, 1);
 			thread.dead = true;
 		}

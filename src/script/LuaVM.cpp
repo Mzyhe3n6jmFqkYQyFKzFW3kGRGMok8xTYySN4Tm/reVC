@@ -12,9 +12,13 @@ extern "C" {
 }
 
 // How much a script may allocate and how many instructions it may run before it
-// has to give the game a frame back. Both are ceilings, not targets.
+// has to give the game a frame back. Both are ceilings, not targets. The budget
+// is generous because the scripts spin on the game's random number generator
+// while they wait (a "random pause" is a loop round a 1-in-65536 event), and a
+// conversion of that loop to Lua needs a few million instructions. A real
+// endless loop is still stopped, just after a moment instead of at once.
 #define LUA_MEMORY_LIMIT	(24u * 1024 * 1024)
-#define LUA_INSTRUCTION_BUDGET	(8000000)
+#define LUA_INSTRUCTION_BUDGET	(32000000)
 
 lua_State *CLuaVM::ms_state;
 static char s_lastError[512];

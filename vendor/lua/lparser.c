@@ -560,8 +560,11 @@ static Labeldesc *findlabel (LexState *ls, TString *name) {
 static int newlabelentry (LexState *ls, Labellist *l, TString *name,
                           int line, int pc) {
   int n = l->n;
+  /* A converted main.scm is one function with tens of thousands of labels and
+     gotos (a GOSUB is copied out of line, one copy per call site), so the
+     usual SHRT_MAX limit refuses a file the script system can run. */
   luaM_growvector(ls->L, l->arr, n, l->size,
-                  Labeldesc, SHRT_MAX, "labels/gotos");
+                  Labeldesc, LUAI_MAXLABELS, "labels/gotos");
   l->arr[n].name = name;
   l->arr[n].line = line;
   l->arr[n].nactvar = ls->fs->nactvar;

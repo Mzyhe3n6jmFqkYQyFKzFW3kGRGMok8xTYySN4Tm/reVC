@@ -415,14 +415,23 @@ def decode_ranges(data, ranges, opcodes):
 
 
 
+MAX_GOSUB_DEPTH = 16      # a script never nests further; the limit stops a loop
+MAX_GOSUB_COPIES = 20000  # a pathological file can still be read, just not copied
+
+
 def emit_block(commands, index_of, start, end, out, name,
-               suffix="", ret_label=None, depth=0):
+               suffix="", ret_label=None, depth=0, stack=()):
     """Emit commands[start:end] with the whole translation.
 
     The main body and a copied subroutine differ only in their labels (a copy
     gets a suffix so two copies can share an offset) and in what RETURN means,
     so they go through the same code. A GOSUB is copied out of line, one copy
     per call site, which is what gives RETURN a place to go back to.
+
+    A subroutine may call another one, so a copy is emitted like any other
+    body, with its own copies inside it. Dropping those inner calls is what
+    made a converted script spin: the body that held the WAIT was gone, and
+    the loop around it had nothing left to yield.
     """
     targets = set()
     for i in range(start, end):
@@ -490,8 +499,17 @@ def emit_block(commands, index_of, start, end, out, name,
         if info.name == "GOSUB" and command["args"]:
             target = command["args"][0][1]
             sub_start = index_of.get(target)
-            if sub_start is None or depth > 0:
+            if sub_start is None:
                 out.append("-- GOSUB %d: not copied here" % target)
+                continue
+            if target in stack:
+                out.append("-- GOSUB %d: recursive, not copied here" % target)
+                continue
+            if depth >= MAX_GOSUB_DEPTH:
+                out.append("-- GOSUB %d: nested too deep, not copied here" % target)
+                continue
+            if emit_block.calls >= MAX_GOSUB_COPIES:
+                out.append("-- GOSUB %d: too many copies, not copied here" % target)
                 continue
             sub_end = None
             for j in range(sub_start, len(commands)):
@@ -504,7 +522,7 @@ def emit_block(commands, index_of, start, end, out, name,
             number = emit_block.calls = getattr(emit_block, "calls", 0) + 1
             out.append("goto sub_%d" % number)
             out.append("::ret_%d::" % number)
-            deferred.append((number, sub_start, sub_end))
+            deferred.append((number, sub_start, sub_end, stack + (target,)))
             continue
 
         if info.name in ("TERMINATE_THIS_SCRIPT", "END_THREAD"):
@@ -608,8 +626,6 @@ def emit(commands, index_of, start, end, name, sections=None, missions=None):
     out.append("local l = require(\"core.locals\").new()   -- script locals, 16/17 are TIMERA/TIMERB")
     out.append("")
     out.append("::Lstart::")
-    out.append("local v0, v1, v2, v3, v4, v5, v6, v7, v8")
-    out.append("local v9, v10, v11, v12, v13, v14, v15, v16, v17")
 
     global _sections, _missions
     _sections = sections or {}
@@ -619,23 +635,18 @@ def emit(commands, index_of, start, end, name, sections=None, missions=None):
     emit_block.calls = 0
     emit_block(commands, index_of, start, end, out, name, "", None, 0)
 
-    # the copied subroutine bodies, each with its own labels
+    # the copied subroutine bodies, each with its own labels, and the copies of
+    # the subroutines they call appended as they are written
     seen = set()
     while deferred:
-        number, start, finish = deferred.pop(0)
+        number, start, finish, stack = deferred.pop(0)
         if number in seen:
             continue
         seen.add(number)
         out.append("")
         out.append("::sub_%d::" % number)
-        # the copy has its own temporaries; a block keeps them out of the scope
-        # of the labels the other copies are entered through
-        out.append("do")
-        out.append("local v0, v1, v2, v3, v4, v5, v6, v7, v8")
-        out.append("local v9, v10, v11, v12, v13, v14, v15, v16, v17")
         emit_block(commands, index_of, start, finish + 1, out, name,
-                   "_c%d" % number, "ret_%d" % number, 1)
-        out.append("end")
+                   "_c%d" % number, "ret_%d" % number, 1, stack)
 
     return "\n".join(out) + "\n"
 

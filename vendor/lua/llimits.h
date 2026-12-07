@@ -255,6 +255,16 @@ typedef l_uint32 Instruction;
 #define LUAI_MAXCCALLS		200
 #endif
 
+/*
+@@ LUAI_MAXLABELS is the limit on labels and gotos in one function.
+** A converted main.scm is one function, with every GOSUB copied out of line
+** once per call site, so it needs far more than the 32767 the library would
+** otherwise allow.
+*/
+#if !defined(LUAI_MAXLABELS)
+#define LUAI_MAXLABELS		200000
+#endif
+
 
 /*
 ** macros that are executed whenever program enters the Lua core

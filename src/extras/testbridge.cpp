@@ -118,8 +118,14 @@ WriteState(void)
 	        (uint32)(PoolBudgetRwUsed() / MB), (uint32)(PoolBudgetVideoUsed() / MB),
 	        (uint32)(PoolBudgetAudioUsed() / MB), (uint32)(CStreaming::ms_memoryUsed / MB));
 	// The population, because "no pedestrians anywhere" is either the density a
-	// script set or the population deciding not to create any.
-	{
+	// script set or the population deciding not to create any. Before a level is
+	// loaded the zone table is not there, so only report the multipliers.
+	if(CPools::GetPtrNodePool() == nil){
+		fprintf(f, "  \"population\": {\"pedDensity\": %.2f, \"carDensity\": %.2f, \"maxPeds\": %d, \"totalPeds\": %d, \"totalMissionPeds\": %d}\n",
+		        CPopulation::PedDensityMultiplier, CCarCtrl::CarDensityMultiplier,
+		        CPopulation::MaxNumberOfPedsInUse, (int)CPopulation::ms_nTotalPeds,
+		        (int)CPopulation::ms_nTotalMissionPeds);
+	}else{
 		CZoneInfo zoneInfo;
 		CVector pos = ped ? ped->GetPosition() : CVector(0.0f, 0.0f, 0.0f);
 		CTheZones::GetZoneInfoForTimeOfDay(&pos, &zoneInfo);
