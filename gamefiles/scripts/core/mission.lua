@@ -14,6 +14,7 @@
 ---@field failText? string text key for the failed screen, "M_FAIL" by default
 ---@field body fun(m: missionContext) the mission, top to bottom
 ---@field fail? fun(m: missionContext): string|nil returns a reason to fail
+---@field cleanup? fun(m: missionContext) the undo, run on a pass and on a failure
 
 -- missions written in Lua.
 --
@@ -236,6 +237,18 @@ function mission.run(def)
             print("mission " .. def.id .. " stopped: " .. tostring(err))
             cmd.PRINT_BIG(def.failText or "M_FAIL", 4000, 1)
             cmd.FAIL_CURRENT_MISSION()
+        end
+    end
+
+    -- The mission's own undo, and it runs whether the body passed or failed: a
+    -- body that fails part-way has not reached its last lines, and what it did
+    -- to the world (control, visibility, streaming) would stay done. A cleanup
+    -- that is safe to run twice lets the body do it in place and still have the
+    -- failure path covered.
+    if def.cleanup ~= nil then
+        local cleaned, why = pcall(def.cleanup, ctx)
+        if not cleaned then
+            print("mission " .. def.id .. " cleanup: " .. tostring(why))
         end
     end
 

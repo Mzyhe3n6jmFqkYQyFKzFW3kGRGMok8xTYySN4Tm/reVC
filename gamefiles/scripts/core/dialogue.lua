@@ -29,7 +29,7 @@ function dialogue.line(key, slot, time)
     while not audio.finished(slot) do
         wait(0)
     end
-    messages.clearPrint(key)
+    messages.clearThis(key)
 end
 
 -- Load a line into a slot without playing it yet, so a cutscene can get the
