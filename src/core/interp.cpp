@@ -4,6 +4,37 @@
 #include "Timer.h"
 #include "World.h"
 #include "Physical.h"
+#include "Entity.h"
+#include "Ped.h"
+#include "RwHelper.h"
+#include "RpAnimBlend.h"
+
+// the settings file, read the way the rest of the engine reads it
+bool ReadSettingFromFile(const char *file, const char *cat, const char *key, uint32 *out);
+
+// The animation of a skinned model is posed once per logic tick, so at 240 fps
+// a ped moves in 30 Hz steps while everything around it is interpolated. The
+// two poses around the current frame are kept here and blended before drawing,
+// the same way the entity matrices are.
+//
+// Only the peds the game animates every tick are kept: the pose has to be the
+// tick's own, and an entity that stops being updated would keep a blended pose
+// for ever.
+#define MAX_BONE_SLOTS 48
+
+struct BoneSlot
+{
+	CEntity *entity;
+	RpHAnimHierarchy *hier;
+	int nodes;
+	RwMatrix *prev;
+	RwMatrix *cur;
+	bool used;
+};
+
+static BoneSlot s_boneSlots[MAX_BONE_SLOTS];
+static bool s_boneInterpOn = true;
+static bool s_boneInterpRead;
 
 static CMatrix s_prevCamera;
 static bool s_hasPrevCamera;
@@ -98,6 +129,102 @@ InterpSnapshotCur(void)
 		phys->m_curMatrix.CopyOnlyMatrix(phys->GetMatrix());
 		phys->m_hasCurMatrix = true;
 	}
+
+	// The animation poses, after the tick that posed them.
+	if (!s_boneInterpRead) {
+		uint32 on = 1;
+		if (ReadSettingFromFile("revc.toml", "Graphics", "AnimationInterp", &on))
+			s_boneInterpOn = on != 0;
+		s_boneInterpRead = true;
+	}
+	if (!s_boneInterpOn)
+		return;
+
+	for (int i = 0; i < MAX_BONE_SLOTS; i++)
+		s_boneSlots[i].used = false;
+
+	for (CPtrNode *node = list.first; node; node = node->next) {
+		CPhysical *phys = (CPhysical*)node->item;
+		CEntity *ent = phys;
+		if (!ent || ent->m_rwObject == nil || RwObjectGetType(ent->m_rwObject) != rpCLUMP)
+			continue;
+		RpClump *clump = ent->GetClump();
+		if (clump == nil || !IsClumpSkinned(clump))
+			continue;
+		// only what the game animates every tick, and only what is drawn
+		if (ent->bOffscreen || RpAnimBlendClumpGetFirstAssociation(clump) == nil)
+			continue;
+		RpHAnimHierarchy *hier = GetAnimHierarchyFromSkinClump(clump);
+		if (hier == nil || hier->numNodes <= 0)
+			continue;
+
+		BoneSlot *slot = nil;
+		for (int i = 0; i < MAX_BONE_SLOTS; i++)
+			if (s_boneSlots[i].entity == ent && s_boneSlots[i].hier == hier &&
+			    s_boneSlots[i].nodes == hier->numNodes)
+				slot = &s_boneSlots[i];
+		if (slot == nil) {
+			for (int i = 0; i < MAX_BONE_SLOTS && slot == nil; i++)
+				if (s_boneSlots[i].entity == nil)
+					slot = &s_boneSlots[i];
+			if (slot == nil)
+				continue;	// the pool is for what is in front of the player
+			slot->entity = ent;
+			slot->hier = hier;
+			slot->nodes = hier->numNodes;
+			slot->prev = (RwMatrix*)malloc(sizeof(RwMatrix) * slot->nodes);
+			slot->cur = (RwMatrix*)malloc(sizeof(RwMatrix) * slot->nodes);
+			if (slot->prev == nil || slot->cur == nil) {
+				free(slot->prev);
+				free(slot->cur);
+				slot->entity = nil;
+				continue;
+			}
+			RwMatrix *live = RpHAnimHierarchyGetMatrixArray(hier);
+			memcpy(slot->prev, live, sizeof(RwMatrix) * slot->nodes);
+			memcpy(slot->cur, live, sizeof(RwMatrix) * slot->nodes);
+		}
+
+		// this tick's pose becomes "cur", and the one before it becomes "prev"
+		RwMatrix *live = RpHAnimHierarchyGetMatrixArray(hier);
+		if (slot->cur != live)
+			memcpy(slot->prev, slot->cur, sizeof(RwMatrix) * slot->nodes);
+		memcpy(slot->cur, live, sizeof(RwMatrix) * slot->nodes);
+		slot->used = true;
+	}
+
+	// a ped that stopped being drawn or animated gives its slot back
+	for (int i = 0; i < MAX_BONE_SLOTS; i++) {
+		BoneSlot *slot = &s_boneSlots[i];
+		if (slot->entity == nil || slot->used)
+			continue;
+		free(slot->prev);
+		free(slot->cur);
+		memset(slot, 0, sizeof(*slot));
+	}
+}
+
+// Blends the two poses into the matrices the skin is drawn from. The next tick
+// recomputes them from the animation, so nothing here reaches the simulation.
+static void
+BlendSkeletonPoses(float t)
+{
+	for (int i = 0; i < MAX_BONE_SLOTS; i++) {
+		BoneSlot *slot = &s_boneSlots[i];
+		if (slot->entity == nil || !slot->used)
+			continue;
+		RwMatrix *live = RpHAnimHierarchyGetMatrixArray(slot->hier);
+		for (int n = 0; n < slot->nodes; n++) {
+			RwMatrix &out = live[n];
+			const RwMatrix &from = slot->prev[n];
+			const RwMatrix &to = slot->cur[n];
+			out.right = from.right + (to.right - from.right) * t;
+			out.up = from.up + (to.up - from.up) * t;
+			out.at = from.at + (to.at - from.at) * t;
+			out.pos = from.pos + (to.pos - from.pos) * t;
+			out.flags = 0;
+		}
+	}
 }
 
 void
@@ -150,9 +277,8 @@ InterpApplyRender(void)
 		CMatrix m;
 
 		if (phys->IsPed()) {
-			// a ped is skinned: its pose comes from the animation, so only
-			// the position is blended and the mesh follows through the
-			// UpdateRpHAnim call in CPed::PreRender
+			// a ped is skinned: its bones are blended separately, in
+			// BlendSkeletonPoses, so here only the position moves
 			m.CopyOnlyMatrix(phys->m_curMatrix);
 			m.GetPosition() = phys->m_prevMatrix.GetPosition() +
 				(phys->m_curMatrix.GetPosition() - phys->m_prevMatrix.GetPosition()) * t;
@@ -164,4 +290,7 @@ InterpApplyRender(void)
 		phys->UpdateRwFrame();
 		phys->m_renderBlended = true;
 	}
+
+	// and the animation poses, so a ped's limbs move between ticks too
+	BlendSkeletonPoses(t);
 }

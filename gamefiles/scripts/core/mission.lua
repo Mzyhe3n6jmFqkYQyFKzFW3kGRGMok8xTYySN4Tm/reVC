@@ -1,3 +1,20 @@
+---@class MissionContext
+--- The object a mission body is given: the waits, the objectives and the
+--- failure path of the mission that is running.
+---@field def MissionDef
+---@field thread thread
+---@field blipHandle integer|nil
+---@field didPass boolean
+
+---@class MissionDef
+---@field id string stable name, what a save holds
+---@field title? string shown in the mission list
+---@field money? integer paid on a pass
+---@field passText? string text key for the passed screen, "M_PASS" by default
+---@field failText? string text key for the failed screen, "M_FAIL" by default
+---@field body fun(m: MissionContext) the mission, top to bottom
+---@field fail? fun(m: MissionContext): string|nil returns a reason to fail
+
 -- Missions written in Lua.
 --
 -- A mission is one function that runs in its own script thread, so it may wait
@@ -46,6 +63,7 @@ local current
 local rawWait = wait
 -- Every script's wait goes through here. Only the mission thread it belongs to
 -- checks anything, so everything else pays one comparison.
+-- @param ms integer
 function wait(ms)
     rawWait(ms or 0)
     if current ~= nil and current.thread == coroutine.running() then
@@ -56,16 +74,21 @@ end
 local Ctx = {}
 Ctx.__index = Ctx
 
+---@return integer milliseconds, the game clock
 function Ctx:now()
     return Cmd.GET_GAME_TIMER()
 end
 
+---@param ms integer
 function Ctx:wait(ms)
     wait(ms)
 end
 
--- Waits for a condition, and says whether it happened before the timeout (no
--- timeout means it waits as long as it takes).
+--- Waits for a condition, and says whether it happened before the timeout (no
+--- timeout means it waits as long as it takes).
+---@param cond fun(): boolean
+---@param timeout? integer milliseconds
+---@return boolean
 function Ctx:waitUntil(cond, timeout)
     local started = self:now()
     while not cond() do
@@ -77,7 +100,8 @@ function Ctx:waitUntil(cond, timeout)
     return true
 end
 
--- The failure path: unwinds the body, and the runner does the rest.
+--- The failure path: unwinds the body, and the runner does the rest.
+---@param reason string
 function Ctx:fail(reason)
     error({ mission = self.def.id, failed = true, reason = reason }, 0)
 end
@@ -96,14 +120,20 @@ function Ctx:check()
     end
 end
 
+---@param key string text key
 function Ctx:help(key)
     Cmd.PRINT_HELP(key)
 end
 
+---@param amount integer
 function Ctx:money(amount)
     Cmd.ADD_SCORE(0, amount)
 end
 
+---@param x number
+---@param y number
+---@param z number
+---@return integer blip
 function Ctx:blip(x, y, z)
     self:clearBlip()
     self.blipHandle = Radar.addCoord(x, y, z)
@@ -117,7 +147,11 @@ function Ctx:clearBlip()
     end
 end
 
--- The next thing to do: a help line from the text file, and where to go.
+--- The next thing to do: a help line from the text file, and where to go.
+---@param key string|nil text key
+---@param x? number
+---@param y? number
+---@param z? number
 function Ctx:objective(key, x, y, z)
     if key ~= nil then
         self:help(key)
@@ -127,28 +161,34 @@ function Ctx:objective(key, x, y, z)
     end
 end
 
--- Whether the player is within `radius` of a point, which is the check most
--- objectives come down to.
+--- Whether the player is within radius of a point.
+---@param x number
+---@param y number
+---@param z number
+---@param radius number
+---@return boolean
 function Ctx:playerInArea(x, y, z, radius)
     local px, py, pz = Cmd.GET_PLAYER_COORDINATES(0)
     local dx, dy, dz = px - x, py - y, pz - z
     return dx * dx + dy * dy + dz * dz <= radius * radius
 end
 
+--- Ends the mission as passed: pays, and shows the passed screen.
 function Ctx:passed()
     local def = self.def
     self:clearBlip()
     self.didPass = true
     if def.money ~= nil and def.money > 0 then
         self:money(def.money)
-        Cmd.PRINT_WITH_NUMBER_BIG(def.passText or "M_PASSD", def.money, 5000, 1)
+        Cmd.PRINT_WITH_NUMBER_BIG(def.passText or "M_PASS", def.money, 5000, 1)
     else
         Cmd.REGISTER_MISSION_PASSED(def.passText or "M_PASS")
     end
 end
 
--- Runs a mission: the body runs to the end (or to a failure), then the pass or
--- fail screen, then the mission's entities are taken away.
+--- Runs a mission: the body runs to the end (or to a failure), then the pass
+--- or fail screen, then the mission's entities are taken away.
+---@param def MissionDef
 function Mission.run(def)
     if current ~= nil then
         error("a mission is already running: " .. tostring(current.def.id), 0)

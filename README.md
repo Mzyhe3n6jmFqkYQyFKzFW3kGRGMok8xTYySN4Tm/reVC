@@ -96,7 +96,14 @@ per copy:
 
 The simulation runs on a fixed 1/30 s gameplay tick. `Hz / 30` steps run inside
 each tick, so `Hz = 120` is four physics steps per tick (up to 16). Rendering is
-uncapped and positions are interpolated between the last two ticks.
+uncapped and positions are interpolated between the last two ticks, and so are
+the animation poses of the peds around the player (the two skeletons' matrices
+are blended before drawing, so a walk cycle does not step at 30 Hz):
+
+    # revc.toml
+    [Graphics]
+    AnimationInterp = 1     # 0 draws the last tick's pose as it is
+
 `FARCLIP_SCALE` scales the far clip and fog start for the bigger map.
 
 `Hz = 30` is the old 30 Hz world.
@@ -356,10 +363,14 @@ TOML. The retail `gta_vc.set` is not read or written any more.
 
 ## Known issues
 
-- Breakable props are collisionless placeholders until the population sweep
-  turns them real; above roughly 270 km/h one can still be passed through.
-- `[Physics] Hz` above 30 is being tuned: a few vehicle constants and collision
-  impulses are per call, so the feel differs from the 30 Hz world.
+- Collision is discrete: a vehicle that covers more than the thickness of an
+  obstacle in one physics step can pass through it. At `Hz = 120` that is about
+  60 cm per step, so it takes a very fast car and a very thin object (a pole, a
+  fence post) to see it.
+- Collision response is applied per contact, so with more physics steps per
+  second a heavy crash resolves more contacts and can feel slightly different
+  from the 30 Hz world. Vehicle handling itself is time-scaled and does not
+  change with `Hz`.
 - `.asi` plugins and CLEO scripts are not loaded; code has to be built in.
 - `audio/` replaces a whole stream or bank, it cannot add one sound to a bank.
 - Water can be seen where the mask says land (Washington Mall garage, around
