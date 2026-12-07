@@ -11,6 +11,7 @@
 #include "Population.h"
 #include "Script.h"
 #include "ScriptThreads.h"
+#include "Streaming.h"
 #include "World.h"
 #include "Zones.h"
 
@@ -50,6 +51,13 @@ l_peds_create(lua_State *L)
 		pedType = PEDTYPE_EMERGENCY;
 	else if(mi == MI_FIREMAN && pedType == PEDTYPE_FIREMAN)
 		pedType = PEDTYPE_FIREMAN;
+
+	// The ped is built with its model (its clump), so the model has to be
+	// loaded before the constructor runs.
+	CStreaming::RequestModel(model, STREAMFLAGS_DEPENDENCY | STREAMFLAGS_NOFADE | STREAMFLAGS_SCRIPTOWNED);
+	CStreaming::LoadAllRequestedModels(false);
+	if(!CStreaming::HasModelLoaded(model))
+		return luaL_error(L, "Peds.create: model %d did not load", scriptModel);
 
 	CPed *ped;
 	if(pedType == PEDTYPE_COP)

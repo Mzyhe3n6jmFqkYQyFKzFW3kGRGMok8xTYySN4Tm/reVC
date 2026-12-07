@@ -187,11 +187,19 @@ function ctx:passed()
 end
 
 --- Runs a mission: the body runs to the end (or to a failure), then the pass
---- or fail screen, then the mission's entities are taken away.
+--- or fail screen, then the mission's entities are handed back.
 ---@param def MissionDef
 function Mission.run(def)
-    if current ~= nil then
-        error("a mission is already running: " .. tostring(current.def.id), 0)
+    -- One mission at a time. A converted mission is a mission thread the same
+    -- way, so this refusal covers the story running when a Lua mission is
+    -- started on top of it, which would end with the engine's global teardown
+    -- resetting the state of the mission that was already there.
+    local running = scheduler.otherMission()
+    if running == nil and current ~= nil then
+        running = tostring(current.def.id)
+    end
+    if running ~= nil then
+        error("a mission is already running: " .. running, 0)
     end
 
     local ctx = setmetatable({

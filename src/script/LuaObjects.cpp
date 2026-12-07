@@ -8,6 +8,7 @@
 #include "ModelRegistry.h"
 #include "Script.h"
 #include "ScriptThreads.h"
+#include "Streaming.h"
 
 extern "C" {
 #include "lua.h"
@@ -34,6 +35,13 @@ l_objects_create(lua_State *L)
 	CBaseModelInfo *info = CModelInfo::GetModelInfo(mi);
 	if(info == nil)
 		return luaL_error(L, "Objects.create: %d is not a model", model);
+
+	// The object is built with its model (its colmodel and clump), so the model
+	// has to be loaded before the constructor runs.
+	CStreaming::RequestModel(mi, STREAMFLAGS_DEPENDENCY | STREAMFLAGS_NOFADE | STREAMFLAGS_SCRIPTOWNED);
+	CStreaming::LoadAllRequestedModels(false);
+	if(!CStreaming::HasModelLoaded(mi))
+		return luaL_error(L, "Objects.create: model %d did not load", model);
 
 	CObject *obj = new CObject(mi, false);
 	obj->ObjectCreatedBy = MISSION_OBJECT;

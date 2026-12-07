@@ -45,12 +45,29 @@ function missions.declareFlag(slot) end
 ---@return boolean
 function missions.onMission() end
 
---- The mission is over: remove the entities it created.
-function missions.hasFinished() end
+--- The engine's half of the mission teardown: density, camera, weather, the
+--- wanted level, the hud, and the cleanup list going empty. The entities
+--- themselves are core/missions.lua's (missions.releaseEntities).
+function missions.endEngine() end
 
---- How many entities it still has to remove.
+--- How many entities the running mission still has.
 ---@return integer
 function missions.entities() end
+
+--- A mission entity appeared, from the engine. Called by CMissionCleanup, not
+--- by a script.
+---@param handle integer
+---@param kind "ped"|"vehicle"|"object"
+function missions.track(handle, kind) end
+
+--- A mission entity is not the mission's any more, from the engine.
+---@param handle integer
+---@param kind "ped"|"vehicle"|"object"
+function missions.untrack(handle, kind) end
+
+--- Hands back every entity this mission created, through the
+--- mark-as-no-longer-needed opcodes.
+function missions.releaseEntities() end
 
 --[[--------------------------------------------------------------------------
     audio: the two mission audio slots

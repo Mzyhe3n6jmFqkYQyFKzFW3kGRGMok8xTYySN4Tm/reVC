@@ -48,6 +48,16 @@ l_vehicles_create(lua_State *L)
 	if(CModelInfo::GetModelInfo(model) == nil)
 		return luaL_error(L, "Vehicles.create: %d is not a model", model);
 
+	// The vehicle is built with its model right away (the clump is cloned into
+	// it), so the model has to be there first. The byte code asked for it with
+	// REQUEST_MODEL and the mission waited on HAS_MODEL_LOADED; here the create
+	// is one call, and a model that is not loaded would build a vehicle with no
+	// clump and fall over in SetupModelNodes.
+	CStreaming::RequestModel(model, STREAMFLAGS_DEPENDENCY | STREAMFLAGS_NOFADE | STREAMFLAGS_SCRIPTOWNED);
+	CStreaming::LoadAllRequestedModels(false);
+	if(!CStreaming::HasModelLoaded(model))
+		return luaL_error(L, "Vehicles.create: model %d did not load", model);
+
 	int32 handle;
 	CVector placed;
 	bool mission = CScriptThreads::CurrentIsMission();

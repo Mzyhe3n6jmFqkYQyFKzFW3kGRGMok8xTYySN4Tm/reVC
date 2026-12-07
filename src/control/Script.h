@@ -166,9 +166,15 @@ public:
 	cleanup_entity_struct* FindFree();
 	void AddEntityToList(int32, uint8);
 	void RemoveEntityFromList(int32, uint8);
+	void ReleaseEntities();
+	void EndEngine();
 	void Process();
 	void CheckIfCollisionHasLoadedForMissionObjects();
 };
+
+// src/script/LuaMissions.cpp: a mission entity appeared or was released, so
+// scripts/core/missions.lua can keep the running mission's own list.
+void LuaMissionEntity(int32 handle, uint8 type, bool added);
 
 struct upsidedown_car_data
 {

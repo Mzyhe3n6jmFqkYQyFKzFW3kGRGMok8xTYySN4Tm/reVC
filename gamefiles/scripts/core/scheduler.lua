@@ -156,6 +156,22 @@ function scheduler.nameAt(index)
     return thread and thread.name or nil
 end
 
+--- The name of a mission thread that is running, other than the caller's own.
+--- A mission is one at a time, and this is what mission.lua asks before it
+--- starts another one; a converted mission counts too, because it is a mission
+--- thread the same way.
+---@return string|nil
+function scheduler.otherMission()
+    local co = coroutine.running()
+    for i = 1, #threads do
+        local thread = threads[i]
+        if thread.mission and not thread.dead and thread.co ~= co then
+            return thread.name
+        end
+    end
+    return nil
+end
+
 --- TIMERA/TIMERB of the thread that is running.
 ---@param which integer 0 is TIMERA, 1 is TIMERB
 ---@return number

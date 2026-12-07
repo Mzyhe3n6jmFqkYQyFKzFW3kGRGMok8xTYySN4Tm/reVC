@@ -269,6 +269,7 @@ void CMissionCleanup::AddEntityToList(int32 id, uint8 type)
 	pNew->id = id;
 	pNew->type = type;
 	m_nCount++;
+	LuaMissionEntity(id, type, true);
 }
 
 void CMissionCleanup::RemoveEntityFromList(int32 id, uint8 type)
@@ -318,6 +319,7 @@ void CMissionCleanup::RemoveEntityFromList(int32 id, uint8 type)
 			m_sEntities[i].id = 0;
 			m_sEntities[i].type = CLEANUP_UNUSED;
 			m_nCount--;
+			LuaMissionEntity(id, type, false);
 		}
 	}
 }
@@ -374,7 +376,51 @@ void CMissionCleanup::CheckIfCollisionHasLoadedForMissionObjects()
 	}
 }
 
+// Takes the mission flag off every entity the list still has: a mission ped
+// becomes a random ped, a mission car a random car, a mission object a
+// temporary one. Kept apart from the rest of the teardown because the Lua side
+// releases its own list (scripts/core/missions.lua, through the
+// mark-as-no-longer-needed opcodes) and then only needs EndEngine.
+void CMissionCleanup::ReleaseEntities()
+{
+	for (int i = 0; i < MAX_CLEANUP; i++){
+		if (m_sEntities[i].type == CLEANUP_UNUSED)
+			continue;
+		switch (m_sEntities[i].type) {
+		case CLEANUP_CAR:
+		{
+			CVehicle* v = CPools::GetVehiclePool()->GetAt(m_sEntities[i].id);
+			if (v)
+				CTheScripts::CleanUpThisVehicle(v);
+			break;
+		}
+		case CLEANUP_CHAR:
+		{
+			CPed* p = CPools::GetPedPool()->GetAt(m_sEntities[i].id);
+			if (p)
+				CTheScripts::CleanUpThisPed(p);
+			break;
+		}
+		case CLEANUP_OBJECT:
+		{
+			CObject* o = CPools::GetObjectPool()->GetAt(m_sEntities[i].id);
+			if (o)
+				CTheScripts::CleanUpThisObject(o);
+			break;
+		}
+		default:
+			break;
+		}
+	}
+}
+
 void CMissionCleanup::Process()
+{
+	ReleaseEntities();
+	EndEngine();
+}
+
+void CMissionCleanup::EndEngine()
 {
 	CPopulation::m_AllRandomPedsThisType = -1;
 	CPopulation::PedDensityMultiplier = 1.0f;
@@ -418,34 +464,12 @@ void CMissionCleanup::Process()
 	CTheScripts::StoreVehicleWasRandom = true;
 	CTheScripts::UpsideDownCars.Init();
 	CTheScripts::StuckCars.Init();
+	// The entities themselves are released by the mission that created them
+	// (scripts/core/missions.lua, or ReleaseEntities above for the byte code
+	// path), so all this list has left to do is be emptied.
 	for (int i = 0; i < MAX_CLEANUP; i++){
 		if (m_sEntities[i].type == CLEANUP_UNUSED)
 			continue;
-		switch (m_sEntities[i].type) {
-		case CLEANUP_CAR:
-		{
-			CVehicle* v = CPools::GetVehiclePool()->GetAt(m_sEntities[i].id);
-			if (v)
-				CTheScripts::CleanUpThisVehicle(v);
-			break;
-		}
-		case CLEANUP_CHAR:
-		{
-			CPed* p = CPools::GetPedPool()->GetAt(m_sEntities[i].id);
-			if (p)
-				CTheScripts::CleanUpThisPed(p);
-			break;
-		}
-		case CLEANUP_OBJECT:
-		{
-			CObject* o = CPools::GetObjectPool()->GetAt(m_sEntities[i].id);
-			if (o)
-				CTheScripts::CleanUpThisObject(o);
-			break;
-		}
-		default:
-			break;
-		}
 		RemoveEntityFromList(m_sEntities[i].id, m_sEntities[i].type);
 	}
 #ifdef SECUROM

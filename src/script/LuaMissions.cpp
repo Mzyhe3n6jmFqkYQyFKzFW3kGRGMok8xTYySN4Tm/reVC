@@ -1,5 +1,6 @@
 #include "common.h"
 
+#include "LuaVM.h"
 #include "Script.h"
 #include "ScriptThreads.h"
 
@@ -11,14 +12,18 @@ extern "C" {
 // Missions: what the script layer knows about the one mission that may be
 // running, as Lua.
 //
-//   Missions.running()        -- the mission thread's name, or nil
-//   Missions.declareFlag(slot)-- the slot the byte code's "on a mission" flag is
-//   Missions.onMission()      -- whether that flag is set, what the engine asks
-//   Missions.hasFinished()    -- the mission is over: remove what it created
-//   Missions.entities()       -- how many entities it still has to remove
+//   missions.running()        -- the mission thread's name, or nil
+//   missions.declareFlag(slot)-- the slot the byte code's "on a mission" flag is
+//   missions.onMission()      -- whether that flag is set, what the engine asks
+//   missions.endEngine()      -- the engine's half of the mission teardown
+//
+// The entity list is scripts/core/missions.lua, on top of this table: the
+// engine tells it what appeared and what was released through
+// LuaMissionEntity, and the created-but-not-yet-released list is the script
+// layer's.
 //
 // MISSION_HAS_FINISHED and DECLARE_MISSION_FLAG were opcodes; a converted
-// script still calls them through Cmd, and the conversion no longer has to put
+// script still calls them through cmd, and the conversion no longer has to put
 // a variable slot in an argument list.
 
 static int
@@ -59,20 +64,48 @@ l_missions_setflag(lua_State *L)
 }
 
 static int
-l_missions_hasfinished(lua_State *L)
+l_missions_endengine(lua_State *L)
 {
-	// what the opcode did: the mission's entities go away when it ends, and a
-	// script that is not a mission has nothing to clean up
+	// MISSION_HAS_FINISHED's engine half: density, camera, weather, the wanted
+	// level, the hud, and the cleanup list going empty. A script that is not a
+	// mission has nothing to end.
 	if(CScriptThreads::CurrentIsMission())
-		CTheScripts::MissionCleanUp.Process();
+		CTheScripts::MissionCleanUp.EndEngine();
 	return 0;
 }
 
-static int
-l_missions_entities(lua_State *L)
+void
+LuaMissionEntity(int32 handle, uint8 type, bool added)
 {
-	lua_pushinteger(L, CTheScripts::MissionCleanUp.m_nCount);
-	return 1;
+	lua_State *L = CLuaVM::State();
+	if(L == nil)
+		return;
+
+	const char *kind;
+	switch(type){
+	case CLEANUP_CAR: kind = "vehicle"; break;
+	case CLEANUP_CHAR: kind = "ped"; break;
+	case CLEANUP_OBJECT: kind = "object"; break;
+	default: return;
+	}
+
+	lua_getglobal(L, "missions");
+	if(!lua_istable(L, -1)){
+		lua_pop(L, 1);
+		return;
+	}
+	lua_getfield(L, -1, added ? "track" : "untrack");
+	lua_remove(L, -2);
+	if(!lua_isfunction(L, -1)){
+		lua_pop(L, 1);
+		return;
+	}
+	lua_pushinteger(L, handle);
+	lua_pushstring(L, kind);
+	if(lua_pcall(L, 2, 0, 0) != LUA_OK){
+		debug("scripts: missions.%s: %s\n", added ? "track" : "untrack", lua_tostring(L, -1));
+		lua_pop(L, 1);
+	}
 }
 
 void
@@ -83,8 +116,7 @@ OpenMissionsAPI(lua_State *L)
 		{ "declareFlag",	l_missions_declareflag },
 		{ "onMission",		l_missions_onmission },
 		{ "setFlag",		l_missions_setflag },
-		{ "hasFinished",	l_missions_hasfinished },
-		{ "entities",		l_missions_entities },
+		{ "endEngine",		l_missions_endengine },
 		{ nil, nil }
 	};
 
