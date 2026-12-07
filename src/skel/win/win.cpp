@@ -54,6 +54,9 @@
 
 #define MAX_SUBSYSTEMS		(16)
 
+// the settings file, read the way the rest of the engine reads it
+bool ReadSettingFromFile(const char *file, const char *cat, const char *key, uint32 *out);
+
 static RwBool		  ForegroundApp = TRUE;
 
 static RwBool		  RwInitialised = FALSE;
@@ -1617,20 +1620,36 @@ psSelectDevice()
 					SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|
 					SWP_FRAMECHANGED);
 	}else{
+		// "Borderless" is the Unity kind of fullscreen: a windowed display
+		// with no frame, at the screen size, on top. The device stays a normal
+		// window's, so losing the focus does not lose the device, and the game
+		// stays on screen while another program is being used.
+		uint32 borderless = 0;
+		ReadSettingFromFile("revc.toml", "VideoMode", "Borderless", &borderless);
+
 		RECT rect;
 		rect.left = rect.top = 0;
 		rect.right = FrontEndMenuManager.m_nPrefsWidth;
 		rect.bottom = FrontEndMenuManager.m_nPrefsHeight;
-		AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
 
-		// center it
-		int spaceX = GetSystemMetrics(SM_CXSCREEN) - (rect.right-rect.left);
-		int spaceY = GetSystemMetrics(SM_CYSCREEN) - (rect.bottom-rect.top);
+		if(borderless){
+			rect.right = GetSystemMetrics(SM_CXSCREEN);
+			rect.bottom = GetSystemMetrics(SM_CYSCREEN);
+			SetWindowLong(PSGLOBAL(window), GWL_STYLE, WS_VISIBLE | WS_POPUP);
+			SetWindowPos(PSGLOBAL(window), HWND_TOPMOST, 0, 0,
+				rect.right, rect.bottom, SWP_SHOWWINDOW);
+		}else{
+			AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
 
-		SetWindowLong(PSGLOBAL(window), GWL_STYLE, WS_VISIBLE | WS_OVERLAPPEDWINDOW);
-		SetWindowPos(PSGLOBAL(window), HWND_NOTOPMOST, spaceX/2, spaceY/2,
-			(rect.right - rect.left),
-			(rect.bottom - rect.top), 0);
+			// center it
+			int spaceX = GetSystemMetrics(SM_CXSCREEN) - (rect.right-rect.left);
+			int spaceY = GetSystemMetrics(SM_CYSCREEN) - (rect.bottom-rect.top);
+
+			SetWindowLong(PSGLOBAL(window), GWL_STYLE, WS_VISIBLE | WS_OVERLAPPEDWINDOW);
+			SetWindowPos(PSGLOBAL(window), HWND_NOTOPMOST, spaceX/2, spaceY/2,
+				(rect.right - rect.left),
+				(rect.bottom - rect.top), 0);
+		}
 
 		// Have to get actual size because the window perhaps didn't fit
 		GetClientRect(PSGLOBAL(window), &rect);
