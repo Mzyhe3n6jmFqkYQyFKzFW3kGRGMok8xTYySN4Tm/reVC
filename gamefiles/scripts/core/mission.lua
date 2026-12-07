@@ -50,6 +50,7 @@
 -- playback.fade) is a plain call and the next statement happens after it.
 
 local scm = require("core.scm")
+local save = require("core.save")
 
 local mission = {}
 
@@ -212,12 +213,17 @@ function mission.run(def)
     current = ctx
     cmd.DECLARE_MISSION_FLAG(mission.flagSlot)
     scm.setInt(mission.flagSlot, 1)
-    -- the mission id is in missions.running() while its thread runs
+    -- the mission id is in missions.running() while its thread runs, which is
+    -- only the thread's own answer; the save's story section says it for
+    -- everyone else, so a save made during a mission names the mission
+    save.story.mission = def.id
+    save.story.phase = "mission"
     game.emit("missionStart")
 
     local ok, err = pcall(def.body, ctx)
+    local passed = ok and ctx.didPass
 
-    if ok and ctx.didPass then
+    if passed then
         cmd.PLAY_MISSION_PASSED_TUNE(0)
     elseif not ok then
         if type(err) == "table" and err.failed then
@@ -233,6 +239,13 @@ function mission.run(def)
         end
     end
 
+    -- the mission is over for the save as well, and before the event says so:
+    -- what a save keeps is that it was passed, not the script that ran it
+    if passed then
+        save.story.completed[def.id] = true
+    end
+    save.story.mission = nil
+    save.story.phase = "free"
     game.emit("missionEnd")
     ctx:clearBlip()
     scm.setInt(mission.flagSlot, 0)

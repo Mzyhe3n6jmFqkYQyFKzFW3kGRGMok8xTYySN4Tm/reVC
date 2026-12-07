@@ -148,9 +148,13 @@ end
 -- named records in a section of their own.
 save.register("player", function()
     local x, y, z = cmd.GET_PLAYER_COORDINATES(0)
+    local ped = game.player()
     return {
         position = { x, y, z },
         health = cmd.GET_PLAYER_HEALTH(0),
+        -- no opcode reads the player's armour, the ped object does, and the
+        -- player's ped is the one game.player() hands out
+        armour = ped ~= nil and ped:getArmour() or nil,
         money = cmd.STORE_SCORE(0),
     }
 end, function(data)
@@ -162,6 +166,12 @@ end, function(data)
     end
     if data.health ~= nil then
         cmd.SET_PLAYER_HEALTH(0, data.health)
+    end
+    if data.armour ~= nil then
+        local ped = game.player()
+        if ped ~= nil then
+            ped:setArmour(data.armour)
+        end
     end
     if data.money ~= nil then
         cmd.ADD_SCORE(0, data.money - cmd.STORE_SCORE(0))
@@ -177,12 +187,112 @@ end, function(data)
     end
 end)
 
--- story progress: ids and flags, never code.
+-- Story progress: ids and flags, never code. core/mission.lua writes the
+-- mission fields as a mission starts and ends, so a save made during a mission
+-- and one made after it both say what actually happened; the money is the
+-- score, read at the moment of the save.
+---@class saveStory
+---@field phase "free"|"mission" "mission" while a Lua mission is running
+---@field mission? string the running mission's id, absent when none is
+---@field completed table<string, boolean> the mission ids that were passed
+---@field money integer the score at the moment the save was written
+
+---@type saveStory
 save.story = save.story or { phase = "free", mission = nil, completed = {}, money = 0 }
+
 save.register("story", function()
+    -- the score is the only copy of the money: read it now rather than store
+    -- what the last save said
+    save.story.money = cmd.STORE_SCORE(0)
     return save.story
 end, function(data)
-    save.story = data
+    -- a load does not put a mission back: the script that was running is not
+    -- restored, only what it finished. A mission running right now keeps its
+    -- place, which is the case where the story got that far before the load
+    local running = save.story.phase == "mission" and save.story.mission or nil
+    save.story = {
+        phase = running ~= nil and "mission" or "free",
+        mission = running,
+        completed = data.completed or {},
+        money = data.money or 0,
+    }
+end)
+
+-- The player's weapons. The id is the weapon's own number, the one the game's
+-- data files and the opcodes use (eWeaponType: 1 is the knuckleduster, 36 the
+-- camera), so it outlives the order the models happen to be in; a slot number
+-- would not. The count is the engine's WEAPONTYPE_TOTALWEAPONS, which no
+-- binding exposes, hence the literal. 0 is unarmed and every empty slot answers
+-- as unarmed, so the search starts above it.
+local FIRST_WEAPON = 1
+local LAST_WEAPON = 36
+
+---@class saveWeapon
+---@field weapon integer weapon id, 1..36
+---@field ammo integer rounds, total
+
+---@class saveWeapons
+---@field list saveWeapon[] every weapon the player had
+---@field current integer the id of the one in hand, 0 for fists
+
+save.register("weapons", function()
+    if not cmd.IS_PLAYER_PLAYING(0) then
+        return nil
+    end
+    local list = {}
+    for weapon = FIRST_WEAPON, LAST_WEAPON do
+        if cmd.HAS_PLAYER_GOT_WEAPON(0, weapon) then
+            list[#list + 1] = {
+                weapon = weapon,
+                ammo = cmd.GET_AMMO_IN_PLAYER_WEAPON(0, weapon),
+            }
+        end
+    end
+    return { list = list, current = cmd.GET_CURRENT_PLAYER_WEAPON(0) }
+end, function(data)
+    if not cmd.IS_PLAYER_PLAYING(0) then
+        return
+    end
+    -- emptied first: the saved list is the whole loadout, and a give into an
+    -- empty slot takes its ammo as given instead of adding to what was there
+    cmd.REMOVE_ALL_PLAYER_WEAPONS(0)
+    for _, entry in ipairs(data.list or {}) do
+        cmd.GIVE_WEAPON_TO_PLAYER(0, entry.weapon, entry.ammo or 0)
+    end
+    -- the give leaves its own choice selected; put back the one saved. The
+    -- opcode moves the selection, it does not put a model in the player's hand
+    if data.current ~= nil then
+        cmd.SET_CURRENT_PLAYER_WEAPON(0, data.current)
+    end
+end)
+
+-- The wanted level, 0 (clean) to 6 (the most the game has). Only the level is
+-- kept: the crimes behind it are the engine's queue and are not part of what a
+-- load should bring back. Restoring it is the same call a script makes, so the
+-- police react to the level from then on the way they always do.
+---@class saveWanted
+---@field level integer 0..6
+
+save.register("wanted", function()
+    if not cmd.IS_PLAYER_PLAYING(0) then
+        return nil
+    end
+    return { level = cmd.STORE_WANTED_LEVEL(0) }
+end, function(data)
+    if not cmd.IS_PLAYER_PLAYING(0) then
+        return
+    end
+    local level = data.level or 0
+    if level < 0 then
+        level = 0
+    elseif level > 6 then
+        level = 6
+    end
+    if level == 0 then
+        cmd.CLEAR_WANTED_LEVEL(0)
+    else
+        cmd.ALTER_WANTED_LEVEL(0, level)
+    end
 end)
 
 return save
