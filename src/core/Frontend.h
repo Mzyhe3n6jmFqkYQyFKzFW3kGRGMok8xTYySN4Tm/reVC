@@ -752,6 +752,7 @@ public:
 	bool m_AllowNavigation;
 	uint8 field_37;
 	bool m_bMenuActive;
+	bool m_bMenuActiveLast; // what menuOpen/menuClose was last emitted for
 	bool m_bWantToRestart;
 	bool m_bFirstTime;
 	bool m_bActivateSaveMenu;

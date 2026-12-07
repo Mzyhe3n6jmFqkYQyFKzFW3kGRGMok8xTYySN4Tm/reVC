@@ -378,6 +378,10 @@ game = {}
 ---   missionEnd    a Lua mission has finished, before its entities are released
 ---   save          a save was written
 ---   load          a save was read back
+---   wasted        the player has died, once per death
+---   busted        the player was arrested, once per arrest
+---   menuOpen      the frontend menu became active
+---   menuClose     the frontend menu became inactive
 ---@param event string
 ---@param fn fun(event: string)
 ---@return integer id

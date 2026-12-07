@@ -34,6 +34,7 @@
 #include "Bike.h"
 #include "Automobile.h"
 #include "GameLogic.h"
+#include "LuaHooks.h"
 
 CVector lastPlayerPos;
 
@@ -767,6 +768,7 @@ CPlayerInfo::KillPlayer()
 	CDarkel::ResetOnPlayerDeath();
 	CMessages::AddBigMessage(TheText.Get("DEAD"), 4000, 2);
 	CStats::TimesDied++;
+	EmitHook("wasted");
 }
 
 void
@@ -780,6 +782,7 @@ CPlayerInfo::ArrestPlayer()
 	CDarkel::ResetOnPlayerDeath();
 	CMessages::AddBigMessage(TheText.Get("BUSTED"), 5000, 2);
 	CStats::TimesArrested++;
+	EmitHook("busted");
 }
 
 void

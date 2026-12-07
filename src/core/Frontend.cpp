@@ -32,6 +32,7 @@
 #include "CdStream.h"
 #include "Radar.h"
 #include "Stats.h"
+#include "LuaHooks.h"
 #include "Messages.h"
 #include "FileLoader.h"
 #include "User.h"
@@ -568,6 +569,7 @@ CMenuManager::CMenuManager()
 
 	DMAudio.SetMP3BoostVolume(m_PrefsMP3BoostVolume);
 	m_bMenuActive = false;
+	m_bMenuActiveLast = false;
 	m_bActivateSaveMenu = false;
 	m_bWantToLoad = false;
 	m_nMenuFadeAlpha = 0;
@@ -3471,6 +3473,14 @@ CMenuManager::Process(void)
 #ifdef XBOX_MESSAGE_SCREEN
 	ProcessDialogTimer();
 #endif
+
+	// The flag is set from several places (the pad, RequestFrontEndStartUp, the
+	// save zone, the test bridge), so the transition is reported here, where
+	// every frame passes, instead of at each assignment. One event per change.
+	if (m_bMenuActive != m_bMenuActiveLast) {
+		m_bMenuActiveLast = m_bMenuActive;
+		EmitHook(m_bMenuActive ? "menuOpen" : "menuClose");
+	}
 
 	if (TheCamera.GetScreenFadeStatus() != FADE_0)
 		return;

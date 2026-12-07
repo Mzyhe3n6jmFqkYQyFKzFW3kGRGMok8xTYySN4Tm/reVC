@@ -35,6 +35,14 @@ extern "C" {
 //   storyStart  a story's first script has been loaded
 //   savePoint   a script asked for the save screen (the safehouse marker)
 //
+// and one for each change of the player's state (CPlayerInfo::KillPlayer,
+// CPlayerInfo::ArrestPlayer) and of the frontend (CMenuManager::Process):
+//
+//   wasted      the player has died, once per death
+//   busted      the player was arrested, once per arrest
+//   menuOpen    the frontend menu became active
+//   menuClose   the frontend menu became inactive
+//
 // A hook is stored as a function, and the event starts a new script thread
 // from it; the event name is the argument. A hook registered after its event
 // has already happened starts at once, so a script loaded late still sees the
