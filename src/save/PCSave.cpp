@@ -2,7 +2,6 @@
 #include "common.h"
 #include "crossplatform.h"
 
-#include "FileMgr.h"
 #include "Font.h"
 #ifdef MORE_LANGUAGES
 #include "Game.h"
@@ -15,22 +14,7 @@
 #include "ScriptManager.h"
 #include "Text.h"
 
-const char* _psGetUserFilesFolder();
-
 C_PcSave PcSaveHelper;
-
-void
-C_PcSave::SetSaveDirectory(const char *path)
-{
-#if defined ANDROID || defined __APPLE__
-	sprintf(DefaultPCSaveFileName, "%s/%s", path, "GTAVCsf");
-#if defined ANDROID
-    debug("SetSaveDirectory: %s", DefaultPCSaveFileName);
-#endif
-#else
-    sprintf(DefaultPCSaveFileName, "%s\\%s", path, "GTAVCsf");
-#endif
-}
 
 bool
 C_PcSave::DeleteSlot(int32 slot)
@@ -61,33 +45,6 @@ C_PcSave::SaveSlot(int32 slot)
 		return 2;
 	}
 	return 0;
-}
-
-bool
-C_PcSave::PcClassSaveRoutine(int32 file, uint8 *data, uint32 size)
-{
-	CFileMgr::Write(file, (const char*)&size, sizeof(size));
-	if (CFileMgr::GetErrorReadWrite(file)) {
-		nErrorCode = SAVESTATUS_ERR_SAVE_WRITE;
-		strncpy(SaveFileNameJustSaved, ValidSaveName, sizeof(ValidSaveName) - 1);
-		return false;
-	}
-
-	CFileMgr::Write(file, (const char*)data, align4bytes(size));
-	CheckSum += (uint8) size;
-	CheckSum += (uint8) (size >> 8);
-	CheckSum += (uint8) (size >> 16);
-	CheckSum += (uint8) (size >> 24);
-	for (int i = 0; i < align4bytes(size); i++) {
-		CheckSum += *data++;
-	}
-	if (CFileMgr::GetErrorReadWrite(file)) {
-		nErrorCode = SAVESTATUS_ERR_SAVE_WRITE;
-		strncpy(SaveFileNameJustSaved, ValidSaveName, sizeof(ValidSaveName) - 1);
-		return false;
-	}
-
-	return true;
 }
 
 void

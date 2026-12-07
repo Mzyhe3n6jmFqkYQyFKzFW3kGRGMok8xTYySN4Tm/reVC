@@ -854,52 +854,13 @@ void CGame::InitialiseWhenRestarting(void)
 	
 	TheCamera.Init();
 	
-	if ( FrontEndMenuManager.m_bWantToLoad == true )
-	{
-#ifdef XBOX_MESSAGE_SCREEN
-		FrontEndMenuManager.SetDialogTimer(1000);
-		DoRWStuffStartOfFrame(0, 0, 0, 0, 0, 0, 0);
-		CSprite2d::InitPerFrame();
-		CFont::InitPerFrame();
-		FrontEndMenuManager.DrawOverlays();
-		DoRWStuffEndOfFrame();
-#endif
-		RestoreForStartLoad();
-	}
-	
 	ReInitGameObjectVariables();
 	
-	if ( FrontEndMenuManager.m_bWantToLoad == true )
-	{
-		FrontEndMenuManager.m_bWantToLoad = false;
-		InitRadioStationPositionList();
-		if ( GenericLoad() == true )
-		{
-			DMAudio.ResetTimers(CTimer::GetTimeInMilliseconds());
-			CTrain::InitTrains();
-			CPlane::InitPlanes();
-		}
-		else
-		{
-			for ( int32 i = 0; i < 50; i++ )
-			{
-				HandleExit();
-				FrontEndMenuManager.MessageScreen("FED_LFL", true); // Loading save game has failed. The game will restart now. 
-			}
-			
-			TheCamera.SetFadeColour(0, 0, 0);
-			ShutDownForRestart();
-			CTimer::Stop();
-			CTimer::Initialise();
-			FrontEndMenuManager.m_bWantToLoad = false;
-			ReInitGameObjectVariables();
-			currLevel = LEVEL_GENERIC;
-			CCollision::SortOutCollisionAfterLoad();
-		}
-#ifdef XBOX_MESSAGE_SCREEN
-		FrontEndMenuManager.ProcessDialogTimer();
-#endif
-	}
+	// A load no longer puts the world back in place here: a save holds the state
+	// the scripts keep, and it is read once the story has made a player to put
+	// it back into (ReadDeferredSaveLoad). The radio is not in a save, so it
+	// starts where a new game leaves it.
+	InitRadioStationPositionList();
 	
 	CTimer::Update();
 	

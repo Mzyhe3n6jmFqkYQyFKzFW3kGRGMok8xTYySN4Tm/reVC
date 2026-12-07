@@ -37,8 +37,6 @@ public:
 	void PopulateSlotInfo(const char *story = nil);
 	bool DeleteSlot(int32 slot);
 	int8 SaveSlot(int32 slot);
-	bool PcClassSaveRoutine(int32 file, uint8 *data, uint32 size);
-	static void SetSaveDirectory(const char *path);
 };
 
 extern C_PcSave PcSaveHelper;

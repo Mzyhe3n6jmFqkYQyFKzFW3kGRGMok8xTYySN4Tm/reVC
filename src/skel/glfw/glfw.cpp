@@ -488,8 +488,6 @@ psInitialize(void)
 
 	TheMemoryCard.Init();
 #else
-	C_PcSave::SetSaveDirectory(_psGetUserFilesFolder());
-	
 	InitialiseLanguage();
 
 #endif

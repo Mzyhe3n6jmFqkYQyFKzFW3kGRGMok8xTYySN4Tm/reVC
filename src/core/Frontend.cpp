@@ -19,6 +19,7 @@
 #include "TxdStore.h"
 #include "General.h"
 #include "GenericGameStorage.h"
+#include "LuaSave.h"
 #include "ScriptManager.h"
 #include "Script.h"
 #include "Camera.h"
@@ -5379,7 +5380,7 @@ CMenuManager::ProcessFileActions()
 			// The load page picks a story before a slot: it is what the restarted
 			// game starts, and the slot is read from that story's list, which is
 			// what the check below and the load itself look at.
-			if (!m_bWantToLoad && m_nPrevScreen == MENUPAGE_LOAD_SLOT_CONFIRM)
+			if (m_nPrevScreen == MENUPAGE_LOAD_SLOT_CONFIRM)
 				CScriptManager::SelectStory(SlotMenuStory());
 #endif
 #ifdef MISSION_REPLAY
@@ -5391,8 +5392,20 @@ CMenuManager::ProcessFileActions()
 			}
 			if (doingMissionRetry) {
 				RetryMission(MISSION_RETRY_TYPE_BEGIN_RESTARTING);
-				m_nCurrSaveSlot = SLOT_COUNT;
+				// The retry is a load of the quicksave: the game restarts into the
+				// story, which builds the world, and the save is read once there is
+				// a player to put it back into.
+				DeferNewFormatLoad(LUA_QUICKSAVE_SLOT);
 				doingMissionRetry = false;
+#ifdef XBOX_MESSAGE_SCREEN
+				SetDialogText("FELD_WR");
+				ToggleDialog(true);
+#else
+				if (!m_bGameNotLoaded)
+					MessageScreen("FELD_WR", true);
+#endif
+				DoSettingsBeforeStartingAGame();
+				break;
 			}
 #endif
 			if (CheckSlotDataValid(m_nCurrSaveSlot)) {
@@ -5405,15 +5418,10 @@ CMenuManager::ProcessFileActions()
 					MessageScreen("FELD_WR", true);
 #endif
 				DoSettingsBeforeStartingAGame();
-				// A Lua save holds the state of the world, not the world: the
-				// game restarts into the story, which builds it, and the save
-				// is read once there is a player to put back. The old .b file
-				// holds the world itself and is restored by GenericLoad, which
-				// is what m_bWantToLoad asks for.
-				if (IsNewFormatSave())
-					DeferNewFormatLoad(m_nCurrSaveSlot);
-				else
-					m_bWantToLoad = true;
+				// The save holds the state of the world, not the world: the game
+				// restarts into the story, which builds it, and the save is read
+				// once there is a player to put back.
+				DeferNewFormatLoad(m_nCurrSaveSlot + 1);
 			} else
 				SwitchToNewScreen(MENUPAGE_NEW_GAME);
 

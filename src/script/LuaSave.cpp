@@ -32,6 +32,10 @@ extern "C" {
 // the "main" story in the game's scripts/manifest.toml, freeroam-slot1.vsav for
 // "freeroam". Two stories have two lists and cannot overwrite each other, and
 // an old GTAVCsf*.b is never read or written.
+//
+// Slot 0 is the mission-replay quicksave: it is written and read like any other
+// slot but has a name of its own, saves/main-quicksave.vsav, and Save.slots()
+// never lists it.
 
 #define SAVE_DIR	"saves"
 #define SAVE_EXT	"vsav"
@@ -79,11 +83,14 @@ StoryIsSafe(const char *story)
 static bool
 SavePath(char *out, int32 size, const char *story, int32 slot)
 {
-	if(slot < 1 || slot > 100)
+	if(slot < LUA_QUICKSAVE_SLOT || slot > 100)
 		return false;
 	if(!StoryIsSafe(story))
 		return false;
-	snprintf(out, size, "%s%s\\%s-slot%d.%s", CFileMgr::GetRootDirName(), SAVE_DIR, story, slot, SAVE_EXT);
+	if(slot == LUA_QUICKSAVE_SLOT)
+		snprintf(out, size, "%s%s\\%s-quicksave.%s", CFileMgr::GetRootDirName(), SAVE_DIR, story, SAVE_EXT);
+	else
+		snprintf(out, size, "%s%s\\%s-slot%d.%s", CFileMgr::GetRootDirName(), SAVE_DIR, story, slot, SAVE_EXT);
 	return true;
 }
 
@@ -131,7 +138,7 @@ l_save_write(lua_State *L)
 
 	char path[FILEMGR_PATH_SIZE];
 	if(!SavePath(path, sizeof(path), story, slot))
-		return luaL_error(L, "Save.write: %d is not a slot (1..100)", slot);
+		return luaL_error(L, "Save.write: %d is not a slot (0..100)", slot);
 
 	SaveFileHeader header;
 	memset(&header, 0, sizeof(header));

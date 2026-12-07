@@ -82,8 +82,6 @@ public:
 	static void StartUserPause(void);
 	static void EndUserPause(void);
 
-	friend bool GenericLoad(void);
-	friend bool GenericSave(int file);
 	friend class CMemoryCard;
 
 #ifdef FIX_BUGS

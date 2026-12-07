@@ -9,6 +9,11 @@ struct LuaSaveInfo
 	uint16 year, month, day, hour, minute;
 };
 
+// The mission-replay quicksave is not one of the listed slots: it is slot 0,
+// saves/<story>-quicksave.vsav. Save.slots() lists 1..100 only, so the menu
+// never shows it and never deletes it.
+#define LUA_QUICKSAVE_SLOT 0
+
 // src/script/LuaSave.cpp. The story is a manifest name ("main", "freeroam");
 // slots are 1..100, and the file is saves/<story>-slot<N>.vsav.
 //

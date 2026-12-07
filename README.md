@@ -363,10 +363,13 @@ TOML. The retail `gta_vc.set` is not read or written any more.
 
 ## Save files
 
-A save is a Lua table in `saves/slot<N>.vsav`, written by `Save.write(slot)`
+A save is a Lua table in `saves/<story>-slot<N>.vsav`, written by `Save.write(slot)`
 (`scripts/core/save.lua` on top of `scripts/core/serialize.lua`, which encodes
 the table as bytes). It is a new binary format with a version of its own; the
 old `GTAVCsf*.b` files are neither read nor written.
+
+The mission replay quicksave is slot 0: `Save.write(0)` writes
+`saves/<story>-quicksave.vsav`, which the menu neither lists nor deletes.
 
 A save holds sections, each registered by the system that owns the state, and
 only state is stored: a mission is an id, a model is a name, never a line of a
