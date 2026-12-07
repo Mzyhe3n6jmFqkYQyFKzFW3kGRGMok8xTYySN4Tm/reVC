@@ -50,6 +50,15 @@ l_missions_onmission(lua_State *L)
 }
 
 static int
+l_missions_setflag(lua_State *L)
+{
+	// the mission framework sets this while a mission runs, so the engine
+	// (pickups, the busted audio) knows without reading the variable space
+	CTheScripts::SetPlayerOnAMission(lua_toboolean(L, 1) != 0);
+	return 0;
+}
+
+static int
 l_missions_hasfinished(lua_State *L)
 {
 	// what the opcode did: the mission's entities go away when it ends, and a
@@ -73,6 +82,7 @@ OpenMissionsAPI(lua_State *L)
 		{ "running",		l_missions_running },
 		{ "declareFlag",	l_missions_declareflag },
 		{ "onMission",		l_missions_onmission },
+		{ "setFlag",		l_missions_setflag },
 		{ "hasFinished",	l_missions_hasfinished },
 		{ "entities",		l_missions_entities },
 		{ nil, nil }

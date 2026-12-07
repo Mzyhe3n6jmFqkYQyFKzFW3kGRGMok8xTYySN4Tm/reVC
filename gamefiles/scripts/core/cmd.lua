@@ -1,3 +1,5 @@
+local scm = require("core.scm")
+
 -- cmd: the opcodes a converted .scm calls.
 --
 -- The generated table (cmdImpl) has every opcode, calling the engine's own
@@ -12,6 +14,14 @@ cmd = setmetatable({}, { __index = cmdImpl })
 
 -- which opcodes are not the generated ones any more, for `cmd.ported`
 cmd.ported = {}
+
+-- The mission flag is the Lua side's now. The opcode used to name a slot in
+-- the byte code's variable space; here it records the slot, and writing that
+-- slot tells the engine (missions.setFlag) that a mission is running.
+function cmd.DECLARE_MISSION_FLAG(slot)
+    scm.setFlagSlot(slot)
+end
+cmd.ported.DECLARE_MISSION_FLAG = true
 
 -- Blips are the first ported group: radar does the work, and the two forms the
 -- byte code has (a blip at a coordinate, a short range one) differ only in

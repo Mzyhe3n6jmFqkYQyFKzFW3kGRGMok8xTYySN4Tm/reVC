@@ -496,6 +496,8 @@ public:
 
 	static CRunningScript* StartTestScript();
 	static bool IsPlayerOnAMission();
+	// The Lua side owns the flag now: a mission sets it while it runs.
+	static void SetPlayerOnAMission(bool on);
 	static void ClearSpaceForMissionEntity(const CVector&, CEntity*);
 
 	static void UndoBuildingSwaps();

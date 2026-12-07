@@ -991,9 +991,20 @@ CRunningScript* CTheScripts::StartTestScript()
 	return StartNewScript(0);
 }
 
+static bool s_luaOnMission;
+
 bool CTheScripts::IsPlayerOnAMission()
 {
+	// the Lua missions keep their own flag; the script space one is still read
+	// for the byte code runner while it exists
+	if(s_luaOnMission)
+		return true;
 	return OnAMissionFlag && *(int32*)&ScriptSpace[OnAMissionFlag] == 1;
+}
+
+void CTheScripts::SetPlayerOnAMission(bool on)
+{
+	s_luaOnMission = on;
 }
 
 void CRunningScript::Process()
