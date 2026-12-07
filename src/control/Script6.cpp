@@ -1316,8 +1316,30 @@ int8 CRunningScript::ProcessCommands1100To1199(int32 command)
 		CRunningScript::UpdateCompareFlag(CPickups::TestForPickupsInBubble(pos, 0.5f));
 		return 0;
 	}
+	// The two pickup commands walked the list of pickups on the map: the first
+	// started at the beginning, the next carried on from the last one, and both
+	// returned where the pickup is. They take no arguments, so sharing the
+	// remove-all-weapons case - which reads ScriptParams[0] as a ped - cleared
+	// the weapons of whatever stale handle happened to be there.
 	case COMMAND_GET_FIRST_PICKUP_COORDS:
 	case COMMAND_GET_NEXT_PICKUP_COORDS:
+	{
+		static int32 pickupAt;
+		if(command == COMMAND_GET_FIRST_PICKUP_COORDS)
+			pickupAt = 0;
+		CVector pos(0.0f, 0.0f, 0.0f);
+		while(pickupAt < NUMPICKUPS){
+			CPickup &pickup = CPickups::aPickUps[pickupAt++];
+			if(pickup.m_eType != PICKUP_NONE){
+				pos = pickup.m_vecPos;
+				break;
+			}
+		}
+		*(float*)&ScriptParams[0] = pos.x;
+		*(float*)&ScriptParams[1] = pos.y;
+		*(float*)&ScriptParams[2] = pos.z;
+		return 0;
+	}
 	case COMMAND_REMOVE_ALL_CHAR_WEAPONS:
 	{
 		CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
@@ -1401,7 +1423,10 @@ int8 CRunningScript::ProcessCommands1100To1199(int32 command)
 				}
 			}
 			else
-				bIsBurst = pCar->Damage.GetWheelStatus(ScriptParams[1] == WHEEL_STATUS_BURST);
+				// the argument is the wheel, and the question is whether that
+				// wheel is burst: passing the comparison as the index asked
+				// about wheel 0 or 1 instead
+				bIsBurst = pCar->Damage.GetWheelStatus(ScriptParams[1]) == WHEEL_STATUS_BURST;
 		}
 		UpdateCompareFlag(bIsBurst);
 		return 0;

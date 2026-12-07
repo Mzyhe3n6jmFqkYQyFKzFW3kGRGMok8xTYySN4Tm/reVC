@@ -321,6 +321,9 @@ int8 CRunningScript::ProcessCommands1400To1499(int32 command)
 	case COMMAND_CREATE_DUST_EFFECT_FOR_CUTSCENE_HELI:
 	{
 		CObject* pHeli = CPools::GetObjectPool()->GetAt(ScriptParams[0]);
+		script_assert(pHeli);
+		if (!pHeli)
+			return 0;
 		bool found = false;
 		float waterLevel = -1000.0f;
 		CVector pos = pHeli->GetPosition();
@@ -344,6 +347,9 @@ int8 CRunningScript::ProcessCommands1400To1499(int32 command)
 	case COMMAND_DISARM_CAR_BOMB:
 	{
 		CVehicle* pVehicle = CPools::GetVehiclePool()->GetAt(ScriptParams[0]);
+		script_assert(pVehicle);
+		if (pVehicle == nil)
+			return 0;
 		if (pVehicle->m_bombType != CARBOMB_NONE) {
 			pVehicle->m_bombType = CARBOMB_NONE;
 			pVehicle->m_pBombRigger = nil;
@@ -489,7 +495,9 @@ int8 CRunningScript::ProcessCommands1400To1499(int32 command)
 				vx.Normalise();
 				CVector vz = CrossProduct(vx, vecCurrSpeed);
 				vz.Normalise();
-				CVector vecNewSpeed = pObject->GetSpeed() + vecAddition.x * vx + vecAddition.y * vecCurrSpeed + vecAddition.z * vecCurrSpeed;
+				// the third term was vecCurrSpeed again, so an addition along
+				// the object's third axis never reached it
+				CVector vecNewSpeed = pObject->GetSpeed() + vecAddition.x * vx + vecAddition.y * vecCurrSpeed + vecAddition.z * vz;
 				if (pObject->bIsStatic) {
 					pObject->SetIsStatic(false);
 					pObject->AddToMovingList();

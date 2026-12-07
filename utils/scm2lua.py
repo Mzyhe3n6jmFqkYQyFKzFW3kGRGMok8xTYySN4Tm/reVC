@@ -236,7 +236,7 @@ ASSIGN = {
     "ADD_VAL_TO_FLOAT_LVAR": "l[%d] = l[%d] + %s",
     "ADD_INT_VAR_TO_INT_VAR": "scm.setInt(%d, scm.int(%d) + %s)",
     "ADD_FLOAT_VAR_TO_FLOAT_VAR": "scm.setFloat(%d, scm.float(%d) + %s)",
-    "ADD_TIMED_VAL_TO_FLOAT_VAR": "scm.setFloat(%d, scm.float(%d) + %s * Game.timeStep())",
+    "ADD_TIMED_VAL_TO_FLOAT_VAR": "scm.setFloat(%d, scm.float(%d) + %s * game.timeStep())",
     "SUB_VAL_FROM_INT_VAR": "scm.setInt(%d, scm.int(%d) - %s)",
     "SUB_VAL_FROM_FLOAT_VAR": "scm.setFloat(%d, scm.float(%d) - %s)",
     "SUB_VAL_FROM_INT_LVAR": "l[%d] = l[%d] - %s",
@@ -244,7 +244,7 @@ ASSIGN = {
     "SUB_INT_VAR_FROM_INT_VAR": "scm.setInt(%d, scm.int(%d) - %s)",
     "SUB_FLOAT_VAR_FROM_FLOAT_VAR": "scm.setFloat(%d, scm.float(%d) - %s)",
     "SUB_FLOAT_LVAR_FROM_FLOAT_VAR": "scm.setFloat(%d, scm.float(%d) - %s)",
-    "SUB_TIMED_VAL_FROM_FLOAT_VAR": "scm.setFloat(%d, scm.float(%d) - %s * Game.timeStep())",
+    "SUB_TIMED_VAL_FROM_FLOAT_VAR": "scm.setFloat(%d, scm.float(%d) - %s * game.timeStep())",
     "MULT_INT_VAR_BY_VAL": "scm.setInt(%d, scm.int(%d) * %s)",
     "MULT_FLOAT_VAR_BY_VAL": "scm.setFloat(%d, scm.float(%d) * %s)",
     "MULT_INT_LVAR_BY_VAL": "l[%d] = l[%d] * %s",
@@ -637,7 +637,10 @@ def emit_block(commands, index_of, start, end, out, name,
             if command["outs"]:
                 slot, index = command["outs"][0]
                 is_float = info.name.endswith("FLOAT")
-                value = "Game.randomFloat()" if is_float else "Game.randomInt()"
+                # the int form is GetRandomNumberInRange(0, 65535) in the
+                # engine, not the bare 0..32767 game.randomInt
+                value = ("game.randomFloat()" if is_float
+                         else "game.randomIntInRange(0, 65535)")
                 out.append(write_slot(slot, index, is_float, value))
             continue
 

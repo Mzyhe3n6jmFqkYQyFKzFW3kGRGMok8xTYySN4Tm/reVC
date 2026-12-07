@@ -593,7 +593,9 @@ int8 CRunningScript::ProcessCommands1200To1299(int32 command)
 	{
 		CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
 		script_assert(pPed);
-		UpdateCompareFlag(CWorld::IsWanderPathClear(pPed->GetPosition(), *(CVector*)&ScriptParams[0], *(float*)&ScriptParams[3], 4));
+		// the arguments are the point (1..3) and the radius (4); this used to
+		// pass the ped handle as the point and z as the radius
+		UpdateCompareFlag(CWorld::IsWanderPathClear(pPed->GetPosition(), *(CVector*)&ScriptParams[1], *(float*)&ScriptParams[4], 4));
 		return 0;
 	}
 	//case COMMAND_PRINT_HELP_WITH_NUMBER:
@@ -667,9 +669,11 @@ int8 CRunningScript::ProcessCommands1300To1399(int32 command)
 		bool result = false;
 		if (pPed) {
 			if (pPed->m_lastDamEntity) {
-				if (pPed->m_lastDamEntity == pTestedPed)
+				if (pTestedPed && pPed->m_lastDamEntity == pTestedPed)
 					result = true;
-				if (pTestedPed->bInVehicle && pPed->m_lastDamEntity == pTestedPed->m_pMyVehicle)
+				// a handle that names nothing answers "no": it used to be
+				// dereferenced here and fault
+				if (pTestedPed && pTestedPed->bInVehicle && pPed->m_lastDamEntity == pTestedPed->m_pMyVehicle)
 					result = true;
 			}
 		}else

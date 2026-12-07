@@ -201,6 +201,29 @@ LuaRequire(lua_State *L)
 	return 1;
 }
 
+// One core module, through the same require the scripts use, so the module is
+// in the cache and a later require of it returns this copy instead of running
+// the file a second time.
+static void
+RequireModule(const char *name)
+{
+	lua_State *L = CLuaVM::State();
+	if(L == nil)
+		return;
+	lua_getglobal(L, "require");
+	if(!lua_isfunction(L, -1)){
+		lua_pop(L, 1);
+		return;
+	}
+	lua_pushstring(L, name);
+	if(lua_pcall(L, 1, 1, 0) != LUA_OK){
+		debug("lua: require %s: %s\n", name, lua_tostring(L, -1));
+		lua_pop(L, 1);
+		return;
+	}
+	lua_pop(L, 1);
+}
+
 static int
 LuaCollect(lua_State *L)
 {
@@ -281,15 +304,21 @@ CLuaVM::Init(void)
 	OpenGameAPI(ms_state);
 	OpenHooksAPI(ms_state);
 
+	// The core modules are loaded through require, not as bare files: a story
+	// that requires one later (core.mission requires core.save) must get the
+	// copy that is already running. Running the file twice made two module
+	// states - for save, the second copy captured the first one's read as its
+	// raw read, and a read then called itself and returned its boolean.
+	//
 	// the console commands are Lua, so they come up with the state
-	RunFile("core/console.lua");
-	// and so is Cmd, over the generated table (CmdImpl)
-	RunFile("core/cmd.lua");
+	RequireModule("core.console");
+	// and so is Cmd, over the generated table
+	RequireModule("core.cmd");
 	// wait(ms) and the thread list: the scripts own their own scheduling
-	RunFile("core/scheduler.lua");
+	RequireModule("core.scheduler");
 	// the save module: the engine carries the bytes, this decides what is in
 	// them, and the menu asks it to write and read a slot
-	RunFile("core/save.lua");
+	RequireModule("core.save");
 
 	lua_sethook(ms_state, InstructionHook, LUA_MASKCOUNT, LUA_INSTRUCTION_BUDGET);
 
