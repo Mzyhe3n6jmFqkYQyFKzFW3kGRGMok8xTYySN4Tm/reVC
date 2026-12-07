@@ -911,6 +911,11 @@ void CGame::InitialiseWhenRestarting(void)
 
 void CGame::Process(void) 
 {
+	// A load of a Lua save is read here, not while the game was being built:
+	// the save holds the player's position, and it can only be put back into a
+	// world that has a player. Nothing happens until the story makes one.
+	ReadDeferredSaveLoad();
+
 	CModLoader::PollReload();
 	CModLoader::ProcessMapReload();
 

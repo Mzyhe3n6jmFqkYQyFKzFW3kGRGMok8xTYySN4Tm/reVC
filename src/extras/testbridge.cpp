@@ -477,6 +477,13 @@ RunCommand(char *line)
 				// Jumping straight to a page skips the switch that lays it out
 				if(page == MENUPAGE_STORY_SELECT)
 					StoryMenuRefresh();
+				else if(page == MENUPAGE_LOAD_STORY_SELECT)
+					LoadStoryMenuRefresh();
+				else if(page == MENUPAGE_CHOOSE_LOAD_SLOT || page == MENUPAGE_CHOOSE_SAVE_SLOT
+					|| page == MENUPAGE_CHOOSE_DELETE_SLOT)
+					SlotMenuRefresh();
+				else if(page == MENUPAGE_NEW_GAME)
+					NewGameMenuRefresh();
 #endif
 			}
 			MenuDump();

@@ -287,14 +287,59 @@ GenericSave(int file)
 // The slot the menu picked, in the new format; -1 when it picked an old .b.
 int32 NewFormatSaveSlot = -1;
 
+// The slot a load of a Lua save is waiting for, and where the read happens: the
+// save is the state of the world, so it can only be put back into a game that
+// has one. -1 when no load is waiting.
+static int32 DeferredSaveSlot = -1;
+
+bool
+IsNewFormatSave(void)
+{
+	return NewFormatSaveSlot >= 0;
+}
+
+void
+DeferNewFormatLoad(int32 slot)
+{
+	DeferredSaveSlot = slot;
+	NewFormatSaveSlot = -1;
+}
+
+bool
+ReadDeferredSaveLoad(void)
+{
+	if (DeferredSaveSlot < 0)
+		return false;
+
+	// the story builds the world, and it may not have made the player in the
+	// frame the load reached: the next frame tries again
+	CPed *ped = FindPlayerPed();
+	if (ped == nil)
+		return false;
+
+	int32 slot = DeferredSaveSlot + 1;
+	DeferredSaveSlot = -1;
+
+	if (!LuaSaveCall("read", slot))
+		return false;
+
+	// The world that was streamed in is the one the story starts in, not where
+	// the save put the player: load the scene around him again before the next
+	// frame draws it.
+	CStreaming::LoadSceneCollision(ped->GetPosition());
+	CStreaming::LoadScene(ped->GetPosition());
+	DMAudio.ResetTimers(CTimer::GetTimeInMilliseconds());
+	return true;
+}
+
 bool
 GenericLoad()
 {
-	// the new format: ask the save module to put the state back
+	// the new format: the state is read once the world the load restarted into
+	// is there, not here, where there is no level and no player yet
 	if (NewFormatSaveSlot >= 0) {
-		int32 slot = NewFormatSaveSlot + 1;
-		NewFormatSaveSlot = -1;
-		return LuaSaveCall("read", slot);
+		DeferNewFormatLoad(NewFormatSaveSlot);
+		return true;
 	}
 
 	uint8 *buf;
@@ -498,6 +543,7 @@ bool
 CheckSlotDataValid(int32 slot)
 {
 	PcSaveHelper.nErrorCode = SAVESTATUS_SUCCESSFUL;
+	NewFormatSaveSlot = -1;
 
 	LuaSaveInfo info;
 	if (LuaSaveHeader(CScriptManager::SelectedStory(), slot + 1, &info)) {

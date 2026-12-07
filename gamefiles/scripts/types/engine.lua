@@ -366,6 +366,36 @@ function objects.remove(handle) end
 ---@class game
 game = {}
 
+--- Registers a hook for a game event. The function runs in its own script
+--- thread and receives the event name. A hook registered after its event has
+--- already fired runs at once, so a script loaded late still sees the start of
+--- the game.
+---
+--- Events the engine and the core modules send:
+---   boot          the scripts are up, before the world
+---   init          the world is ready and the story is starting
+---   missionStart  a Lua mission's body is about to run
+---   missionEnd    a Lua mission has finished, before its entities are released
+---   save          a save was written
+---   load          a save was read back
+---@param event string
+---@param fn fun(event: string)
+---@return integer id
+function game.on(event, fn) end
+
+---@param id integer
+---@return boolean removed
+function game.off(id) end
+
+--- Sends an event of the script's own.
+---@param event string
+function game.emit(event) end
+
+--- Whether an event has already happened.
+---@param event string
+---@return boolean
+function game.fired(event) end
+
 ---@return integer handle player ped
 function game.player() end
 

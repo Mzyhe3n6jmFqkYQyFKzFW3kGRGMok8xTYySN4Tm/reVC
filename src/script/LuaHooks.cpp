@@ -20,10 +20,20 @@ extern "C" {
 //   Game.off(id)
 //   Game.emit("reload")           -- a script's own event
 //
-// The engine sends two so far, in the order they happen:
+// The engine sends two, in the order they happen:
 //
 //   boot      the script system is up, before the world is loaded
 //   init      the world is ready and the story is about to start
+//
+// and the core modules send these from Lua (core/mission.lua, core/save.lua):
+//
+//   missionStart / missionEnd   around a Lua mission's body
+//   save / load                 after a save was written or read back
+//
+// with these from the engine as well:
+//
+//   storyStart  a story's first script has been loaded
+//   savePoint   a script asked for the save screen (the safehouse marker)
 //
 // A hook is stored as a function, and the event starts a new script thread
 // from it; the event name is the argument. A hook registered after its event

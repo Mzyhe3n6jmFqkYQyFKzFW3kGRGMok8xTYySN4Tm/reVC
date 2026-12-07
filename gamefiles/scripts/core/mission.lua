@@ -212,6 +212,8 @@ function mission.run(def)
     current = ctx
     cmd.DECLARE_MISSION_FLAG(mission.flagSlot)
     scm.setInt(mission.flagSlot, 1)
+    -- the mission id is in missions.running() while its thread runs
+    game.emit("missionStart")
 
     local ok, err = pcall(def.body, ctx)
 
@@ -231,6 +233,7 @@ function mission.run(def)
         end
     end
 
+    game.emit("missionEnd")
     ctx:clearBlip()
     scm.setInt(mission.flagSlot, 0)
     current = nil

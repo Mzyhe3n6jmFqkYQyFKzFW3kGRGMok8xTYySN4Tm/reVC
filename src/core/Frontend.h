@@ -159,6 +159,8 @@ enum eMenuSprites
 	NUM_MENU_SPRITES
 };
 
+// SAVESLOT_<n> is slot n of the list, SAVESLOT_1 being the first one, so the
+// number of a slot in the save module is m_SaveSlot - SAVESLOT_1.
 enum eSaveSlot
 {
 	SAVESLOT_NONE,
@@ -171,7 +173,99 @@ enum eSaveSlot
 	SAVESLOT_6,
 	SAVESLOT_7,
 	SAVESLOT_8,
-	SAVESLOT_LABEL = 36
+	SAVESLOT_9,
+	SAVESLOT_10,
+	SAVESLOT_11,
+	SAVESLOT_12,
+	SAVESLOT_13,
+	SAVESLOT_14,
+	SAVESLOT_15,
+	SAVESLOT_16,
+	SAVESLOT_17,
+	SAVESLOT_18,
+	SAVESLOT_19,
+	SAVESLOT_20,
+	SAVESLOT_21,
+	SAVESLOT_22,
+	SAVESLOT_23,
+	SAVESLOT_24,
+	SAVESLOT_25,
+	SAVESLOT_26,
+	SAVESLOT_27,
+	SAVESLOT_28,
+	SAVESLOT_29,
+	SAVESLOT_30,
+	SAVESLOT_31,
+	SAVESLOT_32,
+	SAVESLOT_33,
+	SAVESLOT_34,
+	SAVESLOT_35,
+	SAVESLOT_36,
+	SAVESLOT_37,
+	SAVESLOT_38,
+	SAVESLOT_39,
+	SAVESLOT_40,
+	SAVESLOT_41,
+	SAVESLOT_42,
+	SAVESLOT_43,
+	SAVESLOT_44,
+	SAVESLOT_45,
+	SAVESLOT_46,
+	SAVESLOT_47,
+	SAVESLOT_48,
+	SAVESLOT_49,
+	SAVESLOT_50,
+	SAVESLOT_51,
+	SAVESLOT_52,
+	SAVESLOT_53,
+	SAVESLOT_54,
+	SAVESLOT_55,
+	SAVESLOT_56,
+	SAVESLOT_57,
+	SAVESLOT_58,
+	SAVESLOT_59,
+	SAVESLOT_60,
+	SAVESLOT_61,
+	SAVESLOT_62,
+	SAVESLOT_63,
+	SAVESLOT_64,
+	SAVESLOT_65,
+	SAVESLOT_66,
+	SAVESLOT_67,
+	SAVESLOT_68,
+	SAVESLOT_69,
+	SAVESLOT_70,
+	SAVESLOT_71,
+	SAVESLOT_72,
+	SAVESLOT_73,
+	SAVESLOT_74,
+	SAVESLOT_75,
+	SAVESLOT_76,
+	SAVESLOT_77,
+	SAVESLOT_78,
+	SAVESLOT_79,
+	SAVESLOT_80,
+	SAVESLOT_81,
+	SAVESLOT_82,
+	SAVESLOT_83,
+	SAVESLOT_84,
+	SAVESLOT_85,
+	SAVESLOT_86,
+	SAVESLOT_87,
+	SAVESLOT_88,
+	SAVESLOT_89,
+	SAVESLOT_90,
+	SAVESLOT_91,
+	SAVESLOT_92,
+	SAVESLOT_93,
+	SAVESLOT_94,
+	SAVESLOT_95,
+	SAVESLOT_96,
+	SAVESLOT_97,
+	SAVESLOT_98,
+	SAVESLOT_99,
+	SAVESLOT_100,
+	SAVESLOT_LABEL = SAVESLOT_100 + 1 // a label, not a slot
 };
 
 enum eMenuScreen
@@ -237,6 +331,7 @@ enum eMenuScreen
 #ifdef CUSTOM_FRONTEND_OPTIONS
 	MENUPAGE_MODS,
 	MENUPAGE_STORY_SELECT,
+	MENUPAGE_LOAD_STORY_SELECT,
 #endif
 
 	MENUPAGE_OUTRO, // Originally 34, but CFO needs last screen to be empty to count number of menu pages
@@ -526,8 +621,30 @@ extern CMenuScreenCustom aScreens[MENUPAGES];
 // the screens in MenuScreensCustom.cpp, called before the menu is processed.
 void ModsMenuRefresh(void);
 
+// The same for the New Game page, whose Save Game row is only there when the
+// setting offers it.
+void NewGameMenuRefresh(void);
+
 // The same for the story page: its rows are the story entries of the manifest.
 void StoryMenuRefresh(void);
+
+// The Load Game page asks which story first: the same story rows, but a press
+// only remembers the pick and goes on to that story's slots.
+void LoadStoryMenuRefresh(void);
+
+// The slot list of the load, save and delete pages. Its rows are the saves of
+// the story the page is about, as many as fit, with a row for the page number.
+void SlotMenuRefresh(void);
+
+// The story the Load Game page picked. The game restarts into it, and the slots
+// that were listed are read from it.
+const char *SlotMenuStory(void);
+
+// Whether the menu offers "Save Game" at all. The game's own way to save is
+// the save point in the world; this is the setting for players who want the
+// row on the New Game page anyway, and it is off unless [Frontend] PauseSave
+// says otherwise.
+bool PauseSaveEnabled(void);
 #endif
 
 struct MenuTrapezoid

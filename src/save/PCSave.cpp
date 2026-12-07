@@ -11,6 +11,7 @@
 #include "Messages.h"
 #include "PCSave.h"
 #include "LuaSave.h"
+#include "PlayerInfo.h"
 #include "ScriptManager.h"
 #include "Text.h"
 
@@ -46,6 +47,13 @@ int8
 C_PcSave::SaveSlot(int32 slot)
 {
 	PcSaveHelper.nErrorCode = SAVESTATUS_SUCCESSFUL;
+	// the save is the state of the world, so there has to be one to write: the
+	// page is also reachable before a game is loaded, where there is no player
+	// and nothing the save module could ask about
+	if(FindPlayerPed() == nil){
+		PcSaveHelper.nErrorCode = SAVESTATUS_ERR_SAVE_CREATE;
+		return 2;
+	}
 	// the save is the Lua game state, written by scripts/core/save.lua into
 	// <story>-slot<N>.vsav; the menu only asks for it
 	if(!LuaSaveCall("write", slot + 1)){
@@ -83,9 +91,10 @@ C_PcSave::PcClassSaveRoutine(int32 file, uint8 *data, uint32 size)
 }
 
 void
-C_PcSave::PopulateSlotInfo()
+C_PcSave::PopulateSlotInfo(const char *story)
 {
-	const char *story = CScriptManager::SelectedStory();
+	if (story == nil || story[0] == '\0')
+		story = CScriptManager::SelectedStory();
 	for (int i = 0; i < SLOT_COUNT; i++) {
 		Slots[i] = SLOT_EMPTY;
 		SlotFileName[i][0] = '\0';

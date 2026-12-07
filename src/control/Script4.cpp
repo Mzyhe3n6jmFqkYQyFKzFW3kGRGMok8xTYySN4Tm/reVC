@@ -18,6 +18,7 @@
 #include "General.h"
 #include "Heli.h"
 #include "Hud.h"
+#include "LuaHooks.h"
 #include "Messages.h"
 #include "ParticleObject.h"
 #include "PedRoutes.h"
@@ -1745,6 +1746,8 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 	case COMMAND_ACTIVATE_SAVE_MENU:
 	{
 		CStats::SafeHouseVisits++;
+		// a script asks a hook before the screen comes up, so a mod can react
+		EmitHook("savePoint");
 		FrontEndMenuManager.m_bActivateSaveMenu = true;
 		FindPlayerPed()->SetMoveSpeed(0.0f, 0.0f, 0.0f);
 		FindPlayerPed()->SetTurnSpeed(0.0f, 0.0f, 0.0f);

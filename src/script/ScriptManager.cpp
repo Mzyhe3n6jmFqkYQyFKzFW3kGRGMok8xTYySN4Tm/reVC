@@ -339,6 +339,8 @@ CScriptManager::StartStory(const char *name)
 		}
 
 	LoadEntry(*wanted);
+	if(wanted->loaded)
+		EmitHook("storyStart");
 	return wanted->loaded;
 }
 

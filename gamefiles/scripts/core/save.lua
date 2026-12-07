@@ -104,7 +104,11 @@ function save.write(slot)
     local bytes = serialize.encode(save.snapshot())
     -- the engine writes the header the slot list shows: which story, the
     -- mission it was made in, and the money
-    return rawWrite(slot, bytes, save.story.mission or "", cmd.STORE_SCORE(0))
+    local ok = rawWrite(slot, bytes, save.story.mission or "", cmd.STORE_SCORE(0))
+    if ok then
+        game.emit("save")
+    end
+    return ok
 end
 
 --- Reads a slot and restores it.
@@ -120,7 +124,11 @@ function save.read(slot)
         print("save: " .. tostring(err))
         return false
     end
-    return save.restore(data)
+    local ok = save.restore(data)
+    if ok then
+        game.emit("load")
+    end
+    return ok
 end
 
 ---@param slot integer

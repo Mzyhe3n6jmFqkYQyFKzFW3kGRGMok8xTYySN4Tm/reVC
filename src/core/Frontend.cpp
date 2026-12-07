@@ -19,6 +19,7 @@
 #include "TxdStore.h"
 #include "General.h"
 #include "GenericGameStorage.h"
+#include "ScriptManager.h"
 #include "Script.h"
 #include "Camera.h"
 #include "ControllerConfig.h"
@@ -37,6 +38,9 @@
 #include "sampman.h"
 #include "Gps.h"
 #include "toml.hpp"
+
+// The settings file, read the way the rest of the engine reads it.
+bool ReadIniIfExists(const char *cat, const char *key, bool *out);
 
 // Similar story to Hud.cpp:
 // Game has colors inlined in code.
@@ -469,14 +473,28 @@ CMenuManager::SwitchToNewScreen(int8 screen)
 		m_nTotalListRow = 0;
 
 #ifdef CUSTOM_FRONTEND_OPTIONS
-	// The rows of the story page are the campaigns in the manifest, which is
-	// read before the page is counted.
+	// The rows of the story pages are the campaigns in the manifest, and the
+	// rows of a slot page are the saves of a story: both are read before the
+	// page is counted and drawn. The New Game page is laid out the same way,
+	// since its Save Game row depends on the setting that offers it.
 	if (m_nCurrScreen == MENUPAGE_STORY_SELECT)
 		StoryMenuRefresh();
+	else if (m_nCurrScreen == MENUPAGE_LOAD_STORY_SELECT)
+		LoadStoryMenuRefresh();
+	else if (m_nCurrScreen == MENUPAGE_CHOOSE_LOAD_SLOT || m_nCurrScreen == MENUPAGE_CHOOSE_SAVE_SLOT
+		|| m_nCurrScreen == MENUPAGE_CHOOSE_DELETE_SLOT)
+		SlotMenuRefresh();
+	else if (m_nCurrScreen == MENUPAGE_NEW_GAME)
+		NewGameMenuRefresh();
 #endif
 
+#ifdef CUSTOM_FRONTEND_OPTIONS
+	if (m_nCurrScreen == MENUPAGE_CHOOSE_SAVE_SLOT && m_nTotalListRow > 0)
+		m_nCurrOption = m_nTotalListRow - 1; // the row that closes the page, where it opens
+#else
 	if (m_nCurrScreen == MENUPAGE_CHOOSE_SAVE_SLOT)
 		m_nCurrOption = 8;
+#endif
 	if (m_nCurrScreen == MENUPAGE_MAP) {
 		// The map is a window on the world and the world is bigger than Vice
 		// City, so it opens where the player is instead of on the old picture.
@@ -585,6 +603,22 @@ CMenuManager::SetFrontEndRenderStates(void)
 	RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDSRCALPHA);
 	RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDINVSRCALPHA);
 	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
+}
+
+// The game saves at a save point in the world; the Save Game row is an option
+// for players who want it, off unless [Frontend] PauseSave asks for it.
+bool
+PauseSaveEnabled(void)
+{
+	// read once, when a page first asks: the setting is a file that is not open
+	// while the game runs, and the answer cannot change under a running game
+	static bool read;
+	static bool enabled;
+	if (!read) {
+		ReadIniIfExists("Frontend", "PauseSave", &enabled);
+		read = true;
+	}
+	return enabled;
 }
 
 void
@@ -1078,7 +1112,14 @@ CMenuManager::DrawStandardMenus(bool activeScreen)
 #endif
 			wchar* rightText = nil;
 			wchar* leftText;
-			if (aScreens[m_nCurrScreen].m_aEntries[i].m_SaveSlot >= SAVESLOT_1 && aScreens[m_nCurrScreen].m_aEntries[i].m_SaveSlot <= SAVESLOT_8) {
+			// A row whose data is a save slot shows what is in it: the name on
+			// the left, the date on the right, in the smaller font. Which slot
+			// that is comes from the row, not from where the row sits on the
+			// page, because the pages move through the slots.
+			int rowSlot = aScreens[m_nCurrScreen].m_aEntries[i].m_SaveSlot;
+			bool isSaveSlotRow = rowSlot >= SAVESLOT_1 && rowSlot <= SAVESLOT_100;
+			int saveSlotIndex = isSaveSlotRow ? rowSlot - SAVESLOT_1 : -1;
+			if (isSaveSlotRow) {
 				CFont::SetColor(CRGBA(0, 0, 0, FadeIn(255)));
 				CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
 				CFont::SetScale(MENU_X(MEDIUMTEXT_X_SCALE), MENU_Y(MEDIUMTEXT_Y_SCALE));
@@ -1123,19 +1164,17 @@ CMenuManager::DrawStandardMenus(bool activeScreen)
 
 			if (aScreens[m_nCurrScreen].m_aEntries[i].m_Action != MENUACTION_LABEL && aScreens[m_nCurrScreen].m_aEntries[i].m_EntryName[0] != '\0') {
 
-				if (aScreens[m_nCurrScreen].m_aEntries[i].m_SaveSlot >= SAVESLOT_1 && aScreens[m_nCurrScreen].m_aEntries[i].m_SaveSlot <= SAVESLOT_8) {
+				if (isSaveSlotRow) {
 					CFont::SetRightJustifyOff();
 
 					leftText = nil;
-					if (Slots[i] == SLOT_OK) {
-						leftText = GetNameOfSavedGame(i);
-						rightText = GetSavedGameDateAndTime(i);
+					if (saveSlotIndex >= 0 && saveSlotIndex < SLOT_COUNT && Slots[saveSlotIndex] == SLOT_OK) {
+						leftText = GetNameOfSavedGame(saveSlotIndex);
+						rightText = GetSavedGameDateAndTime(saveSlotIndex);
 					}
 
-					if (!leftText || leftText[0] == '\0') {
-						sprintf(gString, "FEM_SL%d", i + 1);
-						leftText = TheText.Get(gString);
-					}
+					if (!leftText || leftText[0] == '\0')
+						leftText = TheText.Get(aScreens[m_nCurrScreen].m_aEntries[i].m_EntryName);
 				} else {
 					leftText = TheText.Get(aScreens[m_nCurrScreen].m_aEntries[i].m_EntryName);
 				}
@@ -1430,7 +1469,7 @@ CMenuManager::DrawStandardMenus(bool activeScreen)
 					int saveSlot = aScreens[m_nCurrScreen].m_aEntries[i].m_SaveSlot;
 					if (rightText || action == MENUACTION_DRAWDIST || action == MENUACTION_BRIGHTNESS || action == MENUACTION_MUSICVOLUME ||
 						action == MENUACTION_SFXVOLUME || action == MENUACTION_MP3VOLUMEBOOST || action == MENUACTION_MOUSESENS ||
-						saveSlot >= SAVESLOT_1 && saveSlot <= SAVESLOT_8
+						saveSlot >= SAVESLOT_1 && saveSlot <= SAVESLOT_100
 #ifdef CUSTOM_FRONTEND_OPTIONS
 						|| action == MENUACTION_CFO_SLIDER
 #endif
@@ -1510,7 +1549,7 @@ CMenuManager::DrawStandardMenus(bool activeScreen)
 					if (rightText) {
 						CFont::SetCentreOff();
 						CFont::SetRightJustifyOn();
-						if (aScreens[m_nCurrScreen].m_aEntries[i].m_SaveSlot >= SAVESLOT_1 && aScreens[m_nCurrScreen].m_aEntries[i].m_SaveSlot <= SAVESLOT_8) {
+						if (isSaveSlotRow) {
 							CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
 							CFont::SetScale(MENU_X(MEDIUMTEXT_X_SCALE), MENU_Y(MEDIUMTEXT_Y_SCALE));
 						} else {
@@ -4635,7 +4674,7 @@ CMenuManager::ProcessUserInput(uint8 goDown, uint8 goUp, uint8 optionSelected, u
 			{
 				int saveSlot = aScreens[m_nCurrScreen].m_aEntries[m_nCurrOption].m_SaveSlot;
 
-				if (saveSlot >= SAVESLOT_1 && saveSlot <= SAVESLOT_8) {
+				if (saveSlot >= SAVESLOT_1 && saveSlot <= SAVESLOT_100) {
 					m_nCurrSaveSlot = saveSlot - SAVESLOT_1;
 					if (Slots[m_nCurrSaveSlot] != SLOT_EMPTY && Slots[m_nCurrSaveSlot] != SLOT_CORRUPTED) {
 						if (m_nCurrScreen == MENUPAGE_CHOOSE_LOAD_SLOT) {
@@ -4681,8 +4720,8 @@ CMenuManager::ProcessUserInput(uint8 goDown, uint8 goUp, uint8 optionSelected, u
 			{
 				int saveSlot = aScreens[m_nCurrScreen].m_aEntries[m_nCurrOption].m_SaveSlot;
 
-				if (saveSlot >= 2 && saveSlot <= 9) {
-					m_nCurrSaveSlot = m_nCurrOption;
+				if (saveSlot >= SAVESLOT_1 && saveSlot <= SAVESLOT_100) {
+					m_nCurrSaveSlot = saveSlot - SAVESLOT_1;
 					SwitchToNewScreen(MENUPAGE_SAVE_OVERWRITE_CONFIRM);
 				}
 				break;
@@ -4897,10 +4936,14 @@ CMenuManager::ProcessUserInput(uint8 goDown, uint8 goUp, uint8 optionSelected, u
 		if (!goBack) {
 #ifdef FIX_BUGS
 			int saveSlot = aScreens[currScreen].m_aEntries[currOption].m_SaveSlot;
-			if (saveSlot >= SAVESLOT_1 && saveSlot <= SAVESLOT_8 && Slots[currOption] != SLOT_OK)
+			// a save writes over a slot that holds nothing, and its row is not a
+			// slot either, so only a load or a delete of an empty slot fails
+			if (saveSlot >= SAVESLOT_1 && saveSlot <= SAVESLOT_100 && currScreen != MENUPAGE_CHOOSE_SAVE_SLOT
+				&& Slots[saveSlot - SAVESLOT_1] != SLOT_OK)
 #else
 			int saveSlot = aScreens[m_nCurrScreen].m_aEntries[m_nCurrOption].m_SaveSlot;
-			if (saveSlot >= SAVESLOT_1 && saveSlot <= SAVESLOT_8 && Slots[m_nCurrOption] != SLOT_OK)
+			if (saveSlot >= SAVESLOT_1 && saveSlot <= SAVESLOT_100 && m_nCurrScreen != MENUPAGE_CHOOSE_SAVE_SLOT
+				&& Slots[saveSlot - SAVESLOT_1] != SLOT_OK)
 #endif
 				DMAudio.PlayFrontEndSound(SOUND_FRONTEND_FAIL, 0);
 			else
@@ -5322,6 +5365,13 @@ CMenuManager::ProcessFileActions()
 {
 	switch (m_nCurrScreen) {
 		case MENUPAGE_LOADING_IN_PROGRESS:
+#ifdef CUSTOM_FRONTEND_OPTIONS
+			// The load page picks a story before a slot: it is what the restarted
+			// game starts, and the slot is read from that story's list, which is
+			// what the check below and the load itself look at.
+			if (!m_bWantToLoad && m_nPrevScreen == MENUPAGE_LOAD_SLOT_CONFIRM)
+				CScriptManager::SelectStory(SlotMenuStory());
+#endif
 #ifdef MISSION_REPLAY
 			if (MissionSkipLevel) {
 				if (gGameState != GS_PLAYING_GAME)
@@ -5345,7 +5395,15 @@ CMenuManager::ProcessFileActions()
 					MessageScreen("FELD_WR", true);
 #endif
 				DoSettingsBeforeStartingAGame();
-				m_bWantToLoad = true;
+				// A Lua save holds the state of the world, not the world: the
+				// game restarts into the story, which builds it, and the save
+				// is read once there is a player to put back. The old .b file
+				// holds the world itself and is restored by GenericLoad, which
+				// is what m_bWantToLoad asks for.
+				if (IsNewFormatSave())
+					DeferNewFormatLoad(m_nCurrSaveSlot);
+				else
+					m_bWantToLoad = true;
 			} else
 				SwitchToNewScreen(MENUPAGE_NEW_GAME);
 
@@ -5550,7 +5608,14 @@ CMenuManager::SwitchMenuOnAndOff()
 			m_nCurrOption = 0;
 		} else {
 			m_nCurrScreen = MENUPAGE_CHOOSE_SAVE_SLOT;
+#ifdef CUSTOM_FRONTEND_OPTIONS
+			// this path opens the page without going through the switch that
+			// lays it out, so the slots are listed here
+			SlotMenuRefresh();
+			m_nCurrOption = m_nTotalListRow > 0 ? m_nTotalListRow - 1 : 0;
+#else
 			m_nCurrOption = 8;
+#endif
 		}
 	}
 

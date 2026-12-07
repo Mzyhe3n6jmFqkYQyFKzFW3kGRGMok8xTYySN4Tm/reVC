@@ -31,7 +31,10 @@ public:
 	eSaveStatus nErrorCode;
 
 	C_PcSave() : nErrorCode(SAVESTATUS_SUCCESSFUL) {}
-	void PopulateSlotInfo();
+	// Lists the saves of a story; nil means the story the game would start now.
+	// The Load Game page lists the story the player picked there, which is not
+	// the selected one until the load is confirmed.
+	void PopulateSlotInfo(const char *story = nil);
 	bool DeleteSlot(int32 slot);
 	int8 SaveSlot(int32 slot);
 	bool PcClassSaveRoutine(int32 file, uint8 *data, uint32 size);

@@ -1824,8 +1824,6 @@ CModLoader::UpdateMenuText(int page)
 		{ "MEN_MPF", "PROFILE" },
 		{ "MEN_MPG", "PAGE" },
 		{ "MEN_MPR", "RELOAD MODS" },
-		{ "MEN_MRL", "RELOAD LEVEL" },
-		{ "MEN_MRS", "RESTART LEVEL (NEW GAME)" },
 	};
 
 	wchar wide[128];

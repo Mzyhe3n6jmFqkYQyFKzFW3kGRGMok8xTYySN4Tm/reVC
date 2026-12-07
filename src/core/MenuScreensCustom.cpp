@@ -32,6 +32,8 @@
 #include "Population.h"
 #include "ModLoader.h"
 #include "ScriptManager.h"
+#include "GenericGameStorage.h"
+#include "PCSave.h"
 
 // Menu screens array is at the bottom of the file.
 
@@ -339,22 +341,28 @@ void ControllerTypeAfterChange(int8 before, int8 after)
 }
 #endif
 
+// The rows that close a list page sit at the foot of the menu, outside the list
+// itself, so they stay there whatever the list holds. They are placed by their
+// own Y instead of following the last row of the list.
+#define MENU_LIST_FIRST_FOOT_Y	295
+#define MENU_LIST_SECOND_FOOT_Y	320
+#define MENU_LIST_BACK_Y	345
+
 // MENUPAGE_MODS: the mod list as a normal frontend page. One row per mod with
-// its switch and priority, and rows for the profile, the page, a reload and
-// back. The names are not strings in the GXT, so CModLoader::UpdateMenuText
-// fills the keys the rows use. The page is laid out again whenever the list
-// changes.
+// its switch and priority, then the profile above it and, at the foot of the
+// page, the page number, the reload and back. The names are not strings in the
+// GXT, so CModLoader::UpdateMenuText fills the keys the rows use. The page is
+// laid out again whenever the list changes.
 //
-// Eight per page keeps the whole page at twelve rows, which is what the menu
-// shows without a scrollbar, so the wheel is free to adjust the values.
+// Eight per page keeps the list at nine rows, and the three rows under it are
+// pinned, so the whole page is twelve rows - what the menu shows without a
+// scrollbar, so the wheel is free to adjust the values.
 #define MODS_PAGE_ROWS	8
 #define MODS_ROW_PROFILE 0
 #define MODS_ROW_FIRST	1
 #define MODS_ROW_PAGE	(MODS_ROW_FIRST + MODS_PAGE_ROWS)
 #define MODS_ROW_RELOAD	(MODS_ROW_PAGE + 1)
-#define MODS_ROW_LEVELRELOAD (MODS_ROW_RELOAD + 1)
-#define MODS_ROW_RESTART	(MODS_ROW_LEVELRELOAD + 1)
-#define MODS_ROW_BACK	(MODS_ROW_RESTART + 1)
+#define MODS_ROW_BACK	(MODS_ROW_RELOAD + 1)
 
 static int modsPage;
 static int modsPending[MODS_PAGE_ROWS];
@@ -442,18 +450,25 @@ ModsMenuRefresh(void)
 		rows[count++] = modsEntries[MODS_ROW_FIRST + slot];
 	}
 
-	static const int commands[] = { MODS_ROW_PAGE, MODS_ROW_RELOAD, MODS_ROW_LEVELRELOAD, MODS_ROW_RESTART, MODS_ROW_BACK };
-	for(size_t i = 0; i < sizeof(commands)/sizeof(commands[0]); i++)
-		rows[count++] = modsEntries[commands[i]];
+	// the list ends here and the rest of the page is below it, pinned: the page
+	// row, the reload and back do not move with the number of mods
+	rows[count] = modsEntries[MODS_ROW_PAGE];
+	rows[count].m_X = 40;
+	rows[count].m_Y = MENU_LIST_FIRST_FOOT_Y;
+	count++;
+
+	rows[count] = modsEntries[MODS_ROW_RELOAD];
+	rows[count].m_X = 40;
+	rows[count].m_Y = MENU_LIST_SECOND_FOOT_Y;
+	count++;
+
+	rows[count] = modsEntries[MODS_ROW_BACK];
+	rows[count].m_X = 320;
+	rows[count].m_Y = MENU_LIST_BACK_Y;
+	count++;
 
 	for(int i = count; i < NUM_MENUROWS; i++)
 		rows[i].m_Action = MENUACTION_NOTHING;
-
-	// the positions are worked out again on the next draw
-	for(int i = 0; i < count; i++){
-		rows[i].m_X = i == count - 1 ? 320 : 0;	// the back row is centred
-		rows[i].m_Y = 0;
-	}
 
 	memcpy(screen.m_aEntries, rows, sizeof(rows));
 
@@ -576,49 +591,9 @@ ModsReloadPress(int8 action)
 {
 	if(action != FEOPTION_ACTION_SELECT)
 		return;
+	// The scripts and the files are read again in place. A changed IDE or a new
+	// model needs the game started again, which is a new game, not a row here.
 	CModLoader::Reload();
-	ModsMenuRefresh();
-}
-
-static wchar *
-ModsLevelReloadDraw(bool *, bool) { return ModsWide(0, ""); }
-
-static void
-ModsLevelReloadPress(int8 action)
-{
-	if(action != FEOPTION_ACTION_SELECT)
-		return;
-	// In place: the collision is read again from the files and the scenes are
-	// rebuilt, with the player, the script and the pools untouched. Only a
-	// changed IDE (new models) needs the restart row below.
-	CModLoader::Reload();
-	debug("mods: reload level pressed\n");
-	if(!FrontEndMenuManager.m_bGameNotLoaded)
-		CModLoader::RequestLevelReload();
-	ModsMenuRefresh();
-}
-
-static wchar *
-ModsRestartDraw(bool *, bool) { return ModsWide(0, ""); }
-
-static void
-ModsRestartPress(int8 action)
-{
-	if(action != FEOPTION_ACTION_SELECT)
-		return;
-	// The full level load: everything is rebuilt from scratch and the script
-	// starts over, so this is not the row for a changed .col or .ipl.
-	CModLoader::Reload();
-	if(!FrontEndMenuManager.m_bGameNotLoaded){
-		CModLoader::CancelPendingReload();
-		// The menu is what holds the user pause, and the restart path never
-		// runs the code that closes it. Closing it here is what the Start key
-		// does, so the game comes back running instead of sitting at the
-		// loading screen with the clock stopped.
-		FrontEndMenuManager.m_bMenuActive = false;
-		CTimer::EndUserPause();
-		FrontEndMenuManager.m_bWantToRestart = true;
-	}
 	ModsMenuRefresh();
 }
 
@@ -640,22 +615,105 @@ MODS_ROW_CALLBACKS(7)
 #define MODS_ROW_ENTRY(n, key) \
 	MENUACTION_CFO_DYNAMIC, key, { new CCFODynamic(nil, nil, nil, ModsRowDraw##n, ModsRowPress##n) }, 0, 0, MENUALIGN_LEFT,
 
-// MENUPAGE_STORY_SELECT: which campaign "START NEW GAME" begins. The list is
-// the story entries of scripts/manifest.toml, so another campaign is a manifest
-// entry, not a row here. Eight per page is what the menu shows without a
-// scrollbar, the same count the mods page uses.
+// MENUPAGE_NEW_GAME: what the pause menu's "START NEW GAME" row opens - a new
+// game, and the saves of the story that is running. Saving from the menu is an
+// option ([Frontend] PauseSave), and a row that is off is not there at all
+// rather than a row that does nothing, so the page is laid out again with the
+// rows the setting asks for.
+#define NEWGAME_ROW_NEW	0
+#define NEWGAME_ROW_SAVE	1
+#define NEWGAME_ROW_LOAD	2
+#define NEWGAME_ROW_DELETE 3
+#define NEWGAME_ROW_BACK	4
+#define NEWGAME_ROW_COUNT (NEWGAME_ROW_BACK + 1)
+#define NEWGAME_FIRST_Y	155
+
+static CMenuScreenCustom::CMenuEntry newGameEntries[NEWGAME_ROW_COUNT];
+static bool newGameCaptured;
+
+// Lays the page out for the setting that offers a save. Called before the page
+// is processed, never while it is being drawn.
+void
+NewGameMenuRefresh(void)
+{
+	CMenuScreenCustom &page = aScreens[MENUPAGE_NEW_GAME];
+
+	if(!newGameCaptured){
+		for(int i = 0; i < NEWGAME_ROW_COUNT; i++)
+			newGameEntries[i] = page.m_aEntries[i];
+		newGameCaptured = true;
+	}
+
+	CMenuScreenCustom::CMenuEntry rows[NUM_MENUROWS];
+	memset(rows, 0, sizeof(rows));
+
+	int count = 0;
+	rows[count++] = newGameEntries[NEWGAME_ROW_NEW];
+	// the row is there when the setting asks for it, and not there at all when
+	// it does not: a row that does nothing would be a row the player cannot use
+	if(PauseSaveEnabled())
+		rows[count++] = newGameEntries[NEWGAME_ROW_SAVE];
+	rows[count++] = newGameEntries[NEWGAME_ROW_LOAD];
+	rows[count++] = newGameEntries[NEWGAME_ROW_DELETE];
+	rows[count++] = newGameEntries[NEWGAME_ROW_BACK];
+
+	for(int i = count; i < NUM_MENUROWS; i++)
+		rows[i].m_Action = MENUACTION_NOTHING;
+
+	// the first row keeps its place and the rest follow it, so a page without
+	// the save row closes the gap instead of leaving one
+	for(int i = 0; i < count; i++){
+		rows[i].m_X = 320;
+		rows[i].m_Y = i == 0 ? NEWGAME_FIRST_Y : 0;
+	}
+
+	memcpy(page.m_aEntries, rows, sizeof(rows));
+
+	FrontEndMenuManager.m_nTotalListRow = count;
+	FrontEndMenuManager.m_nFirstVisibleRowOnList = 0;
+	if(FrontEndMenuManager.m_nCurrOption >= count)
+		FrontEndMenuManager.m_nCurrOption = count - 1;
+	if(FrontEndMenuManager.m_nCurrScreen == MENUPAGE_NEW_GAME &&
+	   FrontEndMenuManager.m_nOptionMouseHovering >= count)
+		FrontEndMenuManager.m_nOptionMouseHovering = -1;
+}
+
+// MENUPAGE_STORY_SELECT: which campaign "START NEW GAME" begins, and
+// MENUPAGE_LOAD_STORY_SELECT: which campaign the slots that get loaded belong
+// to. The list is the story entries of scripts/manifest.toml, so another
+// campaign is a manifest entry, not a row here. Eight per page is what the menu
+// shows without a scrollbar, the same count the mods page uses.
 #define STORY_PAGE_ROWS 8
 #define STORY_ROW_FIRST 0
 #define STORY_ROW_PAGE (STORY_ROW_FIRST + STORY_PAGE_ROWS)
 #define STORY_ROW_START (STORY_ROW_PAGE + 1)
 #define STORY_ROW_BACK (STORY_ROW_START + 1)
+#define STORY_ROW_COUNT (STORY_ROW_BACK + 1)
 
-static int storyPage;
+// The pages that list the stories: the one a new game starts, and the one the
+// load game reads its slots from. They differ only in what a row press means.
+enum {
+	STORY_LIST_NEW_GAME,
+	STORY_LIST_LOAD,
+	STORY_LIST_COUNT
+};
+
+static int storyPage[STORY_LIST_COUNT];
 static wchar storyText[STORY_PAGE_ROWS][64];
 
 // The entries that do not move between rebuilds, as they are in the array.
-static CMenuScreenCustom::CMenuEntry storyEntries[STORY_ROW_BACK + 1];
-static bool storyCaptured;
+static CMenuScreenCustom::CMenuEntry storyEntries[STORY_LIST_COUNT][STORY_ROW_COUNT];
+static bool storyCaptured[STORY_LIST_COUNT];
+
+// The slot list below is what a story row of the load page leads to, so it owns
+// the pick; the story pages only hand the name over.
+static void SlotMenuStorySet(const char *name);
+
+static int
+StoryListOfScreen(int screen)
+{
+	return screen == MENUPAGE_LOAD_STORY_SELECT ? STORY_LIST_LOAD : STORY_LIST_NEW_GAME;
+}
 
 static int
 StoryPageCount(void)
@@ -666,9 +724,9 @@ StoryPageCount(void)
 
 // The campaign on this slot of the page that is shown, or -1 past the end.
 static int
-StoryAtSlot(int slot)
+StoryAtSlot(int list, int slot)
 {
-	int index = storyPage * STORY_PAGE_ROWS + slot;
+	int index = storyPage[list] * STORY_PAGE_ROWS + slot;
 	return index < CScriptManager::StoryCount() ? index : -1;
 }
 
@@ -689,35 +747,35 @@ StoryWide(int slot, const char *ascii)
 }
 
 static int
-StoryUsedSlots(void)
+StoryUsedSlots(int list)
 {
 	int used = 0;
 	for(int slot = 0; slot < STORY_PAGE_ROWS; slot++)
-		if(StoryAtSlot(slot) >= 0)
+		if(StoryAtSlot(list, slot) >= 0)
 			used++;
 	return used;
 }
 
-// Lays the page out for the current page and story count. Called before the
-// page is processed, never while it is being drawn.
-void
-StoryMenuRefresh(void)
+// Lays one of the story pages out for its page and story count. Called before
+// the page is processed, never while it is being drawn.
+static void
+StoryMenuRefreshList(int list, int screen)
 {
 	// the manifest is read here too: the page can be opened before a game has
 	// loaded the scripts
 	CScriptManager::Scan();
 
-	CMenuScreenCustom &screen = aScreens[MENUPAGE_STORY_SELECT];
+	CMenuScreenCustom &page = aScreens[screen];
 
-	if(!storyCaptured){
-		for(int i = 0; i <= STORY_ROW_BACK; i++)
-			storyEntries[i] = screen.m_aEntries[i];
-		storyCaptured = true;
+	if(!storyCaptured[list]){
+		for(int i = 0; i < STORY_ROW_COUNT; i++)
+			storyEntries[list][i] = page.m_aEntries[i];
+		storyCaptured[list] = true;
 	}
 
 	int pages = StoryPageCount();
-	if(storyPage >= pages)
-		storyPage = pages - 1;
+	if(storyPage[list] >= pages)
+		storyPage[list] = pages - 1;
 
 	bool any = CScriptManager::StoryCount() > 0;
 
@@ -727,15 +785,18 @@ StoryMenuRefresh(void)
 	int count = 0;
 	if(any){
 		for(int slot = 0; slot < STORY_PAGE_ROWS; slot++)
-			if(StoryAtSlot(slot) >= 0)
-				rows[count++] = storyEntries[STORY_ROW_FIRST + slot];
-		rows[count++] = storyEntries[STORY_ROW_PAGE];
-		rows[count++] = storyEntries[STORY_ROW_START];
+			if(StoryAtSlot(list, slot) >= 0)
+				rows[count++] = storyEntries[list][STORY_ROW_FIRST + slot];
+		rows[count++] = storyEntries[list][STORY_ROW_PAGE];
+		// a new game starts what its page picked, so that page has the row that
+		// says so; loading a slot needs no such row
+		if(list == STORY_LIST_NEW_GAME)
+			rows[count++] = storyEntries[list][STORY_ROW_START];
 	}else{
 		// nothing to start: one row says so instead of a START that cannot
-		rows[count++] = storyEntries[STORY_ROW_FIRST];
+		rows[count++] = storyEntries[list][STORY_ROW_FIRST];
 	}
-	rows[count++] = storyEntries[STORY_ROW_BACK];
+	rows[count++] = storyEntries[list][STORY_ROW_BACK];
 
 	for(int i = count; i < NUM_MENUROWS; i++)
 		rows[i].m_Action = MENUACTION_NOTHING;
@@ -746,7 +807,7 @@ StoryMenuRefresh(void)
 		rows[i].m_Y = 0;
 	}
 
-	memcpy(screen.m_aEntries, rows, sizeof(rows));
+	memcpy(page.m_aEntries, rows, sizeof(rows));
 
 	FrontEndMenuManager.m_nTotalListRow = count;
 	FrontEndMenuManager.m_nFirstVisibleRowOnList = 0;
@@ -754,18 +815,22 @@ StoryMenuRefresh(void)
 		FrontEndMenuManager.m_nCurrOption = count - 1;
 
 	// a row that no longer exists would leave the mouse bar under the list
-	if(FrontEndMenuManager.m_nCurrScreen == MENUPAGE_STORY_SELECT &&
+	if(FrontEndMenuManager.m_nCurrScreen == screen &&
 	   FrontEndMenuManager.m_nOptionMouseHovering >= count)
 		FrontEndMenuManager.m_nOptionMouseHovering = -1;
 
 	// the titles and the fixed labels are not strings in the GXT
 	wchar wide[128];
-	TheText.AddCustomKey("FET_STO", AsciiWide(wide, 128, "NEW GAME"));
 	TheText.AddCustomKey("MEN_SPG", AsciiWide(wide, 128, "PAGE"));
-	TheText.AddCustomKey("MEN_SST", AsciiWide(wide, 128, "START GAME"));
+	if(list == STORY_LIST_NEW_GAME){
+		TheText.AddCustomKey("FET_STO", AsciiWide(wide, 128, "NEW GAME"));
+		TheText.AddCustomKey("MEN_SST", AsciiWide(wide, 128, "START GAME"));
+	}else{
+		TheText.AddCustomKey("FET_LST", AsciiWide(wide, 128, "LOAD GAME"));
+	}
 
 	for(int slot = 0; slot < STORY_PAGE_ROWS; slot++){
-		int index = StoryAtSlot(slot);
+		int index = StoryAtSlot(list, slot);
 		const char *text = "";
 		if(!any && slot == 0)
 			text = "(NO STORY SCRIPTS)";
@@ -773,9 +838,22 @@ StoryMenuRefresh(void)
 			text = CScriptManager::StoryTitleAt(index);
 
 		char key[8];
-		sprintf(key, "MS%02d", slot + 1);
+		// the two pages register the same rows, so each needs its own keys
+		sprintf(key, "%s%02d", list == STORY_LIST_LOAD ? "LS" : "MS", slot + 1);
 		TheText.AddCustomKey(key, AsciiWide(storyText[slot], 64, text));
 	}
+}
+
+void
+StoryMenuRefresh(void)
+{
+	StoryMenuRefreshList(STORY_LIST_NEW_GAME, MENUPAGE_STORY_SELECT);
+}
+
+void
+LoadStoryMenuRefresh(void)
+{
+	StoryMenuRefreshList(STORY_LIST_LOAD, MENUPAGE_LOAD_STORY_SELECT);
 }
 
 // The row label is the title; the right side is the script name, and the one a
@@ -783,7 +861,8 @@ StoryMenuRefresh(void)
 static wchar *
 StoryRowDraw(int slot, bool *disabled, bool)
 {
-	int index = StoryAtSlot(slot);
+	int list = StoryListOfScreen(FrontEndMenuManager.m_nCurrScreen);
+	int index = StoryAtSlot(list, slot);
 	if(index < 0){
 		*disabled = true;
 		return StoryWide(slot, "");
@@ -792,8 +871,11 @@ StoryRowDraw(int slot, bool *disabled, bool)
 	const char *name = CScriptManager::StoryNameAt(index);
 	const char *selected = CScriptManager::SelectedStory();
 	char text[80];
-	snprintf(text, sizeof(text), "%s%s", name ? name : "",
-	         name != nil && strcmp(name, selected) == 0 ? "  (current)" : "");
+	if(list == STORY_LIST_LOAD)
+		snprintf(text, sizeof(text), "%s", name ? name : "");
+	else
+		snprintf(text, sizeof(text), "%s%s", name ? name : "",
+		         name != nil && strcmp(name, selected) == 0 ? "  (current)" : "");
 	return StoryWide(slot, text);
 }
 
@@ -803,13 +885,22 @@ StoryRowPress(int slot, int8 action)
 	if(action != FEOPTION_ACTION_SELECT)
 		return;
 
-	int index = StoryAtSlot(slot);
+	int list = StoryListOfScreen(FrontEndMenuManager.m_nCurrScreen);
+	int index = StoryAtSlot(list, slot);
 	if(index < 0)
 		return;
 
 	const char *name = CScriptManager::StoryNameAt(index);
 	if(name == nil)
 		return;
+
+	if(list == STORY_LIST_LOAD){
+		// the story is only remembered here: the ini keeps the story the game
+		// starts until a load is what the player confirmed
+		SlotMenuStorySet(name);
+		FrontEndMenuManager.SwitchToNewScreen(MENUPAGE_CHOOSE_LOAD_SLOT);
+		return;
+	}
 
 	if(CScriptManager::SelectStory(name)){
 		debug("story: %s starts the next new game\n", name);
@@ -820,9 +911,10 @@ StoryRowPress(int slot, int8 action)
 static wchar *
 StoryPageDraw(bool *disabled, bool)
 {
+	int list = StoryListOfScreen(FrontEndMenuManager.m_nCurrScreen);
 	char text[32];
 	int pages = StoryPageCount();
-	sprintf(text, "%d/%d", storyPage + 1, pages);
+	sprintf(text, "%d/%d", storyPage[list] + 1, pages);
 	if(pages <= 1)
 		*disabled = true;
 	return StoryWide(0, text);
@@ -838,13 +930,17 @@ StoryPagePress(int8 action)
 	if(pages <= 1)
 		return;
 
-	int next = storyPage + (action == FEOPTION_ACTION_LEFT ? -1 : 1);
+	int list = StoryListOfScreen(FrontEndMenuManager.m_nCurrScreen);
+	int next = storyPage[list] + (action == FEOPTION_ACTION_LEFT ? -1 : 1);
 	if(next < 0 || next >= pages)
 		return;
 
-	storyPage = next;
-	StoryMenuRefresh();
-	FrontEndMenuManager.m_nCurrOption = StoryUsedSlots();
+	storyPage[list] = next;
+	if(list == STORY_LIST_LOAD)
+		LoadStoryMenuRefresh();
+	else
+		StoryMenuRefresh();
+	FrontEndMenuManager.m_nCurrOption = StoryUsedSlots(list);
 }
 
 // The frontend callbacks get no context, so each row gets a small wrapper that
@@ -866,6 +962,343 @@ STORY_ROW_CALLBACKS(7)
 	MENUACTION_CFO_DYNAMIC, key, { new CCFODynamic(nil, nil, nil, StoryRowDraw##n, StoryRowPress##n) }, 0, 0, MENUALIGN_LEFT,
 
 
+// The slot pages: the saves of one story, ten to a page, then the row that turns
+// the page and the row that closes the list. The two rows under the list are
+// pinned to the foot of the menu; the list is the only part that moves, so a
+// full page is ten slots and the page never has to scroll.
+#define SLOT_PAGE_ROWS 10
+#define SLOT_ROW_FIRST 0
+#define SLOT_ROW_PAGE (SLOT_ROW_FIRST + SLOT_PAGE_ROWS)
+#define SLOT_ROW_LAST (SLOT_ROW_PAGE + 1)
+#define SLOT_ROW_COUNT (SLOT_ROW_LAST + 1)
+
+// The three pages that list slots differ in what picking a row does and in the
+// row that closes the page; the slot rows themselves are the same.
+enum {
+	SLOT_LIST_LOAD,
+	SLOT_LIST_SAVE,
+	SLOT_LIST_DELETE,
+	SLOT_LIST_COUNT
+};
+
+static int slotPage;
+// Set when the page was turned by its own row: the refresh keeps the page
+// instead of starting at the first one.
+static bool slotKeepPage;
+// The story the load page picked, kept here because picking is not yet what the
+// game starts: the ini is written when the load is confirmed.
+static char pendingStory[80];
+static bool pendingStorySet;
+// The story the list that is open is about, for the page row.
+static char slotStory[80];
+static wchar slotText[SLOT_PAGE_ROWS][128];
+static CMenuScreenCustom::CMenuEntry slotEntries[SLOT_LIST_COUNT][SLOT_ROW_COUNT];
+static bool slotCaptured[SLOT_LIST_COUNT];
+
+static int
+SlotListOfScreen(int screen)
+{
+	switch(screen){
+	case MENUPAGE_CHOOSE_SAVE_SLOT: return SLOT_LIST_SAVE;
+	case MENUPAGE_CHOOSE_DELETE_SLOT: return SLOT_LIST_DELETE;
+	default: return SLOT_LIST_LOAD;
+	}
+}
+
+static int
+SlotConfirmScreen(int screen)
+{
+	switch(screen){
+	case MENUPAGE_CHOOSE_LOAD_SLOT: return MENUPAGE_LOAD_SLOT_CONFIRM;
+	case MENUPAGE_CHOOSE_SAVE_SLOT: return MENUPAGE_SAVE_OVERWRITE_CONFIRM;
+	case MENUPAGE_CHOOSE_DELETE_SLOT: return MENUPAGE_DELETE_SLOT_CONFIRM;
+	}
+	return MENUPAGE_NONE;
+}
+
+// The story of the page that is open: the load page has one of its own, the
+// others are about the story the game is set to.
+static const char *
+SlotStoryOfScreen(int screen)
+{
+	if(SlotListOfScreen(screen) == SLOT_LIST_LOAD)
+		return SlotMenuStory();
+	return CScriptManager::SelectedStory();
+}
+
+static const char *
+StoryTitleOf(const char *name)
+{
+	for(int i = 0; i < CScriptManager::StoryCount(); i++)
+		if(CScriptManager::StoryNameAt(i) != nil && strcmp(CScriptManager::StoryNameAt(i), name) == 0)
+			return CScriptManager::StoryTitleAt(i);
+	return name;
+}
+
+static int
+SlotAtRow(int row)
+{
+	int slot = slotPage * SLOT_PAGE_ROWS + row;
+	return slot < SLOT_COUNT ? slot : -1;
+}
+
+// The slots that hold something, as a count: a save or a broken one, since both
+// take the slot.
+static int
+SlotUsedSlots(void)
+{
+	int used = 0;
+	for(int i = 0; i < SLOT_COUNT; i++)
+		if(Slots[i] != SLOT_EMPTY)
+			used = i + 1;
+	return used;
+}
+
+// How many slots the list is about: every slot on the save page, so a save can
+// be written to any of them, and on the other pages everything up to the last
+// slot that holds something.
+static int
+SlotListTotal(void)
+{
+	if(FrontEndMenuManager.m_nCurrScreen == MENUPAGE_CHOOSE_SAVE_SLOT)
+		return SLOT_COUNT;
+	int used = SlotUsedSlots();
+	return used < 1 ? 1 : used;
+}
+
+// The slots on the page that is shown, never more than fit.
+static int
+SlotListRows(void)
+{
+	int rows = SlotListTotal() - slotPage * SLOT_PAGE_ROWS;
+	if(rows > SLOT_PAGE_ROWS)
+		rows = SLOT_PAGE_ROWS;
+	return rows > 0 ? rows : 0;
+}
+
+static int
+SlotPageCount(void)
+{
+	return (SlotListTotal() + SLOT_PAGE_ROWS - 1) / SLOT_PAGE_ROWS;
+}
+
+static wchar *
+SlotWide(int row, const char *ascii)
+{
+	int i = 0;
+	for(; i < 127 && ascii[i] != '\0'; i++)
+		slotText[row][i] = (unsigned char)ascii[i];
+	slotText[row][i] = '\0';
+	return slotText[row];
+}
+
+// Lays the slot page that is open out for its page, story and slots. Called
+// before the page is processed, never while it is being drawn.
+void
+SlotMenuRefresh(void)
+{
+	int screen = FrontEndMenuManager.m_nCurrScreen;
+	if(screen != MENUPAGE_CHOOSE_LOAD_SLOT &&
+	   screen != MENUPAGE_CHOOSE_SAVE_SLOT &&
+	   screen != MENUPAGE_CHOOSE_DELETE_SLOT)
+		return;
+
+	// a visit starts at the first page; coming back from a question keeps the
+	// page the slot was picked on, and so does the page row that turned it
+	int prev = FrontEndMenuManager.m_nPrevScreen;
+	if(!slotKeepPage &&
+	   prev != MENUPAGE_LOAD_SLOT_CONFIRM &&
+	   prev != MENUPAGE_SAVE_OVERWRITE_CONFIRM &&
+	   prev != MENUPAGE_DELETE_SLOT_CONFIRM)
+		slotPage = 0;
+	slotKeepPage = false;
+
+	int list = SlotListOfScreen(screen);
+	CMenuScreenCustom &page = aScreens[screen];
+
+	if(!slotCaptured[list]){
+		for(int i = 0; i < SLOT_ROW_COUNT; i++)
+			slotEntries[list][i] = page.m_aEntries[i];
+		slotCaptured[list] = true;
+	}
+
+	// the rows are the saves of the story the page is about
+	snprintf(slotStory, sizeof(slotStory), "%s", SlotStoryOfScreen(screen));
+	PcSaveHelper.PopulateSlotInfo(slotStory);
+
+	int pages = SlotPageCount();
+	if(slotPage >= pages)
+		slotPage = pages - 1;
+	if(slotPage < 0)
+		slotPage = 0;
+
+	CMenuScreenCustom::CMenuEntry rows[NUM_MENUROWS];
+	memset(rows, 0, sizeof(rows));
+
+	int count = 0;
+	int slots = SlotListRows();
+	for(int i = 0; i < slots; i++){
+		// the slot a row is, not where the row happens to be: the page moves
+		rows[count] = slotEntries[list][SLOT_ROW_FIRST + i];
+		rows[count].m_SaveSlot = SlotAtRow(i) + SAVESLOT_1;
+		count++;
+	}
+
+	// The list ends here: the page row and the row that closes the page are
+	// pinned to the foot of the menu, so they stay there whatever the list
+	// holds and only the rows above them move with it.
+	rows[count] = slotEntries[list][SLOT_ROW_PAGE];
+	rows[count].m_X = 40;
+	rows[count].m_Y = MENU_LIST_SECOND_FOOT_Y;
+	count++;
+
+	rows[count] = slotEntries[list][SLOT_ROW_LAST];
+	rows[count].m_X = 320;
+	rows[count].m_Y = MENU_LIST_BACK_Y;
+	count++;
+
+	for(int i = count; i < NUM_MENUROWS; i++)
+		rows[i].m_Action = MENUACTION_NOTHING;
+
+	memcpy(page.m_aEntries, rows, sizeof(rows));
+
+	FrontEndMenuManager.m_nTotalListRow = count;
+	FrontEndMenuManager.m_nFirstVisibleRowOnList = 0;
+	if(FrontEndMenuManager.m_nCurrOption >= count)
+		FrontEndMenuManager.m_nCurrOption = count - 1;
+
+	// a row that no longer exists would leave the mouse bar under the list
+	if(FrontEndMenuManager.m_nCurrScreen == screen &&
+	   FrontEndMenuManager.m_nOptionMouseHovering >= count)
+		FrontEndMenuManager.m_nOptionMouseHovering = -1;
+
+	// the empty slots have no name of their own and the GXT only names the
+	// first eight, so a row is labelled with its slot number
+	wchar wide[128];
+	TheText.AddCustomKey("MEN_SPG", AsciiWide(wide, 128, "PAGE"));
+	for(int i = 0; i < slots; i++){
+		char text[32];
+		sprintf(text, "SLOT %d", SlotAtRow(i) + 1);
+		char key[8];
+		sprintf(key, "SL%02d", i + 1);
+		TheText.AddCustomKey(key, SlotWide(i, text));
+	}
+}
+
+const char *
+SlotMenuStory(void)
+{
+	if(!pendingStorySet || pendingStory[0] == '\0'){
+		snprintf(pendingStory, sizeof(pendingStory), "%s", CScriptManager::SelectedStory());
+		pendingStorySet = true;
+	}
+	return pendingStory;
+}
+
+static void
+SlotMenuStorySet(const char *name)
+{
+	if(name == nil || name[0] == '\0')
+		return;
+	snprintf(pendingStory, sizeof(pendingStory), "%s", name);
+	pendingStorySet = true;
+}
+
+// The left side of a slot row is the name of the save and the right side is its
+// date, which the frontend fills in for a row that has a slot. A slot that holds
+// nothing has no date and, on the pages that read or delete, cannot be picked.
+static wchar *
+SlotRowDraw(int row, bool *disabled, bool)
+{
+	int slot = SlotAtRow(row);
+	if(slot < 0){
+		*disabled = true;
+		return nil;
+	}
+	if(Slots[slot] != SLOT_OK){
+		// a save writes over a slot that holds nothing, so its page still
+		// offers the row; a load or a delete has nothing to point at
+		if(FrontEndMenuManager.m_nCurrScreen != MENUPAGE_CHOOSE_SAVE_SLOT)
+			*disabled = true;
+		return nil;
+	}
+	return GetSavedGameDateAndTime(slot);
+}
+
+static void
+SlotRowPress(int row, int8 action)
+{
+	if(action != FEOPTION_ACTION_SELECT)
+		return;
+
+	int slot = SlotAtRow(row);
+	if(slot < 0)
+		return;
+
+	int screen = FrontEndMenuManager.m_nCurrScreen;
+	int target = SlotConfirmScreen(screen);
+	if(target == MENUPAGE_NONE)
+		return;
+
+	// there is nothing to load or delete in an empty slot; a save writes over one
+	if(screen != MENUPAGE_CHOOSE_SAVE_SLOT && Slots[slot] != SLOT_OK)
+		return;
+
+	FrontEndMenuManager.m_nCurrSaveSlot = slot;
+	FrontEndMenuManager.SwitchToNewScreen(target);
+}
+
+static wchar *
+SlotPageDraw(bool *disabled, bool)
+{
+	char text[128];
+	snprintf(text, sizeof(text), "%s  %d/%d", StoryTitleOf(slotStory), slotPage + 1, SlotPageCount());
+	if(SlotPageCount() <= 1)
+		*disabled = true;
+	return SlotWide(0, text);
+}
+
+static void
+SlotPagePress(int8 action)
+{
+	if(action != FEOPTION_ACTION_SELECT && action != FEOPTION_ACTION_LEFT && action != FEOPTION_ACTION_RIGHT)
+		return;
+
+	int pages = SlotPageCount();
+	if(pages <= 1)
+		return;
+
+	int next = slotPage + (action == FEOPTION_ACTION_LEFT ? -1 : 1);
+	if(next < 0 || next >= pages)
+		return;
+
+	slotPage = next;
+	slotKeepPage = true;
+	SlotMenuRefresh();
+	FrontEndMenuManager.m_nCurrOption = SlotListRows();
+}
+
+// The frontend callbacks get no context, so each row gets a small wrapper that
+// knows its slot in the page.
+#define SLOT_ROW_CALLBACKS(n) \
+	static wchar *SlotRowDraw##n(bool *disabled, bool hovering) { return SlotRowDraw(n, disabled, hovering); } \
+	static void SlotRowPress##n(int8 action) { SlotRowPress(n, action); }
+SLOT_ROW_CALLBACKS(0)
+SLOT_ROW_CALLBACKS(1)
+SLOT_ROW_CALLBACKS(2)
+SLOT_ROW_CALLBACKS(3)
+SLOT_ROW_CALLBACKS(4)
+SLOT_ROW_CALLBACKS(5)
+SLOT_ROW_CALLBACKS(6)
+SLOT_ROW_CALLBACKS(7)
+SLOT_ROW_CALLBACKS(8)
+SLOT_ROW_CALLBACKS(9)
+#undef SLOT_ROW_CALLBACKS
+
+#define SLOT_ROW_ENTRY(n, key) \
+	MENUACTION_CFO_DYNAMIC, key, { new CCFODynamic(nil, nil, nil, SlotRowDraw##n, SlotRowPress##n) }, 0, 0, MENUALIGN_LEFT,
+
+
 CMenuScreenCustom aScreens[] = {
 	// MENUPAGE_STATS = 0
 	{ "FEH_STA", MENUPAGE_NONE, nil, nil,
@@ -873,11 +1306,14 @@ CMenuScreenCustom aScreens[] = {
 	},
 
 	// MENUPAGE_NEW_GAME = 1
+	// The rows are rebuilt by NewGameMenuRefresh before the page is shown, since
+	// the Save Game row is only there when the setting offers it.
 	{ "FEP_STG", MENUPAGE_NONE, nil, nil,
 		MENUACTION_CHANGEMENU, "FES_NGA", {nil, SAVESLOT_NONE, MENUPAGE_STORY_SELECT}, 320, 155, MENUALIGN_CENTER,
-		MENUACTION_CHANGEMENU, "FES_LOA",  {nil, SAVESLOT_NONE, MENUPAGE_CHOOSE_LOAD_SLOT}, 0, 0, MENUALIGN_CENTER,
+		MENUACTION_CHANGEMENU, "FET_SG",	{nil, SAVESLOT_NONE, MENUPAGE_CHOOSE_SAVE_SLOT}, 0, 0, MENUALIGN_CENTER,
+		MENUACTION_CHANGEMENU, "FES_LOA",  {nil, SAVESLOT_NONE, MENUPAGE_LOAD_STORY_SELECT}, 0, 0, MENUALIGN_CENTER,
 		MENUACTION_CHANGEMENU, "FES_DEL", {nil, SAVESLOT_NONE, MENUPAGE_CHOOSE_DELETE_SLOT}, 0, 0, MENUALIGN_CENTER,
-		MENUACTION_GOBACK, "FEDS_TB", {nil, SAVESLOT_NONE, 0}, 0, 0, MENUALIGN_CENTER,
+		MENUACTION_GOBACK, "FEDS_TB", {nil, SAVESLOT_NONE, MENUPAGE_NONE}, 0, 0, MENUALIGN_CENTER,
 	},
 
 	// MENUPAGE_BRIEFS = 2
@@ -971,29 +1407,37 @@ CMenuScreenCustom aScreens[] = {
 	},
 
 	// MENUPAGE_CHOOSE_LOAD_SLOT = 8
-	{ "FET_LG", MENUPAGE_NEW_GAME, nil, nil,
-		MENUACTION_CHECKSAVE,	"FEM_SL1", {nil, SAVESLOT_1,		0}, 40, 90, MENUALIGN_LEFT,
-		MENUACTION_CHECKSAVE,	"FEM_SL2", {nil, SAVESLOT_2,		0}, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_CHECKSAVE,	"FEM_SL3", {nil, SAVESLOT_3,		0}, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_CHECKSAVE,	"FEM_SL4", {nil, SAVESLOT_4,		0}, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_CHECKSAVE,	"FEM_SL5", {nil, SAVESLOT_5,		0}, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_CHECKSAVE,	"FEM_SL6", {nil, SAVESLOT_6,		0}, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_CHECKSAVE,	"FEM_SL7", {nil, SAVESLOT_7,		0}, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_CHECKSAVE,	"FEM_SL8", {nil, SAVESLOT_8,		0}, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_GOBACK,		"FEDS_TB", {nil, SAVESLOT_NONE,	0}, 320, 345, MENUALIGN_CENTER,
+	// The rows are rebuilt by SlotMenuRefresh before the page is shown: the
+	// saves of the story the load page picked, ten to a page.
+	{ "FET_LG", MENUPAGE_LOAD_STORY_SELECT, new CCustomScreenLayout({40, 78, 25, true, true}), nil,
+		SLOT_ROW_ENTRY(0, "SL01")
+		SLOT_ROW_ENTRY(1, "SL02")
+		SLOT_ROW_ENTRY(2, "SL03")
+		SLOT_ROW_ENTRY(3, "SL04")
+		SLOT_ROW_ENTRY(4, "SL05")
+		SLOT_ROW_ENTRY(5, "SL06")
+		SLOT_ROW_ENTRY(6, "SL07")
+		SLOT_ROW_ENTRY(7, "SL08")
+		SLOT_ROW_ENTRY(8, "SL09")
+		SLOT_ROW_ENTRY(9, "SL10")
+		MENUACTION_CFO_DYNAMIC, "MEN_SPG", { new CCFODynamic(nil, nil, nil, SlotPageDraw, SlotPagePress) }, 0, 0, MENUALIGN_LEFT,
+		MENUACTION_GOBACK,		"FEDS_TB", {nil, SAVESLOT_NONE,	MENUPAGE_NONE}, 320, 0, MENUALIGN_CENTER,
 	},
 
 	// MENUPAGE_CHOOSE_DELETE_SLOT = 9
-	{ "FES_DEL", MENUPAGE_NEW_GAME, nil, nil,
-		MENUACTION_CHECKSAVE,	"FEM_SL1",	{nil, SAVESLOT_1,		0}, 40, 90, MENUALIGN_LEFT,
-		MENUACTION_CHECKSAVE,	"FEM_SL2",	{nil, SAVESLOT_2,		0}, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_CHECKSAVE,	"FEM_SL3",	{nil, SAVESLOT_3,		0}, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_CHECKSAVE,	"FEM_SL4",	{nil, SAVESLOT_4,		0}, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_CHECKSAVE,	"FEM_SL5",	{nil, SAVESLOT_5,		0}, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_CHECKSAVE,	"FEM_SL6",	{nil, SAVESLOT_6,		0}, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_CHECKSAVE,	"FEM_SL7",	{nil, SAVESLOT_7,		0}, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_CHECKSAVE,	"FEM_SL8",	{nil, SAVESLOT_8,		0}, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_GOBACK,		"FEDS_TB",	{nil, SAVESLOT_NONE,	0}, 320, 345, MENUALIGN_CENTER,
+	{ "FES_DEL", MENUPAGE_NEW_GAME, new CCustomScreenLayout({40, 78, 25, true, true}), nil,
+		SLOT_ROW_ENTRY(0, "SL01")
+		SLOT_ROW_ENTRY(1, "SL02")
+		SLOT_ROW_ENTRY(2, "SL03")
+		SLOT_ROW_ENTRY(3, "SL04")
+		SLOT_ROW_ENTRY(4, "SL05")
+		SLOT_ROW_ENTRY(5, "SL06")
+		SLOT_ROW_ENTRY(6, "SL07")
+		SLOT_ROW_ENTRY(7, "SL08")
+		SLOT_ROW_ENTRY(8, "SL09")
+		SLOT_ROW_ENTRY(9, "SL10")
+		MENUACTION_CFO_DYNAMIC, "MEN_SPG", { new CCFODynamic(nil, nil, nil, SlotPageDraw, SlotPagePress) }, 0, 0, MENUALIGN_LEFT,
+		MENUACTION_GOBACK,		"FEDS_TB", {nil, SAVESLOT_NONE,	MENUPAGE_NONE}, 320, 0, MENUALIGN_CENTER,
 	},
 
 	// MENUPAGE_LOAD_SLOT_CONFIRM = 10
@@ -1025,16 +1469,21 @@ CMenuScreenCustom aScreens[] = {
 	},
 
 	// MENUPAGE_CHOOSE_SAVE_SLOT = 15
-	{ "FET_SG", MENUPAGE_DISABLED, nil, nil,
-		MENUACTION_SAVEGAME,			"FEM_SL1", {nil, SAVESLOT_1,		MENUPAGE_SAVE_OVERWRITE_CONFIRM}, 40, 90, MENUALIGN_LEFT,
-		MENUACTION_SAVEGAME,			"FEM_SL2", {nil, SAVESLOT_2,		MENUPAGE_SAVE_OVERWRITE_CONFIRM}, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_SAVEGAME,			"FEM_SL3", {nil, SAVESLOT_3,		MENUPAGE_SAVE_OVERWRITE_CONFIRM}, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_SAVEGAME,			"FEM_SL4", {nil, SAVESLOT_4,		MENUPAGE_SAVE_OVERWRITE_CONFIRM}, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_SAVEGAME,			"FEM_SL5", {nil, SAVESLOT_5,		MENUPAGE_SAVE_OVERWRITE_CONFIRM}, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_SAVEGAME,			"FEM_SL6", {nil, SAVESLOT_6,		MENUPAGE_SAVE_OVERWRITE_CONFIRM}, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_SAVEGAME,			"FEM_SL7", {nil, SAVESLOT_7,		MENUPAGE_SAVE_OVERWRITE_CONFIRM}, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_SAVEGAME,			"FEM_SL8", {nil, SAVESLOT_8,		MENUPAGE_SAVE_OVERWRITE_CONFIRM}, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_RESUME_FROM_SAVEZONE,"FESZ_CA", {nil, SAVESLOT_NONE,	0}, 320, 345, MENUALIGN_CENTER,
+	// The rows are rebuilt by SlotMenuRefresh before the page is shown: the
+	// saves of the story the game is playing, and a free slot after them.
+	{ "FET_SG", MENUPAGE_DISABLED, new CCustomScreenLayout({40, 78, 25, true, true}), nil,
+		SLOT_ROW_ENTRY(0, "SL01")
+		SLOT_ROW_ENTRY(1, "SL02")
+		SLOT_ROW_ENTRY(2, "SL03")
+		SLOT_ROW_ENTRY(3, "SL04")
+		SLOT_ROW_ENTRY(4, "SL05")
+		SLOT_ROW_ENTRY(5, "SL06")
+		SLOT_ROW_ENTRY(6, "SL07")
+		SLOT_ROW_ENTRY(7, "SL08")
+		SLOT_ROW_ENTRY(8, "SL09")
+		SLOT_ROW_ENTRY(9, "SL10")
+		MENUACTION_CFO_DYNAMIC, "MEN_SPG", { new CCFODynamic(nil, nil, nil, SlotPageDraw, SlotPagePress) }, 0, 0, MENUALIGN_LEFT,
+		MENUACTION_RESUME_FROM_SAVEZONE,"FESZ_CA", {nil, SAVESLOT_NONE,	0}, 320, 0, MENUALIGN_CENTER,
 	},
 
 	// MENUPAGE_SAVE_OVERWRITE_CONFIRM = 16
@@ -1162,6 +1611,8 @@ CMenuScreenCustom aScreens[] = {
    },
 
 	// MENUPAGE_PAUSE_MENU = 32
+	// Save, Load and Delete are not rows here: the game's own save is the save
+	// point in the world, and this menu only has room for the original rows.
 	{ "FET_PAU", MENUPAGE_DISABLED, nil, nil,
 		MENUACTION_RESUME,		"FEP_RES",	{nil, SAVESLOT_NONE, 0}, 320, 120, MENUALIGN_CENTER,
 		MENUACTION_CHANGEMENU,	"FEH_SGA",	{nil, SAVESLOT_NONE, MENUPAGE_NEW_GAME}, 0, 0, MENUALIGN_CENTER,
@@ -1303,8 +1754,6 @@ CMenuScreenCustom aScreens[] = {
 		MODS_ROW_ENTRY(7, "MM08")
 		MENUACTION_CFO_DYNAMIC, "MEN_MPG", { new CCFODynamic(nil, nil, nil, ModsPageDraw, ModsPagePress) }, 0, 0, MENUALIGN_LEFT,
 		MENUACTION_CFO_DYNAMIC, "MEN_MPR", { new CCFODynamic(nil, nil, nil, ModsReloadDraw, ModsReloadPress) }, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_CFO_DYNAMIC, "MEN_MRL", { new CCFODynamic(nil, nil, nil, ModsLevelReloadDraw, ModsLevelReloadPress) }, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_CFO_DYNAMIC, "MEN_MRS", { new CCFODynamic(nil, nil, nil, ModsRestartDraw, ModsRestartPress) }, 0, 0, MENUALIGN_LEFT,
 		MENUACTION_GOBACK, "FEDS_TB", {nil, SAVESLOT_NONE, MENUPAGE_NONE}, 320, 0, MENUALIGN_CENTER,
 	},
 
@@ -1322,6 +1771,25 @@ CMenuScreenCustom aScreens[] = {
 		STORY_ROW_ENTRY(7, "MS08")
 		MENUACTION_CFO_DYNAMIC, "MEN_SPG", { new CCFODynamic(nil, nil, nil, StoryPageDraw, StoryPagePress) }, 0, 0, MENUALIGN_LEFT,
 		MENUACTION_CHANGEMENU, "MEN_SST", {nil, SAVESLOT_NONE, MENUPAGE_NEW_GAME_RELOAD}, 0, 0, MENUALIGN_LEFT,
+		MENUACTION_GOBACK, "FEDS_TB", {nil, SAVESLOT_NONE, MENUPAGE_NONE}, 320, 0, MENUALIGN_CENTER,
+	},
+
+	// MENUPAGE_LOAD_STORY_SELECT
+	// Same as the new game page, one row less: a story row here picks the list
+	// of saves to load, it does not start anything.
+	{ "FET_LST", MENUPAGE_NONE, new CCustomScreenLayout({40, 78, 25, true, true}), nil,
+		STORY_ROW_ENTRY(0, "LS01")
+		STORY_ROW_ENTRY(1, "LS02")
+		STORY_ROW_ENTRY(2, "LS03")
+		STORY_ROW_ENTRY(3, "LS04")
+		STORY_ROW_ENTRY(4, "LS05")
+		STORY_ROW_ENTRY(5, "LS06")
+		STORY_ROW_ENTRY(6, "LS07")
+		STORY_ROW_ENTRY(7, "LS08")
+		MENUACTION_CFO_DYNAMIC, "MEN_SPG", { new CCFODynamic(nil, nil, nil, StoryPageDraw, StoryPagePress) }, 0, 0, MENUALIGN_LEFT,
+		// the new game page starts what was picked, this one does not: the row
+		// keeps the indices of the two pages the same and is never shown
+		MENUACTION_NOTHING, "", {nil, SAVESLOT_NONE, MENUPAGE_NONE}, 0, 0, 0,
 		MENUACTION_GOBACK, "FEDS_TB", {nil, SAVESLOT_NONE, MENUPAGE_NONE}, 320, 0, MENUALIGN_CENTER,
 	},
 
