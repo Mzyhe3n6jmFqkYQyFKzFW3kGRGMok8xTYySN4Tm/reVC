@@ -69,52 +69,6 @@ enum {
 	SCRIPT_TEXT_MAX_LENGTH = 100
 };
 
-struct intro_text_line 
-{
-	float m_fScaleX;
-	float m_fScaleY;
-	CRGBA m_sColor;
-	bool m_bJustify;
-	bool m_bCentered;
-	bool m_bBackground;
-	bool m_bBackgroundOnly;
-	float m_fWrapX;
-	float m_fCenterSize;
-	CRGBA m_sBackgroundColor;
-	bool m_bTextProportional;
-	bool m_bTextBeforeFade;
-	bool m_bRightJustify;
-	int32 m_nFont;
-	float m_fAtX;
-	float m_fAtY;
-	wchar m_Text[SCRIPT_TEXT_MAX_LENGTH];
-
-	intro_text_line() { }
-	~intro_text_line() { }
-	
-	void Reset()
-	{
-		m_fScaleX = 0.48f;
-		m_fScaleY = 1.12f;
-		m_sColor = CRGBA(225, 225, 225, 255);
-		m_bJustify = false;
-		m_bRightJustify = false;
-		m_bCentered = false;
-		m_bBackground = false;
-		m_bBackgroundOnly = false;
-		m_fWrapX = 182.0f;
-		m_fCenterSize = DEFAULT_SCREEN_WIDTH;
-		m_sBackgroundColor = CRGBA(128, 128, 128, 128);
-		m_bTextProportional = true;
-		m_bTextBeforeFade = false;
-		m_nFont = FONT_STANDARD;
-		m_fAtX = 0.0f;
-		m_fAtY = 0.0f;
-		memset(&m_Text, 0, sizeof(m_Text));
-	}
-};
-
-VALIDATE_SIZE(intro_text_line, 0x414);
 
 struct CStoredLine
 {
@@ -164,6 +118,10 @@ public:
 // src/script/LuaMissions.cpp: a mission entity appeared or was released, so
 // scripts/core/missions.lua can keep the running mission's own list.
 void LuaMissionEntity(int32 handle, uint8 type, bool added);
+
+// src/script/LuaMessages.cpp: a new tick, which text.lua answers with "the text
+// lines are per frame" or not.
+bool LuaTextTick(void);
 
 struct upsidedown_car_data
 {
@@ -422,7 +380,6 @@ enum {
 
 enum {
 	MAX_NUM_SCRIPTS = 128,
-	MAX_NUM_INTRO_TEXT_LINES = 48,
 	MAX_NUM_INTRO_RECTANGLES = 16,
 	MAX_NUM_SCRIPT_SRPITES = 16,
 	MAX_NUM_USED_OBJECTS = 220,
@@ -437,7 +394,6 @@ class CTheScripts
 public:
 	static uint8 ScriptSpace[SIZE_SCRIPT_SPACE];
 	static CRunningScript ScriptsArray[MAX_NUM_SCRIPTS];
-	static intro_text_line IntroTextLines[MAX_NUM_INTRO_TEXT_LINES];
 	static intro_script_rectangle IntroRectangles[MAX_NUM_INTRO_RECTANGLES];
 	static CSprite2d ScriptSprites[MAX_NUM_SCRIPT_SRPITES];
 	static tUsedObject UsedObjectArray[MAX_NUM_USED_OBJECTS];
@@ -465,8 +421,6 @@ public:
 	static uint8 FailCurrentMission;
 	static uint16 NumScriptDebugLines;
 	static uint16 NumberOfIntroRectanglesThisFrame;
-	static uint16 NumberOfIntroTextLinesThisFrame;
-	static uint8 UseTextCommands;
 	static uint16 CommandsExecuted;
 	static uint16 ScriptsUpdated;
 	static uint32 LastMissionPassedTime;
@@ -577,6 +531,7 @@ public:
 	static void UpdateObjectIndices();
 	static void ReadMultiScriptFileOffsetsFromScript();
 	static void DrawScriptSpheres();
+	static void DrawScriptText(bool beforeFade);
 	static void HighlightImportantArea(uint32, float, float, float, float, float);
 	static void HighlightImportantAngledArea(uint32, float, float, float, float, float, float, float, float, float);
 	static void DrawDebugSquare(float, float, float, float);

@@ -1102,50 +1102,7 @@ void CHud::Draw()
 		DrawScriptText
 	*/
 	if (!CTimer::GetIsUserPaused()) {
-		for (int i = 0; i < ARRAY_SIZE(CTheScripts::IntroTextLines); i++) {
-			if (CTheScripts::IntroTextLines[i].m_Text[0] && CTheScripts::IntroTextLines[i].m_bTextBeforeFade) {
-				CFont::SetScale(SCREEN_SCALE_X(CTheScripts::IntroTextLines[i].m_fScaleX), SCREEN_SCALE_Y(CTheScripts::IntroTextLines[i].m_fScaleY * 0.5f));
-				CFont::SetColor(CTheScripts::IntroTextLines[i].m_sColor);
-
-				if (CTheScripts::IntroTextLines[i].m_bJustify)
-					CFont::SetJustifyOn();
-				else
-					CFont::SetJustifyOff();
-
-				if (CTheScripts::IntroTextLines[i].m_bRightJustify)
-					CFont::SetRightJustifyOn();
-				else
-					CFont::SetRightJustifyOff();
-
-				if (CTheScripts::IntroTextLines[i].m_bCentered)
-					CFont::SetCentreOn();
-				else
-					CFont::SetCentreOff();
-
-				CFont::SetWrapx(SCALE_AND_CENTER_X(CTheScripts::IntroTextLines[i].m_fWrapX));
-				CFont::SetCentreSize(SCREEN_SCALE_X(CTheScripts::IntroTextLines[i].m_fCenterSize));
-
-				if (CTheScripts::IntroTextLines[i].m_bBackground)
-					CFont::SetBackgroundOn();
-				else
-					CFont::SetBackgroundOff();
-
-				CFont::SetBackgroundColor(CTheScripts::IntroTextLines[i].m_sBackgroundColor);
-
-				if (CTheScripts::IntroTextLines[i].m_bBackgroundOnly)
-					CFont::SetBackGroundOnlyTextOn();
-				else
-					CFont::SetBackGroundOnlyTextOff();
-
-				if (CTheScripts::IntroTextLines[i].m_bTextProportional)
-					CFont::SetPropOn();
-				else
-					CFont::SetPropOff();
-
-				CFont::SetFontStyle(FONT_LOCALE(CTheScripts::IntroTextLines[i].m_nFont));
-				CFont::PrintString(SCREEN_WIDTH - SCALE_AND_CENTER_X(DEFAULT_SCREEN_WIDTH - CTheScripts::IntroTextLines[i].m_fAtX), SCREEN_HEIGHT - SCREEN_SCALE_Y(DEFAULT_SCREEN_HEIGHT - CTheScripts::IntroTextLines[i].m_fAtY), CTheScripts::IntroTextLines[i].m_Text);
-			}
-		}
+		CTheScripts::DrawScriptText(true);
 		for (int i = 0; i < ARRAY_SIZE(CTheScripts::IntroRectangles); i++) {
 			intro_script_rectangle &IntroRect = CTheScripts::IntroRectangles[i];
 
@@ -1450,49 +1407,7 @@ void CHud::DrawAfterFade()
 	if (CTimer::GetIsUserPaused() || CReplay::IsPlayingBack())
 		return;
 
-	for (int i = 0; i < ARRAY_SIZE(CTheScripts::IntroTextLines); i++) {
-		intro_text_line &line = CTheScripts::IntroTextLines[i];
-		if (line.m_Text[0] != '\0' && !line.m_bTextBeforeFade) {
-			CFont::SetScale(SCREEN_SCALE_X(line.m_fScaleX), SCREEN_SCALE_Y(line.m_fScaleY) / 2);
-
-			CFont::SetColor(line.m_sColor);
-			if (line.m_bJustify)
-				CFont::SetJustifyOn();
-			else
-				CFont::SetJustifyOff();
-
-			if (line.m_bRightJustify)
-				CFont::SetRightJustifyOn();
-			else
-				CFont::SetRightJustifyOff();
-
-			if (line.m_bCentered)
-				CFont::SetCentreOn();
-			else
-				CFont::SetCentreOff();
-
-			CFont::SetWrapx(SCALE_AND_CENTER_X(line.m_fWrapX));
-			CFont::SetCentreSize(SCREEN_SCALE_X(line.m_fCenterSize));
-			if (line.m_bBackground)
-				CFont::SetBackgroundOn();
-			else
-				CFont::SetBackgroundOff();
-
-			CFont::SetBackgroundColor(line.m_sBackgroundColor);
-			if (line.m_bBackgroundOnly)
-				CFont::SetBackGroundOnlyTextOn();
-			else
-				CFont::SetBackGroundOnlyTextOff();
-
-			if (line.m_bTextProportional)
-				CFont::SetPropOn();
-			else
-				CFont::SetPropOff();
-
-			CFont::SetFontStyle(line.m_nFont);
-			CFont::PrintString(SCREEN_WIDTH - SCALE_AND_CENTER_X(DEFAULT_SCREEN_WIDTH - line.m_fAtX), SCREEN_HEIGHT - SCREEN_SCALE_Y(DEFAULT_SCREEN_HEIGHT - line.m_fAtY), line.m_Text);
-		}
-	}
+	CTheScripts::DrawScriptText(false);
 	for (int i = 0; i < ARRAY_SIZE(CTheScripts::IntroRectangles); i++) {
 		intro_script_rectangle &rectangle = CTheScripts::IntroRectangles[i];
 		if (rectangle.m_bIsUsed && !rectangle.m_bBeforeFade) {

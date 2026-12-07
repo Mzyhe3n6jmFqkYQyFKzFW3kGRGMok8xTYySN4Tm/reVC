@@ -379,106 +379,6 @@ int8 CRunningScript::ProcessCommands800To899(int32 command)
 		gFireManager.ExtinguishPoint(CWorld::Players[ScriptParams[0]].GetPos(), 3.0f);
 		return 0;
 	*/
-	case COMMAND_DISPLAY_TEXT:
-	{
-		CollectParameters(&m_nIp, 2);
-		wchar* text = CTheScripts::GetTextByKeyFromScript(&m_nIp);
-		CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].m_fAtX = *(float*)&ScriptParams[0];
-		CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].m_fAtY = *(float*)&ScriptParams[1];
-		uint16 len = CMessages::GetWideStringLength(text);
-		for (uint16 i = 0; i < len; i++)
-			CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].m_Text[i] = text[i];
-		for (uint16 i = len; i < SCRIPT_TEXT_MAX_LENGTH; i++)
-			CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].m_Text[i] = 0;
-		++CTheScripts::NumberOfIntroTextLinesThisFrame;
-		return 0;
-	}
-	case COMMAND_SET_TEXT_SCALE:
-	{
-		CollectParameters(&m_nIp, 2);
-		CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].m_fScaleX = *(float*)&ScriptParams[0];
-		CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].m_fScaleY = *(float*)&ScriptParams[1];
-		return 0;
-	}
-	case COMMAND_SET_TEXT_COLOUR:
-	{
-		CollectParameters(&m_nIp, 4);
-		CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].m_sColor =
-			CRGBA(ScriptParams[0], ScriptParams[1], ScriptParams[2], ScriptParams[3]);
-		return 0;
-	}
-	case COMMAND_SET_TEXT_JUSTIFY:
-	{
-		CollectParameters(&m_nIp, 1);
-		CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].m_bJustify = (ScriptParams[0] != 0);
-		return 0;
-	}
-	case COMMAND_SET_TEXT_CENTRE:
-	{
-		CollectParameters(&m_nIp, 1);
-		CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].m_bCentered = (ScriptParams[0] != 0);
-		return 0;
-	}
-	case COMMAND_SET_TEXT_WRAPX:
-	{
-		CollectParameters(&m_nIp, 1);
-		CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].m_fWrapX = *(float*)&ScriptParams[0];
-		return 0;
-	}
-	/*
-	case COMMAND_SET_TEXT_CENTRE_SIZE:
-	{
-		CollectParameters(&m_nIp, 1);
-		CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].m_fCenterSize = *(float*)&ScriptParams[0];
-		return 0;
-	}
-	*/
-	case COMMAND_SET_TEXT_BACKGROUND:
-	{
-		CollectParameters(&m_nIp, 1);
-		CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].m_bBackground = (ScriptParams[0] != 0);
-		return 0;
-	}
-	/*
-	case COMMAND_SET_TEXT_BACKGROUND_COLOUR:
-	{
-		CollectParameters(&m_nIp, 4);
-		CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].m_sBackgroundColor =
-			CRGBA(ScriptParams[0], ScriptParams[1], ScriptParams[2], ScriptParams[3]);
-		return 0;
-	}
-	case COMMAND_SET_TEXT_BACKGROUND_ONLY_TEXT:
-	{
-		CollectParameters(&m_nIp, 1);
-		CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].m_bBackgroundOnly = (ScriptParams[0] != 0);
-		return 0;
-	}
-	*/
-	case COMMAND_SET_TEXT_PROPORTIONAL:
-	{
-		CollectParameters(&m_nIp, 1);
-		CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].m_bTextProportional = (ScriptParams[0] != 0);
-		return 0;
-	}
-	/*
-	case COMMAND_SET_TEXT_FONT:
-	{
-		CollectParameters(&m_nIp, 1);
-		CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].m_nFont = ScriptParams[0];
-		return 0;
-	}
-	case COMMAND_INDUSTRIAL_PASSED:
-		CStats::IndustrialPassed = true;
-		DMAudio.PlayRadioAnnouncement(STREAMED_SOUND_ANNOUNCE_COMMERCIAL_OPEN);
-		return 0;
-	case COMMAND_COMMERCIAL_PASSED:
-		CStats::CommercialPassed = true;
-		DMAudio.PlayRadioAnnouncement(STREAMED_SOUND_ANNOUNCE_SUBURBAN_OPEN);
-		return 0;
-	case COMMAND_SUBURBAN_PASSED:
-		CStats::SuburbanPassed = true;
-		return 0;
-	*/
 	case COMMAND_ROTATE_OBJECT:
 	{
 		CollectParameters(&m_nIp, 4);
@@ -2073,10 +1973,6 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 	case COMMAND_SET_SPRITES_DRAW_BEFORE_FADE:
 		CollectParameters(&m_nIp, 1);
 		CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].m_bBeforeFade = ScriptParams[0] != 0;
-		return 0;
-	case COMMAND_SET_TEXT_RIGHT_JUSTIFY:
-		CollectParameters(&m_nIp, 1);
-		CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].m_bRightJustify = ScriptParams[0] != 0;
 		return 0;
 	case COMMAND_PRINT_HELP:
 	{

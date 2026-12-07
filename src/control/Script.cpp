@@ -57,7 +57,6 @@
 
 uint8 CTheScripts::ScriptSpace[SIZE_SCRIPT_SPACE];
 CRunningScript CTheScripts::ScriptsArray[MAX_NUM_SCRIPTS];
-intro_text_line CTheScripts::IntroTextLines[MAX_NUM_INTRO_TEXT_LINES];
 intro_script_rectangle CTheScripts::IntroRectangles[MAX_NUM_INTRO_RECTANGLES];
 CSprite2d CTheScripts::ScriptSprites[MAX_NUM_SCRIPT_SRPITES];
 tUsedObject CTheScripts::UsedObjectArray[MAX_NUM_USED_OBJECTS];
@@ -82,8 +81,6 @@ uint32 CTheScripts::MainScriptSize;
 uint8 CTheScripts::FailCurrentMission;
 uint16 CTheScripts::NumScriptDebugLines;
 uint16 CTheScripts::NumberOfIntroRectanglesThisFrame;
-uint16 CTheScripts::NumberOfIntroTextLinesThisFrame;
-uint8 CTheScripts::UseTextCommands;
 CMissionCleanup CTheScripts::MissionCleanUp;
 CUpsideDownCarCheck CTheScripts::UpsideDownCars;
 CStuckCarCheck CTheScripts::StuckCars;
@@ -838,13 +835,10 @@ void CTheScripts::Init()
 	RiotIntensity = 0;
 	bPlayerHasMetDebbieHarry = false;
 	bPlayerIsInTheStatium = false;
-	// the sphere list is Lua's now (scripts/core/spheres.lua)
+	// the sphere and text lists are Lua's now (scripts/core/spheres.lua,
+	// scripts/core/text.lua)
 	CLuaVM::CallMethod(CLuaVM::State(), "spheres", "clear", 0, 0);
-	for (int i = 0; i < MAX_NUM_INTRO_TEXT_LINES; i++){
-		IntroTextLines[i].Reset();
-	}
-	NumberOfIntroTextLinesThisFrame = 0;
-	UseTextCommands = 0;
+	CLuaVM::CallMethod(CLuaVM::State(), "text", "reset", 0, 0);
 	for (int i = 0; i < MAX_NUM_INTRO_RECTANGLES; i++){
 		IntroRectangles[i].m_bIsUsed = false;
 		IntroRectangles[i].m_bBeforeFade = false;
@@ -926,17 +920,15 @@ void CTheScripts::Process()
 	CLuaVM::CallMethod(CLuaVM::State(), "spheres", "tick", 0, 0);
 	if (FailCurrentMission)
 		--FailCurrentMission;
-	if (UseTextCommands){
-		for (int i = 0; i < MAX_NUM_INTRO_TEXT_LINES; i++)
-			IntroTextLines[i].Reset();
-		NumberOfIntroTextLinesThisFrame = 0;
+	// the text lines are Lua's (scripts/core/text.lua), which also knows when
+	// the story wants them to last (USE_TEXT_COMMANDS); the rectangles are
+	// still here and follow the same rule
+	if (LuaTextTick()){
 		for (int i = 0; i < MAX_NUM_INTRO_RECTANGLES; i++){
 			IntroRectangles[i].m_bIsUsed = false;
 			IntroRectangles[i].m_bBeforeFade = false;
 		}
 		NumberOfIntroRectanglesThisFrame = 0;
-		if (UseTextCommands == 1)
-			UseTextCommands = 0;
 	}
 
 #ifdef MISSION_REPLAY

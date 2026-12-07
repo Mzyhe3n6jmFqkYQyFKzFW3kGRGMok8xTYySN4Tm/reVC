@@ -144,6 +144,61 @@ function cmd.CLEAR_THIS_BIG_PRINT(key)
     messages.clearThisBig(key)
 end
 
+-- The script text: DISPLAY_TEXT puts a line at a screen position, and the
+-- SET_TEXT_* opcodes style the line that comes next. The list is
+-- core/text.lua's; the engine draws it, in the two passes CHud asks for.
+local text = require("core.text")
+
+function cmd.DISPLAY_TEXT(x, y, key)
+    text.display(x, y, key)
+end
+cmd.ported.DISPLAY_TEXT = true
+
+function cmd.DISPLAY_TEXT_WITH_NUMBER(x, y, key, number)
+    text.display(x, y, key, number)
+end
+cmd.ported.DISPLAY_TEXT_WITH_NUMBER = true
+
+function cmd.DISPLAY_TEXT_WITH_2_NUMBERS(x, y, key, first, second)
+    text.display(x, y, key, first, second)
+end
+cmd.ported.DISPLAY_TEXT_WITH_2_NUMBERS = true
+
+function cmd.DISPLAY_TEXT_WITH_3_NUMBERS(x, y, key, first, second, third)
+    text.display(x, y, key, first, second, third)
+end
+cmd.ported.DISPLAY_TEXT_WITH_3_NUMBERS = true
+
+-- Each of these only sets a field on the next line, so it is the module's own
+-- method. A flag arrives as 0 or 1 and text.lua reads either.
+local textStyles = {
+    SET_TEXT_SCALE                   = text.scale,
+    SET_TEXT_COLOUR                  = text.colour,
+    SET_TEXT_JUSTIFY                 = text.justify,
+    SET_TEXT_CENTRE                  = text.centre,
+    SET_TEXT_WRAPX                   = text.wrapX,
+    SET_TEXT_CENTRE_SIZE             = text.centreSize,
+    SET_TEXT_BACKGROUND              = text.background,
+    SET_TEXT_BACKGROUND_COLOUR       = text.backgroundColor,
+    SET_TEXT_BACKGROUND_ONLY_TEXT    = text.backgroundOnly,
+    SET_TEXT_PROPORTIONAL            = text.proportional,
+    SET_TEXT_FONT                    = text.font,
+    SET_TEXT_DRAW_BEFORE_FADE        = text.beforeFade,
+    SET_TEXT_RIGHT_JUSTIFY           = text.rightJustify,
+}
+
+for name, set in pairs(textStyles) do
+    cmd[name] = function(...) return set(...) end
+    cmd.ported[name] = true
+end
+
+-- USE_TEXT_COMMANDS is the "are these lines per frame" switch: on is 2
+-- ("always"), off leaves 1, which keeps them one more tick and falls back to 0.
+function cmd.USE_TEXT_COMMANDS(on)
+    text.useCommands(on ~= 0 and 2 or 1)
+end
+cmd.ported.USE_TEXT_COMMANDS = true
+
 -- The stat opcodes: each one is a single call, so they are one line each.
 local statOps = {
     ADD_MONEY_SPENT_ON_CLOTHES           = stats.moneySpentOnClothes,

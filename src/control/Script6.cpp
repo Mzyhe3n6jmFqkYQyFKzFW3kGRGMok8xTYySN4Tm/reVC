@@ -145,10 +145,6 @@ int8 CRunningScript::ProcessCommands1000To1099(int32 command)
 		CCutsceneMgr::StartCutsceneProcessing();
 		return 0;
 	}
-	case COMMAND_USE_TEXT_COMMANDS:
-		CollectParameters(&m_nIp, 1);
-		CTheScripts::UseTextCommands = (ScriptParams[0] != 0) ? 2 : 1;
-		return 0;
 	case COMMAND_SET_THREAT_FOR_PED_TYPE:
 		CollectParameters(&m_nIp, 2);
 		CPedType::AddThreat(ScriptParams[0], ScriptParams[1]);
@@ -1064,28 +1060,6 @@ int8 CRunningScript::ProcessCommands1100To1199(int32 command)
 			}
 			pScript = pNext;
 		}
-		return 0;
-	}
-	case COMMAND_DISPLAY_TEXT_WITH_NUMBER:
-	{
-		CollectParameters(&m_nIp, 2);
-		wchar* text = CTheScripts::GetTextByKeyFromScript(&m_nIp);
-		CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].m_fAtX = *(float*)&ScriptParams[0];
-		CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].m_fAtY = *(float*)&ScriptParams[1];
-		CollectParameters(&m_nIp, 1);
-		CMessages::InsertNumberInString(text, ScriptParams[0], -1, -1, -1, -1, -1,
-			CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame++].m_Text);
-		return 0;
-	}
-	case COMMAND_DISPLAY_TEXT_WITH_2_NUMBERS:
-	{
-		CollectParameters(&m_nIp, 2);
-		wchar* text = CTheScripts::GetTextByKeyFromScript(&m_nIp);
-		CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].m_fAtX = *(float*)&ScriptParams[0];
-		CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].m_fAtY = *(float*)&ScriptParams[1];
-		CollectParameters(&m_nIp, 2);
-		CMessages::InsertNumberInString(text, ScriptParams[0], ScriptParams[1], -1, -1, -1, -1,
-			CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame++].m_Text);
 		return 0;
 	}
 	case COMMAND_FAIL_CURRENT_MISSION:

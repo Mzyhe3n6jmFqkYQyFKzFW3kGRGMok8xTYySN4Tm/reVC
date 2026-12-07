@@ -280,6 +280,12 @@ function messages.clearThis(key) end
 ---@param key string
 function messages.clearThisBig(key) end
 
+--- Draws one script text line with the game's font calls. The list of lines is
+--- core/text.lua's; the defaults are the engine line's own, so a line only
+--- carries what the script set.
+---@param line table key, x, y, n1..n6 and the style fields
+function messages.drawText(line) end
+
 --[[--------------------------------------------------------------------------
     player
 --------------------------------------------------------------------------]]
