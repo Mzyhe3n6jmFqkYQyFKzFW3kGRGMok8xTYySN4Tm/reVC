@@ -143,9 +143,9 @@ function save.remove(slot)
     return rawRemove(slot)
 end
 
--- The state of the world as Lua can see it. The pools (vehicles, peds,
--- objects) are not here yet: they are the engine's, and will be written as
--- named records in a section of their own.
+-- The state of the world. The player's own record comes first, then the world
+-- the scripts made.
+
 save.register("player", function()
     local x, y, z = cmd.GET_PLAYER_COORDINATES(0)
     local ped = game.player()
@@ -292,6 +292,159 @@ end, function(data)
         cmd.CLEAR_WANTED_LEVEL(0)
     else
         cmd.ALTER_WANTED_LEVEL(0, level)
+    end
+end)
+
+-- The world the scripts made: their cars, their characters, their objects and
+-- their blips. Every world section is one list of records, exactly what the
+-- module's list() reports, so what is written is what the engine calls a
+-- script's:
+--
+--   vehicles  { handle, model, x, y, z, heading, health }
+--   peds      { handle, model, pedType, x, y, z, heading, health }
+--   objects   { handle, model, x, y, z, heading }
+--   blips     { kind, x, y, z, display, sprite, colour, scale, brightness,
+--               shortRange, entity? }
+--
+-- A handle is the one the entity had when the save was written, and a load
+-- gives it another one. Each world section therefore remembers what it turned
+-- each handle into, and the blips section, which runs last, uses that to put an
+-- entity blip back on the entity that came back. A record that cannot be
+-- created is skipped and logged: one bad model must not cost the rest of the
+-- load. A section the save does not have is left alone, which is what keeps an
+-- older save loadable.
+--
+-- A ped that was in a car is written as the ped it is, in its own section. The
+-- seat it was in is not part of this: the car comes back empty and the ped
+-- comes back standing where the car is. Putting the driver and the passengers
+-- back needs the seat number per ped, which the bindings do not carry; that is
+-- the next pass.
+
+--- old handle -> new handle, per kind, for the blips section
+local restored = { vehicle = {}, ped = {}, object = {} }
+
+--- Takes away every entity a module lists: what the new game's start put there
+--- is what the save's own records are about to put back.
+---@param module table vehicles, peds or objects
+local function removeListed(module)
+    for _, entry in ipairs(module.list()) do
+        pcall(module.remove, entry.handle)
+    end
+end
+
+save.register("vehicles", function()
+    return { list = vehicles.list() }
+end, function(data)
+    restored.vehicle = {}
+    removeListed(vehicles)
+    for _, entry in ipairs(data.list or {}) do
+        local ok, handle = pcall(vehicles.create, entry.model, entry.x, entry.y, entry.z,
+                                  entry.heading, entry.health)
+        if ok and handle ~= nil and handle >= 0 then
+            restored.vehicle[entry.handle] = handle
+        else
+            print("save: cannot restore vehicle " .. tostring(entry.model) .. ": " .. tostring(handle))
+        end
+    end
+end)
+
+save.register("peds", function()
+    return { list = peds.list() }
+end, function(data)
+    restored.ped = {}
+    removeListed(peds)
+    for _, entry in ipairs(data.list or {}) do
+        local ok, handle = pcall(peds.create, entry.pedType, entry.model, entry.x, entry.y,
+                                  entry.z, entry.heading, entry.health)
+        if ok and handle ~= nil and handle >= 0 then
+            restored.ped[entry.handle] = handle
+        else
+            print("save: cannot restore ped " .. tostring(entry.model) .. ": " .. tostring(handle))
+        end
+    end
+end)
+
+save.register("objects", function()
+    return { list = objects.list() }
+end, function(data)
+    restored.object = {}
+    removeListed(objects)
+    for _, entry in ipairs(data.list or {}) do
+        local ok, handle = pcall(objects.create, entry.model, entry.x, entry.y, entry.z,
+                                  entry.heading)
+        if ok and handle ~= nil and handle >= 0 then
+            restored.object[entry.handle] = handle
+        else
+            print("save: cannot restore object " .. tostring(entry.model) .. ": " .. tostring(handle))
+        end
+    end
+end)
+
+-- The blips the scripts put on the map. A blip at a coordinate, short range or
+-- not, is written whole and made again with radar.addCoord/addShortRange. A
+-- blip that follows an entity keeps the entity's handle, which no load gives
+-- back, so it is put on whatever the world sections turned that entity into.
+-- One whose entity did not come back (a population ped, the player, a car the
+-- save did not keep) is left out and logged: a handle that now means something
+-- else would be a marker pointing at the wrong thing.
+local ENTITY_KIND = {
+    [radar.car] = "vehicle",
+    [radar.char] = "ped",
+    [radar.object] = "object",
+}
+
+save.register("blips", function()
+    local list = {}
+    for _, blip in ipairs(radar.all()) do
+        list[#list + 1] = {
+            kind = blip.kind,
+            x = blip.x, y = blip.y, z = blip.z,
+            display = blip.display,
+            sprite = blip.sprite,
+            colour = blip.colour,
+            scale = blip.scale,
+            brightness = blip.brightness,
+            shortRange = blip.shortRange,
+            entity = blip.entity,
+        }
+    end
+    return { list = list }
+end, function(data)
+    -- the blips the new game's start made are replaced by the saved ones, so
+    -- the same marker is not on the map twice
+    for _, blip in ipairs(radar.all()) do
+        radar.remove(blip.index)
+    end
+    for _, entry in ipairs(data.list or {}) do
+        local handle
+        local entityKind = ENTITY_KIND[entry.kind]
+        if entityKind ~= nil then
+            local entity = entry.entity ~= nil and restored[entityKind][entry.entity] or nil
+            if entity ~= nil then
+                handle = radar.addEntity(entry.kind, entity, entry.display)
+            else
+                print("save: a blip on " .. entityKind .. " " .. tostring(entry.entity) ..
+                      " is left out, that entity did not come back")
+            end
+        elseif entry.shortRange then
+            handle = radar.addShortRange(entry.x, entry.y, entry.z, entry.kind, entry.display)
+        else
+            handle = radar.addCoord(entry.x, entry.y, entry.z, entry.kind, entry.display)
+        end
+        if handle ~= nil and handle >= 0 then
+            if entry.sprite ~= nil then
+                radar.sprite(handle, entry.sprite)
+            end
+            if entry.colour ~= nil then
+                radar.colour(handle, entry.colour)
+            end
+            if entry.scale ~= nil then
+                radar.scale(handle, entry.scale)
+            end
+            if entry.brightness ~= nil then
+                radar.brightness(handle, entry.brightness)
+            end
+        end
     end
 end)
 

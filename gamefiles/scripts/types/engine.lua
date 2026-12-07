@@ -36,6 +36,82 @@ function script.startMission(path) end
 ---@param radius number
 function script.drawSphere(handle, x, y, z, radius) end
 
+--- Draws one script rectangle with the engine's own 2D calls, textured when the
+--- rectangle names a script sprite. The list is core/rects.lua's; CHud asks for
+--- the two passes (under the fade and over it) and each rectangle carries which
+--- one it belongs to.
+---@param rectangle table texture, left, top, right, bottom, red, green, blue, alpha
+function script.drawRect(rectangle) end
+
+--[[--------------------------------------------------------------------------
+    rects: the rectangles a script draws for a frame
+--------------------------------------------------------------------------]]
+
+---@class rects
+rects = {}
+
+--- DRAW_RECT: a rectangle of one colour, x, y is a corner and w, h the size.
+---@param x number
+---@param y number
+---@param w number
+---@param h number
+---@param r integer
+---@param g integer
+---@param b integer
+---@param a integer
+function rects.add(x, y, w, h, r, g, b, a) end
+
+--- DRAW_SPRITE: the same rectangle, textured with a sprite LOAD_SPRITE loaded.
+---@param texture integer script sprite slot from 0, -1 for a plain rectangle
+---@param x number
+---@param y number
+---@param w number
+---@param h number
+---@param r integer
+---@param g integer
+---@param b integer
+---@param a integer
+function rects.sprite(texture, x, y, w, h, r, g, b, a) end
+
+--- SET_SPRITES_DRAW_BEFORE_FADE: puts the next rectangle under the fade.
+---@param on boolean|integer
+function rects.beforeFade(on) end
+
+--[[--------------------------------------------------------------------------
+    vehiclechecks: the stateful car checks
+--------------------------------------------------------------------------]]
+
+---@class vehiclechecks
+vehiclechecks = {}
+
+--- ADD_STUCK_CAR_CHECK: the car is stuck when it has moved less than the radius
+--- in the period the script gives. A handle that names no car adds nothing.
+---@param handle integer
+---@param radius number metres
+---@param period integer milliseconds between checks
+function vehiclechecks.addStuck(handle, radius, period) end
+
+---@param handle integer
+function vehiclechecks.removeStuck(handle) end
+
+--- IS_CAR_STUCK: whether the first check on this car has seen it stay put.
+---@param handle integer
+---@return boolean
+function vehiclechecks.isStuck(handle) end
+
+--- ADD_UPSIDEDOWN_CAR_CHECK.
+---@param handle integer
+function vehiclechecks.addUpsideDown(handle) end
+
+---@param handle integer
+function vehiclechecks.removeUpsideDown(handle) end
+
+--- IS_CAR_STUCK_ON_ROOF: whether the first check on this car has counted more
+--- than a second of it being on its roof and still.
+---@param handle integer
+---@return boolean
+function vehiclechecks.isUpsideDownForAWhile(handle) end
+
 --[[--------------------------------------------------------------------------
     missions
 --------------------------------------------------------------------------]]
@@ -228,6 +304,27 @@ function radar.display(blip, display) end
 ---@param brightness integer
 function radar.brightness(blip, brightness) end
 
+--- One blip that is on the map now.
+---@class blipRecord
+---@field index integer the handle the blip has (what addCoord returned)
+---@field kind integer blip type: radar.coord, radar.contact, radar.car, ...
+---@field x number
+---@field y number
+---@field z number
+---@field display integer radar.neither, radar.both, ...
+---@field sprite integer icon, one of the RADAR_SPRITE_* numbers
+---@field colour integer one of the RADAR_TRACE_* numbers
+---@field scale integer
+---@field brightness integer 1 is bright, 0 is dim, as brightness() takes it
+---@field shortRange boolean made by addShortRange, so only shown up close
+---@field entity? integer the handle it follows, only on car, char and object blips
+
+--- Every blip in use. A blip that follows an entity carries that entity's
+--- handle, which does not survive a load: the caller has to find the entity
+--- again, or leave the blip out.
+---@return blipRecord[]
+function radar.all() end
+
 --[[--------------------------------------------------------------------------
     messages: text on screen
 --------------------------------------------------------------------------]]
@@ -330,8 +427,29 @@ peds = {}
 ---@param x number
 ---@param y number
 ---@param z number
+---@param heading? number facing, in radians, when the caller cares
+---@param health? number
 ---@return integer handle
-function peds.create(pedType, model, x, y, z) end
+function peds.create(pedType, model, x, y, z, heading, health) end
+
+---@param handle integer
+function peds.remove(handle) end
+
+--- One ped a script created.
+---@class pedRecord
+---@field handle integer the handle it has now
+---@field model integer model index
+---@field pedType integer the ped type it was made as
+---@field x number
+---@field y number
+---@field z number
+---@field heading number facing, in radians
+---@field health number
+
+--- Every character a script made (not the population, not the player). A ped
+--- inside a car is listed like any other; the seat is not part of the record.
+---@return pedRecord[]
+function peds.list() end
 
 ---@class vehicles
 vehicles = {}
@@ -340,11 +458,59 @@ vehicles = {}
 ---@param x number
 ---@param y number
 ---@param z number
+---@param heading? number facing, in radians, when the caller cares
+---@param health? number
 ---@return integer handle
-function vehicles.create(model, x, y, z) end
+function vehicles.create(model, x, y, z, heading, health) end
 
 ---@param handle integer
 function vehicles.remove(handle) end
+
+--- Whether a handle still names a car. game.vehicle wraps a handle without
+--- looking, and every call through it raises once the car is gone, so a table
+--- of handles kept across ticks asks this first (core/vehiclechecks.lua does).
+---@param handle integer
+---@return boolean
+function vehicles.exists(handle) end
+
+--- One car a script made.
+---@class vehicleRecord
+---@field handle integer the handle it has now
+---@field model integer model index
+---@field x number
+---@field y number
+---@field z number
+---@field heading number facing, in radians
+---@field health number
+
+--- Every car a script made: the mission vehicles, not the traffic, and not the
+--- game's own (car generators, trains and planes).
+---@return vehicleRecord[]
+function vehicles.list() end
+
+--- The car a handle names, as the object API returns it (game.vehicle). Every
+--- call resolves the handle again, and raises when the slot holds something
+--- else now, so ask vehicles.exists first if the handle was kept.
+---@class vehicle
+---@field name fun(self: vehicle): string model name
+---@field model fun(self: vehicle): integer model index
+---@field getPosition fun(self: vehicle): { x: number, y: number, z: number }
+---@field setPosition fun(self: vehicle, x: number, y: number, z: number)
+---@field getHeading fun(self: vehicle): number radians
+---@field setHeading fun(self: vehicle, heading: number)
+---@field getHealth fun(self: vehicle): number
+---@field setHealth fun(self: vehicle, health: number)
+---@field getSpeed fun(self: vehicle): { x: number, y: number, z: number } per tick
+---@field getUp fun(self: vehicle): { x: number, y: number, z: number } the car's own up vector; z below -0.97 is on its roof
+---@field getTurnSpeed fun(self: vehicle): { x: number, y: number, z: number }
+---@field setColour fun(self: vehicle, first: integer, second?: integer)
+---@field getColour fun(self: vehicle): integer, integer
+---@field setLocked fun(self: vehicle, on: boolean)
+---@field isLocked fun(self: vehicle): boolean
+---@field setEngineOn fun(self: vehicle, on: boolean)
+---@field isEngineOn fun(self: vehicle): boolean
+---@field kind fun(self: vehicle): "car"|"bike"|"boat"
+---@field driver fun(self: vehicle): ped|nil
 
 ---@class objects
 objects = {}
@@ -353,11 +519,26 @@ objects = {}
 ---@param x number
 ---@param y number
 ---@param z number
+---@param heading? number facing, in radians, when the caller cares
 ---@return integer handle
-function objects.create(model, x, y, z) end
+function objects.create(model, x, y, z, heading) end
 
 ---@param handle integer
 function objects.remove(handle) end
+
+--- One object a script made.
+---@class objectRecord
+---@field handle integer the handle it has now
+---@field model integer model index
+---@field x number
+---@field y number
+---@field z number
+---@field heading number facing, in radians
+
+--- Every object a script made. The map's objects and the pickups are not a
+--- script's: the pickups are the pickup system's own and are re-made with it.
+---@return objectRecord[]
+function objects.list() end
 
 --[[--------------------------------------------------------------------------
     game: the clock, the player, the random numbers

@@ -4,12 +4,14 @@
 #include "Bike.h"
 #include "Boat.h"
 #include "CarCtrl.h"
+#include "LuaVM.h"
 #include "ModelInfo.h"
 #include "ModelRegistry.h"
 #include "Pools.h"
 #include "Script.h"
 #include "ScriptThreads.h"
 #include "Streaming.h"
+#include "Timer.h"
 #include "World.h"
 #include "Zones.h"
 
@@ -20,13 +22,22 @@ extern "C" {
 
 // Vehicles: creating and removing one by handle, as Lua.
 //
-//   local handle = Vehicles.create(model, x, y, z)
+//   local handle = Vehicles.create(model, x, y, z, heading?, health?)
 //   Vehicles.remove(handle)
+//   Vehicles.exists(handle)
+//   local list = Vehicles.list()
 //
 // create is the opcode's own setup: the right class for a boat, a bike or a
 // car, on the ground when the z is a 2D position, abandoned and locked, and
 // for the car and the bike the autopilot fields reset so it does not try to
-// drive anywhere.
+// drive anywhere. The heading and the health are there for a load, which puts
+// a car back the way it was; a script that does not pass them gets the create's
+// own no rotation and the model's own health.
+//
+// list is what a save writes: every car a script made, not the traffic. The
+// engine's own funded vehicles (PARKED_VEHICLE from a car generator,
+// PERMANENT_VEHICLE for the trains and planes it keeps alive) are not a
+// script's, and they come back on their own when the map does.
 
 static CVector
 Placement(lua_State *L, int first, CPhysical *thing)
@@ -67,9 +78,16 @@ l_vehicles_create(lua_State *L)
 		CVector pos = Placement(L, 2, boat);
 		placed = pos;
 		boat->SetPosition(pos);
+		if(!lua_isnoneornil(L, 5)){
+			boat->SetHeading((float)luaL_checknumber(L, 5));
+			boat->GetMatrix().UpdateRW();
+			boat->UpdateRwFrame();
+		}
 		CTheScripts::ClearSpaceForMissionEntity(pos, boat);
 		boat->SetStatus(STATUS_ABANDONED);
 		boat->bIsLocked = true;
+		if(!lua_isnoneornil(L, 6))
+			boat->m_fHealth = (float)luaL_checknumber(L, 6);
 		boat->AutoPilot.m_nCarMission = MISSION_NONE;
 		boat->AutoPilot.m_nTempAction = TEMPACT_NONE;
 		boat->AutoPilot.m_nCruiseSpeed = boat->AutoPilot.m_fMaxTrafficSpeed = 20.0f;
@@ -96,9 +114,16 @@ l_vehicles_create(lua_State *L)
 		CVector pos = Placement(L, 2, car);
 		placed = pos;
 		car->SetPosition(pos);
+		if(!lua_isnoneornil(L, 5)){
+			car->SetHeading((float)luaL_checknumber(L, 5));
+			car->GetMatrix().UpdateRW();
+			car->UpdateRwFrame();
+		}
 		CTheScripts::ClearSpaceForMissionEntity(pos, car);
 		car->SetStatus(STATUS_ABANDONED);
 		car->bIsLocked = true;
+		if(!lua_isnoneornil(L, 6))
+			car->m_fHealth = (float)luaL_checknumber(L, 6);
 		CCarCtrl::JoinCarWithRoadSystem(car);
 		car->AutoPilot.m_nCarMission = MISSION_NONE;
 		car->AutoPilot.m_nTempAction = TEMPACT_NONE;
@@ -137,16 +162,74 @@ l_vehicles_remove(lua_State *L)
 	return 0;
 }
 
+// Whether a handle still names a car. game.vehicle wraps a handle without
+// looking, and every call through the metatable raises when the car is gone, so
+// this is the question a table of handles kept across ticks has to ask first
+// (scripts/core/vehiclechecks.lua does).
+static int
+l_vehicles_exists(lua_State *L)
+{
+	lua_pushboolean(L, CPools::GetVehiclePool()->GetAt((int32)luaL_checkinteger(L, 1)) != nil);
+	return 1;
+}
+
+// One record per car a script made, for the save to write and put back. The
+// heading is the matrix's, not a stored field, so it is the one the car is
+// really facing; health is the one it has left.
+static int
+l_vehicles_list(lua_State *L)
+{
+	CVehiclePool *pool = CPools::GetVehiclePool();
+	int32 count = 0;
+
+	lua_newtable(L);
+	for(int32 i = 0; i < pool->GetSize(); i++){
+		CVehicle *car = pool->GetSlot(i);
+		// RANDOM_VEHICLE is the traffic the game spawned; the mission ones are
+		// what a script created or took over
+		if(car == nil || car->VehicleCreatedBy != MISSION_VEHICLE)
+			continue;
+		lua_createtable(L, 0, 7);
+		lua_pushinteger(L, pool->GetIndex(car));	lua_setfield(L, -2, "handle");
+		lua_pushinteger(L, car->GetModelIndex());	lua_setfield(L, -2, "model");
+		lua_pushnumber(L, car->GetPosition().x);	lua_setfield(L, -2, "x");
+		lua_pushnumber(L, car->GetPosition().y);	lua_setfield(L, -2, "y");
+		lua_pushnumber(L, car->GetPosition().z);	lua_setfield(L, -2, "z");
+		lua_pushnumber(L, car->GetForward().Heading());	lua_setfield(L, -2, "heading");
+		lua_pushnumber(L, car->m_fHealth);	lua_setfield(L, -2, "health");
+		lua_rawseti(L, -2, ++count);
+	}
+	return 1;
+}
+
 void
 OpenVehiclesAPI(lua_State *L)
 {
 	static const luaL_Reg functions[] = {
 		{ "create",	l_vehicles_create },
 		{ "remove",	l_vehicles_remove },
+		{ "exists",	l_vehicles_exists },
+		{ "list",	l_vehicles_list },
 		{ nil, nil }
 	};
 
 	lua_newtable(L);
 	luaL_setfuncs(L, functions, 0);
 	lua_setglobal(L, "vehicles");
+}
+
+// The two stateful car checks are Lua's (scripts/core/vehiclechecks.lua). One
+// step for both lists, with the clock and the length of the tick in
+// milliseconds - the two numbers CUpsideDownCarCheck::UpdateTimers and
+// CStuckCarCheck::Process read themselves - so the timers keep counting the
+// same way they did in C++.
+void
+LuaVehicleChecksTick(void)
+{
+	lua_State *L = CLuaVM::State();
+	if(L == nil)
+		return;
+	lua_pushinteger(L, CTimer::GetTimeInMilliseconds());
+	lua_pushinteger(L, CTimer::GetTimeStepInMilliseconds());
+	CLuaVM::CallMethod(L, "vehiclechecks", "tick", 2, 0);
 }

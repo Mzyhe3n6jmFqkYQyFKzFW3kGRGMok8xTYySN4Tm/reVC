@@ -107,6 +107,54 @@ l_radar_entity(lua_State *L)
 	return 0;
 }
 
+// The handle the module handed out for the trace in this slot: the slot in the
+// low bits, the trace's generation above it. Reading it must not bump the
+// generation the way GetNewUniqueBlipIndex does, so it is spelled out.
+static int32
+BlipHandle(int32 i)
+{
+	return i | ((int32)CRadar::ms_RadarTrace[i].m_BlipIndex << 16);
+}
+
+// What stands on the map, one record per blip in use, for the save. A blip at
+// a coordinate carries everything it needs to be put back: where, what it
+// looks like and how it shows. A blip that follows an entity carries the
+// entity handle instead, and a load has to find the entity again by itself.
+static int
+l_radar_all(lua_State *L)
+{
+	int32 count = 0;
+
+	lua_newtable(L);
+	for(int32 i = 0; i < NUMRADARBLIPS; i++){
+		sRadarTrace *trace = &CRadar::ms_RadarTrace[i];
+		if(!trace->m_bInUse)
+			continue;
+		lua_createtable(L, 0, 12);
+		lua_pushinteger(L, BlipHandle(i));	lua_setfield(L, -2, "index");
+		lua_pushinteger(L, (int32)trace->m_eBlipType);	lua_setfield(L, -2, "kind");
+		lua_pushnumber(L, trace->m_vecPos.x);	lua_setfield(L, -2, "x");
+		lua_pushnumber(L, trace->m_vecPos.y);	lua_setfield(L, -2, "y");
+		lua_pushnumber(L, trace->m_vecPos.z);	lua_setfield(L, -2, "z");
+		lua_pushinteger(L, (int32)trace->m_eBlipDisplay);	lua_setfield(L, -2, "display");
+		// the sprite and the scale are stored narrow, and a sprite can be one
+		// of the two negative ones (the engine's own marker for a blip)
+		lua_pushinteger(L, (int32)(int16)trace->m_eRadarSprite);	lua_setfield(L, -2, "sprite");
+		lua_pushinteger(L, (int32)trace->m_nColor);	lua_setfield(L, -2, "colour");
+		lua_pushinteger(L, (int32)trace->m_wScale);	lua_setfield(L, -2, "scale");
+		// brightness is the dim flag the way ChangeBlipBrightness takes it
+		lua_pushinteger(L, trace->m_bDim ? 0 : 1);	lua_setfield(L, -2, "brightness");
+		lua_pushboolean(L, trace->m_bShortRange != 0);	lua_setfield(L, -2, "shortRange");
+		if(trace->m_eBlipType == BLIP_CAR || trace->m_eBlipType == BLIP_CHAR ||
+		   trace->m_eBlipType == BLIP_OBJECT){
+			lua_pushinteger(L, trace->m_nEntityHandle);
+			lua_setfield(L, -2, "entity");
+		}
+		lua_rawseti(L, -2, ++count);
+	}
+	return 1;
+}
+
 void
 OpenRadarAPI(lua_State *L)
 {
@@ -121,6 +169,7 @@ OpenRadarAPI(lua_State *L)
 		{ "colour",		l_radar_colour },
 		{ "display",		l_radar_display },
 		{ "brightness",		l_radar_brightness },
+		{ "all",		l_radar_all },
 		{ nil, nil }
 	};
 

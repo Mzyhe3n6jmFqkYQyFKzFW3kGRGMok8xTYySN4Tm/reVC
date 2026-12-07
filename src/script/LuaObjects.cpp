@@ -18,12 +18,20 @@ extern "C" {
 // Objects: the things a script puts in the world that are not characters or
 // vehicles, as Lua.
 //
-//   local handle = Objects.create(model, x, y, z)
+//   local handle = Objects.create(model, x, y, z, heading?)
 //   Objects.remove(handle)
+//   local list = Objects.list()
 //
 // The model is the script's own id, so the same value CREATE_OBJECT took works
 // here. The y/z placement is the opcode's: a z at or below the map floor means
-// the ground, and the model's own base offset is added so it sits on it.
+// the ground, and the model's own base offset is added so it sits on it. The
+// heading is for a load, which puts an object back the way it was.
+//
+// list is what a save writes: every object a script made. GAME_OBJECT is the
+// map's (and the engine's temporary debris is TEMP_OBJECT), and a pickup is the
+// pickup system's: those objects are MISSION_OBJECT too, but they are re-made
+// with the game's own, and a copy of one made by this create would not be a
+// pickup at all, so they are left out.
 
 static int
 l_objects_create(lua_State *L)
@@ -56,6 +64,8 @@ l_objects_create(lua_State *L)
 
 	obj->SetPosition(pos);
 	obj->SetOrientation(0.0f, 0.0f, 0.0f);
+	if(!lua_isnoneornil(L, 5))
+		obj->SetHeading((float)luaL_checknumber(L, 5));
 	obj->GetMatrix().UpdateRW();
 	obj->UpdateRwFrame();
 	if(info->IsBuilding() && ((CSimpleModelInfo*)info)->m_isBigBuilding)
@@ -84,12 +94,39 @@ l_objects_remove(lua_State *L)
 	return 0;
 }
 
+// One record per object a script made, for the save to write and put back. An
+// object has no health to keep: the model's own collision and the flags around
+// it are not something a script sets through these bindings.
+static int
+l_objects_list(lua_State *L)
+{
+	CObjectPool *pool = CPools::GetObjectPool();
+	int32 count = 0;
+
+	lua_newtable(L);
+	for(int32 i = 0; i < pool->GetSize(); i++){
+		CObject *obj = pool->GetSlot(i);
+		if(obj == nil || obj->ObjectCreatedBy != MISSION_OBJECT || obj->bIsPickup)
+			continue;
+		lua_createtable(L, 0, 6);
+		lua_pushinteger(L, pool->GetIndex(obj));	lua_setfield(L, -2, "handle");
+		lua_pushinteger(L, obj->GetModelIndex());	lua_setfield(L, -2, "model");
+		lua_pushnumber(L, obj->GetPosition().x);	lua_setfield(L, -2, "x");
+		lua_pushnumber(L, obj->GetPosition().y);	lua_setfield(L, -2, "y");
+		lua_pushnumber(L, obj->GetPosition().z);	lua_setfield(L, -2, "z");
+		lua_pushnumber(L, obj->GetForward().Heading());	lua_setfield(L, -2, "heading");
+		lua_rawseti(L, -2, ++count);
+	}
+	return 1;
+}
+
 void
 OpenObjectsAPI(lua_State *L)
 {
 	static const luaL_Reg functions[] = {
 		{ "create",	l_objects_create },
 		{ "remove",	l_objects_remove },
+		{ "list",	l_objects_list },
 		{ nil, nil }
 	};
 

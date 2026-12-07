@@ -377,8 +377,12 @@ script or the slot number an IDE happened to give a model. A section that a
 save does not have is left alone on load, so a new system does not invalidate
 an old save and changing a mission's script does not break it.
 
-The player (position, health, money), the clock and the story progress are in
-the format; the world pools are the next section.
+The player (position, health, money), the clock, the story progress, the
+weapons and the wanted level are in the format, and so is the world the scripts
+made: their cars, characters and objects as records (model, position, heading,
+health where the entity has one), and the blips, which are put back where they
+stood. A blip that follows an entity follows the entity the load made again; a
+ped's seat in a car is not part of a save yet.
 
 ## Known issues
 
