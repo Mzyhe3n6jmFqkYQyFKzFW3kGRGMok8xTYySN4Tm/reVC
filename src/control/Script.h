@@ -116,17 +116,6 @@ struct intro_text_line
 
 VALIDATE_SIZE(intro_text_line, 0x414);
 
-struct script_sphere_struct
-{
-	bool m_bInUse;
-	uint16 m_Index;
-	uint32 m_Id;
-	CVector m_vecCenter;
-	float m_fRadius;
-	
-	script_sphere_struct() { }
-};
-
 struct CStoredLine
 {
 	CVector vecInf;
@@ -436,7 +425,6 @@ enum {
 	MAX_NUM_INTRO_TEXT_LINES = 48,
 	MAX_NUM_INTRO_RECTANGLES = 16,
 	MAX_NUM_SCRIPT_SRPITES = 16,
-	MAX_NUM_SCRIPT_SPHERES = 16,
 	MAX_NUM_USED_OBJECTS = 220,
 	MAX_NUM_MISSION_SCRIPTS = 120,
 	MAX_NUM_BUILDING_SWAPS = 25,
@@ -452,7 +440,6 @@ public:
 	static intro_text_line IntroTextLines[MAX_NUM_INTRO_TEXT_LINES];
 	static intro_script_rectangle IntroRectangles[MAX_NUM_INTRO_RECTANGLES];
 	static CSprite2d ScriptSprites[MAX_NUM_SCRIPT_SRPITES];
-	static script_sphere_struct ScriptSphereArray[MAX_NUM_SCRIPT_SPHERES];
 	static tUsedObject UsedObjectArray[MAX_NUM_USED_OBJECTS];
 	static int32 MultiScriptArray[MAX_NUM_MISSION_SCRIPTS];
 	static tBuildingSwap BuildingSwapArray[MAX_NUM_BUILDING_SWAPS];
@@ -600,10 +587,6 @@ public:
 	static void AddToInvisibilitySwapArray(CEntity*, bool);
 	static void AddToBuildingSwapArray(CBuilding*, int32, int32);
 
-	static int32 GetActualScriptSphereIndex(int32 index);
-	static int32 AddScriptSphere(int32 id, CVector pos, float radius);
-	static int32 GetNewUniqueScriptSphereIndex(int32 index);
-	static void RemoveScriptSphere(int32 index);
 	static void RemoveScriptTextureDictionary();
 public:
 	static void RemoveThisPed(CPed* pPed);

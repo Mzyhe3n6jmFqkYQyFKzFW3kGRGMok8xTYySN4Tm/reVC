@@ -25,6 +25,7 @@
 #include "Heli.h"
 #include "Hud.h"
 #include "Lines.h"
+#include "LuaVM.h"
 #include "Messages.h"
 #include "Pad.h"
 #include "Pickups.h"
@@ -59,7 +60,6 @@ CRunningScript CTheScripts::ScriptsArray[MAX_NUM_SCRIPTS];
 intro_text_line CTheScripts::IntroTextLines[MAX_NUM_INTRO_TEXT_LINES];
 intro_script_rectangle CTheScripts::IntroRectangles[MAX_NUM_INTRO_RECTANGLES];
 CSprite2d CTheScripts::ScriptSprites[MAX_NUM_SCRIPT_SRPITES];
-script_sphere_struct CTheScripts::ScriptSphereArray[MAX_NUM_SCRIPT_SPHERES];
 tUsedObject CTheScripts::UsedObjectArray[MAX_NUM_USED_OBJECTS];
 int32 CTheScripts::MultiScriptArray[MAX_NUM_MISSION_SCRIPTS];
 tBuildingSwap CTheScripts::BuildingSwapArray[MAX_NUM_BUILDING_SWAPS];
@@ -838,13 +838,8 @@ void CTheScripts::Init()
 	RiotIntensity = 0;
 	bPlayerHasMetDebbieHarry = false;
 	bPlayerIsInTheStatium = false;
-	for (int i = 0; i < MAX_NUM_SCRIPT_SPHERES; i++){
-		ScriptSphereArray[i].m_bInUse = false;
-		ScriptSphereArray[i].m_Index = 1;
-		ScriptSphereArray[i].m_Id = 0;
-		ScriptSphereArray[i].m_vecCenter = CVector(0.0f, 0.0f, 0.0f);
-		ScriptSphereArray[i].m_fRadius = 0.0f;
-	}
+	// the sphere list is Lua's now (scripts/core/spheres.lua)
+	CLuaVM::CallMethod(CLuaVM::State(), "spheres", "clear", 0, 0);
 	for (int i = 0; i < MAX_NUM_INTRO_TEXT_LINES; i++){
 		IntroTextLines[i].Reset();
 	}
@@ -926,7 +921,9 @@ void CTheScripts::Process()
 	UpsideDownCars.UpdateTimers();
 	StuckCars.Process();
 	MissionCleanUp.CheckIfCollisionHasLoadedForMissionObjects();
-	DrawScriptSpheres();
+	// a new tick: the one-tick markers (DRAW_SPHERE) are forgotten, and the
+	// spheres themselves are drawn in the frame they appear in (CHud::Draw)
+	CLuaVM::CallMethod(CLuaVM::State(), "spheres", "tick", 0, 0);
 	if (FailCurrentMission)
 		--FailCurrentMission;
 	if (UseTextCommands){

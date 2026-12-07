@@ -1,8 +1,10 @@
 #include "common.h"
 
 #include "Pools.h"
+#include "LuaVM.h"
 #include "Script.h"
 #include "ScriptThreads.h"
+#include "SpecialFX.h"
 #include "World.h"
 
 extern "C" {
@@ -12,13 +14,14 @@ extern "C" {
 
 // Script: the pieces of the script system a script itself uses, as Lua.
 //
-//   local sphere = Script.addSphere(id, x, y, z, radius)
-//   Script.removeSphere(sphere)
+//   Script.drawSphere(handle, x, y, z, radius)
 //
 // A sphere is a trigger volume: the mission script watches whether something
-// is inside it. The byte code identified one by the address of the next
-// command; here the caller passes an id, which the converted script keeps as a
-// counter, so the same sphere can be found again.
+// is inside it, and the list of them is scripts/core/spheres.lua. This is only
+// the marker: the engine's own cylinder, in the script's colours. The byte code
+// identified one by the address of the next command, so two spheres from
+// different commands never shared a marker; the handle the list hands out is
+// the same idea, a slot and a generation, and it is what goes here.
 
 static CVector
 Position(lua_State *L, int first)
@@ -33,21 +36,23 @@ Position(lua_State *L, int first)
 }
 
 static int
-l_script_addsphere(lua_State *L)
+l_script_drawsphere(lua_State *L)
 {
 	int32 id = (int32)luaL_checkinteger(L, 1);
 	CVector pos = Position(L, 2);
 	float radius = (float)luaL_checknumber(L, 5);
 
-	lua_pushinteger(L, CTheScripts::AddScriptSphere(id, pos, radius));
-	return 1;
+	C3dMarkers::PlaceMarkerSet((uint32)id, MARKERTYPE_CYLINDER, pos, radius,
+		SPHERE_MARKER_R, SPHERE_MARKER_G, SPHERE_MARKER_B, SPHERE_MARKER_A,
+		SPHERE_MARKER_PULSE_PERIOD, SPHERE_MARKER_PULSE_FRACTION, 0);
+	return 0;
 }
 
-static int
-l_script_removesphere(lua_State *L)
+// The sphere list is Lua's; this asks it to draw this tick (CTheScripts::Process).
+void
+CTheScripts::DrawScriptSpheres()
 {
-	CTheScripts::RemoveScriptSphere((int32)luaL_checkinteger(L, 1));
-	return 0;
+	CLuaVM::CallMethod(CLuaVM::State(), "spheres", "draw", 0, 0);
 }
 
 static int
@@ -91,8 +96,7 @@ void
 OpenScriptAPI(lua_State *L)
 {
 	static const luaL_Reg functions[] = {
-		{ "addSphere",		l_script_addsphere },
-		{ "removeSphere",	l_script_removesphere },
+		{ "drawSphere",		l_script_drawsphere },
 		{ "clearSpace",		l_script_clearspace },
 		{ "removePed",		l_script_removeped },
 		{ "enter",		l_script_enter },

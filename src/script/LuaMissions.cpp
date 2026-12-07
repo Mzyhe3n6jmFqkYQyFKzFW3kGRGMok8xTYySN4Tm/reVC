@@ -89,23 +89,9 @@ LuaMissionEntity(int32 handle, uint8 type, bool added)
 	default: return;
 	}
 
-	lua_getglobal(L, "missions");
-	if(!lua_istable(L, -1)){
-		lua_pop(L, 1);
-		return;
-	}
-	lua_getfield(L, -1, added ? "track" : "untrack");
-	lua_remove(L, -2);
-	if(!lua_isfunction(L, -1)){
-		lua_pop(L, 1);
-		return;
-	}
 	lua_pushinteger(L, handle);
 	lua_pushstring(L, kind);
-	if(lua_pcall(L, 2, 0, 0) != LUA_OK){
-		debug("scripts: missions.%s: %s\n", added ? "track" : "untrack", lua_tostring(L, -1));
-		lua_pop(L, 1);
-	}
+	CLuaVM::CallMethod(L, "missions", added ? "track" : "untrack", 2, 0);
 }
 
 void

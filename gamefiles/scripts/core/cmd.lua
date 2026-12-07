@@ -447,21 +447,28 @@ function cmd.IS_ANY_PICKUP_AT_COORDS(x, y, z)
 end
 cmd.ported.IS_ANY_PICKUP_AT_COORDS = true
 
--- Spheres are trigger volumes. The byte code named one by the address of the
--- next command; here a counter names it, which is what the converted script
--- keeps in the variable the byte code would have written the handle to.
-local sphereId = 0
+-- Spheres are trigger volumes, and the list is core/spheres.lua's: the byte
+-- code named one by the address of the next command, here by a handle the
+-- module hands out, which is what the converted script keeps in the variable
+-- the byte code would have written it to.
+local spheres = require("core.spheres")
 
 function cmd.ADD_SPHERE(x, y, z, radius)
-    sphereId = sphereId + 1
-    return script.addSphere(sphereId, x, y, z, radius)
+    return spheres.add(x, y, z, radius)
 end
 cmd.ported.ADD_SPHERE = true
 
 function cmd.REMOVE_SPHERE(sphere)
-    script.removeSphere(sphere)
+    spheres.remove(sphere)
 end
 cmd.ported.REMOVE_SPHERE = true
+
+-- A sphere that is only there for this tick (the marker missions draw where
+-- something has to go). The drawing is the same pass as ADD_SPHERE's.
+function cmd.DRAW_SPHERE(x, y, z, radius)
+    spheres.drawAt(x, y, z, radius)
+end
+cmd.ported.DRAW_SPHERE = true
 
 -- objects: created in the world and identified by a pool handle, exactly like
 -- the byte code did.

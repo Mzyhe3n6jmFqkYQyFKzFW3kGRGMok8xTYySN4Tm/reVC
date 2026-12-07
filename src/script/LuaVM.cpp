@@ -468,6 +468,35 @@ CLuaVM::RunConsole(const char *code, char *out, int outSize)
 }
 
 bool
+CLuaVM::CallMethod(lua_State *L, const char *table, const char *name,
+                   int nargs, int nresults)
+{
+	if(L == nil)
+		return false;
+
+	lua_getglobal(L, table);
+	if(!lua_istable(L, -1)){
+		lua_pop(L, 1 + nargs);
+		debug("scripts: %s is not there\n", table);
+		return false;
+	}
+	lua_getfield(L, -1, name);
+	lua_remove(L, -2);
+	if(!lua_isfunction(L, -1)){
+		lua_pop(L, 1 + nargs);
+		debug("scripts: %s has no %s\n", table, name);
+		return false;
+	}
+	lua_insert(L, -(nargs + 1));	// function below the arguments
+	if(lua_pcall(L, nargs, nresults, 0) != LUA_OK){
+		debug("scripts: %s.%s: %s\n", table, name, lua_tostring(L, -1));
+		lua_pop(L, 1);
+		return false;
+	}
+	return true;
+}
+
+bool
 CLuaVM::RunFile(const char *name)
 {
 	char path[260];

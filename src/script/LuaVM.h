@@ -60,6 +60,13 @@ public:
 	// name tries to leave it.
 	static bool ResolvePath(const char *name, char *out, int size);
 
+	// Calls <table>.<name>(args...), with the arguments already on the stack:
+	// the engine's way into a script module (scheduler.step, spheres.draw, ...).
+	// On error the message is logged and false is returned; nothing is left on
+	// the stack either way.
+	static bool CallMethod(lua_State *L, const char *table, const char *name,
+	                       int nargs, int nresults);
+
 	static int32 MemoryUsed(void);
 	static const char *LastError(void);
 

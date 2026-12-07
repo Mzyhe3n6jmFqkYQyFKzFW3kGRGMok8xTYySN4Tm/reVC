@@ -40,31 +40,11 @@ CScriptThreads::SetCurrent(const char *name, bool mission)
 	s_currentMission = mission;
 }
 
-// Calls scheduler.<name>(args...) with the arguments already on the stack. On
-// success the results are there; on failure they are not and this says why.
+// Calls scheduler.<name>(args...) with the arguments already on the stack.
 static bool
 CallScheduler(lua_State *L, const char *name, int nargs, int nresults)
 {
-	lua_getglobal(L, "scheduler");
-	if(!lua_istable(L, -1)){
-		lua_pop(L, 1 + nargs);
-		debug("scripts: the scheduler is not there\n");
-		return false;
-	}
-	lua_getfield(L, -1, name);
-	lua_remove(L, -2);
-	if(!lua_isfunction(L, -1)){
-		lua_pop(L, 1 + nargs);
-		debug("scripts: scheduler has no %s\n", name);
-		return false;
-	}
-	lua_insert(L, -(nargs + 1));	// function below the arguments
-	if(lua_pcall(L, nargs, nresults, 0) != LUA_OK){
-		debug("scripts: scheduler.%s: %s\n", name, lua_tostring(L, -1));
-		lua_pop(L, 1);
-		return false;
-	}
-	return true;
+	return CLuaVM::CallMethod(L, "scheduler", name, nargs, nresults);
 }
 
 static bool

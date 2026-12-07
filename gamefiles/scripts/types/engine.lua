@@ -26,6 +26,16 @@ function script.start(path) end
 ---@return boolean started
 function script.startMission(path) end
 
+--- Draws the engine's cylinder marker for one sphere, once a tick. The list of
+--- spheres is core/spheres.lua, which is what calls this; the handle is its
+--- slot and generation, so a marker keeps its identity while it exists.
+---@param handle integer
+---@param x number
+---@param y number
+---@param z number below the map floor means the ground
+---@param radius number
+function script.drawSphere(handle, x, y, z, radius) end
+
 --[[--------------------------------------------------------------------------
     missions
 --------------------------------------------------------------------------]]

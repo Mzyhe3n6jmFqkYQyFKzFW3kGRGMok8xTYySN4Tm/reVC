@@ -1,29 +1,29 @@
----@class MissionContext
+---@class missionContext
 --- The object a mission body is given: the waits, the objectives and the
 --- failure path of the mission that is running.
----@field def MissionDef
+---@field def missionDef
 ---@field thread thread
 ---@field blipHandle integer|nil
 ---@field didPass boolean
 
----@class MissionDef
+---@class missionDef
 ---@field id string stable name, what a save holds
 ---@field title? string shown in the mission list
 ---@field money? integer paid on a pass
 ---@field passText? string text key for the passed screen, "M_PASS" by default
 ---@field failText? string text key for the failed screen, "M_FAIL" by default
----@field body fun(m: MissionContext) the mission, top to bottom
----@field fail? fun(m: MissionContext): string|nil returns a reason to fail
+---@field body fun(m: missionContext) the mission, top to bottom
+---@field fail? fun(m: missionContext): string|nil returns a reason to fail
 
 -- missions written in Lua.
 --
 -- A mission is one function that runs in its own script thread, so it may wait
 -- wherever it likes, and reads top to bottom the way the mission plays:
 --
---   local Mission = require("core.mission")
+--   local mission = require("core.mission")
 --   local dialogue = require("core.dialogue")
 --
---   Mission.run{
+--   mission.run{
 --       id = "old_friend",
 --       title = "An Old Friend",
 --       money = 100,
@@ -51,12 +51,12 @@
 
 local scm = require("core.scm")
 
-local Mission = {}
+local mission = {}
 
 -- The byte code's on-a-mission flag: a variable slot the engine reads to know
 -- a mission is running. The main script declares 1252 for it; a Lua mission
 -- uses the same one so both kinds agree.
-Mission.flagSlot = 1252
+mission.flagSlot = 1252
 
 local current
 
@@ -188,8 +188,8 @@ end
 
 --- Runs a mission: the body runs to the end (or to a failure), then the pass
 --- or fail screen, then the mission's entities are handed back.
----@param def MissionDef
-function Mission.run(def)
+---@param def missionDef
+function mission.run(def)
     -- One mission at a time. A converted mission is a mission thread the same
     -- way, so this refusal covers the story running when a Lua mission is
     -- started on top of it, which would end with the engine's global teardown
@@ -210,8 +210,8 @@ function Mission.run(def)
     }, ctx)
 
     current = ctx
-    cmd.DECLARE_MISSION_FLAG(Mission.flagSlot)
-    scm.setInt(Mission.flagSlot, 1)
+    cmd.DECLARE_MISSION_FLAG(mission.flagSlot)
+    scm.setInt(mission.flagSlot, 1)
 
     local ok, err = pcall(def.body, ctx)
 
@@ -232,9 +232,9 @@ function Mission.run(def)
     end
 
     ctx:clearBlip()
-    scm.setInt(Mission.flagSlot, 0)
+    scm.setInt(mission.flagSlot, 0)
     current = nil
     cmd.MISSION_HAS_FINISHED()
 end
 
-return Mission
+return mission

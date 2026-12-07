@@ -5,11 +5,11 @@
 --
 -- from the console, or from the story script the way the converted missions
 -- are started.
-local Mission = require("core.mission")
+local mission = require("core.mission")
 
 local X, Y, Z = 231.4, -1277.7, 19.0
 
-Mission.run{
+mission.run{
     id = "demo",
     title = "Demo",
     money = 100,

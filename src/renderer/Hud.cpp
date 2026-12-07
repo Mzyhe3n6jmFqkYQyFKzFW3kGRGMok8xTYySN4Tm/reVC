@@ -1091,6 +1091,10 @@ void CHud::Draw()
 		Draw3dMarkers
 	*/
 	if (m_Wants_To_Draw_3dMarkers && !TheCamera.m_WideScreenOn && !m_BigMessage[0][0] && !m_BigMessage[2][0]) {
+		// The script spheres are markers too, and a marker only lives until it
+		// is drawn: placing them here, in the frame they are drawn in, keeps
+		// them from blinking when the frame rate is higher than the tick.
+		CTheScripts::DrawScriptSpheres();
 		CRadar::Draw3dMarkers();
 	}
 
