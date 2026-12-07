@@ -50,7 +50,6 @@ public:
 	static void Dump(void);
 };
 
-// wait(ms) as seen by a script.
-int ScriptWait(lua_State *L);
+// wait(ms) is Lua now (scripts/core/scheduler.lua): a coroutine yield.
 
 #endif

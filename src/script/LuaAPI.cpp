@@ -797,11 +797,6 @@ OpenGameAPI(lua_State *L)
 
 	lua_setglobal(L, "game");
 
-	// wait(ms) gives the frame back to the game; the scheduler resumes the
-	// script after that many milliseconds of game time
-	lua_pushcfunction(L, ScriptWait);
-	lua_setglobal(L, "wait");
-
 	// the engine modules, which is what the opcodes are made of
 	OpenRadarAPI(L);
 	OpenMessagesAPI(L);

@@ -285,6 +285,8 @@ CLuaVM::Init(void)
 	RunFile("core/console.lua");
 	// and so is Cmd, over the generated table (CmdImpl)
 	RunFile("core/cmd.lua");
+	// wait(ms) and the thread list: the scripts own their own scheduling
+	RunFile("core/scheduler.lua");
 
 	lua_sethook(ms_state, InstructionHook, LUA_MASKCOUNT, LUA_INSTRUCTION_BUDGET);
 

@@ -95,14 +95,6 @@ LogScriptError(lua_State *co, const char *name, const char *message)
 	CLuaConsole::AddError(name, message ? message : "unknown error");
 }
 
-int
-ScriptWait(lua_State *L)
-{
-	// the value goes back to the scheduler, which resumes us after that long
-	lua_pushinteger(L, luaL_optinteger(L, 1, 0));
-	return lua_yield(L, 1);
-}
-
 static bool
 LoadSource(const char *path, char **source, int *length)
 {
