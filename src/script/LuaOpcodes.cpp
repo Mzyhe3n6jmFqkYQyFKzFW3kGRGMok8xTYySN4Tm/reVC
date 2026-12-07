@@ -105,16 +105,22 @@ l_cmd_call(lua_State *L)
 	CRunningScript::s_directText = nil;
 
 	int32 arg = 1;
+	// The parameters are packed: a text key is not one of them. The commands
+	// read their numbers from ScriptParams[0] onwards, the way CollectParameters
+	// fills them from the byte code, where the key is read separately.
+	int32 slot = 0;
 	for(int i = 0; i < OPCODE_INPUTS && info->input[i] != OP_NONE; i++){
 		if(info->input[i] == OP_STRING){
 			// a text key: the command looks it up where it always did, only the
 			// key comes from the call instead of the byte code
 			CRunningScript::s_directText = luaL_checkstring(L, arg++);
-		}else if(info->input[i] == OP_FLOAT){
+			continue;
+		}
+		if(info->input[i] == OP_FLOAT){
 			float value = (float)luaL_checknumber(L, arg++);
-			memcpy(&ScriptParams[i], &value, sizeof(value));
+			memcpy(&ScriptParams[slot++], &value, sizeof(value));
 		}else{
-			ScriptParams[i] = (int32)luaL_checkinteger(L, arg++);
+			ScriptParams[slot++] = (int32)luaL_checkinteger(L, arg++);
 		}
 	}
 
