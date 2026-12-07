@@ -1,89 +1,113 @@
--- wait(ms): give the rest of the frame to the game.
+-- The thread list and the waits, in Lua.
 --
--- A script runs in its own coroutine, so waiting is a yield: the value handed
--- out is how long the scheduler should leave the script alone, and the next
--- statement runs when it comes back. Nothing here touches the machine; the
--- game keeps running (and rendering) while a script waits.
+-- A script runs in its own coroutine. `wait(ms)` yields the milliseconds, and
+-- this file resumes the thread when they are over; the engine calls
+-- scheduler.step() once per gameplay tick (CGame::Process) and nothing in C++
+-- keeps a thread list any more.
 --
--- These are the same rules the byte code had:
+-- The same rules the byte code had:
 --
 --   wait(0)    -- come back on the next gameplay tick (30 Hz, not the frame)
---   wait(250)  -- after 250 ms of game time, which is rounded up to a tick
+--   wait(250)  -- after 250 ms of game time, rounded up to a tick
 --
--- A script that never waits keeps the tick to itself and is stopped by the
--- instruction budget ("script ran too long without yielding").
+-- TIMERA and TIMERB (local slots 16 and 17) are kept per thread here as well.
+
+---@class scheduler
+scheduler = scheduler or {}
 
 ---@param ms? integer how long to wait, in milliseconds of game time
 function wait(ms)
     return coroutine.yield(ms or 0)
 end
 
----@class scheduler
---- The thread list and the waits. The engine calls scheduler.step once per
---- gameplay tick.
-scheduler = scheduler or {}
-
--- The threads, in the order they were started.
 local threads = {}
-
--- The thread that is running now, for the engine (the opcode trace and the
--- mission flag) to know who is asking.
 local current = nil
 
 local function now()
     return cmd.GET_GAME_TIMER()
 end
 
---- Starts a coroutine as a script thread.
----@param co thread
+-- Resumes one thread and records when it wants to run again.
+local function resume(thread, at)
+    local previous = current
+    current = thread
+
+    -- TIMERA/TIMERB grow with game time, including the wait
+    local elapsed = at - thread.timerAt
+    thread.timer[1] = thread.timer[1] + elapsed
+    thread.timer[2] = thread.timer[2] + elapsed
+    thread.timerAt = at
+
+    script.enter(thread.name, thread.mission)
+    local ok, delay = coroutine.resume(thread.co)
+    script.leave()
+    current = previous
+
+    if not ok then
+        print("scripts: " .. thread.name .. ": " .. tostring(delay))
+        thread.dead = true
+    elseif coroutine.status(thread.co) == "dead" then
+        thread.dead = true
+    else
+        thread.wake = at + (tonumber(delay) or 0)
+    end
+end
+
+--- Starts a compiled chunk as a script thread.
+---@param fn function
 ---@param name string
----@param mission? boolean
-function scheduler.add(co, name, mission)
-    threads[#threads + 1] = {
-        co = co,
+---@param mission boolean
+---@param immediate boolean run it now, up to its first wait
+---@return boolean started
+function scheduler.start(fn, name, mission, immediate)
+    local at = now()
+    local thread = {
+        co = coroutine.create(fn),
         name = name,
-        mission = mission or false,
+        mission = mission and true or false,
         wake = 0,
         dead = false,
+        timer = { 0, 0 },
+        timerAt = at,
+    }
+    threads[#threads + 1] = thread
+    if immediate then
+        resume(thread, at)
+    end
+    return true
+end
+
+--- Starts a function as a thread, called with one argument. This is how a
+--- hook runs: the event fires, and the function gets the argument.
+---@param fn function
+---@param name string
+---@param argument string|nil
+function scheduler.startFunction(fn, name, argument)
+    local at = now()
+    threads[#threads + 1] = {
+        co = coroutine.create(function()
+            return fn(argument)
+        end),
+        name = name,
+        mission = false,
+        wake = 0,
+        dead = false,
+        timer = { 0, 0 },
+        timerAt = at,
     }
 end
 
---- The name of the thread that is running, or nil outside one.
----@return string|nil
-function scheduler.current()
-    return current
-end
-
---- Whether the running thread is a mission script.
----@return boolean
-function scheduler.currentIsMission()
-    return current ~= nil
-end
-
 --- One tick: resume the threads whose wait is over.
---- This is called from C++ (CGame::Process), not from a script: a script that
---- waited here would wait for itself.
----@param ticks integer unused for now, the clock is read here
-function scheduler.step(ticks)
+--- Called from C++ (CGame::Process), never from a script.
+function scheduler.step()
     local at = now()
     for i = 1, #threads do
         local thread = threads[i]
         if not thread.dead and at >= thread.wake then
-            current = thread.name
-            local ok, delay = coroutine.resume(thread.co)
-            current = nil
-            if not ok then
-                print("scripts: " .. thread.name .. ": " .. tostring(delay))
-                thread.dead = true
-            elseif coroutine.status(thread.co) == "dead" then
-                thread.dead = true
-            else
-                thread.wake = at + (tonumber(delay) or 0)
-            end
+            resume(thread, at)
         end
     end
 
-    -- and drop the finished ones
     local kept = {}
     for i = 1, #threads do
         if not threads[i].dead then
@@ -93,32 +117,88 @@ function scheduler.step(ticks)
     threads = kept
 end
 
---- The names of the running scripts, for the debug overlay.
----@return string[]
-function scheduler.names()
-    local names = {}
-    for i = 1, #threads do
-        names[i] = threads[i].name
+--- Stops a thread by name, or every thread when the name is nil.
+---@param name? string
+function scheduler.stop(name)
+    for i = #threads, 1, -1 do
+        if name == nil or threads[i].name == name then
+            table.remove(threads, i)
+            if name ~= nil then
+                return
+            end
+        end
     end
-    return names
 end
 
---- A traceback for every running thread, for finding a stuck one.
----@return string
+--- Stops the threads a script started (names beginning "lua:") and leaves the
+--- manifest's own entries alone.
+function scheduler.stopStarted()
+    for i = #threads, 1, -1 do
+        if string.sub(threads[i].name, 1, 4) == "lua:" then
+            table.remove(threads, i)
+        end
+    end
+end
+
+function scheduler.stopAll()
+    threads = {}
+end
+
+---@return integer
+function scheduler.count()
+    return #threads
+end
+
+---@param index integer
+---@return string|nil
+function scheduler.nameAt(index)
+    local thread = threads[index + 1]
+    return thread and thread.name or nil
+end
+
+--- TIMERA/TIMERB of the thread that is running.
+---@param which integer 0 is TIMERA, 1 is TIMERB
+---@return number
+function scheduler.timer(which)
+    if current == nil then
+        return 0
+    end
+    return current.timer[which + 1] + (now() - current.timerAt)
+end
+
+---@param which integer
+---@param value number
+function scheduler.setTimer(which, value)
+    if current == nil then
+        return
+    end
+    current.timer[which + 1] = value
+    current.timerAt = now()
+end
+
+--- A traceback for every running thread, printed one line at a time: a single
+--- string of fifty tracebacks is long enough to overrun the log buffer.
 function scheduler.trace()
-    local out = {}
     for i = 1, #threads do
         local thread = threads[i]
         local place
         if coroutine.status(thread.co) == "suspended" then
             place = debug.traceback(thread.co, nil, 1)
         else
-            place = "not running"
+            place = "not started"
         end
-        out[#out + 1] = string.format("scripts: %s%s: %s", thread.name,
-            thread.mission and " (mission)" or "", place)
+        print(string.format("scripts: %s%s: %s", thread.name,
+            thread.mission and " (mission)" or "", place))
     end
-    return table.concat(out, "\n")
+end
+
+--- One line per thread, for the dump command.
+function scheduler.dump()
+    for i = 1, #threads do
+        print(string.format("scripts: %2d %s%s", i, threads[i].name,
+            threads[i].mission and " (mission)" or ""))
+    end
+    print(string.format("scripts: %d running", #threads))
 end
 
 return scheduler

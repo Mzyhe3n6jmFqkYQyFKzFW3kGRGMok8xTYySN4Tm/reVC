@@ -74,25 +74,19 @@ l_script_clearspace(lua_State *L)
 // the serial runner used to add the frame time to them. A script waits on them
 // ("until TIMERB >= 30000"), so they have to keep moving.
 static int
-l_script_timer(lua_State *L)
+l_script_enter(lua_State *L)
 {
-	int32 which = (int32)luaL_optinteger(L, 1, 0);
-	if(which < 0 || which > 1)
-		return luaL_error(L, "Script.timer: 0 is TIMERA, 1 is TIMERB");
-	lua_pushnumber(L, CScriptThreads::Timer(which));
-	return 1;
-}
-
-static int
-l_script_settimer(lua_State *L)
-{
-	int32 which = (int32)luaL_optinteger(L, 1, 0);
-	if(which < 0 || which > 1)
-		return luaL_error(L, "Script.setTimer: 0 is TIMERA, 1 is TIMERB");
-	CScriptThreads::SetTimer(which, (double)luaL_checknumber(L, 2));
+	// the scheduler says who is running, for the opcodes and the mission flag
+	CScriptThreads::SetCurrent(luaL_checkstring(L, 1), lua_toboolean(L, 2) != 0);
 	return 0;
 }
 
+static int
+l_script_leave(lua_State *L)
+{
+	CScriptThreads::SetCurrent(nil, false);
+	return 0;
+}
 void
 OpenScriptAPI(lua_State *L)
 {
@@ -101,8 +95,8 @@ OpenScriptAPI(lua_State *L)
 		{ "removeSphere",	l_script_removesphere },
 		{ "clearSpace",		l_script_clearspace },
 		{ "removePed",		l_script_removeped },
-		{ "timer",		l_script_timer },
-		{ "setTimer",		l_script_settimer },
+		{ "enter",		l_script_enter },
+		{ "leave",		l_script_leave },
 		{ nil, nil }
 	};
 

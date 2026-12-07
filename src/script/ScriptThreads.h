@@ -45,6 +45,7 @@ public:
 	// TIMERA and TIMERB (local slots 16 and 17): the byte code's runner added
 	// the frame time to them every frame, and a converted script keeps them as
 	// ordinary local slots. Each thread has its own pair.
+	static void SetCurrent(const char *name, bool mission);
 	static double Timer(int which);
 	static void SetTimer(int which, double value);
 	static void Dump(void);
