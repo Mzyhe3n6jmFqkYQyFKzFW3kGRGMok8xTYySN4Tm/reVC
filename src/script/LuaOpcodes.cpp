@@ -21,8 +21,8 @@ extern "C" {
 // The body of each opcode already exists (CRunningScript::ExecuteCommand and
 // the ProcessCommandsNNNToNNN families). All that is needed here is to put the
 // arguments into ScriptParams, say that they are already there, and let the
-// body run: CollectParameters and StoreParameters do nothing while
-// s_directCommand is set, so the results are left in ScriptParams for us.
+// body run: with s_directCommand set the body reads them from there and leaves
+// the results there for us.
 //
 // Results are returned in order, a condition after them:
 //
@@ -101,8 +101,8 @@ l_cmd_call(lua_State *L)
 
 	int32 arg = 1;
 	// The parameters are packed: a text key is not one of them. The commands
-	// read their numbers from ScriptParams[0] onwards, the way CollectParameters
-	// fills them from the byte code, where the key is read separately.
+	// read their numbers from ScriptParams[0] onwards; the key is handed over
+	// separately, in s_directText.
 	int32 slot = 0;
 	for(int i = 0; i < OPCODE_INPUTS && info->input[i] != OP_NONE; i++){
 		if(info->input[i] == OP_STRING){
@@ -121,13 +121,6 @@ l_cmd_call(lua_State *L)
 
 	if(s_trace)
 		debug("cmd: %s %s\n", CScriptThreads::Current(), info->name);
-
-	// Some commands read a variable slot from the instruction stream instead of
-	// from the parameter list (DISPLAY_ONSCREEN_TIMER_WITH_STRING and friends).
-	// A direct call has no stream, so the dummy is placed at the start of the
-	// script space: a fixed, harmless value, rather than wherever the last
-	// command left the position.
-	s_script.SetIP(0);
 
 	// The commands ask whether their script is a mission (what it creates then
 	// goes on the cleanup list), and the answer is the thread that is calling.
@@ -180,7 +173,7 @@ GlobalVariable(lua_State *L, const char *where)
 	int32 index = (int32)luaL_checkinteger(L, 1);
 	// the engine indexes the whole space, header included: the first eight
 	// bytes hold the file's jumps at load time and are ordinary slots after it
-	if(index < 0 || index >= CTheScripts::GetSizeOfVariableSpace()){
+	if(index < 0 || index >= CTheScripts::VariableSpaceSize()){
 		luaL_error(L, "%s: %d is not a global variable", where, index);
 		return nil;
 	}

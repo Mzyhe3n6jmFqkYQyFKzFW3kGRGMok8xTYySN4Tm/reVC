@@ -41,7 +41,7 @@ static int
 l_missions_declareflag(lua_State *L)
 {
 	int32 slot = (int32)luaL_checkinteger(L, 1);
-	if(slot < 0 || slot >= (int32)CTheScripts::GetSizeOfVariableSpace())
+	if(slot < 0 || slot >= (int32)CTheScripts::VariableSpaceSize())
 		return luaL_error(L, "Missions.declareFlag: %d is not a variable slot", slot);
 	CTheScripts::OnAMissionFlag = (uint32)slot;
 	return 0;

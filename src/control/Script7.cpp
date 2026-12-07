@@ -34,54 +34,6 @@
 int8 CRunningScript::ProcessCommands1200To1299(int32 command)
 {
 	switch (command) {
-	case COMMAND_IS_INT_VAR_GREATER_THAN_CONSTANT:
-	{
-		int32* ptr = GetPointerToScriptVariable(&m_nIp, VAR_GLOBAL);
-		UpdateCompareFlag(*ptr > ScriptParams[0]);
-		return 0;
-	}
-	case COMMAND_IS_INT_LVAR_GREATER_THAN_CONSTANT:
-	{
-		int32* ptr = GetPointerToScriptVariable(&m_nIp, VAR_LOCAL);
-		UpdateCompareFlag(*ptr > ScriptParams[0]);
-		return 0;
-	}
-	case COMMAND_IS_CONSTANT_GREATER_THAN_INT_VAR:
-	{
-		int32* ptr = GetPointerToScriptVariable(&m_nIp, VAR_GLOBAL);
-		UpdateCompareFlag(ScriptParams[0] > *ptr);
-		return 0;
-	}
-	case COMMAND_IS_CONSTANT_GREATER_THAN_INT_LVAR:
-	{
-		int32* ptr = GetPointerToScriptVariable(&m_nIp, VAR_LOCAL);
-		UpdateCompareFlag(ScriptParams[0] > *ptr);
-		return 0;
-	}
-	case COMMAND_IS_INT_VAR_GREATER_OR_EQUAL_TO_CONSTANT:
-	{
-		int32* ptr = GetPointerToScriptVariable(&m_nIp, VAR_GLOBAL);
-		UpdateCompareFlag(*ptr >= ScriptParams[0]);
-		return 0;
-	}
-	case COMMAND_IS_INT_LVAR_GREATER_OR_EQUAL_TO_CONSTANT:
-	{
-		int32* ptr = GetPointerToScriptVariable(&m_nIp, VAR_LOCAL);
-		UpdateCompareFlag(*ptr >= ScriptParams[0]);
-		return 0;
-	}
-	case COMMAND_IS_CONSTANT_GREATER_OR_EQUAL_TO_INT_VAR:
-	{
-		int32* ptr = GetPointerToScriptVariable(&m_nIp, VAR_GLOBAL);
-		UpdateCompareFlag(ScriptParams[0] >= *ptr);
-		return 0;
-	}
-	case COMMAND_IS_CONSTANT_GREATER_OR_EQUAL_TO_INT_LVAR:
-	{
-		int32* ptr = GetPointerToScriptVariable(&m_nIp, VAR_LOCAL);
-		UpdateCompareFlag(ScriptParams[0] >= *ptr);
-		return 0;
-	}
 	case COMMAND_GET_CHAR_WEAPON_IN_SLOT:
 	{
 		CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
@@ -127,7 +79,6 @@ int8 CRunningScript::ProcessCommands1200To1299(int32 command)
 	{
 		char key[KEY_LENGTH_IN_SCRIPT];
 		CTheScripts::ReadTextLabelFromScript(key);
-		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		CCutsceneMgr::SetCutsceneAnimToLoop(key);
 		return 0;
 	}
@@ -221,7 +172,7 @@ int8 CRunningScript::ProcessCommands1200To1299(int32 command)
 		CVector pos = *(CVector*)&ScriptParams[0];
 		if (pos.z <= MAP_Z_LOW_LIMIT)
 			pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
-		CRadar::GetActualBlipArrayIndex(CollectNextParameterWithoutIncreasingPC());
+		CRadar::GetActualBlipArrayIndex(TakeResultSlot());
 		int id = CRadar::SetShortRangeCoordBlip(BLIP_COORD, pos, 5, BLIP_DISPLAY_BOTH);
 		CRadar::SetBlipSprite(id, ScriptParams[3]);
 		ScriptParams[0] = id;
@@ -271,7 +222,7 @@ int8 CRunningScript::ProcessCommands1200To1299(int32 command)
 		CVector pos = *(CVector*)&ScriptParams[0];
 		if (pos.z <= MAP_Z_LOW_LIMIT)
 			pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
-		CCoronas::RegisterCorona((uintptr)this + m_nIp, ScriptParams[6], ScriptParams[7], ScriptParams[8], 255, pos, *(float*)&ScriptParams[3],
+		CCoronas::RegisterCorona((uintptr)this, ScriptParams[6], ScriptParams[7], ScriptParams[8], 255, pos, *(float*)&ScriptParams[3],
 			150.0f, ScriptParams[4], ScriptParams[5], 1, 0, 0, 0.0f, false, 0.2f);
 		return 0;
 	}
@@ -363,7 +314,7 @@ int8 CRunningScript::ProcessCommands1200To1299(int32 command)
 	}
 	case COMMAND_LOCATE_OBJECT_2D:
 	case COMMAND_LOCATE_OBJECT_3D:
-		LocateObjectCommand(command);
+		IsObjectInAreaAroundPoint(command);
 		return 0;
 	case COMMAND_IS_OBJECT_IN_WATER:
 	{
@@ -375,7 +326,7 @@ int8 CRunningScript::ProcessCommands1200To1299(int32 command)
 	//case COMMAND_SET_CHAR_OBJ_STEAL_ANY_CAR_EVEN_MISSION_CAR:
 	case COMMAND_IS_OBJECT_IN_AREA_2D:
 	case COMMAND_IS_OBJECT_IN_AREA_3D:
-		ObjectInAreaCheckCommand(command);
+		IsObjectInBox(command);
 		return 0;
 	case COMMAND_SET_CHAR_CROUCH:
 	{
@@ -399,7 +350,6 @@ int8 CRunningScript::ProcessCommands1200To1299(int32 command)
 		int i;
 
 		CTheScripts::ReadTextLabelFromScript(label);
-		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		for (i = 0; i < CCarCtrl::NUM_CAR_CLASSES; i++)
 			carDensities[i] = ScriptParams[i + 1];
 		for (i = 0; i < CCarCtrl::NUM_BOAT_CLASSES; i++)
@@ -419,7 +369,6 @@ int8 CRunningScript::ProcessCommands1200To1299(int32 command)
 	{
 		char key[KEY_LENGTH_IN_SCRIPT];
 		CTheScripts::ReadTextLabelFromScript(key);
-		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		CStreaming::RequestAnim(CAnimManager::GetAnimationBlockIndex(key), STREAMFLAGS_SCRIPTOWNED);
 		return 0;
 	}
@@ -427,7 +376,6 @@ int8 CRunningScript::ProcessCommands1200To1299(int32 command)
 	{
 		char key[KEY_LENGTH_IN_SCRIPT];
 		CTheScripts::ReadTextLabelFromScript(key);
-		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		UpdateCompareFlag(CAnimManager::GetAnimationBlock(key)->isLoaded);
 		return 0;
 	}
@@ -435,7 +383,6 @@ int8 CRunningScript::ProcessCommands1200To1299(int32 command)
 	{
 		char key[KEY_LENGTH_IN_SCRIPT];
 		CTheScripts::ReadTextLabelFromScript(key);
-		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		CStreaming::RemoveAnim(CAnimManager::GetAnimationBlockIndex(key));
 		return 0;
 	}
@@ -494,7 +441,6 @@ int8 CRunningScript::ProcessCommands1200To1299(int32 command)
 			order = ScriptParams[1];
 		}
 		CTheScripts::ReadTextLabelFromScript(onscreen_str);
-		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		CUserDisplay::OnscnTimer.AddCounter(var, counter, onscreen_str, order - 1);
 		return 0;
 	}
@@ -561,7 +507,6 @@ int8 CRunningScript::ProcessCommands1200To1299(int32 command)
 	{
 		char key[12];
 		CTheScripts::ReadTextLabelFromScript(key);
-		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		for (int i = 0; i < KEY_LENGTH_IN_SCRIPT; i++)
 			key[i] = tolower(key[i]);
 		CPed* pPed = CWorld::Players[ScriptParams[0]].m_pPed;
@@ -690,9 +635,8 @@ int8 CRunningScript::ProcessCommands1300To1399(int32 command)
 			pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y) + PICKUP_PLACEMENT_OFFSET;
 		char key[KEY_LENGTH_IN_SCRIPT];
 		CTheScripts::ReadTextLabelFromScript(key);
-		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		// TheText.Get(key);
-		CPickups::GetActualPickupIndex(CollectNextParameterWithoutIncreasingPC());
+		CPickups::GetActualPickupIndex(TakeResultSlot());
 		ScriptParams[0] = CPickups::GenerateNewOne(pos, MI_PICKUP_PROPERTY, PICKUP_PROPERTY_LOCKED, 0, 0, false, key);
 		return 0;
 	}
@@ -703,9 +647,8 @@ int8 CRunningScript::ProcessCommands1300To1399(int32 command)
 			pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y) + PICKUP_PLACEMENT_OFFSET;
 		char key[KEY_LENGTH_IN_SCRIPT];
 		CTheScripts::ReadTextLabelFromScript(key);
-		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		// TheText.Get(key);
-		CPickups::GetActualPickupIndex(CollectNextParameterWithoutIncreasingPC());
+		CPickups::GetActualPickupIndex(TakeResultSlot());
 		ScriptParams[0] = CPickups::GenerateNewOne(pos, MI_PICKUP_PROPERTY_FORSALE, PICKUP_PROPERTY_FORSALE, ScriptParams[3], 0, false, key);
 		return 0;
 	}
@@ -773,7 +716,6 @@ int8 CRunningScript::ProcessCommands1300To1399(int32 command)
 
 		char key[KEY_LENGTH_IN_SCRIPT];
 		CTheScripts::ReadTextLabelFromScript(key);
-		m_nIp += KEY_LENGTH_IN_SCRIPT;
 
 		CCutsceneMgr::AttachObjectToFrame(obj1, obj2, key);
 		return 0;
@@ -970,7 +912,6 @@ int8 CRunningScript::ProcessCommands1300To1399(int32 command)
 	{
 		char key[8];
 		CTheScripts::ReadTextLabelFromScript(key);
-		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		TheText.LoadMissionText(key);
 		return 0;
 	}
@@ -1030,7 +971,7 @@ int8 CRunningScript::ProcessCommands1300To1399(int32 command)
 		CVector pos = *(CVector*)&ScriptParams[0];
 		if (pos.z <= MAP_Z_LOW_LIMIT)
 			pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y) + PICKUP_PLACEMENT_OFFSET;
-		CPickups::GetActualPickupIndex(CollectNextParameterWithoutIncreasingPC());
+		CPickups::GetActualPickupIndex(TakeResultSlot());
 		ScriptParams[0] = CPickups::GenerateNewOne(pos, MI_PICKUP_CLOTHES, PICKUP_ON_STREET, ScriptParams[3]);
 		return 0;
 	}
@@ -1168,7 +1109,6 @@ int8 CRunningScript::ProcessCommands1300To1399(int32 command)
 	{
 		char key[KEY_LENGTH_IN_SCRIPT];
 		CTheScripts::ReadTextLabelFromScript(key);
-		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		CCutsceneMgr::LoadAnimationUncompressed(key);
 		return 0;
 	}
@@ -1203,7 +1143,7 @@ int8 CRunningScript::ProcessCommands1300To1399(int32 command)
 		CVector pos = *(CVector*)&ScriptParams[0];
 		if (pos.z <= MAP_Z_LOW_LIMIT)
 			pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
-		CRadar::GetActualBlipArrayIndex(CollectNextParameterWithoutIncreasingPC());
+		CRadar::GetActualBlipArrayIndex(TakeResultSlot());
 		int id = CRadar::SetShortRangeCoordBlip(BLIP_COORD, pos, 2, BLIP_DISPLAY_BOTH);
 		CRadar::SetBlipSprite(id, ScriptParams[3]);
 		ScriptParams[0] = id;

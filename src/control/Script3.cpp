@@ -103,7 +103,7 @@ int8 CRunningScript::ProcessCommands500To599(int32 command)
 	case COMMAND_LOCATE_PLAYER_ANY_MEANS_CAR_3D:
 	case COMMAND_LOCATE_PLAYER_ON_FOOT_CAR_3D:
 	case COMMAND_LOCATE_PLAYER_IN_CAR_CAR_3D:
-		LocatePlayerCarCommand(command);
+		IsPlayerInAreaAroundCar(command);
 		return 0;
 	case COMMAND_LOCATE_CHAR_ANY_MEANS_CAR_2D:
 	case COMMAND_LOCATE_CHAR_ON_FOOT_CAR_2D:
@@ -111,7 +111,7 @@ int8 CRunningScript::ProcessCommands500To599(int32 command)
 	case COMMAND_LOCATE_CHAR_ANY_MEANS_CAR_3D:
 	case COMMAND_LOCATE_CHAR_ON_FOOT_CAR_3D:
 	case COMMAND_LOCATE_CHAR_IN_CAR_CAR_3D:
-		LocateCharCarCommand(command);
+		IsCharInAreaAroundCar(command);
 		return 0;
 	case COMMAND_GENERATE_RANDOM_FLOAT_IN_RANGE:
 		*(float*)&ScriptParams[0] = CGeneral::GetRandomNumberInRange(*(float*)&ScriptParams[0], *(float*)&ScriptParams[1]);
@@ -221,7 +221,7 @@ int8 CRunningScript::ProcessCommands500To599(int32 command)
 		CVector pos = *(CVector*)&ScriptParams[2];
 		if (pos.z <= MAP_Z_LOW_LIMIT)
 			pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y) + PICKUP_PLACEMENT_OFFSET;
-		CPickups::GetActualPickupIndex(CollectNextParameterWithoutIncreasingPC());
+		CPickups::GetActualPickupIndex(TakeResultSlot());
 		ScriptParams[0] = CPickups::GenerateNewOne(pos, model, ScriptParams[1], 0);
 		return 0;
 	}
@@ -607,7 +607,6 @@ int8 CRunningScript::ProcessCommands500To599(int32 command)
 		for (int i = 0; i < KEY_LENGTH_IN_SCRIPT && name[i]; i++)
 			name[i] = tolower(name[i]);
 		CStreaming::RequestSpecialChar(ScriptParams[0] - 1, name, STREAMFLAGS_DEPENDENCY | STREAMFLAGS_SCRIPTOWNED);
-		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		return 0;
 	}
 	case COMMAND_HAS_SPECIAL_CHARACTER_LOADED:
@@ -736,7 +735,7 @@ int8 CRunningScript::ProcessCommands500To599(int32 command)
 		CVector pos = *(CVector*)&ScriptParams[0];
 		if (pos.z <= MAP_Z_LOW_LIMIT)
 			pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
-		CCoronas::RegisterCorona((uintptr)this + m_nIp, ScriptParams[6], ScriptParams[7], ScriptParams[8],
+		CCoronas::RegisterCorona((uintptr)this, ScriptParams[6], ScriptParams[7], ScriptParams[8],
 			255, pos, *(float*)&ScriptParams[3], 450.0f, ScriptParams[4], ScriptParams[5], 1, 0, 0, 0.0f);
 		return 0;
 	}
@@ -1022,22 +1021,22 @@ int8 CRunningScript::ProcessCommands600To699(int32 command)
 	case COMMAND_LOCATE_STOPPED_COLL_ANY_MEANS_2D:
 	case COMMAND_LOCATE_STOPPED_COLL_ON_FOOT_2D:
 	case COMMAND_LOCATE_STOPPED_COLL_IN_CAR_2D:
-		LocateCollectiveCommand(command);
+		IsCollectiveInAreaAroundPoint(command);
 		return 0;
 	case COMMAND_LOCATE_COLL_ANY_MEANS_CHAR_2D:
 	case COMMAND_LOCATE_COLL_ON_FOOT_CHAR_2D:
 	case COMMAND_LOCATE_COLL_IN_CAR_CHAR_2D:
-		LocateCollectiveCharCommand(command);
+		IsCollectiveInAreaAroundChar(command);
 		return 0;
 	case COMMAND_LOCATE_COLL_ANY_MEANS_CAR_2D:
 	case COMMAND_LOCATE_COLL_ON_FOOT_CAR_2D:
 	case COMMAND_LOCATE_COLL_IN_CAR_CAR_2D:
-		LocateCollectiveCarCommand(command);
+		IsCollectiveInAreaAroundCar(command);
 		return 0;
 	case COMMAND_LOCATE_COLL_ANY_MEANS_PLAYER_2D:
 	case COMMAND_LOCATE_COLL_ON_FOOT_PLAYER_2D:
 	case COMMAND_LOCATE_COLL_IN_CAR_PLAYER_2D:
-		LocateCollectivePlayerCommand(command);
+		IsCollectiveInAreaAroundPlayer(command);
 		return 0;
 	case COMMAND_IS_COLL_IN_AREA_2D:
 	case COMMAND_IS_COLL_IN_AREA_ON_FOOT_2D:
@@ -1045,7 +1044,7 @@ int8 CRunningScript::ProcessCommands600To699(int32 command)
 	case COMMAND_IS_COLL_STOPPED_IN_AREA_2D:
 	case COMMAND_IS_COLL_STOPPED_IN_AREA_ON_FOOT_2D:
 	case COMMAND_IS_COLL_STOPPED_IN_AREA_IN_CAR_2D:
-		CollectiveInAreaCheckCommand(command);
+		IsCollectiveInBox(command);
 		return 0;
 	case COMMAND_GET_NUMBER_OF_PEDS_IN_COLL:
 	{
@@ -1254,7 +1253,7 @@ int8 CRunningScript::ProcessCommands600To699(int32 command)
 	{
 		CVehicle* pVehicle = CPools::GetVehiclePool()->GetAt(ScriptParams[0]);
 		script_assert(pVehicle);
-		CRadar::GetActualBlipArrayIndex(CollectNextParameterWithoutIncreasingPC());
+		CRadar::GetActualBlipArrayIndex(TakeResultSlot());
 		int id = CRadar::SetEntityBlip(BLIP_CAR, ScriptParams[0], 0, BLIP_DISPLAY_BOTH);
 		CRadar::SetBlipSprite(id, ScriptParams[1]);
 		ScriptParams[0] = id;
@@ -1264,7 +1263,7 @@ int8 CRunningScript::ProcessCommands600To699(int32 command)
 	{
 		CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
 		script_assert(pPed);
-		CRadar::GetActualBlipArrayIndex(CollectNextParameterWithoutIncreasingPC());
+		CRadar::GetActualBlipArrayIndex(TakeResultSlot());
 		int id = CRadar::SetEntityBlip(BLIP_CHAR, ScriptParams[0], 1, BLIP_DISPLAY_BOTH);
 		CRadar::SetBlipSprite(id, ScriptParams[1]);
 		ScriptParams[0] = id;
@@ -1274,7 +1273,7 @@ int8 CRunningScript::ProcessCommands600To699(int32 command)
 	{
 		CObject* pObject = CPools::GetObjectPool()->GetAt(ScriptParams[0]);
 		script_assert(pObject);
-		CRadar::GetActualBlipArrayIndex(CollectNextParameterWithoutIncreasingPC());
+		CRadar::GetActualBlipArrayIndex(TakeResultSlot());
 		int id = CRadar::SetEntityBlip(BLIP_OBJECT, ScriptParams[0], 6, BLIP_DISPLAY_BOTH);
 		CRadar::SetBlipSprite(id, ScriptParams[1]);
 		ScriptParams[0] = id;
@@ -1286,7 +1285,7 @@ int8 CRunningScript::ProcessCommands600To699(int32 command)
 		CVector pos = *(CVector*)&ScriptParams[0];
 		if (pos.z <= MAP_Z_LOW_LIMIT)
 			pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
-		CRadar::GetActualBlipArrayIndex(CollectNextParameterWithoutIncreasingPC());
+		CRadar::GetActualBlipArrayIndex(TakeResultSlot());
 		int id = CRadar::SetCoordBlip(BLIP_CONTACT_POINT, pos, 2, BLIP_DISPLAY_BOTH);
 		CRadar::SetBlipSprite(id, ScriptParams[3]);
 		ScriptParams[0] = id;
@@ -1297,7 +1296,7 @@ int8 CRunningScript::ProcessCommands600To699(int32 command)
 		CVector pos = *(CVector*)&ScriptParams[0];
 		if (pos.z <= MAP_Z_LOW_LIMIT)
 			pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
-		CRadar::GetActualBlipArrayIndex(CollectNextParameterWithoutIncreasingPC());
+		CRadar::GetActualBlipArrayIndex(TakeResultSlot());
 		int id = CRadar::SetCoordBlip(BLIP_COORD, pos, 5, BLIP_DISPLAY_BOTH);
 		CRadar::SetBlipSprite(id, ScriptParams[3]);
 		ScriptParams[0] = id;
@@ -1351,7 +1350,7 @@ int8 CRunningScript::ProcessCommands600To699(int32 command)
 	case COMMAND_IS_PLAYER_STOPPED_IN_ANGLED_AREA_3D:
 	case COMMAND_IS_PLAYER_STOPPED_IN_ANGLED_AREA_ON_FOOT_3D:
 	case COMMAND_IS_PLAYER_STOPPED_IN_ANGLED_AREA_IN_CAR_3D:
-		PlayerInAngledAreaCheckCommand(command);
+		IsPlayerInAngledBox(command);
 		return 0;
 	/*
 	case COMMAND_DEACTIVATE_GARAGE:
@@ -1474,16 +1473,6 @@ int8 CRunningScript::ProcessCommands700To799(int32 command)
 		UpdateCompareFlag(TheCamera.IsSphereVisible(pObject->GetBoundCentre(), pObject->GetBoundRadius()));
 		return 0;
 	}
-	/*
-	case COMMAND_GOSUB_FILE:
-	{
-		script_assert(m_nStackPointer < MAX_STACK_DEPTH);
-		m_anStack[m_nStackPointer++] = m_nIp;
-		SetIP(ScriptParams[0]);
-		// ScriptParams[1] == filename
-		return 0;
-	}
-	*/
 	case COMMAND_GET_GROUND_Z_FOR_3D_COORD:
 	{
 		CVector pos = *(CVector*)&ScriptParams[0];
@@ -1553,7 +1542,7 @@ int8 CRunningScript::ProcessCommands700To799(int32 command)
 		float y2 = *(float*)&ScriptParams[4];
 		UpdateCompareFlag(pPed->bIsShooting && pPed->IsWithinArea(x1, y1, x2, y2));
 		if (ScriptParams[5])
-			CTheScripts::HighlightImportantArea((uintptr)this + m_nIp, x1, y1, x2, y2, MAP_Z_LOW_LIMIT);
+			CTheScripts::HighlightImportantArea((uintptr)this, x1, y1, x2, y2, MAP_Z_LOW_LIMIT);
 		if (CTheScripts::DbgFlag)
 			CTheScripts::DrawDebugSquare(x1, y1, x2, y2);
 		return 0;
@@ -1568,7 +1557,7 @@ int8 CRunningScript::ProcessCommands700To799(int32 command)
 		float y2 = *(float*)&ScriptParams[4];
 		UpdateCompareFlag(pPed->bIsShooting && pPed->IsWithinArea(x1, y1, x2, y2));
 		if (ScriptParams[5])
-			CTheScripts::HighlightImportantArea((uintptr)this + m_nIp, x1, y1, x2, y2, MAP_Z_LOW_LIMIT);
+			CTheScripts::HighlightImportantArea((uintptr)this, x1, y1, x2, y2, MAP_Z_LOW_LIMIT);
 		if (CTheScripts::DbgFlag)
 			CTheScripts::DrawDebugSquare(x1, y1, x2, y2);
 		return 0;
@@ -1660,10 +1649,8 @@ int8 CRunningScript::ProcessCommands700To799(int32 command)
 	case COMMAND_GET_RANDOM_CHAR_IN_ZONE:
 	{
 		char zone[KEY_LENGTH_IN_SCRIPT];
-		strncpy(zone, (const char*)&CTheScripts::ScriptSpace[m_nIp], KEY_LENGTH_IN_SCRIPT);
+		CTheScripts::ReadTextLabelFromScript(zone);
 		int nZone = CTheZones::FindZoneByLabelAndReturnIndex(zone, ZONE_DEFAULT);
-		if (nZone != -1)
-			m_nIp += KEY_LENGTH_IN_SCRIPT;
 		CZone* pZone = CTheZones::GetNavigationZone(nZone);
 		int ped_handle = -1;
 		CVector pos = FindPlayerCoors();
@@ -1735,7 +1722,7 @@ int8 CRunningScript::ProcessCommands700To799(int32 command)
 		CVector pos = *(CVector*)&ScriptParams[0];
 		if (pos.z <= MAP_Z_LOW_LIMIT)
 			pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y) + PICKUP_PLACEMENT_OFFSET;
-		CPickups::GetActualPickupIndex(CollectNextParameterWithoutIncreasingPC());
+		CPickups::GetActualPickupIndex(TakeResultSlot());
 		ScriptParams[0] = CPickups::GenerateNewOne(pos, MI_MONEY, PICKUP_MONEY, ScriptParams[3]);
 		return 0;
 	}
@@ -1757,7 +1744,6 @@ int8 CRunningScript::ProcessCommands700To799(int32 command)
 	{
 		char name[KEY_LENGTH_IN_SCRIPT];
 		CTheScripts::ReadTextLabelFromScript(name);
-		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		CCutsceneMgr::LoadCutsceneData(name);
 		return 0;
 	}
@@ -1773,7 +1759,6 @@ int8 CRunningScript::ProcessCommands700To799(int32 command)
 		CObject* pObject = CPools::GetObjectPool()->GetAt(ScriptParams[0]);
 		script_assert(pObject);
 		CTheScripts::ReadTextLabelFromScript(name);
-		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		CCutsceneMgr::SetCutsceneAnim(name, pObject);
 		return 0;
 	}
@@ -1885,7 +1870,6 @@ int8 CRunningScript::ProcessCommands700To799(int32 command)
 		for (int i = 0; i < KEY_LENGTH_IN_SCRIPT && name[i]; i++)
 			name[i] = tolower(name[i]);
 		CStreaming::RequestSpecialModel(ScriptParams[0], name, STREAMFLAGS_DEPENDENCY | STREAMFLAGS_SCRIPTOWNED);
-		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		return 0;
 	}
 	//case COMMAND_CREATE_CUTSCENE_HEAD:
@@ -2085,7 +2069,6 @@ int8 CRunningScript::ProcessCommands700To799(int32 command)
 	{
 		char name[KEY_LENGTH_IN_SCRIPT];
 		CTheScripts::ReadTextLabelFromScript(name);
-		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		strncpy(CStats::LastMissionPassedName, name, KEY_LENGTH_IN_SCRIPT);
 		++CStats::MissionsPassed;
 		CStats::CheckPointReachedSuccessfully();

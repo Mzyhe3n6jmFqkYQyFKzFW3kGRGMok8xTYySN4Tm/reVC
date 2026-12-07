@@ -764,12 +764,8 @@ int8 CRunningScript::ProcessCommands1100To1199(int32 command)
 	*/
 	case COMMAND_LOAD_SPLASH_SCREEN:
 		CTheScripts::ReadTextLabelFromScript(tmp);
-		// the 8 byte label is not necessarily terminated, and the name is
-		// used to build a file name below
-		tmp[KEY_LENGTH_IN_SCRIPT] = '\0';
 		for (int i = 0; i < KEY_LENGTH_IN_SCRIPT; i++)
 			tmp[i] = tolower(tmp[i]);
-		m_nIp += 8;
 		LoadSplash(tmp);
 		return 0;
 	/*
@@ -1090,10 +1086,8 @@ int8 CRunningScript::ProcessCommands1100To1199(int32 command)
 	case COMMAND_GET_RANDOM_COP_IN_ZONE:
 	{
 		char zone[KEY_LENGTH_IN_SCRIPT];
-		strncpy(zone, (const char*)&CTheScripts::ScriptSpace[m_nIp], KEY_LENGTH_IN_SCRIPT);
+		CTheScripts::ReadTextLabelFromScript(zone);
 		int nZone = CTheZones::FindZoneByLabelAndReturnIndex(zone, ZONE_DEFAULT);
-		if (nZone != -1)
-			m_nIp += KEY_LENGTH_IN_SCRIPT;
 		CZone* pZone = CTheZones::GetNavigationZone(nZone);
 		int ped_handle = -1;
 		CVector pos = FindPlayerCoors();
@@ -1199,7 +1193,7 @@ int8 CRunningScript::ProcessCommands1100To1199(int32 command)
 	case COMMAND_LOCATE_CHAR_ANY_MEANS_OBJECT_3D:
 	case COMMAND_LOCATE_CHAR_ON_FOOT_OBJECT_3D:
 	case COMMAND_LOCATE_CHAR_IN_CAR_OBJECT_3D:
-		LocateCharObjectCommand(command);
+		IsCharInAreaAroundObject(command);
 		return 0;
 	case COMMAND_SET_CAR_TEMP_ACTION:
 	{
@@ -1237,7 +1231,7 @@ int8 CRunningScript::ProcessCommands1100To1199(int32 command)
 	/*
 	case COMMAND_LOCATE_SNIPER_BULLET_2D:
 	case COMMAND_LOCATE_SNIPER_BULLET_3D:
-		LocateSniperBulletCommand(command);
+		IsSniperBulletInArea(command);
 		return 0;
 	*/
 	case COMMAND_GET_NUMBER_OF_SEATS_IN_MODEL:
@@ -1456,18 +1450,6 @@ int8 CRunningScript::ProcessCommands1100To1199(int32 command)
 		((CAutomobile*)pVehicle)->TellHeliToGoToCoors(*(float*)&ScriptParams[1], *(float*)&ScriptParams[2], *(float*)&ScriptParams[3], ScriptParams[4]);
 		return 0;
 	}
-	case COMMAND_IS_INT_VAR_EQUAL_TO_CONSTANT:
-	{
-		int32* ptr = GetPointerToScriptVariable(&m_nIp, VAR_GLOBAL);
-		UpdateCompareFlag(*ptr == ScriptParams[0]);
-		return 0;
-	}
-	case COMMAND_IS_INT_LVAR_EQUAL_TO_CONSTANT:
-	{
-		int32* ptr = GetPointerToScriptVariable(&m_nIp, VAR_LOCAL);
-		UpdateCompareFlag(*ptr == ScriptParams[0]);
-		return 0;
-	}
 	case COMMAND_GET_DEAD_CHAR_PICKUP_COORDS:
 	{
 		CPed *pTarget = CPools::GetPedPool()->GetAt(ScriptParams[0]);
@@ -1481,7 +1463,7 @@ int8 CRunningScript::ProcessCommands1100To1199(int32 command)
 		CVector pos = *(CVector*)&ScriptParams[0];
 		if (pos.z <= MAP_Z_LOW_LIMIT)
 			pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y) + PICKUP_PLACEMENT_OFFSET;
-		CPickups::GetActualPickupIndex(CollectNextParameterWithoutIncreasingPC());
+		CPickups::GetActualPickupIndex(TakeResultSlot());
 		ScriptParams[0] = CPickups::GenerateNewOne(pos, MI_PICKUP_REVENUE, PICKUP_ASSET_REVENUE, ScriptParams[3], ScriptParams[4]);
 		return 0;
 	}
@@ -1531,18 +1513,6 @@ int8 CRunningScript::ProcessCommands1100To1199(int32 command)
 	{
 		CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
 		UpdateCompareFlag(pPed && pPed->bIsInWater);
-		return 0;
-	}
-	case COMMAND_SET_VAR_INT_TO_CONSTANT:
-	{
-		int32* ptr = GetPointerToScriptVariable(&m_nIp, VAR_GLOBAL);
-		*ptr = ScriptParams[0];
-		return 0;
-	}
-	case COMMAND_SET_LVAR_INT_TO_CONSTANT:
-	{
-		int32* ptr = GetPointerToScriptVariable(&m_nIp, VAR_LOCAL);
-		*ptr = ScriptParams[0];
 		return 0;
 	}
 	default:

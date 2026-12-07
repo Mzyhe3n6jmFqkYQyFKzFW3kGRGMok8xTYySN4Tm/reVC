@@ -82,7 +82,7 @@ int8 CRunningScript::ProcessCommands300To399(int32 command)
 		UpdateCompareFlag(pVehicle->GetStatus() == STATUS_WRECKED &&
 			pVehicle->IsWithinArea(x1, y1, x2, y2));
 		if (ScriptParams[5])
-			CTheScripts::HighlightImportantArea((uintptr)this + m_nIp, x1, y1, x2, y2, MAP_Z_LOW_LIMIT);
+			CTheScripts::HighlightImportantArea((uintptr)this, x1, y1, x2, y2, MAP_Z_LOW_LIMIT);
 		if (CTheScripts::DbgFlag)
 			CTheScripts::DrawDebugSquare(x1, y1, x2, y2);
 		return 0;
@@ -100,7 +100,7 @@ int8 CRunningScript::ProcessCommands300To399(int32 command)
 		UpdateCompareFlag(pVehicle->GetStatus() == STATUS_WRECKED &&
 			pVehicle->IsWithinArea(x1, y1, z1, x2, y2, z2));
 		if (ScriptParams[7])
-			CTheScripts::HighlightImportantArea((uintptr)this + m_nIp, x1, y1, x2, y2, (z1 + z2) / 2);
+			CTheScripts::HighlightImportantArea((uintptr)this, x1, y1, x2, y2, (z1 + z2) / 2);
 		if (CTheScripts::DbgFlag)
 			CTheScripts::DrawDebugCube(x1, y1, z1, x2, y2, z2);
 		return 0;
@@ -195,7 +195,6 @@ int8 CRunningScript::ProcessCommands300To399(int32 command)
 		int i;
 
 		CTheScripts::ReadTextLabelFromScript(label);
-		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		for (i = 0; i < NUM_GANGS; i++)
 			gangDensities[i] = ScriptParams[i + 2];
 		int zone = CTheZones::FindZoneByLabelAndReturnIndex(label, ZONE_INFO);
@@ -221,8 +220,6 @@ int8 CRunningScript::ProcessCommands300To399(int32 command)
 		char label[12];
 		CTheScripts::ReadTextLabelFromScript(label);
 		int zone = CTheZones::FindZoneByLabelAndReturnIndex(label, ZONE_DEFAULT);
-		if (zone != -1)
-			m_nIp += KEY_LENGTH_IN_SCRIPT;
 		CVector pos = pPed->bInVehicle ? pPed->m_pMyVehicle->GetPosition() : pPed->GetPosition();
 		UpdateCompareFlag(CTheZones::PointLiesWithinZone(&pos, CTheZones::GetNavigationZone(zone)));
 		return 0;
@@ -261,7 +258,6 @@ int8 CRunningScript::ProcessCommands300To399(int32 command)
 	{
 		char label[12];
 		CTheScripts::ReadTextLabelFromScript(label);
-		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		int16 zone = CTheZones::FindZoneByLabelAndReturnIndex(label, ZONE_INFO);
 		if (zone < 0) {
 			debug("Couldn't find zone - %s\n", label);
@@ -306,7 +302,7 @@ int8 CRunningScript::ProcessCommands300To399(int32 command)
 	{
 		CVehicle* pVehicle = CPools::GetVehiclePool()->GetAt(ScriptParams[0]);
 		script_assert(pVehicle);
-		CRadar::GetActualBlipArrayIndex(CollectNextParameterWithoutIncreasingPC());
+		CRadar::GetActualBlipArrayIndex(TakeResultSlot());
 		ScriptParams[0] = CRadar::SetEntityBlip(BLIP_CAR, ScriptParams[0], ScriptParams[1], (eBlipDisplay)ScriptParams[2]);
 		return 0;
 	}
@@ -314,7 +310,7 @@ int8 CRunningScript::ProcessCommands300To399(int32 command)
 	{
 		CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
 		script_assert(pPed);
-		CRadar::GetActualBlipArrayIndex(CollectNextParameterWithoutIncreasingPC());
+		CRadar::GetActualBlipArrayIndex(TakeResultSlot());
 		ScriptParams[0] = CRadar::SetEntityBlip(BLIP_CHAR, ScriptParams[0], ScriptParams[1], (eBlipDisplay)ScriptParams[2]);
 		return 0;
 	}
@@ -323,7 +319,7 @@ int8 CRunningScript::ProcessCommands300To399(int32 command)
 	{
 		CObject* pObject = CPools::GetObjectPool()->GetAt(ScriptParams[0]);
 		script_assert(pObject);
-		CRadar::GetActualBlipArrayIndex(CollectNextParameterWithoutIncreasingPC());
+		CRadar::GetActualBlipArrayIndex(TakeResultSlot());
 		ScriptParams[0] = CRadar::SetEntityBlip(BLIP_OBJECT, ScriptParams[0], ScriptParams[1], (eBlipDisplay)ScriptParams[2]);
 		return 0;
 	}
@@ -342,7 +338,7 @@ int8 CRunningScript::ProcessCommands300To399(int32 command)
 		CVector pos = *(CVector*)&ScriptParams[0];
 		if (pos.z <= MAP_Z_LOW_LIMIT)
 			pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
-		CRadar::GetActualBlipArrayIndex(CollectNextParameterWithoutIncreasingPC());
+		CRadar::GetActualBlipArrayIndex(TakeResultSlot());
 		ScriptParams[0] = CRadar::SetCoordBlip(BLIP_COORD, pos, ScriptParams[3], (eBlipDisplay)ScriptParams[4]);
 		return 0;
 	}
@@ -536,7 +532,9 @@ int8 CRunningScript::ProcessCommands300To399(int32 command)
 	//case COMMAND_MOVE_CAMERA_ALONG_SPLINE:
 	//case COMMAND_GET_CAMERA_POSITION_ALONG_SPLINE:
 	case COMMAND_DECLARE_MISSION_FLAG:
-		CTheScripts::OnAMissionFlag = (uint16)CTheScripts::Read2BytesFromScript(&++m_nIp);
+		// the slot of the "on a mission" variable, which a Lua caller names
+		// directly instead of it following the command in the byte code
+		CTheScripts::OnAMissionFlag = (uint16)ScriptParams[0];
 		return 0;
 	case COMMAND_DECLARE_MISSION_FLAG_FOR_CONTACT:
 		return 0;
@@ -565,7 +563,7 @@ int8 CRunningScript::ProcessCommands300To399(int32 command)
 	{
 		CVehicle* pVehicle = CPools::GetVehiclePool()->GetAt(ScriptParams[0]);
 		script_assert(pVehicle);
-		CRadar::GetActualBlipArrayIndex(CollectNextParameterWithoutIncreasingPC());
+		CRadar::GetActualBlipArrayIndex(TakeResultSlot());
 		int handle = CRadar::SetEntityBlip(BLIP_CAR, ScriptParams[0], 0, BLIP_DISPLAY_BOTH);
 		CRadar::ChangeBlipScale(handle, 3);
 		ScriptParams[0] = handle;
@@ -575,7 +573,7 @@ int8 CRunningScript::ProcessCommands300To399(int32 command)
 	{
 		CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
 		script_assert(pPed);
-		CRadar::GetActualBlipArrayIndex(CollectNextParameterWithoutIncreasingPC());
+		CRadar::GetActualBlipArrayIndex(TakeResultSlot());
 		int handle = CRadar::SetEntityBlip(BLIP_CHAR, ScriptParams[0], 1, BLIP_DISPLAY_BOTH);
 		CRadar::ChangeBlipScale(handle, 3);
 		ScriptParams[0] = handle;
@@ -585,7 +583,7 @@ int8 CRunningScript::ProcessCommands300To399(int32 command)
 	{
 		CObject* pObject = CPools::GetObjectPool()->GetAt(ScriptParams[0]);
 		script_assert(pObject);
-		CRadar::GetActualBlipArrayIndex(CollectNextParameterWithoutIncreasingPC());
+		CRadar::GetActualBlipArrayIndex(TakeResultSlot());
 		int handle = CRadar::SetEntityBlip(BLIP_OBJECT, ScriptParams[0], 6, BLIP_DISPLAY_BOTH);
 		CRadar::ChangeBlipScale(handle, 3);
 		ScriptParams[0] = handle;
@@ -596,7 +594,7 @@ int8 CRunningScript::ProcessCommands300To399(int32 command)
 		CVector pos = *(CVector*)&ScriptParams[0];
 		if (pos.z <= MAP_Z_LOW_LIMIT)
 			pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
-		CRadar::GetActualBlipArrayIndex(CollectNextParameterWithoutIncreasingPC());
+		CRadar::GetActualBlipArrayIndex(TakeResultSlot());
 		int handle = CRadar::SetCoordBlip(BLIP_CONTACT_POINT, pos, 2, BLIP_DISPLAY_BOTH);
 		CRadar::ChangeBlipScale(handle, 3);
 		ScriptParams[0] = handle;
@@ -607,7 +605,7 @@ int8 CRunningScript::ProcessCommands300To399(int32 command)
 		CVector pos = *(CVector*)&ScriptParams[0];
 		if (pos.z <= MAP_Z_LOW_LIMIT)
 			pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
-		CRadar::GetActualBlipArrayIndex(CollectNextParameterWithoutIncreasingPC());
+		CRadar::GetActualBlipArrayIndex(TakeResultSlot());
 		int handle = CRadar::SetCoordBlip(BLIP_COORD, pos, 5, BLIP_DISPLAY_BOTH);
 		CRadar::ChangeBlipScale(handle, 3);
 		ScriptParams[0] = handle;
@@ -780,7 +778,7 @@ int8 CRunningScript::ProcessCommands400To499(int32 command)
 	case COMMAND_IS_PLAYER_STOPPED_IN_AREA_3D:
 	case COMMAND_IS_PLAYER_STOPPED_IN_AREA_ON_FOOT_3D:
 	case COMMAND_IS_PLAYER_STOPPED_IN_AREA_IN_CAR_3D:
-		PlayerInAreaCheckCommand(command);
+		IsPlayerInBox(command);
 		return 0;
 	case COMMAND_IS_CHAR_IN_AREA_ON_FOOT_2D:
 	case COMMAND_IS_CHAR_IN_AREA_IN_CAR_2D:
@@ -792,17 +790,17 @@ int8 CRunningScript::ProcessCommands400To499(int32 command)
 	case COMMAND_IS_CHAR_STOPPED_IN_AREA_3D:
 	case COMMAND_IS_CHAR_STOPPED_IN_AREA_ON_FOOT_3D:
 	case COMMAND_IS_CHAR_STOPPED_IN_AREA_IN_CAR_3D:
-		CharInAreaCheckCommand(command);
+		IsCharInBox(command);
 		return 0;
 	case COMMAND_IS_CAR_STOPPED_IN_AREA_2D:
 	case COMMAND_IS_CAR_STOPPED_IN_AREA_3D:
-		CarInAreaCheckCommand(command);
+		IsCarInBox(command);
 		return 0;
 	case COMMAND_LOCATE_CAR_2D:
 	case COMMAND_LOCATE_STOPPED_CAR_2D:
 	case COMMAND_LOCATE_CAR_3D:
 	case COMMAND_LOCATE_STOPPED_CAR_3D:
-		LocateCarCommand(command);
+		IsCarInAreaAroundPoint(command);
 		return 0;
 	case COMMAND_GIVE_WEAPON_TO_PLAYER:
 	{

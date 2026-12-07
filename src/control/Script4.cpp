@@ -97,7 +97,6 @@ int8 CRunningScript::ProcessCommands800To899(int32 command)
 	{
 		char zone[KEY_LENGTH_IN_SCRIPT];
 		CTheScripts::ReadTextLabelFromScript(zone);
-		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		int zone_id = CTheZones::FindZoneByLabelAndReturnIndex(zone, ZONE_INFO);
 		if (zone_id < 0) {
 			printf("Couldn't find zone - %s\n", zone);
@@ -161,8 +160,6 @@ int8 CRunningScript::ProcessCommands800To899(int32 command)
 		char zone[KEY_LENGTH_IN_SCRIPT];
 		CTheScripts::ReadTextLabelFromScript(zone);
 		int zone_id = CTheZones::FindZoneByLabelAndReturnIndex(zone, ZONE_DEFAULT);
-		if (zone_id != -1)
-			m_nIp += KEY_LENGTH_IN_SCRIPT;
 		CZone* pZone = CTheZones::GetNavigationZone(zone_id);
 		int handle = -1;
 		uint32 i = CPools::GetVehiclePool()->GetSize();
@@ -208,7 +205,7 @@ int8 CRunningScript::ProcessCommands800To899(int32 command)
 		CVector pos = *(CVector*)&ScriptParams[3];
 		if (pos.z <= MAP_Z_LOW_LIMIT)
 			pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y) + PICKUP_PLACEMENT_OFFSET;
-		CPickups::GetActualPickupIndex(CollectNextParameterWithoutIncreasingPC());
+		CPickups::GetActualPickupIndex(TakeResultSlot());
 		ScriptParams[0] = CPickups::GenerateNewOne(pos, model, ScriptParams[1], ScriptParams[2]);
 		return 0;
 	}
@@ -502,7 +499,6 @@ int8 CRunningScript::ProcessCommands800To899(int32 command)
 		CTheScripts::ReadTextLabelFromScript(name);
 		for (int i = 0; i < KEY_LENGTH_IN_SCRIPT; i++)
 			name[i] = tolower(name[i]);
-		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		pPed->Undress(name);
 		return 0;
 	}
@@ -552,8 +548,6 @@ int8 CRunningScript::ProcessCommands800To899(int32 command)
 		char zone[KEY_LENGTH_IN_SCRIPT];
 		CTheScripts::ReadTextLabelFromScript(zone);
 		int zone_id = CTheZones::FindZoneByLabelAndReturnIndex(zone, ZONE_DEFAULT);
-		if (zone_id != -1)
-			m_nIp += KEY_LENGTH_IN_SCRIPT;
 		CZone* pZone = CTheZones::GetNavigationZone(zone_id);
 		UpdateCompareFlag(CExplosion::TestForExplosionInArea((eExplosionType)ScriptParams[0],
 			pZone->minx, pZone->maxx, pZone->miny, pZone->maxy, pZone->minz, pZone->maxz));
@@ -1144,10 +1138,9 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 	}
 	case COMMAND_LOAD_SPRITE:
 	{
-		strncpy(str, (char*)&CTheScripts::ScriptSpace[m_nIp], KEY_LENGTH_IN_SCRIPT);
+		CTheScripts::ReadTextLabelFromScript(str);
 		for (int i = 0; i < KEY_LENGTH_IN_SCRIPT; i++)
 			str[i] = tolower(str[i]);
-		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		int slot = CTxdStore::FindTxdSlot("script");
 		CTxdStore::PushCurrentTxd();
 		CTxdStore::SetCurrentTxd(slot);
@@ -1157,10 +1150,11 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 	}
 	case COMMAND_LOAD_TEXTURE_DICTIONARY:
 	{
+		char name[KEY_LENGTH_IN_SCRIPT];
+		CTheScripts::ReadTextLabelFromScript(name);
 		strcpy(str, "models\\");
-		strncpy(str + sizeof("models\\"), (char*)&CTheScripts::ScriptSpace[m_nIp], KEY_LENGTH_IN_SCRIPT);
+		strncpy(str + sizeof("models\\"), name, KEY_LENGTH_IN_SCRIPT);
 		strcat(str, ".txd");
-		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		int slot = CTxdStore::FindTxdSlot("script");
 		if (slot == -1)
 			slot = CTxdStore::AddTxdSlot("script");
@@ -1325,7 +1319,6 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 		CTheScripts::ReadTextLabelFromScript(str);
 		for (int i = 0; i < KEY_LENGTH_IN_SCRIPT && str[i]; i++)
 			str[i] = tolower(str[i]);
-		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		strncpy(m_abScriptName, str, KEY_LENGTH_IN_SCRIPT);
 		m_abScriptName[KEY_LENGTH_IN_SCRIPT - 1] = '\0';
 		return 0;
@@ -1536,7 +1529,6 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 			flag = ScriptParams[0];
 		}
 		CTheScripts::ReadTextLabelFromScript(onscreen_str);
-		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		CUserDisplay::OnscnTimer.AddClock(var, onscreen_str, flag != 0);
 		return 0;
 	}
@@ -1550,7 +1542,6 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 			flag = ScriptParams[0];
 		}
 		CTheScripts::ReadTextLabelFromScript(onscreen_str);
-		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		CUserDisplay::OnscnTimer.AddCounter(var, flag, onscreen_str, 0);
 		return 0;
 	}
@@ -1693,7 +1684,6 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 		CTheScripts::ReadTextLabelFromScript(str);
 		for (int i = 0; i < KEY_LENGTH_IN_SCRIPT && str[i]; i++)
 			str[i] = tolower(str[i]);
-		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		DMAudio.PreloadMissionAudio(ScriptParams[0] - 1, str);
 		return 0;
 	}
@@ -1763,7 +1753,7 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 	case COMMAND_ADD_BLIP_FOR_PICKUP_OLD:
 	{
 		CObject* pObject = CPickups::aPickUps[CPickups::GetActualPickupIndex(ScriptParams[0])].m_pObject;
-		CRadar::GetActualBlipArrayIndex(CollectNextParameterWithoutIncreasingPC());
+		CRadar::GetActualBlipArrayIndex(TakeResultSlot());
 		ScriptParams[0] = CRadar::SetEntityBlip(BLIP_OBJECT, CPools::GetObjectPool()->GetIndex(pObject), ScriptParams[1], (eBlipDisplay)ScriptParams[2]);
 		return 0;
 	}
@@ -1771,7 +1761,7 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 	case COMMAND_ADD_BLIP_FOR_PICKUP:
 	{
 		CObject* pObject = CPickups::aPickUps[CPickups::GetActualPickupIndex(ScriptParams[0])].m_pObject;
-		CRadar::GetActualBlipArrayIndex(CollectNextParameterWithoutIncreasingPC());
+		CRadar::GetActualBlipArrayIndex(TakeResultSlot());
 		int handle = CRadar::SetEntityBlip(BLIP_OBJECT, CPools::GetObjectPool()->GetIndex(pObject), 6, BLIP_DISPLAY_BOTH);
 		CRadar::ChangeBlipScale(handle, 3);
 		ScriptParams[0] = handle;
@@ -1781,7 +1771,7 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 	case COMMAND_ADD_SPRITE_BLIP_FOR_PICKUP:
 	{
 		CObject* pObject = CPickups::aPickUps[CPickups::GetActualPickupIndex(ScriptParams[0])].m_pObject;
-		CRadar::GetActualBlipArrayIndex(CollectNextParameterWithoutIncreasingPC());
+		CRadar::GetActualBlipArrayIndex(TakeResultSlot());
 		int handle = CRadar::SetEntityBlip(BLIP_OBJECT, CPools::GetObjectPool()->GetIndex(pObject), 6, BLIP_DISPLAY_BOTH);
 		CRadar::SetBlipSprite(handle, ScriptParams[1]);
 		ScriptParams[0] = handle;
@@ -1822,7 +1812,6 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 			strcmp(key, "GUN_2A") == 0 ||
 			strcmp(key, "GUN_2C") == 0 ||
 			strcmp(key, "GUN_2D") == 0)) {
-			m_nIp += KEY_LENGTH_IN_SCRIPT;
 			return 0;
 		}
 		wchar* text = CTheScripts::GetTextByKeyFromScript();

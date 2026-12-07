@@ -169,16 +169,6 @@ public:
 	bool HasCarBeenStuckForAWhile(int32);
 };
 
-enum {
-	ARGUMENT_END = 0,
-	ARGUMENT_INT32,
-	ARGUMENT_GLOBALVAR,
-	ARGUMENT_LOCALVAR,
-	ARGUMENT_INT8,
-	ARGUMENT_INT16,
-	ARGUMENT_FLOAT
-};
-
 struct tCollectiveData
 {
 	int32 colIndex;
@@ -203,12 +193,6 @@ struct tBuildingSwap
 };
 
 
-enum {
-	MAX_STACK_DEPTH = 6,
-	NUM_LOCAL_VARS = 16,
-	NUM_TIMERS = 2
-};
-
 class CRunningScript
 {
 	enum {
@@ -232,14 +216,7 @@ class CRunningScript
 	};
 
 public:
-	CRunningScript* next;
-	CRunningScript* prev;
 	char m_abScriptName[8];
-	uint32 m_nIp;
-	uint32 m_anStack[MAX_STACK_DEPTH];
-	uint16 m_nStackPointer;
-	int32 m_anLocalVariables[NUM_LOCAL_VARS + NUM_TIMERS];
-	bool m_bIsActive;
 	bool m_bCondResult;
 	bool m_bIsMissionScript;
 	bool m_bSkipWakeTime;
@@ -251,8 +228,6 @@ public:
 	bool m_bMissionFlag;
 
 public:
-	void SetIP(uint32 ip) { m_nIp = ip; }
-
 	void Save(uint8*& buf);
 	void Load(uint8*& buf);
 
@@ -260,24 +235,24 @@ public:
 	// left there. This is what the Lua side calls: no byte code is read.
 	int8 ExecuteCommand(int32 command);
 
-	// While this is set, CollectParameters and StoreParameters do nothing: the
-	// arguments are in ScriptParams already and the results stay there. Only
-	// set for the length of one Lua command call.
+	// While this is set, a command reads its arguments out of ScriptParams and
+	// leaves its results there. Only set for the length of one Lua command call.
 	static bool s_directCommand;
-	// The text key of the command being run directly, for the commands that read
-	// a string out of the byte code.
+	// The text key the command being run directly was called with, for the
+	// commands that take a string.
 	static const char *s_directText;
 	// What the result slots hold. A few commands look at the variable a result
-	// goes into (a blip that is replaced, a handle that is reused) instead of
-	// going through StoreParameters; for a Lua call the slot starts empty.
+	// goes into (a blip that is replaced, a handle that is reused); for a Lua
+	// call the slot starts empty.
 	static int32 s_directOut[18];
 	static int32 s_directOutAt;
 
 
 	static const uint32 nSaveStructSize;
 
-	int32 CollectNextParameterWithoutIncreasingPC(void);
-	int32* GetPointerToScriptVariable(uint32*, int16);
+	// The next result slot, for the commands that reuse the variable their
+	// result went into. A call from Lua names none, so the slot is empty.
+	int32 TakeResultSlot(void);
 
 	void UpdateCompareFlag(bool);
 	int16 GetPadState(uint16, uint16);
@@ -298,44 +273,36 @@ public:
 	int8 ProcessCommands1300To1399(int32);
 	int8 ProcessCommands1400To1499(int32);
 
-	void LocatePlayerCommand(int32);
-	void LocatePlayerCharCommand(int32);
-	void LocatePlayerCarCommand(int32);
-	void LocateCharCommand(int32);
-	void LocateCharCharCommand(int32);
-	void LocateCharCarCommand(int32);
-	void LocateCharObjectCommand(int32);
-	void LocateCarCommand(int32);
-	void LocateSniperBulletCommand(int32);
-	void PlayerInAreaCheckCommand(int32);
-	void PlayerInAngledAreaCheckCommand(int32);
-	void CharInAreaCheckCommand(int32);
-	void CarInAreaCheckCommand(int32);
-	void LocateObjectCommand(int32);
-	void ObjectInAreaCheckCommand(int32);
+	// The LOCATE_* family: whether an entity is within the box around a point
+	// or another entity, and the IS_*_IN_AREA family: whether it is inside the
+	// box the script gave. Both report through UpdateCompareFlag and can draw
+	// the area when the script asked for it.
+	void IsPlayerInAreaAroundPoint(int32);
+	void IsPlayerInAreaAroundChar(int32);
+	void IsPlayerInAreaAroundCar(int32);
+	void IsCharInAreaAroundPoint(int32);
+	void IsCharInAreaAroundChar(int32);
+	void IsCharInAreaAroundCar(int32);
+	void IsCharInAreaAroundObject(int32);
+	void IsCarInAreaAroundPoint(int32);
+	void IsSniperBulletInArea(int32);
+	void IsPlayerInBox(int32);
+	void IsPlayerInAngledBox(int32);
+	void IsCharInBox(int32);
+	void IsCarInBox(int32);
+	void IsObjectInAreaAroundPoint(int32);
+	void IsObjectInBox(int32);
 
 #ifdef GTA_SCRIPT_COLLECTIVE
-	void LocateCollectiveCommand(int32);
-	void LocateCollectiveCharCommand(int32);
-	void LocateCollectiveCarCommand(int32);
-	void LocateCollectivePlayerCommand(int32);
-	void CollectiveInAreaCheckCommand(int32);
+	void IsCollectiveInAreaAroundPoint(int32);
+	void IsCollectiveInAreaAroundChar(int32);
+	void IsCollectiveInAreaAroundCar(int32);
+	void IsCollectiveInAreaAroundPlayer(int32);
+	void IsCollectiveInBox(int32);
 #endif
 
 #ifdef MISSION_REPLAY
 	bool CanAllowMissionReplay();
-#endif
-
-#ifdef USE_ADVANCED_SCRIPT_DEBUG_OUTPUT
-	int CollectParameterForDebug(char* buf, bool& var);
-	void GetStoredParameterForDebug(char* buf);
-	void LogOnStartProcessing();
-	void LogBeforeProcessingCommand(int32 command);
-	void LogAfterProcessingCommand(int32 command);
-
-	static char commandInfo[];
-	static uint32 storedIp;
-
 #endif
 
 	float LimitAngleOnCircle(float angle) { return angle < 0.0f ? angle + 360.0f : angle; }
@@ -347,11 +314,6 @@ public:
 	
 };
 
-
-enum {
-	VAR_LOCAL = 1,
-	VAR_GLOBAL = 2,
-};
 
 enum {
 #ifdef PS2
@@ -438,26 +400,10 @@ public:
 	static bool IsDebugOn() { return DbgFlag; };
 	static void InvertDebugFlag() { DbgFlag = !DbgFlag; }
 
-	static int32* GetPointerToScriptVariable(int32 offset) { assert(offset >= 8 && offset < CTheScripts::GetSizeOfVariableSpace()); return (int32*)&ScriptSpace[offset]; }
+	// The int32 a command keeps a running number in, named by its byte offset
+	// in the variable space (an onscreen clock, the "on a mission" flag).
+	static int32* VariableSlot(int32 offset) { assert(offset >= 8 && offset < CTheScripts::VariableSpaceSize()); return (int32*)&ScriptSpace[offset]; }
 
-	static int32 Read4BytesFromScript(uint32* pIp) {
-		int32 retval = ScriptSpace[*pIp + 3] << 24 | ScriptSpace[*pIp + 2] << 16 | ScriptSpace[*pIp + 1] << 8 | ScriptSpace[*pIp];
-		*pIp += 4;
-		return retval;
-	}
-	static int16 Read2BytesFromScript(uint32* pIp) {
-		int16 retval = ScriptSpace[*pIp + 1] << 8 | ScriptSpace[*pIp];
-		*pIp += 2;
-		return retval;
-	}
-	static int8 Read1ByteFromScript(uint32* pIp) {
-		int8 retval = ScriptSpace[*pIp];
-		*pIp += 1;
-		return retval;
-	}
-	static float ReadFloatFromScript(uint32* pIp) {
-		return Read2BytesFromScript(pIp) / 16.0f;
-	}
 	// The text key a command was called with, kept as the eight characters the
 	// old script space held.
 	static void ReadTextLabelFromScript(char* buf) {
@@ -468,10 +414,23 @@ public:
 	static wchar* GetTextByKeyFromScript() {
 		return TheText.Get(CRunningScript::s_directText ? CRunningScript::s_directText : "");
 	}
-	static int32 GetSizeOfVariableSpace()
+	// The size of the variable space, from the four bytes of main.scm's header
+	// that hold it.
+	static int32 VariableSpaceSize()
 	{
-		uint32 tmp = 3;
-		return Read4BytesFromScript(&tmp);
+		return ScriptSpace[6] << 24 | ScriptSpace[5] << 16 | ScriptSpace[4] << 8 | ScriptSpace[3];
+	}
+	// Reading main.scm's header, which is what the script space holds now: the
+	// used-object table and the mission script offsets are parsed out of it.
+	static int32 Read4BytesFromScript(uint32* pOffset) {
+		int32 retval = ScriptSpace[*pOffset + 3] << 24 | ScriptSpace[*pOffset + 2] << 16 | ScriptSpace[*pOffset + 1] << 8 | ScriptSpace[*pOffset];
+		*pOffset += 4;
+		return retval;
+	}
+	static int16 Read2BytesFromScript(uint32* pOffset) {
+		int16 retval = ScriptSpace[*pOffset + 1] << 8 | ScriptSpace[*pOffset];
+		*pOffset += 2;
+		return retval;
 	}
 
 

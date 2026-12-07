@@ -47,7 +47,7 @@ void CRunningScript::UpdateCompareFlag(bool flag)
 	m_nAndOrState--;
 }
 
-void CRunningScript::LocatePlayerCommand(int32 command)
+void CRunningScript::IsPlayerInAreaAroundPoint(int32 command)
 {
 	bool b3D, result, debug, decided = false;
 	float X, Y, Z, dX, dY, dZ;
@@ -138,7 +138,7 @@ void CRunningScript::LocatePlayerCommand(int32 command)
 	}
 	UpdateCompareFlag(result);
 	if (debug)
-		CTheScripts::HighlightImportantArea((uintptr)this + m_nIp, X - dX, Y - dY, X + dX, Y + dY, b3D ? Z : MAP_Z_LOW_LIMIT);
+		CTheScripts::HighlightImportantArea((uintptr)this, X - dX, Y - dY, X + dX, Y + dY, b3D ? Z : MAP_Z_LOW_LIMIT);
 	if (CTheScripts::DbgFlag) {
 		if (b3D)
 			CTheScripts::DrawDebugCube(X - dX, Y - dY, Z - dZ, X + dX, Y + dY, Z + dZ);
@@ -147,7 +147,7 @@ void CRunningScript::LocatePlayerCommand(int32 command)
 	}
 }
 
-void CRunningScript::LocatePlayerCharCommand(int32 command)
+void CRunningScript::IsPlayerInAreaAroundChar(int32 command)
 {
 	bool b3D, result, debug;
 	float X, Y, Z, dX, dY, dZ;
@@ -221,9 +221,9 @@ void CRunningScript::LocatePlayerCharCommand(int32 command)
 	UpdateCompareFlag(result);
 	if (debug)
 #ifdef FIX_BUGS
-		CTheScripts::HighlightImportantArea((uintptr)this + m_nIp, X - dX, Y - dY, X + dX, Y + dY, b3D ? Z : MAP_Z_LOW_LIMIT);
+		CTheScripts::HighlightImportantArea((uintptr)this, X - dX, Y - dY, X + dX, Y + dY, b3D ? Z : MAP_Z_LOW_LIMIT);
 #else
-		CTheScripts::HighlightImportantArea((uintptr)this + m_nIp, X - dX, Y - dY, X + dX, Y + dX, b3D ? Z : MAP_Z_LOW_LIMIT);
+		CTheScripts::HighlightImportantArea((uintptr)this, X - dX, Y - dY, X + dX, Y + dX, b3D ? Z : MAP_Z_LOW_LIMIT);
 #endif
 	if (CTheScripts::DbgFlag) {
 		if (b3D)
@@ -233,7 +233,7 @@ void CRunningScript::LocatePlayerCharCommand(int32 command)
 	}
 }
 
-void CRunningScript::LocatePlayerCarCommand(int32 command)
+void CRunningScript::IsPlayerInAreaAroundCar(int32 command)
 {
 	bool b3D, result, debug;
 	float X, Y, Z, dX, dY, dZ;
@@ -300,7 +300,7 @@ void CRunningScript::LocatePlayerCarCommand(int32 command)
 	}
 	UpdateCompareFlag(result);
 	if (debug)
-		CTheScripts::HighlightImportantArea((uintptr)this + m_nIp, X - dX, Y - dY, X + dX, Y + dY, b3D ? Z : MAP_Z_LOW_LIMIT);
+		CTheScripts::HighlightImportantArea((uintptr)this, X - dX, Y - dY, X + dX, Y + dY, b3D ? Z : MAP_Z_LOW_LIMIT);
 	if (CTheScripts::DbgFlag) {
 		if (b3D)
 			CTheScripts::DrawDebugCube(X - dX, Y - dY, Z - dZ, X + dX, Y + dY, Z + dZ);
@@ -309,7 +309,7 @@ void CRunningScript::LocatePlayerCarCommand(int32 command)
 	}
 }
 
-void CRunningScript::LocateCharCommand(int32 command)
+void CRunningScript::IsCharInAreaAroundPoint(int32 command)
 {
 	bool b3D, result, debug, decided = false;
 	float X, Y, Z, dX, dY, dZ;
@@ -403,7 +403,7 @@ void CRunningScript::LocateCharCommand(int32 command)
 	}
 	UpdateCompareFlag(result);
 	if (debug)
-		CTheScripts::HighlightImportantArea((uintptr)this + m_nIp, X - dX, Y - dY, X + dX, Y + dY, b3D ? Z : MAP_Z_LOW_LIMIT);
+		CTheScripts::HighlightImportantArea((uintptr)this, X - dX, Y - dY, X + dX, Y + dY, b3D ? Z : MAP_Z_LOW_LIMIT);
 	if (CTheScripts::DbgFlag) {
 		if (b3D)
 			CTheScripts::DrawDebugCube(X - dX, Y - dY, Z - dZ, X + dX, Y + dY, Z + dZ);
@@ -412,7 +412,7 @@ void CRunningScript::LocateCharCommand(int32 command)
 	}
 }
 
-void CRunningScript::LocateCharCharCommand(int32 command)
+void CRunningScript::IsCharInAreaAroundChar(int32 command)
 {
 	bool b3D, result, debug;
 	float X, Y, Z, dX, dY, dZ;
@@ -488,9 +488,9 @@ void CRunningScript::LocateCharCharCommand(int32 command)
 	UpdateCompareFlag(result);
 	if (debug)
 #ifdef FIX_BUGS
-		CTheScripts::HighlightImportantArea((uintptr)this + m_nIp, X - dX, Y - dY, X + dX, Y + dY, b3D ? Z : MAP_Z_LOW_LIMIT);
+		CTheScripts::HighlightImportantArea((uintptr)this, X - dX, Y - dY, X + dX, Y + dY, b3D ? Z : MAP_Z_LOW_LIMIT);
 #else
-		CTheScripts::HighlightImportantArea((uintptr)this + m_nIp, X - dX, Y - dY, X + dX, Y + dX, b3D ? Z : MAP_Z_LOW_LIMIT);
+		CTheScripts::HighlightImportantArea((uintptr)this, X - dX, Y - dY, X + dX, Y + dX, b3D ? Z : MAP_Z_LOW_LIMIT);
 #endif
 	if (CTheScripts::DbgFlag) {
 		if (b3D)
@@ -500,7 +500,7 @@ void CRunningScript::LocateCharCharCommand(int32 command)
 	}
 }
 
-void CRunningScript::LocateCharCarCommand(int32 command)
+void CRunningScript::IsCharInAreaAroundCar(int32 command)
 {
 	bool b3D, result, debug;
 	float X, Y, Z, dX, dY, dZ;
@@ -568,7 +568,7 @@ void CRunningScript::LocateCharCarCommand(int32 command)
 	}
 	UpdateCompareFlag(result);
 	if (debug)
-		CTheScripts::HighlightImportantArea((uintptr)this + m_nIp, X - dX, Y - dY, X + dX, Y + dY, b3D ? Z : MAP_Z_LOW_LIMIT);
+		CTheScripts::HighlightImportantArea((uintptr)this, X - dX, Y - dY, X + dX, Y + dY, b3D ? Z : MAP_Z_LOW_LIMIT);
 	if (CTheScripts::DbgFlag) {
 		if (b3D)
 			CTheScripts::DrawDebugCube(X - dX, Y - dY, Z - dZ, X + dX, Y + dY, Z + dZ);
@@ -577,7 +577,7 @@ void CRunningScript::LocateCharCarCommand(int32 command)
 	}
 }
 
-void CRunningScript::LocateCharObjectCommand(int32 command)
+void CRunningScript::IsCharInAreaAroundObject(int32 command)
 {
 	bool b3D, result, debug;
 	float X, Y, Z, dX, dY, dZ;
@@ -645,7 +645,7 @@ void CRunningScript::LocateCharObjectCommand(int32 command)
 	}
 	UpdateCompareFlag(result);
 	if (debug)
-		CTheScripts::HighlightImportantArea((uintptr)this + m_nIp, X - dX, Y - dY, X + dX, Y + dY, b3D ? Z : MAP_Z_LOW_LIMIT);
+		CTheScripts::HighlightImportantArea((uintptr)this, X - dX, Y - dY, X + dX, Y + dY, b3D ? Z : MAP_Z_LOW_LIMIT);
 	if (CTheScripts::DbgFlag) {
 		if (b3D)
 			CTheScripts::DrawDebugCube(X - dX, Y - dY, Z - dZ, X + dX, Y + dY, Z + dZ);
@@ -654,7 +654,7 @@ void CRunningScript::LocateCharObjectCommand(int32 command)
 	}
 }
 
-void CRunningScript::LocateCarCommand(int32 command)
+void CRunningScript::IsCarInAreaAroundPoint(int32 command)
 {
 	bool b3D, result, debug, decided = false;
 	float X, Y, Z, dX, dY, dZ;
@@ -716,7 +716,7 @@ void CRunningScript::LocateCarCommand(int32 command)
 	}
 	UpdateCompareFlag(result);
 	if (debug)
-		CTheScripts::HighlightImportantArea((uintptr)this + m_nIp, X - dX, Y - dY, X + dX, Y + dY, b3D ? Z : MAP_Z_LOW_LIMIT);
+		CTheScripts::HighlightImportantArea((uintptr)this, X - dX, Y - dY, X + dX, Y + dY, b3D ? Z : MAP_Z_LOW_LIMIT);
 	if (CTheScripts::DbgFlag) {
 		if (b3D)
 			CTheScripts::DrawDebugCube(X - dX, Y - dY, Z - dZ, X + dX, Y + dY, Z + dZ);
@@ -725,7 +725,7 @@ void CRunningScript::LocateCarCommand(int32 command)
 	}
 }
 
-void CRunningScript::LocateObjectCommand(int32 command)
+void CRunningScript::IsObjectInAreaAroundPoint(int32 command)
 {
 	bool b3D, result, debug;
 	float X, Y, Z, dX, dY, dZ;
@@ -773,7 +773,7 @@ void CRunningScript::LocateObjectCommand(int32 command)
 	result = in_area;
 	UpdateCompareFlag(result);
 	if (debug)
-		CTheScripts::HighlightImportantArea((uintptr)this + m_nIp, X - dX, Y - dY, X + dX, Y + dY, b3D ? Z : MAP_Z_LOW_LIMIT);
+		CTheScripts::HighlightImportantArea((uintptr)this, X - dX, Y - dY, X + dX, Y + dY, b3D ? Z : MAP_Z_LOW_LIMIT);
 	if (CTheScripts::DbgFlag) {
 		if (b3D)
 			CTheScripts::DrawDebugCube(X - dX, Y - dY, Z - dZ, X + dX, Y + dY, Z + dZ);
@@ -782,7 +782,7 @@ void CRunningScript::LocateObjectCommand(int32 command)
 	}
 }
 
-void CRunningScript::LocateSniperBulletCommand(int32 command)
+void CRunningScript::IsSniperBulletInArea(int32 command)
 {
 	bool b3D, result, debug;
 	float X, Y, Z, dX, dY, dZ;
@@ -811,7 +811,7 @@ void CRunningScript::LocateSniperBulletCommand(int32 command)
 	result = CBulletInfo::TestForSniperBullet(X - dX, X + dX, Y - dY, Y + dY, b3D ? Z - dZ : -1000.0f, b3D ? Z + dZ : 1000.0f);
 	UpdateCompareFlag(result);
 	if (debug)
-		CTheScripts::HighlightImportantArea((uintptr)this + m_nIp, X - dX, Y - dY, X + dX, Y + dY, b3D ? Z : MAP_Z_LOW_LIMIT);
+		CTheScripts::HighlightImportantArea((uintptr)this, X - dX, Y - dY, X + dX, Y + dY, b3D ? Z : MAP_Z_LOW_LIMIT);
 	if (CTheScripts::DbgFlag) {
 		if (b3D)
 			CTheScripts::DrawDebugCube(X - dX, Y - dY, Z - dZ, X + dX, Y + dY, Z + dZ);
@@ -820,7 +820,7 @@ void CRunningScript::LocateSniperBulletCommand(int32 command)
 	}
 }
 
-void CRunningScript::PlayerInAreaCheckCommand(int32 command)
+void CRunningScript::IsPlayerInBox(int32 command)
 {
 	bool b3D, result, debug, decided = false;
 	float infX, infY, infZ, supX, supY, supZ;
@@ -927,7 +927,7 @@ void CRunningScript::PlayerInAreaCheckCommand(int32 command)
 	}
 	UpdateCompareFlag(result);
 	if (debug)
-		CTheScripts::HighlightImportantArea((uintptr)this + m_nIp, infX, infY, supX, supY, b3D ? (infZ + supZ) / 2 : MAP_Z_LOW_LIMIT);
+		CTheScripts::HighlightImportantArea((uintptr)this, infX, infY, supX, supY, b3D ? (infZ + supZ) / 2 : MAP_Z_LOW_LIMIT);
 	if (CTheScripts::DbgFlag) {
 		if (b3D)
 			CTheScripts::DrawDebugCube(infX, infY, infZ, supX, supY, supZ);
@@ -936,7 +936,7 @@ void CRunningScript::PlayerInAreaCheckCommand(int32 command)
 	}
 }
 
-void CRunningScript::PlayerInAngledAreaCheckCommand(int32 command)
+void CRunningScript::IsPlayerInAngledBox(int32 command)
 {
 	bool b3D, result, debug, decided = false;
 	float infX, infY, infZ, supX, supY, supZ, side2length;
@@ -1048,7 +1048,7 @@ void CRunningScript::PlayerInAngledAreaCheckCommand(int32 command)
 	}
 	UpdateCompareFlag(result);
 	if (debug)
-		CTheScripts::HighlightImportantAngledArea((uintptr)this + m_nIp, infX, infY, supX, supY,
+		CTheScripts::HighlightImportantAngledArea((uintptr)this, infX, infY, supX, supY,
 			rotatedSupX, rotatedSupY, rotatedInfX, rotatedInfY, b3D ? (infZ + supZ) / 2 : MAP_Z_LOW_LIMIT);
 	if (CTheScripts::DbgFlag) {
 		if (b3D)
@@ -1060,7 +1060,7 @@ void CRunningScript::PlayerInAngledAreaCheckCommand(int32 command)
 	}
 }
 
-void CRunningScript::CharInAreaCheckCommand(int32 command)
+void CRunningScript::IsCharInBox(int32 command)
 {
 	bool b3D, result, debug, decided = false;
 	float infX, infY, infZ, supX, supY, supZ;
@@ -1168,7 +1168,7 @@ void CRunningScript::CharInAreaCheckCommand(int32 command)
 	}
 	UpdateCompareFlag(result);
 	if (debug)
-		CTheScripts::HighlightImportantArea((uintptr)this + m_nIp, infX, infY, supX, supY, b3D ? (infZ + supZ) / 2 : MAP_Z_LOW_LIMIT);
+		CTheScripts::HighlightImportantArea((uintptr)this, infX, infY, supX, supY, b3D ? (infZ + supZ) / 2 : MAP_Z_LOW_LIMIT);
 	if (CTheScripts::DbgFlag) {
 		if (b3D)
 			CTheScripts::DrawDebugCube(infX, infY, infZ, supX, supY, supZ);
@@ -1177,7 +1177,7 @@ void CRunningScript::CharInAreaCheckCommand(int32 command)
 	}
 }
 
-void CRunningScript::CarInAreaCheckCommand(int32 command)
+void CRunningScript::IsCarInBox(int32 command)
 {
 	bool b3D, result, debug, decided = false;
 	float infX, infY, infZ, supX, supY, supZ;
@@ -1265,7 +1265,7 @@ void CRunningScript::CarInAreaCheckCommand(int32 command)
 	}
 	UpdateCompareFlag(result);
 	if (debug)
-		CTheScripts::HighlightImportantArea((uintptr)this + m_nIp, infX, infY, supX, supY, b3D ? (infZ + supZ) / 2 : MAP_Z_LOW_LIMIT);
+		CTheScripts::HighlightImportantArea((uintptr)this, infX, infY, supX, supY, b3D ? (infZ + supZ) / 2 : MAP_Z_LOW_LIMIT);
 	if (CTheScripts::DbgFlag) {
 		if (b3D)
 			CTheScripts::DrawDebugCube(infX, infY, infZ, supX, supY, supZ);
@@ -1274,7 +1274,7 @@ void CRunningScript::CarInAreaCheckCommand(int32 command)
 	}
 }
 
-void CRunningScript::ObjectInAreaCheckCommand(int32 command)
+void CRunningScript::IsObjectInBox(int32 command)
 {
 	bool b3D, result, debug;
 	float infX, infY, infZ, supX, supY, supZ;
@@ -1346,7 +1346,7 @@ void CRunningScript::ObjectInAreaCheckCommand(int32 command)
 	}
 	UpdateCompareFlag(result);
 	if (debug)
-		CTheScripts::HighlightImportantArea((uintptr)this + m_nIp, infX, infY, supX, supY, b3D ? (infZ + supZ) / 2 : MAP_Z_LOW_LIMIT);
+		CTheScripts::HighlightImportantArea((uintptr)this, infX, infY, supX, supY, b3D ? (infZ + supZ) / 2 : MAP_Z_LOW_LIMIT);
 	if (CTheScripts::DbgFlag) {
 		if (b3D)
 			CTheScripts::DrawDebugCube(infX, infY, infZ, supX, supY, supZ);
@@ -1385,7 +1385,7 @@ int16 CRunningScript::GetPadState(uint16 pad, uint16 button)
 }
 
 #ifdef GTA_SCRIPT_COLLECTIVE
-void CRunningScript::LocateCollectiveCommand(int32 command)
+void CRunningScript::IsCollectiveInAreaAroundPoint(int32 command)
 {
 	bool b3D, result, debug, decided = false;
 	float X, Y, Z, dX, dY, dZ;
@@ -1479,7 +1479,7 @@ void CRunningScript::LocateCollectiveCommand(int32 command)
 	}
 	UpdateCompareFlag(result);
 	if (debug)
-		CTheScripts::HighlightImportantArea((uintptr)this + m_nIp, X - dX, Y - dY, X + dX, Y + dY, b3D ? Z : MAP_Z_LOW_LIMIT);
+		CTheScripts::HighlightImportantArea((uintptr)this, X - dX, Y - dY, X + dX, Y + dY, b3D ? Z : MAP_Z_LOW_LIMIT);
 	if (CTheScripts::DbgFlag) {
 		if (b3D)
 			CTheScripts::DrawDebugCube(X - dX, Y - dY, Z - dZ, X + dX, Y + dY, Z + dZ);
@@ -1488,7 +1488,7 @@ void CRunningScript::LocateCollectiveCommand(int32 command)
 	}
 }
 
-void CRunningScript::LocateCollectiveCharCommand(int32 command)
+void CRunningScript::IsCollectiveInAreaAroundChar(int32 command)
 {
 	bool b3D, result, debug;
 	float X, Y, Z, dX, dY, dZ;
@@ -1569,7 +1569,7 @@ void CRunningScript::LocateCollectiveCharCommand(int32 command)
 	}
 	UpdateCompareFlag(result);
 	if (debug)
-		CTheScripts::HighlightImportantArea((uintptr)this + m_nIp, X - dX, Y - dY, X + dX, Y + dY, b3D ? Z : MAP_Z_LOW_LIMIT);
+		CTheScripts::HighlightImportantArea((uintptr)this, X - dX, Y - dY, X + dX, Y + dY, b3D ? Z : MAP_Z_LOW_LIMIT);
 	if (CTheScripts::DbgFlag) {
 		if (b3D)
 			CTheScripts::DrawDebugCube(X - dX, Y - dY, Z - dZ, X + dX, Y + dY, Z + dZ);
@@ -1578,7 +1578,7 @@ void CRunningScript::LocateCollectiveCharCommand(int32 command)
 	}
 }
 
-void CRunningScript::LocateCollectiveCarCommand(int32 command)
+void CRunningScript::IsCollectiveInAreaAroundCar(int32 command)
 {
 	bool b3D, result, debug;
 	float X, Y, Z, dX, dY, dZ;
@@ -1652,7 +1652,7 @@ void CRunningScript::LocateCollectiveCarCommand(int32 command)
 	}
 	UpdateCompareFlag(result);
 	if (debug)
-		CTheScripts::HighlightImportantArea((uintptr)this + m_nIp, X - dX, Y - dY, X + dX, Y + dY, b3D ? Z : MAP_Z_LOW_LIMIT);
+		CTheScripts::HighlightImportantArea((uintptr)this, X - dX, Y - dY, X + dX, Y + dY, b3D ? Z : MAP_Z_LOW_LIMIT);
 	if (CTheScripts::DbgFlag) {
 		if (b3D)
 			CTheScripts::DrawDebugCube(X - dX, Y - dY, Z - dZ, X + dX, Y + dY, Z + dZ);
@@ -1661,7 +1661,7 @@ void CRunningScript::LocateCollectiveCarCommand(int32 command)
 	}
 }
 
-void CRunningScript::LocateCollectivePlayerCommand(int32 command)
+void CRunningScript::IsCollectiveInAreaAroundPlayer(int32 command)
 {
 	bool b3D, result, debug;
 	float X, Y, Z, dX, dY, dZ;
@@ -1734,7 +1734,7 @@ void CRunningScript::LocateCollectivePlayerCommand(int32 command)
 	}
 	UpdateCompareFlag(result);
 	if (debug)
-		CTheScripts::HighlightImportantArea((uintptr)this + m_nIp, X - dX, Y - dY, X + dX, Y + dY, b3D ? Z : MAP_Z_LOW_LIMIT);
+		CTheScripts::HighlightImportantArea((uintptr)this, X - dX, Y - dY, X + dX, Y + dY, b3D ? Z : MAP_Z_LOW_LIMIT);
 	if (CTheScripts::DbgFlag) {
 		if (b3D)
 			CTheScripts::DrawDebugCube(X - dX, Y - dY, Z - dZ, X + dX, Y + dY, Z + dZ);
@@ -1743,7 +1743,7 @@ void CRunningScript::LocateCollectivePlayerCommand(int32 command)
 	}
 }
 
-void CRunningScript::CollectiveInAreaCheckCommand(int32 command)
+void CRunningScript::IsCollectiveInBox(int32 command)
 {
 	bool b3D, result, debug, decided = false;
 	float infX, infY, infZ, supX, supY, supZ;
@@ -1851,7 +1851,7 @@ void CRunningScript::CollectiveInAreaCheckCommand(int32 command)
 	}
 	UpdateCompareFlag(result);
 	if (debug)
-		CTheScripts::HighlightImportantArea((uintptr)this + m_nIp, infX, infY, supX, supY, b3D ? (infZ + supZ) / 2 : MAP_Z_LOW_LIMIT);
+		CTheScripts::HighlightImportantArea((uintptr)this, infX, infY, supX, supY, b3D ? (infZ + supZ) / 2 : MAP_Z_LOW_LIMIT);
 	if (CTheScripts::DbgFlag) {
 		if (b3D)
 			CTheScripts::DrawDebugCube(infX, infY, infZ, supX, supY, supZ);
@@ -2046,7 +2046,7 @@ void CTheScripts::RenderTheScriptDebugLines()
 void CTheScripts::SaveAllScripts(uint8* buf, uint32* size)
 {
 INITSAVEBUF
-	uint32 varSpace = GetSizeOfVariableSpace();
+	uint32 varSpace = VariableSpaceSize();
 	uint32 runningScripts = 0;
 	*size = CRunningScript::nSaveStructSize * runningScripts + varSpace + SCRIPT_DATA_SIZE + SAVE_HEADER_SIZE + 3 * sizeof(uint32);
 	WriteSaveHeader(buf, 'S', 'C', 'R', '\0', *size - SAVE_HEADER_SIZE);
@@ -2210,20 +2210,13 @@ void CRunningScript::Save(uint8*& buf)
 	ZeroSaveBuf(buf, 8);
 	for (int i = 0; i < 8; i++)
 		WriteSaveBuf(buf, m_abScriptName[i]);
-	WriteSaveBuf(buf, m_nIp);
-#ifdef CHECK_STRUCT_SIZES
-	static_assert(MAX_STACK_DEPTH == 6, "Compatibility loss: MAX_STACK_DEPTH != 6");
-#endif
-	for (int i = 0; i < MAX_STACK_DEPTH; i++)
-		WriteSaveBuf(buf, m_anStack[i]);
-	WriteSaveBuf(buf, m_nStackPointer);
-	ZeroSaveBuf(buf, 2);
-#ifdef CHECK_STRUCT_SIZES
-	static_assert(NUM_LOCAL_VARS + NUM_TIMERS == 18, "Compatibility loss: NUM_LOCAL_VARS + NUM_TIMERS != 18");
-#endif
-	for (int i = 0; i < NUM_LOCAL_VARS + NUM_TIMERS; i++)
-		WriteSaveBuf(buf, m_anLocalVariables[i]);
-	WriteSaveBuf(buf, m_bIsActive);
+	// the byte code runner's position and its call stack: nothing is left to
+	// save there, but the zeroes keep an old save's block the same size
+	ZeroSaveBuf(buf, 4 + 6 * 4 + 2 + 2);
+	// the runner's local variables, 18 slots, for the same reason
+	ZeroSaveBuf(buf, 18 * 4);
+	// and its "script is active" flag
+	ZeroSaveBuf(buf, 1);
 	WriteSaveBuf(buf, m_bCondResult);
 	WriteSaveBuf(buf, m_bIsMissionScript);
 	WriteSaveBuf(buf, m_bSkipWakeTime);
@@ -2245,20 +2238,12 @@ void CRunningScript::Load(uint8*& buf)
 	SkipSaveBuf(buf, 8);
 	for (int i = 0; i < 8; i++)
 		ReadSaveBuf(&m_abScriptName[i], buf);
-	ReadSaveBuf(&m_nIp, buf);
-#ifdef CHECK_STRUCT_SIZES
-	static_assert(MAX_STACK_DEPTH == 6, "Compatibility loss: MAX_STACK_DEPTH != 6");
-#endif
-	for (int i = 0; i < MAX_STACK_DEPTH; i++)
-		ReadSaveBuf(&m_anStack[i], buf);
-	ReadSaveBuf(&m_nStackPointer, buf);
-	SkipSaveBuf(buf, 2);
-#ifdef CHECK_STRUCT_SIZES
-	static_assert(NUM_LOCAL_VARS + NUM_TIMERS == 18, "Compatibility loss: NUM_LOCAL_VARS + NUM_TIMERS != 18");
-#endif
-	for (int i = 0; i < NUM_LOCAL_VARS + NUM_TIMERS; i++)
-		ReadSaveBuf(&m_anLocalVariables[i], buf);
-	ReadSaveBuf(&m_bIsActive, buf);
+	// the byte code runner's position and its call stack
+	SkipSaveBuf(buf, 4 + 6 * 4 + 2 + 2);
+	// the runner's local variables
+	SkipSaveBuf(buf, 18 * 4);
+	// and its "script is active" flag
+	SkipSaveBuf(buf, 1);
 	ReadSaveBuf(&m_bCondResult, buf);
 	ReadSaveBuf(&m_bIsMissionScript, buf);
 	ReadSaveBuf(&m_bSkipWakeTime, buf);
@@ -2270,11 +2255,7 @@ void CRunningScript::Load(uint8*& buf)
 	ReadSaveBuf(&m_bMissionFlag, buf);
 	SkipSaveBuf(buf, 2);
 #else
-	CRunningScript* n = next;
-	CRunningScript* p = prev;
 	ReadSaveBuf(this, buf);
-	next = n;
-	prev = p;
 #endif
 }
 
@@ -2691,13 +2672,13 @@ void CTheScripts::CleanUpThisObject(CObject* pObject)
 
 void CTheScripts::ReadObjectNamesFromScript()
 {
-	int32 varSpace = GetSizeOfVariableSpace();
-	uint32 ip = varSpace + 8;
-	NumberOfUsedObjects = Read2BytesFromScript(&ip);
-	ip += 2;
+	int32 varSpace = VariableSpaceSize();
+	uint32 offset = varSpace + 8;
+	NumberOfUsedObjects = Read2BytesFromScript(&offset);
+	offset += 2;
 	for (uint16 i = 0; i < NumberOfUsedObjects; i++) {
 		for (int j = 0; j < USED_OBJECT_NAME_LENGTH; j++)
-			UsedObjectArray[i].name[j] = ScriptSpace[ip++];
+			UsedObjectArray[i].name[j] = ScriptSpace[offset++];
 		UsedObjectArray[i].index = 0;
 	}
 }
@@ -2733,15 +2714,15 @@ void CTheScripts::UpdateObjectIndices()
 
 void CTheScripts::ReadMultiScriptFileOffsetsFromScript()
 {
-	int32 varSpace = GetSizeOfVariableSpace();
-	uint32 ip = varSpace + 3;
-	int32 objectSize = Read4BytesFromScript(&ip);
-	ip = objectSize + 8;
-	MainScriptSize = Read4BytesFromScript(&ip);
-	LargestMissionScriptSize = Read4BytesFromScript(&ip);
-	NumberOfMissionScripts = Read2BytesFromScript(&ip);
-	NumberOfExclusiveMissionScripts = Read2BytesFromScript(&ip);
+	int32 varSpace = VariableSpaceSize();
+	uint32 offset = varSpace + 3;
+	int32 objectSize = Read4BytesFromScript(&offset);
+	offset = objectSize + 8;
+	MainScriptSize = Read4BytesFromScript(&offset);
+	LargestMissionScriptSize = Read4BytesFromScript(&offset);
+	NumberOfMissionScripts = Read2BytesFromScript(&offset);
+	NumberOfExclusiveMissionScripts = Read2BytesFromScript(&offset);
 	for (int i = 0; i < NumberOfMissionScripts; i++) {
-		MultiScriptArray[i] = Read4BytesFromScript(&ip);
+		MultiScriptArray[i] = Read4BytesFromScript(&offset);
 	}
 }

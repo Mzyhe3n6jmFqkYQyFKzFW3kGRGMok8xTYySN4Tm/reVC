@@ -127,7 +127,7 @@ COnscreenTimerEntry::Process()
 	if(m_nClockOffset == 0)
 		return;
 
-	int32* timerPtr = CTheScripts::GetPointerToScriptVariable(m_nClockOffset);
+	int32* timerPtr = CTheScripts::VariableSlot(m_nClockOffset);
 	int32 oldTime = *timerPtr;
 	if (m_bClockGoingDown) {
 		int32 newTime = oldTime - int32(CTimer::GetFrameDeltaInMilliseconds());
@@ -152,7 +152,7 @@ COnscreenTimerEntry::Process()
 void
 COnscreenTimerEntry::ProcessForDisplayClock()
 {
-	uint32 time = *CTheScripts::GetPointerToScriptVariable(m_nClockOffset);
+	uint32 time = *CTheScripts::VariableSlot(m_nClockOffset);
 	sprintf(m_aClockBuffer, "%02d:%02d", time / 1000 / 60 % 100,
 				   time / 1000 % 60);
 }
@@ -160,6 +160,6 @@ COnscreenTimerEntry::ProcessForDisplayClock()
 void
 COnscreenCounterEntry::ProcessForDisplayCounter()
 {
-	uint32 counter = *CTheScripts::GetPointerToScriptVariable(m_nCounterOffset);
+	uint32 counter = *CTheScripts::VariableSlot(m_nCounterOffset);
 	sprintf(m_aCounterBuffer, "%d", counter);
 }
