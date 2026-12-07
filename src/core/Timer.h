@@ -44,6 +44,9 @@ public:
 	// tick, which is right inside a tick but not for something drawn once per
 	// frame: at a high frame rate that would run several times too fast.
 	static float GetFrameDeltaInMilliseconds(void) { return m_fFrameDelta * 1000.0f; }
+	// The same, in the units GetTimeStep uses (a 30 Hz tick is 1.6667), for the
+	// per-frame counters that were written against a tick count.
+	static float GetFrameDeltaInTimeSteps(void) { return m_fFrameDelta * 50.0f; }
 	static const float &GetTimeStepNonClipped(void) { return ms_fTimeStepNonClipped; }
 	static float GetTimeStepNonClippedInSeconds(void) { return ms_fTimeStepNonClipped / 50.0f; }
 	static float GetTimeStepNonClippedInMilliseconds(void) { return ms_fTimeStepNonClipped / 50.0f * 1000.0f; }

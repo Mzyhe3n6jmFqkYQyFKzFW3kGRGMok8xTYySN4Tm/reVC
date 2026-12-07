@@ -678,6 +678,7 @@ C3dMarker::AddMarker(uint32 identifier, uint16 type, float fSize, uint8 r, uint8
 	m_fPulseFraction = pulseFraction;
 	m_nRotateRate = rotateRate;
 	m_nStartTime = CTimer::GetTimeInMilliseconds();
+	m_nRotationTime = m_nStartTime;
 	m_nType = type;
 	return m_pAtomic != nil;
 }
@@ -871,7 +872,14 @@ C3dMarkers::PlaceMarker(uint32 identifier, uint16 type, CVector &pos, float size
 		}
 		if (pMarker->m_nRotateRate != 0) {
 			CVector pos = pMarker->m_Matrix.GetPosition();
-			pMarker->m_Matrix.RotateZ(DEGTORAD(pMarker->m_nRotateRate * CTimer::GetTimeStep()));
+			// Placed once per drawn frame by the radar and once per logic tick
+			// by the script spheres, so the angle comes from the clock: an
+			// accumulator turned the mission rings eight times too fast at
+			// 240 fps. The rate is the original one, degrees per 30 Hz tick.
+			uint32 now = CTimer::GetTimeInMilliseconds();
+			uint32 since = now - pMarker->m_nRotationTime;
+			pMarker->m_nRotationTime = now;
+			pMarker->m_Matrix.RotateZ(DEGTORAD(pMarker->m_nRotateRate * 50.0f * (since / 1000.0f)));
 			pMarker->m_Matrix.GetPosition() = pos;
 		}
 		if (type == MARKERTYPE_ARROW)

@@ -1362,7 +1362,7 @@ void CHud::Draw()
 				// Appearently sliding text in here was abandoned very early, since this text is centered now.
 
 				if (BigMessageX[0] >= SCALE_AND_CENTER_X(620.0f)) {
-					BigMessageInUse[0] += CTimer::GetTimeStep();
+					BigMessageInUse[0] += CTimer::GetFrameDeltaInTimeSteps();
 
 					if (BigMessageInUse[0] >= 120.0f) {
 						BigMessageInUse[0] = 120.0f;
@@ -1613,7 +1613,7 @@ void CHud::DrawAfterFade()
 			CFont::SetScale(FrontEndMenuManager.m_PrefsLanguage == CMenuManager::LANGUAGE_AMERICAN ? SCREEN_SCALE_X(1.7f) : SCREEN_SCALE_X(1.5f), SCREEN_SCALE_Y(1.8f));
 
 			if (BigMessageX[1] >= SCREEN_SCALE_FROM_RIGHT(20.0f)) {
-				BigMessageInUse[1] += CTimer::GetTimeStep();
+				BigMessageInUse[1] += CTimer::GetFrameDeltaInTimeSteps();
 
 				if (BigMessageInUse[1] >= 120.0f) {
 					BigMessageInUse[1] = 120.0f;

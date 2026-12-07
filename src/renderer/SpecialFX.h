@@ -100,6 +100,7 @@ public:
 	uint16 m_nPulsePeriod;
 	int16 m_nRotateRate;
 	uint32 m_nStartTime;
+	uint32 m_nRotationTime;
 	float m_fPulseFraction;
 	float m_fStdSize;
 	float m_fSize;
