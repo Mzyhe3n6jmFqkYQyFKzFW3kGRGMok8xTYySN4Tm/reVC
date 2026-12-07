@@ -1,5 +1,5 @@
 # scm2lua: reads a GTA VC script (main.scm) and writes Lua that calls the
-# Cmd.* functions the engine registers.
+# cmd.* functions the engine registers.
 #
 #   python Utils/scm2lua.py data/main.scm > main.lua
 #   python Utils/scm2lua.py data/main.scm --dump        # the decoded commands
@@ -24,14 +24,14 @@
 # i.e. id, name, is a condition, inputs | results.
 #
 # The output is straight-line Lua with labels and goto, not a reconstruction of
-# the original if/while: an SCM jump becomes a jump, a condition becomes
+# the original if/while: an scm jump becomes a jump, a condition becomes
 # `if not (cond) then goto L end`. Locals become a Lua table (l); a global is a
 # slot in the game's variable space (core/scm.lua), because a mission has to see
 # what the main script put there.
 #
 # --sections writes every script in the file into one folder: the main script,
 # the missions in the table, and the threads the code starts by offset. A
-# START_NEW_SCRIPT or LAUNCH_MISSION becomes Script.start("missions/<file>"),
+# START_NEW_SCRIPT or LAUNCH_MISSION becomes script.start("missions/<file>"),
 # and a mission table index becomes the file at that offset.
 
 import argparse
@@ -164,21 +164,21 @@ def decode(data, start, end, opcodes):
                 args.append(arg)
 
         # A mission script is loaded at the mission area and its own labels are
-        # negative offsets from there (Script.cpp: SetIP(SIZE_MAIN_SCRIPT - t)),
+        # negative offsets from there (script.cpp: SetIP(SIZE_MAIN_SCRIPT - t)),
         # so a negative jump target is relative to the start of the section.
         if info.name in ("GOTO", "GOTO_IF_FALSE", "GOSUB") and args \
                 and args[0][0] == "int" and args[0][1] < 0:
             args[0] = ("int", start + abs(args[0][1]))
 
         # START_NEW_SCRIPT passes the new script's arguments as a list that
-        # ends with a zero type byte (Script.cpp reads it a byte at a time until
+        # ends with a zero type byte (script.cpp reads it a byte at a time until
         # ARGUMENT_END). GOSUB does not: it only jumps.
         if info.name == "START_NEW_SCRIPT":
             while at < end and data[at] != 0:
                 _, at = read_arg(data, at)
             at += 1
 
-        # results come after the inputs, as variable slots; Cmd.* returns them
+        # results come after the inputs, as variable slots; cmd.* returns them
         # instead, so only their names are kept
         outs = []
         for _ in info.outputs:
@@ -209,7 +209,7 @@ def arg_text(arg, expected):
         return '"%s"' % value.replace("\\", "\\\\").replace('"', '\\"')
     if kind == "global":
         # a slot is an int or the bits of a float, and the opcode says which
-        return "Scm.%s(%d)" % ("float" if expected == OP_FLOAT else "int", value)
+        return "scm.%s(%d)" % ("float" if expected == OP_FLOAT else "int", value)
     if kind == "local":
         return "l[%d]" % value
     if kind == "float" or expected == OP_FLOAT:
@@ -219,48 +219,48 @@ def arg_text(arg, expected):
 
 # The opcodes that are not engine calls at all: they are how the byte code
 # writes a variable, does arithmetic or compares. A Lua script writes those
-# directly, so they never reach Cmd.*.
+# directly, so they never reach cmd.*.
 ASSIGN = {
-    "SET_VAR_INT": "Scm.setInt(%d, %s)",
-    "SET_VAR_FLOAT": "Scm.setFloat(%d, %s)",
+    "SET_VAR_INT": "scm.setInt(%d, %s)",
+    "SET_VAR_FLOAT": "scm.setFloat(%d, %s)",
     "SET_LVAR_INT": "l[%d] = %s",
     "SET_LVAR_FLOAT": "l[%d] = %s",
     # the same assignment, with the slot spelled as a variable argument
-    "SET_VAR_INT_TO_CONSTANT": "Scm.setInt(%d, %s)",
-    "SET_VAR_FLOAT_TO_CONSTANT": "Scm.setFloat(%d, %s)",
+    "SET_VAR_INT_TO_CONSTANT": "scm.setInt(%d, %s)",
+    "SET_VAR_FLOAT_TO_CONSTANT": "scm.setFloat(%d, %s)",
     "SET_LVAR_INT_TO_CONSTANT": "l[%d] = %s",
     "SET_LVAR_FLOAT_TO_CONSTANT": "l[%d] = %s",
-    "ADD_VAL_TO_INT_VAR": "Scm.setInt(%d, Scm.int(%d) + %s)",
-    "ADD_VAL_TO_FLOAT_VAR": "Scm.setFloat(%d, Scm.float(%d) + %s)",
+    "ADD_VAL_TO_INT_VAR": "scm.setInt(%d, scm.int(%d) + %s)",
+    "ADD_VAL_TO_FLOAT_VAR": "scm.setFloat(%d, scm.float(%d) + %s)",
     "ADD_VAL_TO_INT_LVAR": "l[%d] = l[%d] + %s",
     "ADD_VAL_TO_FLOAT_LVAR": "l[%d] = l[%d] + %s",
-    "ADD_INT_VAR_TO_INT_VAR": "Scm.setInt(%d, Scm.int(%d) + %s)",
-    "ADD_FLOAT_VAR_TO_FLOAT_VAR": "Scm.setFloat(%d, Scm.float(%d) + %s)",
-    "ADD_TIMED_VAL_TO_FLOAT_VAR": "Scm.setFloat(%d, Scm.float(%d) + %s * Game.timeStep())",
-    "SUB_VAL_FROM_INT_VAR": "Scm.setInt(%d, Scm.int(%d) - %s)",
-    "SUB_VAL_FROM_FLOAT_VAR": "Scm.setFloat(%d, Scm.float(%d) - %s)",
+    "ADD_INT_VAR_TO_INT_VAR": "scm.setInt(%d, scm.int(%d) + %s)",
+    "ADD_FLOAT_VAR_TO_FLOAT_VAR": "scm.setFloat(%d, scm.float(%d) + %s)",
+    "ADD_TIMED_VAL_TO_FLOAT_VAR": "scm.setFloat(%d, scm.float(%d) + %s * Game.timeStep())",
+    "SUB_VAL_FROM_INT_VAR": "scm.setInt(%d, scm.int(%d) - %s)",
+    "SUB_VAL_FROM_FLOAT_VAR": "scm.setFloat(%d, scm.float(%d) - %s)",
     "SUB_VAL_FROM_INT_LVAR": "l[%d] = l[%d] - %s",
     "SUB_VAL_FROM_FLOAT_LVAR": "l[%d] = l[%d] - %s",
-    "SUB_INT_VAR_FROM_INT_VAR": "Scm.setInt(%d, Scm.int(%d) - %s)",
-    "SUB_FLOAT_VAR_FROM_FLOAT_VAR": "Scm.setFloat(%d, Scm.float(%d) - %s)",
-    "SUB_FLOAT_LVAR_FROM_FLOAT_VAR": "Scm.setFloat(%d, Scm.float(%d) - %s)",
-    "SUB_TIMED_VAL_FROM_FLOAT_VAR": "Scm.setFloat(%d, Scm.float(%d) - %s * Game.timeStep())",
-    "MULT_INT_VAR_BY_VAL": "Scm.setInt(%d, Scm.int(%d) * %s)",
-    "MULT_FLOAT_VAR_BY_VAL": "Scm.setFloat(%d, Scm.float(%d) * %s)",
+    "SUB_INT_VAR_FROM_INT_VAR": "scm.setInt(%d, scm.int(%d) - %s)",
+    "SUB_FLOAT_VAR_FROM_FLOAT_VAR": "scm.setFloat(%d, scm.float(%d) - %s)",
+    "SUB_FLOAT_LVAR_FROM_FLOAT_VAR": "scm.setFloat(%d, scm.float(%d) - %s)",
+    "SUB_TIMED_VAL_FROM_FLOAT_VAR": "scm.setFloat(%d, scm.float(%d) - %s * Game.timeStep())",
+    "MULT_INT_VAR_BY_VAL": "scm.setInt(%d, scm.int(%d) * %s)",
+    "MULT_FLOAT_VAR_BY_VAL": "scm.setFloat(%d, scm.float(%d) * %s)",
     "MULT_INT_LVAR_BY_VAL": "l[%d] = l[%d] * %s",
     "MULT_FLOAT_LVAR_BY_VAL": "l[%d] = l[%d] * %s",
-    "MULT_INT_VAR_BY_INT_VAR": "Scm.setInt(%d, Scm.int(%d) * %s)",
-    "MULT_FLOAT_VAR_BY_FLOAT_VAR": "Scm.setFloat(%d, Scm.float(%d) * %s)",
-    "DIV_INT_VAR_BY_VAL": "Scm.setInt(%d, Scm.int(%d) / %s)",
-    "DIV_FLOAT_VAR_BY_VAL": "Scm.setFloat(%d, Scm.float(%d) / %s)",
+    "MULT_INT_VAR_BY_INT_VAR": "scm.setInt(%d, scm.int(%d) * %s)",
+    "MULT_FLOAT_VAR_BY_FLOAT_VAR": "scm.setFloat(%d, scm.float(%d) * %s)",
+    "DIV_INT_VAR_BY_VAL": "scm.setInt(%d, scm.int(%d) / %s)",
+    "DIV_FLOAT_VAR_BY_VAL": "scm.setFloat(%d, scm.float(%d) / %s)",
     "DIV_INT_LVAR_BY_VAL": "l[%d] = l[%d] / %s",
     "DIV_FLOAT_LVAR_BY_VAL": "l[%d] = l[%d] / %s",
-    "DIV_INT_VAR_BY_INT_VAR": "Scm.setInt(%d, Scm.int(%d) / %s)",
-    "DIV_FLOAT_VAR_BY_FLOAT_VAR": "Scm.setFloat(%d, Scm.float(%d) / %s)",
+    "DIV_INT_VAR_BY_INT_VAR": "scm.setInt(%d, scm.int(%d) / %s)",
+    "DIV_FLOAT_VAR_BY_FLOAT_VAR": "scm.setFloat(%d, scm.float(%d) / %s)",
     "DIV_FLOAT_LVAR_BY_FLOAT_VAR": "l[%d] = l[%d] / %s",
     # cset: the value changes type on the way into the slot
-    "CSET_VAR_INT_TO_VAR_FLOAT": "Scm.setInt(%d, %s)",
-    "CSET_VAR_FLOAT_TO_VAR_INT": "Scm.setFloat(%d, %s)",
+    "CSET_VAR_INT_TO_VAR_FLOAT": "scm.setInt(%d, %s)",
+    "CSET_VAR_FLOAT_TO_VAR_INT": "scm.setFloat(%d, %s)",
 }
 
 COMPARE = {
@@ -285,7 +285,7 @@ NUMBER_COMPARE_NAME = re.compile(
     r"IS_NUMBER_(GREATER_THAN|GREATER_OR_EQUAL_TO)_(INT|FLOAT)_(VAR|LVAR)$")
 
 # The byte code spells the variable slot itself as the first argument for these
-# (the on-screen timer and counter commands). A Cmd call passes the slot number,
+# (the on-screen timer and counter commands). A cmd call passes the slot number,
 # not the value the slot holds.
 SLOT_FIRST = frozenset((
     "DISPLAY_ONSCREEN_TIMER",
@@ -305,21 +305,21 @@ def variable(kind, value, is_float=False):
     """Read a variable slot: the game space for a global, a Lua table locally."""
     if kind == "local":
         return "l[%d]" % value
-    return "Scm.%s(%d)" % ("float" if is_float else "int", value)
+    return "scm.%s(%d)" % ("float" if is_float else "int", value)
 
 
 def variable_set(kind, value, is_float=False):
     """Start of a write to a slot; the caller adds the value and the bracket."""
     if kind == "local":
         return "l[%d] = " % value
-    return "Scm.%s(%d, " % ("setFloat" if is_float else "setInt", value) + "%s)"
+    return "scm.%s(%d, " % ("setFloat" if is_float else "setInt", value) + "%s)"
 
 
 def write_slot(kind, index, is_float, value):
     """A command's result going into its slot: a local, or the shared space."""
     if kind == "local":
         return "l[%d] = %s" % (index, value)
-    return "Scm.%s(%d, %s)" % ("setFloat" if is_float else "setInt", index, value)
+    return "scm.%s(%d, %s)" % ("setFloat" if is_float else "setInt", index, value)
 
 
 def compare(info, args):
@@ -459,7 +459,7 @@ def emit_block(commands, index_of, start, end, out, name,
         return args
 
     def call_text(command, info):
-        return "Cmd.%s(%s)" % (info.name, ", ".join(args_text(command, info)))
+        return "cmd.%s(%s)" % (info.name, ", ".join(args_text(command, info)))
 
     def condition_text(command, info):
         expr = compare(info, command["args"]) or call_text(command, info)
@@ -585,7 +585,7 @@ def emit_block(commands, index_of, start, end, out, name,
             # the argument is an index into the mission table, not an offset
             index = command["args"][0][1]
             if 0 <= index < len(_missions) and _missions[index] in _sections:
-                out.append('Script.startMission("missions/%s")' % _sections[_missions[index]])
+                out.append('script.startMission("missions/%s")' % _sections[_missions[index]])
             else:
                 out.append("-- LAUNCH MISSION %d: no such mission" % index)
             continue
@@ -596,7 +596,7 @@ def emit_block(commands, index_of, start, end, out, name,
                 # every section is written under scripts/missions/; LAUNCH_MISSION
                 # starts a mission script, START_NEW_SCRIPT an ordinary one
                 starter = "startMission" if info.name == "LAUNCH_MISSION" else "start"
-                out.append('Script.%s("missions/%s")' % (starter, _sections[target]))
+                out.append('script.%s("missions/%s")' % (starter, _sections[target]))
             else:
                 out.append("-- %s %d: not a section of this file" % (info.name, target))
             continue
@@ -610,7 +610,7 @@ def emit_block(commands, index_of, start, end, out, name,
             if dest[0] == "local":
                 out.append("l[%d] = %s" % (dest[1], src))
             else:
-                out.append("Scm.%s(%d, %s)" % (
+                out.append("scm.%s(%d, %s)" % (
                     "setFloat" if is_float else "setInt", dest[1], src))
             continue
 
@@ -631,7 +631,7 @@ def emit_block(commands, index_of, start, end, out, name,
             continue
 
         # The random opcodes write their result through a variable slot the
-        # engine reads from the byte code, which a Cmd call does not have; the
+        # engine reads from the byte code, which a cmd call does not have; the
         # table says they return it, so the slot is filled from the result.
         if info.name in ("GENERATE_RANDOM_INT", "GENERATE_RANDOM_FLOAT"):
             if command["outs"]:
@@ -668,10 +668,10 @@ _missions = []	# the mission table (an index, not an offset), in order
 def emit(commands, index_of, start, end, name, sections=None, missions=None):
     out = []
     out.append("-- %s, converted from a .scm by Utils/scm2lua.py" % name)
-    out.append("-- every command is a Cmd.* call; labels are the original jumps")
-    out.append("-- Scm is the variable space shared by every converted script")
+    out.append("-- every command is a cmd.* call; labels are the original jumps")
+    out.append("-- scm is the variable space shared by every converted script")
     out.append("-- (scripts/core/scm.lua); locals stay private to this file")
-    out.append("local Scm = require(\"core.scm\")")
+    out.append("local scm = require(\"core.scm\")")
     out.append("local l = require(\"core.locals\").new()   -- script locals, 16/17 are TIMERA/TIMERB")
     out.append("")
     out.append("::Lstart::")

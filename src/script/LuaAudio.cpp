@@ -112,5 +112,5 @@ OpenAudioAPI(lua_State *L)
 
 	lua_newtable(L);
 	luaL_setfuncs(L, functions, 0);
-	lua_setglobal(L, "Audio");
+	lua_setglobal(L, "audio");
 }

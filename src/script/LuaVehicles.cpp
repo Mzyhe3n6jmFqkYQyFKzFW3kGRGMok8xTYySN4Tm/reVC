@@ -134,5 +134,5 @@ OpenVehiclesAPI(lua_State *L)
 
 	lua_newtable(L);
 	luaL_setfuncs(L, functions, 0);
-	lua_setglobal(L, "Vehicles");
+	lua_setglobal(L, "vehicles");
 }

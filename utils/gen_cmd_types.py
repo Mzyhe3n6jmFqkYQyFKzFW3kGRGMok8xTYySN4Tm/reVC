@@ -1,6 +1,6 @@
-"""Generate LuaLS annotations for Cmd from the opcode table.
+"""Generate LuaLS annotations for cmd from the opcode table.
 
-The converted scripts call Cmd.NAME(...) for every opcode, and the table says
+The converted scripts call cmd.NAME(...) for every opcode, and the table says
 what each argument is: int, float, string (a text key), and what the command
 answers. That is exactly what a ---@param/---@return line needs, so it is
 generated once instead of written by hand 1457 times.
@@ -45,11 +45,11 @@ def main():
         "-- One function per script command. A condition answers a boolean, the",
         "-- rest answer whatever the command produces.",
         "",
-        "---@class CmdImpl",
-        "CmdImpl = {}",
+        "---@class cmdImpl",
+        "cmdImpl = {}",
         "",
-        "---@class Cmd : CmdImpl",
-        "Cmd = {}",
+        "---@class cmd : cmdImpl",
+        "cmd = {}",
         "",
     ]
 
@@ -71,7 +71,7 @@ def main():
             lines.append("---@return boolean")
         out.append("-- %s" % name)
         out.extend(lines)
-        out.append("function Cmd.%s(%s) end" % (name, ", ".join(args)))
+        out.append("function cmd.%s(%s) end" % (name, ", ".join(args)))
         out.append("")
 
     print("\n".join(out))

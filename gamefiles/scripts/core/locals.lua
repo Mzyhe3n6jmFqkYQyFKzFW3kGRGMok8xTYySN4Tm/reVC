@@ -17,16 +17,16 @@ local LOCAL_COUNT = 16
 function Locals.new()
     return setmetatable({}, {
         __index = function(_, key)
-            if key == TIMER_A then return Script.timer(0) end
-            if key == TIMER_B then return Script.timer(1) end
+            if key == TIMER_A then return script.timer(0) end
+            if key == TIMER_B then return script.timer(1) end
             if type(key) == "number" and key >= 0 and key < LOCAL_COUNT then return 0 end
             return nil
         end,
         __newindex = function(table, key, value)
             if key == TIMER_A then
-                Script.setTimer(0, value)
+                script.setTimer(0, value)
             elseif key == TIMER_B then
-                Script.setTimer(1, value)
+                script.setTimer(1, value)
             else
                 rawset(table, key, value)
             end

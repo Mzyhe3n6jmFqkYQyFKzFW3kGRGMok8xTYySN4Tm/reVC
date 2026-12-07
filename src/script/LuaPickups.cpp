@@ -120,5 +120,5 @@ OpenPickupsAPI(lua_State *L)
 
 	lua_newtable(L);
 	luaL_setfuncs(L, functions, 0);
-	lua_setglobal(L, "Pickups");
+	lua_setglobal(L, "pickups");
 }

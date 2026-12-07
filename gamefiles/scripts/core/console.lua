@@ -59,7 +59,7 @@ function Console._complete(line)
         names = Console.order
     elseif #words == 1 and words[1] == "story" then
         names = {}
-        for _, story in ipairs(Game.stories()) do
+        for _, story in ipairs(game.stories()) do
             names[#names + 1] = story.name
         end
     else
@@ -107,7 +107,7 @@ Console.register("lua", "lua <code> - run a line of Lua", function(arg)
         print("lua: give it some code, e.g. lua 1+2")
         return
     end
-    local result = Game.eval(arg)
+    local result = game.eval(arg)
     if result ~= "" then
         print("< " .. result)
     end
@@ -121,24 +121,24 @@ Console.register("help", "help - list these commands", function()
 end)
 
 Console.register("clear", "clear - empty the console", function()
-    Game.clearConsole()
+    game.clearConsole()
 end)
 
 Console.register("scripts", "scripts [reload] - list the scripts, or reload them", function(arg)
     if arg == "reload" then
-        Game.reloadScripts()
+        game.reloadScripts()
         print("scripts reloaded")
         return
     end
-    for _, info in ipairs(Game.scripts()) do
-        local mark = (info.kind == "story" and info.name ~= Game.selectedStory()) and " (not selected)" or ""
+    for _, info in ipairs(game.scripts()) do
+        local mark = (info.kind == "story" and info.name ~= game.selectedStory()) and " (not selected)" or ""
         print(string.format("  %-16s %-8s %s%s", info.name, info.kind, info.path, mark))
     end
 end)
 
 Console.register("stories", "stories - list the story scripts", function()
-    for _, story in ipairs(Game.stories()) do
-        local mark = story.name == Game.selectedStory() and " *" or ""
+    for _, story in ipairs(game.stories()) do
+        local mark = story.name == game.selectedStory() and " *" or ""
         print(string.format("  %-16s %s%s", story.name, story.title, mark))
     end
 end)
@@ -148,7 +148,7 @@ Console.register("story", "story <name> - start a story script", function(arg)
         print("story: name one, see `stories`")
         return
     end
-    if Game.startStory(arg) then
+    if game.startStory(arg) then
         print("story: started", arg)
     else
         print("story: no story called", arg)

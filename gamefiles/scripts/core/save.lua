@@ -6,15 +6,15 @@
 -- The save file: one Lua table, turned into bytes by core/serialize and
 -- written by the engine.
 --
---   Save.write(slot)   -- 0..99, saves/slot<N>.vsav
---   Save.read(slot)    -- true when a save was there and was read
---   Save.exists(slot)
---   Save.remove(slot)
+--   save.write(slot)   -- 0..99, saves/slot<N>.vsav
+--   save.read(slot)    -- true when a save was there and was read
+--   save.exists(slot)
+--   save.remove(slot)
 --
 -- A save is a set of sections, each registered by the thing that owns the
 -- data:
 --
---   Save.register("story", function() return { phase = Story.phase } end,
+--   save.register("story", function() return { phase = Story.phase } end,
 --                           function(data) Story.phase = data.phase end)
 --
 -- What is stored is the state, never the code: a mission is an id, not a line
@@ -24,12 +24,12 @@
 -- The old format and its files (GTAVCsf*.b) are not read or written at all.
 local Serialize = require("core.serialize")
 
-local Save = Save
-local rawWrite, rawRead = Save.write, Save.read
-local rawExists, rawRemove = Save.exists, Save.remove
+local save = save
+local rawWrite, rawRead = save.write, save.read
+local rawExists, rawRemove = save.exists, save.remove
 
-Save.version = 1
-Save.format = "revc-save"
+save.version = 1
+save.format = "revc-save"
 
 ---@type table<string, SaveSection>
 local sections = {}
@@ -41,7 +41,7 @@ local order = {}
 ---@param name string
 ---@param get fun(): table|nil
 ---@param set fun(data: table)
-function Save.register(name, get, set)
+function save.register(name, get, set)
     if sections[name] == nil then
         order[#order + 1] = name
     end
@@ -50,10 +50,10 @@ end
 
 --- Everything the registered sections want kept, as one table.
 ---@return table
-function Save.snapshot()
+function save.snapshot()
     local data = {
-        format = Save.format,
-        version = Save.version,
+        format = save.format,
+        version = save.version,
         sections = {},
     }
     for _, name in ipairs(order) do
@@ -71,11 +71,11 @@ end
 --- Restores every section the save holds. A section the save does not have is
 --- left alone, so an older save still loads after a new system is added.
 ---@param data table
-function Save.restore(data)
-    if type(data) ~= "table" or data.format ~= Save.format then
+function save.restore(data)
+    if type(data) ~= "table" or data.format ~= save.format then
         return false, "not a save of this game"
     end
-    if type(data.version) ~= "number" or data.version > Save.version then
+    if type(data.version) ~= "number" or data.version > save.version then
         return false, "a newer save than this build"
     end
     for _, name in ipairs(order) do
@@ -94,15 +94,15 @@ end
 --- Writes the current state to a slot.
 ---@param slot integer
 ---@return boolean ok
-function Save.write(slot)
-    local bytes = Serialize.encode(Save.snapshot())
+function save.write(slot)
+    local bytes = Serialize.encode(save.snapshot())
     return rawWrite(slot, bytes)
 end
 
 --- Reads a slot and restores it.
 ---@param slot integer
 ---@return boolean ok
-function Save.read(slot)
+function save.read(slot)
     local bytes = rawRead(slot)
     if bytes == nil then
         return false
@@ -112,61 +112,61 @@ function Save.read(slot)
         print("save: " .. tostring(err))
         return false
     end
-    return Save.restore(data)
+    return save.restore(data)
 end
 
 ---@param slot integer
 ---@return boolean
-function Save.exists(slot)
+function save.exists(slot)
     return rawExists(slot)
 end
 
 ---@param slot integer
 ---@return boolean
-function Save.remove(slot)
+function save.remove(slot)
     return rawRemove(slot)
 end
 
 -- The state of the world as Lua can see it. The pools (vehicles, peds,
 -- objects) are not here yet: they are the engine's, and will be written as
 -- named records in a section of their own.
-Save.register("player", function()
-    local x, y, z = Cmd.GET_PLAYER_COORDINATES(0)
+save.register("player", function()
+    local x, y, z = cmd.GET_PLAYER_COORDINATES(0)
     return {
         position = { x, y, z },
-        health = Cmd.GET_PLAYER_HEALTH(0),
-        money = Cmd.STORE_SCORE(0),
+        health = cmd.GET_PLAYER_HEALTH(0),
+        money = cmd.STORE_SCORE(0),
     }
 end, function(data)
-    if not Cmd.IS_PLAYER_PLAYING(0) then
+    if not cmd.IS_PLAYER_PLAYING(0) then
         return
     end
     if data.position ~= nil then
-        Cmd.SET_PLAYER_COORDINATES(0, data.position[1], data.position[2], data.position[3])
+        cmd.SET_PLAYER_COORDINATES(0, data.position[1], data.position[2], data.position[3])
     end
     if data.health ~= nil then
-        Cmd.SET_PLAYER_HEALTH(0, data.health)
+        cmd.SET_PLAYER_HEALTH(0, data.health)
     end
     if data.money ~= nil then
-        Cmd.ADD_SCORE(0, data.money - Cmd.STORE_SCORE(0))
+        cmd.ADD_SCORE(0, data.money - cmd.STORE_SCORE(0))
     end
 end)
 
-Save.register("clock", function()
-    local hours, minutes = Game.getClock()
-    return { hours = hours, minutes = minutes, weather = Game.weather() }
+save.register("clock", function()
+    local hours, minutes = game.getClock()
+    return { hours = hours, minutes = minutes, weather = game.weather() }
 end, function(data)
     if data.hours ~= nil then
-        Game.setClock(data.hours, data.minutes or 0)
+        game.setClock(data.hours, data.minutes or 0)
     end
 end)
 
 -- Story progress: ids and flags, never code.
-Save.story = Save.story or { phase = "free", mission = nil, completed = {}, money = 0 }
-Save.register("story", function()
-    return Save.story
+save.story = save.story or { phase = "free", mission = nil, completed = {}, money = 0 }
+save.register("story", function()
+    return save.story
 end, function(data)
-    Save.story = data
+    save.story = data
 end)
 
-return Save
+return save

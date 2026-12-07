@@ -111,12 +111,12 @@ l_game_fired(lua_State *L)
 void
 OpenHooksAPI(lua_State *L)
 {
-	lua_getglobal(L, "Game");
+	lua_getglobal(L, "game");
 	if(!lua_istable(L, -1)){
 		lua_pop(L, 1);
 		lua_newtable(L);
 		lua_pushvalue(L, -1);
-		lua_setglobal(L, "Game");
+		lua_setglobal(L, "game");
 	}
 	lua_pushcfunction(L, l_game_on);	lua_setfield(L, -2, "on");
 	lua_pushcfunction(L, l_game_off);	lua_setfield(L, -2, "off");

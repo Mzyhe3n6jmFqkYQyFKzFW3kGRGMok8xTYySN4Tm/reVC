@@ -107,12 +107,12 @@ OpenScriptAPI(lua_State *L)
 	};
 
 	// Script.start already exists (LuaAPI.cpp), so this adds to that table
-	lua_getglobal(L, "Script");
+	lua_getglobal(L, "script");
 	if(!lua_istable(L, -1)){
 		lua_pop(L, 1);
 		lua_newtable(L);
 		lua_pushvalue(L, -1);
-		lua_setglobal(L, "Script");
+		lua_setglobal(L, "script");
 	}
 	luaL_setfuncs(L, functions, 0);
 	lua_pop(L, 1);

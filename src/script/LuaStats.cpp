@@ -223,5 +223,5 @@ OpenStatsAPI(lua_State *L)
 
 	lua_newtable(L);
 	luaL_setfuncs(L, functions, 0);
-	lua_setglobal(L, "Stats");
+	lua_setglobal(L, "stats");
 }

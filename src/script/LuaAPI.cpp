@@ -779,7 +779,7 @@ OpenGameAPI(lua_State *L)
 	lua_newtable(L);	// Script
 	lua_pushcfunction(L, l_script_start); lua_setfield(L, -2, "start");
 	lua_pushcfunction(L, l_script_startmission); lua_setfield(L, -2, "startMission");
-	lua_setglobal(L, "Script");
+	lua_setglobal(L, "script");
 
 	// the rest of Script (spheres, clearSpace) adds to that table
 	OpenScriptAPI(L);
@@ -795,7 +795,7 @@ OpenGameAPI(lua_State *L)
 	lua_setfield(L, -2, "streaming");
 	#undef REG
 
-	lua_setglobal(L, "Game");
+	lua_setglobal(L, "game");
 
 	// wait(ms) gives the frame back to the game; the scheduler resumes the
 	// script after that many milliseconds of game time

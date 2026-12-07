@@ -139,5 +139,5 @@ OpenRadarAPI(lua_State *L)
 	lua_pushinteger(L, BLIP_DISPLAY_BLIP_ONLY); lua_setfield(L, -2, "blipOnly");
 	lua_pushinteger(L, BLIP_DISPLAY_MARKER_ONLY); lua_setfield(L, -2, "markerOnly");
 
-	lua_setglobal(L, "Radar");
+	lua_setglobal(L, "radar");
 }

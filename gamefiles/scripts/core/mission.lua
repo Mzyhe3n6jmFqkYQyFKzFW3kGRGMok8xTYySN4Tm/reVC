@@ -15,7 +15,7 @@
 ---@field body fun(m: MissionContext) the mission, top to bottom
 ---@field fail? fun(m: MissionContext): string|nil returns a reason to fail
 
--- Missions written in Lua.
+-- missions written in Lua.
 --
 -- A mission is one function that runs in its own script thread, so it may wait
 -- wherever it likes, and reads top to bottom the way the mission plays:
@@ -39,7 +39,7 @@
 -- opcodes and a loop:
 --
 --   * declares the engine's on-a-mission flag and sets it, so what the mission
---     creates is mission cleanup's business and `Missions.onMission()` is true;
+--     creates is mission cleanup's business and `missions.onMission()` is true;
 --   * every wait re-checks the fail conditions, so a dead player fails the
 --     mission without every mission writing that check;
 --   * a pass pays, plays the tune, shows the passed screen and finishes; a
@@ -47,9 +47,9 @@
 --   * MISSION_HAS_FINISHED runs in this one place, so the entities go.
 --
 -- The block is a coroutine, so anything that waits (Dialogue.line, m:waitUntil,
--- Playback.fade) is a plain call and the next statement happens after it.
+-- playback.fade) is a plain call and the next statement happens after it.
 
-local Scm = require("core.scm")
+local scm = require("core.scm")
 
 local Mission = {}
 
@@ -76,7 +76,7 @@ Ctx.__index = Ctx
 
 ---@return integer milliseconds, the game clock
 function Ctx:now()
-    return Cmd.GET_GAME_TIMER()
+    return cmd.GET_GAME_TIMER()
 end
 
 ---@param ms integer
@@ -108,7 +108,7 @@ end
 
 -- Called after every wait, and by the runner at the end.
 function Ctx:check()
-    if not Cmd.IS_PLAYER_PLAYING(0) then
+    if not cmd.IS_PLAYER_PLAYING(0) then
         self:fail("the player is not playing")
     end
     local fail = self.def.fail
@@ -122,12 +122,12 @@ end
 
 ---@param key string text key
 function Ctx:help(key)
-    Cmd.PRINT_HELP(key)
+    cmd.PRINT_HELP(key)
 end
 
 ---@param amount integer
 function Ctx:money(amount)
-    Cmd.ADD_SCORE(0, amount)
+    cmd.ADD_SCORE(0, amount)
 end
 
 ---@param x number
@@ -136,13 +136,13 @@ end
 ---@return integer blip
 function Ctx:blip(x, y, z)
     self:clearBlip()
-    self.blipHandle = Radar.addCoord(x, y, z)
+    self.blipHandle = radar.addCoord(x, y, z)
     return self.blipHandle
 end
 
 function Ctx:clearBlip()
     if self.blipHandle ~= nil then
-        Radar.remove(self.blipHandle)
+        radar.remove(self.blipHandle)
         self.blipHandle = nil
     end
 end
@@ -168,7 +168,7 @@ end
 ---@param radius number
 ---@return boolean
 function Ctx:playerInArea(x, y, z, radius)
-    local px, py, pz = Cmd.GET_PLAYER_COORDINATES(0)
+    local px, py, pz = cmd.GET_PLAYER_COORDINATES(0)
     local dx, dy, dz = px - x, py - y, pz - z
     return dx * dx + dy * dy + dz * dz <= radius * radius
 end
@@ -180,9 +180,9 @@ function Ctx:passed()
     self.didPass = true
     if def.money ~= nil and def.money > 0 then
         self:money(def.money)
-        Cmd.PRINT_WITH_NUMBER_BIG(def.passText or "M_PASS", def.money, 5000, 1)
+        cmd.PRINT_WITH_NUMBER_BIG(def.passText or "M_PASS", def.money, 5000, 1)
     else
-        Cmd.REGISTER_MISSION_PASSED(def.passText or "M_PASS")
+        cmd.REGISTER_MISSION_PASSED(def.passText or "M_PASS")
     end
 end
 
@@ -202,31 +202,31 @@ function Mission.run(def)
     }, Ctx)
 
     current = ctx
-    Cmd.DECLARE_MISSION_FLAG(Mission.flagSlot)
-    Scm.setInt(Mission.flagSlot, 1)
+    cmd.DECLARE_MISSION_FLAG(Mission.flagSlot)
+    scm.setInt(Mission.flagSlot, 1)
 
     local ok, err = pcall(def.body, ctx)
 
     if ok and ctx.didPass then
-        Cmd.PLAY_MISSION_PASSED_TUNE(0)
+        cmd.PLAY_MISSION_PASSED_TUNE(0)
     elseif not ok then
         if type(err) == "table" and err.failed then
-            Cmd.PRINT_BIG(def.failText or "M_FAIL", 4000, 1)
-            Cmd.FAIL_CURRENT_MISSION()
+            cmd.PRINT_BIG(def.failText or "M_FAIL", 4000, 1)
+            cmd.FAIL_CURRENT_MISSION()
             print("mission " .. def.id .. " failed: " .. tostring(err.reason))
         else
             -- a mistake in the mission itself: say so, and fail it rather than
             -- leaving the game on a mission that will never end
             print("mission " .. def.id .. " stopped: " .. tostring(err))
-            Cmd.PRINT_BIG(def.failText or "M_FAIL", 4000, 1)
-            Cmd.FAIL_CURRENT_MISSION()
+            cmd.PRINT_BIG(def.failText or "M_FAIL", 4000, 1)
+            cmd.FAIL_CURRENT_MISSION()
         end
     end
 
     ctx:clearBlip()
-    Scm.setInt(Mission.flagSlot, 0)
+    scm.setInt(Mission.flagSlot, 0)
     current = nil
-    Cmd.MISSION_HAS_FINISHED()
+    cmd.MISSION_HAS_FINISHED()
 end
 
 return Mission

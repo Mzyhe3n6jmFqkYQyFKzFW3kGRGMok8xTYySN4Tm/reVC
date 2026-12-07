@@ -1,4 +1,4 @@
--- The dialogue of a cutscene, as Lua on top of Audio, Messages and Playback.
+-- The dialogue of a cutscene, as Lua on top of audio, messages and playback.
 --
 -- A mission used to say a line with three opcodes and two waits:
 --
@@ -24,33 +24,33 @@ local DEFAULT_TIME = 10000
 -- `time` is how long the subtitle may stay up when the sound is shorter.
 function Dialogue.line(key, slot, time)
     slot = slot or 0
-    Messages.printJump(key, time or DEFAULT_TIME, 1)
-    Audio.play(slot)
-    while not Audio.finished(slot) do
+    messages.printJump(key, time or DEFAULT_TIME, 1)
+    audio.play(slot)
+    while not audio.finished(slot) do
         wait(0)
     end
-    Messages.clearPrint(key)
+    messages.clearPrint(key)
 end
 
 -- Load a line into a slot without playing it yet, so a cutscene can get the
 -- streaming out of the way while the previous line is still playing.
 function Dialogue.load(key, slot)
-    Audio.preload(slot or 0, key)
+    audio.preload(slot or 0, key)
 end
 
 function Dialogue.ready(slot)
-    return Audio.loaded(slot or 0)
+    return audio.loaded(slot or 0)
 end
 
 -- Fade out to black, do something, fade back in.
 function Dialogue.duringFadeOut(ms, fn)
-    Playback.fade(ms, 0)
-    while Playback.fading() do
+    playback.fade(ms, 0)
+    while playback.fading() do
         wait(0)
     end
     fn()
-    Playback.fade(ms, 1)
-    while Playback.fading() do
+    playback.fade(ms, 1)
+    while playback.fading() do
         wait(0)
     end
 end
