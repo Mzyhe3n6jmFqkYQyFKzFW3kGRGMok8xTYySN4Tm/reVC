@@ -451,9 +451,74 @@ def emit_block(commands, index_of, start, end, out, name,
 
     pending = []
 
+    def args_text(command, info):
+        args = [arg_text(a, info.inputs[k] if k < len(info.inputs) else OP_INT)
+                for k, a in enumerate(command["args"])]
+        if info.name in SLOT_FIRST and command["args"]:
+            args[0] = str(command["args"][0][1])
+        return args
+
+    def call_text(command, info):
+        return "Cmd.%s(%s)" % (info.name, ", ".join(args_text(command, info)))
+
+    def condition_text(command, info):
+        expr = compare(info, command["args"]) or call_text(command, info)
+        if command["negate"]:
+            expr = "not (%s)" % expr
+        return expr
+
+    # ANDOR comes before the conditions it combines, not after them: the count
+    # is how many conditions follow (1..8 = and, 21..28 = or, 0 = a single
+    # condition). Read the whole group here, so the conditions are written as
+    # one Lua expression instead of being dropped or taken one at a time.
+    group_of = {}
+    members = set()
+
+    def parse_condition(i):
+        command = commands[i]
+        info = command["info"]
+        if info is None:
+            return "true", i + 1
+        if command["opcode"] == ANDOR:
+            # The count is how many conditions follow, minus one: the engine
+            # starts at the value, then counts down to 1 on the last one.
+            count = command["args"][0][1] if command["args"] else 0
+            if 1 <= count <= 8:
+                joiner, n = " and ", count + 1
+            elif 21 <= count <= 28:
+                joiner, n = " or ", count - 19
+            else:
+                return "true", i + 1
+            parts = []
+            j = i + 1
+            for _ in range(n):
+                if j >= end or commands[j]["info"] is None:
+                    break
+                if not commands[j]["info"].cond and commands[j]["opcode"] != ANDOR:
+                    break
+                expr, j = parse_condition(j)
+                parts.append(expr)
+            if not parts:
+                return "true", i + 1
+            members.update(range(i + 1, j))
+            group_of[i] = "(" + joiner.join(parts) + ")"
+            return group_of[i], j
+        if info.cond:
+            return condition_text(command, info), i + 1
+        return "true", i + 1
+
+    i = start
+    while i < end:
+        if commands[i]["opcode"] == ANDOR and i not in members:
+            i = parse_condition(i)[1]
+            continue
+        i += 1
+
     for i in range(start, end):
         command = commands[i]
         info = command["info"]
+        if i in members:
+            continue
         if info is None:
             out.append("-- unknown opcode %d at %d" % (command["opcode"], command["offset"]))
             break
@@ -462,11 +527,7 @@ def emit_block(commands, index_of, start, end, out, name,
             out.append("")
             out.append("::%s::" % label(command["offset"]))
 
-        args = [arg_text(a, info.inputs[k] if k < len(info.inputs) else OP_INT)
-                for k, a in enumerate(command["args"])]
-        if info.name in SLOT_FIRST and command["args"]:
-            args[0] = str(command["args"][0][1])
-        call = "Cmd.%s(%s)" % (info.name, ", ".join(args))
+        call = call_text(command, info)
 
         if command["opcode"] == GOTO:
             out.append("goto %s" % label(command["args"][0][1]))
@@ -478,18 +539,9 @@ def emit_block(commands, index_of, start, end, out, name,
             continue
 
         if command["opcode"] == ANDOR:
-            count = command["args"][0][1] if command["args"] else 0
-            if 1 <= count <= 8:
-                joined = " and "
-            elif 21 <= count <= 28:
-                joined = " or "
-                count -= 20
-            else:
-                out.append("-- ANDOR %d" % count)
-                continue
-            taken = pending[-count:] if count <= len(pending) else pending[:]
-            del pending[len(pending) - count if count <= len(pending) else 0:]
-            pending.append("(" + joined.join(taken) + ")")
+            expr = group_of.get(i)
+            if expr is not None:
+                pending.append(expr)
             continue
 
         if info.name == "RETURN":
@@ -590,10 +642,7 @@ def emit_block(commands, index_of, start, end, out, name,
             continue
 
         if info.cond:
-            expr = compare(info, command["args"]) or call
-            if command["negate"]:
-                expr = "not (%s)" % expr
-            pending.append(expr)
+            pending.append(condition_text(command, info))
             continue
 
         if info.outputs:
