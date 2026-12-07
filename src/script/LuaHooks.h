@@ -10,13 +10,19 @@ struct lua_State;
 //
 // The engine sends "boot" (the state is up, the world is not) and "init" (the
 // world is ready and the story is starting); a script can emit its own.
-// A hook is not a call made from the event: it starts as its own script thread,
-// so it can wait, and one hook that runs long does not hold the others. A
-// hook registered after its event has already happened runs at once, which is
+// A hook is usually not a call made from the event: it starts as its own script
+// thread, so it can wait, and one hook that runs long does not hold the others.
+// A hook registered after its event has already happened runs at once, which is
 // what lets a script loaded at any time still see the start of the game.
+//
+// The events whose moment would be gone by the time a thread started are
+// synchronous: "menuOpen", "menuClose" and "savePoint" run the hook inside the
+// engine call that emits them, because the game is paused (or the screen is
+// up) until the event is over. Such a hook cannot wait.
 void OpenHooksAPI(lua_State *L);
 
-// Starts every function registered for the event, as script threads.
+// Runs every function registered for the event: as script threads, or straight
+// away for the synchronous events above.
 void EmitHook(const char *event);
 
 // Forgets the hooks: the Lua state that held them is gone.

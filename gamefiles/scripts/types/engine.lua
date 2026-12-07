@@ -366,22 +366,32 @@ function objects.remove(handle) end
 ---@class game
 game = {}
 
---- Registers a hook for a game event. The function runs in its own script
---- thread and receives the event name. A hook registered after its event has
---- already fired runs at once, so a script loaded late still sees the start of
---- the game.
+--- Registers a hook for a game event. The function receives the event name.
+---
+--- Most events run the hook in its own script thread, so it may wait(). A hook
+--- registered after its event has already fired runs at once, so a script
+--- loaded late still sees the start of the game.
+---
+--- menuOpen, menuClose and savePoint are synchronous: the hook is called right
+--- where the engine emits the event, before the game carries on, because the
+--- game is paused while the menu is up and the save screen comes up as soon as
+--- the opcode returns. A synchronous hook therefore CANNOT wait: wait() in one
+--- is an error, which the game logs once with the event name and ignores. Keep
+--- it short, and do not block on anything that takes frames.
 ---
 --- Events the engine and the core modules send:
----   boot          the scripts are up, before the world
----   init          the world is ready and the story is starting
----   missionStart  a Lua mission's body is about to run
----   missionEnd    a Lua mission has finished, before its entities are released
----   save          a save was written
----   load          a save was read back
----   wasted        the player has died, once per death
----   busted        the player was arrested, once per arrest
----   menuOpen      the frontend menu became active
----   menuClose     the frontend menu became inactive
+---   boot          the scripts are up, before the world              (thread)
+---   init          the world is ready and the story is starting      (thread)
+---   storyStart    a story's first script has been loaded            (thread)
+---   missionStart  a Lua mission's body is about to run              (thread)
+---   missionEnd    a Lua mission has finished                        (thread)
+---   save          a save was written                                (thread)
+---   load          a save was read back                              (thread)
+---   wasted        the player has died, once per death               (thread)
+---   busted        the player was arrested, once per arrest          (thread)
+---   savePoint     a script asked for the save screen         (synchronous)
+---   menuOpen      the frontend menu became active           (synchronous)
+---   menuClose     the frontend menu became inactive         (synchronous)
 ---@param event string
 ---@param fn fun(event: string)
 ---@return integer id
