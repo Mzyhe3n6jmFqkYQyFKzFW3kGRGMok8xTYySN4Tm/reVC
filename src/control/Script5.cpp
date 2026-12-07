@@ -64,7 +64,6 @@ void CRunningScript::LocatePlayerCommand(int32 command, uint32* pIp)
 		b3D = false;
 		break;
 	}
-	CollectParameters(pIp, b3D ? 8 : 6);
 	CPlayerInfo* pPlayerInfo = &CWorld::Players[ScriptParams[0]];
 	switch (command) {
 	case COMMAND_LOCATE_STOPPED_PLAYER_ANY_MEANS_2D:
@@ -162,7 +161,6 @@ void CRunningScript::LocatePlayerCharCommand(int32 command, uint32* pIp)
 		b3D = false;
 		break;
 	}
-	CollectParameters(pIp, b3D ? 6 : 5);
 	CPlayerInfo* pPlayerInfo = &CWorld::Players[ScriptParams[0]];
 	CPed* pTarget = CPools::GetPedPool()->GetAt(ScriptParams[1]);
 	script_assert(pTarget);
@@ -249,7 +247,6 @@ void CRunningScript::LocatePlayerCarCommand(int32 command, uint32* pIp)
 		b3D = false;
 		break;
 	}
-	CollectParameters(pIp, b3D ? 6 : 5);
 	CPlayerInfo* pPlayerInfo = &CWorld::Players[ScriptParams[0]];
 	CVehicle* pTarget = CPools::GetVehiclePool()->GetAt(ScriptParams[1]);
 	script_assert(pTarget);
@@ -329,7 +326,6 @@ void CRunningScript::LocateCharCommand(int32 command, uint32* pIp)
 		b3D = false;
 		break;
 	}
-	CollectParameters(pIp, b3D ? 8 : 6);
 	CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
 	script_assert(pPed);
 	CVector pos = pPed->InVehicle() ? pPed->m_pMyVehicle->GetPosition() : pPed->GetPosition();
@@ -430,7 +426,6 @@ void CRunningScript::LocateCharCharCommand(int32 command, uint32* pIp)
 		b3D = false;
 		break;
 	}
-	CollectParameters(pIp, b3D ? 6 : 5);
 	CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
 	script_assert(pPed);
 	CPed* pTarget = CPools::GetPedPool()->GetAt(ScriptParams[1]);
@@ -519,7 +514,6 @@ void CRunningScript::LocateCharCarCommand(int32 command, uint32* pIp)
 		b3D = false;
 		break;
 	}
-	CollectParameters(pIp, b3D ? 6 : 5);
 	CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
 	script_assert(pPed);
 	CVehicle* pTarget = CPools::GetVehiclePool()->GetAt(ScriptParams[1]);
@@ -597,7 +591,6 @@ void CRunningScript::LocateCharObjectCommand(int32 command, uint32* pIp)
 		b3D = false;
 		break;
 	}
-	CollectParameters(pIp, b3D ? 6 : 5);
 	CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
 	script_assert(pPed);
 	CObject* pTarget = CPools::GetObjectPool()->GetAt(ScriptParams[1]);
@@ -674,7 +667,6 @@ void CRunningScript::LocateCarCommand(int32 command, uint32* pIp)
 		b3D = false;
 		break;
 	}
-	CollectParameters(pIp, b3D ? 8 : 6);
 	CVehicle* pVehicle = CPools::GetVehiclePool()->GetAt(ScriptParams[0]);
 	script_assert(pVehicle);
 	CVector pos = pVehicle->GetPosition();
@@ -745,7 +737,6 @@ void CRunningScript::LocateObjectCommand(int32 command, uint32* pIp)
 		b3D = false;
 		break;
 	}
-	CollectParameters(pIp, b3D ? 8 : 6);
 	CObject* pObject = CPools::GetObjectPool()->GetAt(ScriptParams[0]);
 	script_assert(pObject);
 	CVector pos = pObject->GetPosition();
@@ -803,7 +794,6 @@ void CRunningScript::LocateSniperBulletCommand(int32 command, uint32* pIp)
 		b3D = false;
 		break;
 	}
-	CollectParameters(pIp, b3D ? 7 : 5);
 	X = *(float*)&ScriptParams[0];
 	Y = *(float*)&ScriptParams[1];
 	if (b3D) {
@@ -847,7 +837,6 @@ void CRunningScript::PlayerInAreaCheckCommand(int32 command, uint32* pIp)
 		b3D = false;
 		break;
 	}
-	CollectParameters(pIp, b3D ? 8 : 6);
 	CPlayerInfo* pPlayerInfo = &CWorld::Players[ScriptParams[0]];
 	switch (command) {
 	case COMMAND_IS_PLAYER_STOPPED_IN_AREA_3D:
@@ -964,7 +953,6 @@ void CRunningScript::PlayerInAngledAreaCheckCommand(int32 command, uint32* pIp)
 		b3D = false;
 		break;
 	}
-	CollectParameters(pIp, b3D ? 9 : 7);
 	CPlayerInfo* pPlayerInfo = &CWorld::Players[ScriptParams[0]];
 	switch (command) {
 	case COMMAND_IS_PLAYER_STOPPED_IN_ANGLED_AREA_3D:
@@ -1089,7 +1077,6 @@ void CRunningScript::CharInAreaCheckCommand(int32 command, uint32* pIp)
 		b3D = false;
 		break;
 	}
-	CollectParameters(pIp, b3D ? 8 : 6);
 	CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
 	script_assert(pPed);
 	CVector pos = pPed->InVehicle() ? pPed->m_pMyVehicle->GetPosition() : pPed->GetPosition();
@@ -1203,7 +1190,6 @@ void CRunningScript::CarInAreaCheckCommand(int32 command, uint32* pIp)
 		b3D = false;
 		break;
 	}
-	CollectParameters(pIp, b3D ? 8 : 6);
 	CVehicle* pVehicle = CPools::GetVehiclePool()->GetAt(ScriptParams[0]);
 	script_assert(pVehicle);
 	CVector pos = pVehicle->GetPosition();
@@ -1300,7 +1286,6 @@ void CRunningScript::ObjectInAreaCheckCommand(int32 command, uint32* pIp)
 		b3D = false;
 		break;
 	}
-	CollectParameters(pIp, b3D ? 8 : 6);
 	CObject* pObject = CPools::GetObjectPool()->GetAt(ScriptParams[0]);
 	script_assert(pObject);
 	CVector pos = pObject->GetPosition();
@@ -1417,7 +1402,6 @@ void CRunningScript::LocateCollectiveCommand(int32 command, uint32* pIp)
 		b3D = true;
 		break;
 	}
-	CollectParameters(pIp, b3D ? 8 : 6);
 	X = *(float*)&ScriptParams[1];
 	Y = *(float*)&ScriptParams[2];
 	if (b3D) {
@@ -1518,7 +1502,6 @@ void CRunningScript::LocateCollectiveCharCommand(int32 command, uint32* pIp)
 		b3D = true;
 		break;
 	}
-	CollectParameters(pIp, b3D ? 6 : 5);
 	CPed* pTarget = CPools::GetPedPool()->GetAt(ScriptParams[1]);
 	script_assert(pTarget);
 	if (pTarget->bInVehicle) {
@@ -1609,7 +1592,6 @@ void CRunningScript::LocateCollectiveCarCommand(int32 command, uint32* pIp)
 		b3D = true;
 		break;
 	}
-	CollectParameters(pIp, b3D ? 6 : 5);
 	CVehicle* pTarget = CPools::GetVehiclePool()->GetAt(ScriptParams[1]);
 	script_assert(pTarget);
 	X = pTarget->GetPosition().x;
@@ -1693,7 +1675,6 @@ void CRunningScript::LocateCollectivePlayerCommand(int32 command, uint32* pIp)
 		b3D = true;
 		break;
 	}
-	CollectParameters(pIp, b3D ? 6 : 5);
 	CVector pos = CWorld::Players[ScriptParams[1]].GetPos();
 	X = pos.x;
 	Y = pos.y;
@@ -1779,7 +1760,6 @@ void CRunningScript::CollectiveInAreaCheckCommand(int32 command, uint32* pIp)
 		b3D = true;
 		break;
 	}
-	CollectParameters(pIp, b3D ? 8 : 6);
 	infX = *(float*)&ScriptParams[1];
 	infY = *(float*)&ScriptParams[2];
 	if (b3D) {

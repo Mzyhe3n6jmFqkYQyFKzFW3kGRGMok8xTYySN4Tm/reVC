@@ -62,10 +62,10 @@ struct OpcodeInfo
 
 #include "OpcodeTable.inc"
 
-// The commands run on their own script object, so they have their own local
-// variables and cannot disturb the scripts the game itself is running.
+// The commands run on their own script object: it is the arguments, the
+// condition flag and the AndOr state of the one command being run, and nothing
+// else. The class's own defaults are the state it starts in.
 static CRunningScript s_script;
-static bool s_scriptReady;
 
 // Every Cmd call in the log, for finding where a converted script stops or
 // hangs. Off unless asked for: a converted script makes a thousand calls.
@@ -93,11 +93,6 @@ l_cmd_call(lua_State *L)
 	const OpcodeInfo *info = (const OpcodeInfo*)lua_touserdata(L, lua_upvalueindex(1));
 	if(info == nil)
 		return 0;
-
-	if(!s_scriptReady){
-		s_script.Init();
-		s_scriptReady = true;
-	}
 
 	memset(ScriptParams, 0, sizeof(int32) * 32);
 	memset(CRunningScript::s_directOut, 0, sizeof(CRunningScript::s_directOut));

@@ -246,7 +246,7 @@ public:
 	uint32 m_nWakeTime;
 	uint16 m_nAndOrState;
 	bool m_bNotFlag;
-	bool m_bDeatharrestEnabled;
+	bool m_bDeatharrestEnabled = true;
 	bool m_bDeatharrestExecuted;
 	bool m_bMissionFlag;
 
@@ -255,9 +255,6 @@ public:
 
 	void Save(uint8*& buf);
 	void Load(uint8*& buf);
-
-	// Resets the one command runner the Lua bridge keeps.
-	void Init();
 
 	// One command, with the arguments already in ScriptParams and the results
 	// left there. This is what the Lua side calls: no byte code is read.
@@ -279,10 +276,8 @@ public:
 
 	static const uint32 nSaveStructSize;
 
-	void CollectParameters(uint32*, int16);
 	int32 CollectNextParameterWithoutIncreasingPC(uint32);
 	int32* GetPointerToScriptVariable(uint32*, int16);
-	void StoreParameters(uint32*, int16);
 
 	void UpdateCompareFlag(bool);
 	int16 GetPadState(uint16, uint16);
