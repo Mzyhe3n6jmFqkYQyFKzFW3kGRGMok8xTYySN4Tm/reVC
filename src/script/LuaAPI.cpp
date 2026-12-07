@@ -816,6 +816,7 @@ OpenGameAPI(lua_State *L)
 	OpenAudioAPI(L);
 	OpenMissionsAPI(L);
 	OpenPlaybackAPI(L);
+	OpenSaveAPI(L);
 
 	// Cmd.NAME(...): the opcodes, for the converted scripts
 	OpenOpcodeAPI(L);
