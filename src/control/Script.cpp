@@ -56,7 +56,6 @@
 #endif
 
 uint8 CTheScripts::ScriptSpace[SIZE_SCRIPT_SPACE];
-CRunningScript CTheScripts::ScriptsArray[MAX_NUM_SCRIPTS];
 intro_script_rectangle CTheScripts::IntroRectangles[MAX_NUM_INTRO_RECTANGLES];
 CSprite2d CTheScripts::ScriptSprites[MAX_NUM_SCRIPT_SRPITES];
 tUsedObject CTheScripts::UsedObjectArray[MAX_NUM_USED_OBJECTS];
@@ -68,12 +67,9 @@ bool CTheScripts::DbgFlag;
 uint32 CTheScripts::OnAMissionFlag;
 int32 CTheScripts::StoreVehicleIndex;
 bool CTheScripts::StoreVehicleWasRandom;
-CRunningScript *CTheScripts::pIdleScripts;
-CRunningScript *CTheScripts::pActiveScripts;
 int32 CTheScripts::NextFreeCollectiveIndex;
 int32 CTheScripts::LastRandomPedId;
 uint16 CTheScripts::NumberOfUsedObjects;
-bool CTheScripts::bAlreadyRunningAMissionScript;
 bool CTheScripts::bUsingAMultiScriptFile;
 uint16 CTheScripts::NumberOfMissionScripts;
 uint32 CTheScripts::LargestMissionScriptSize;
@@ -744,6 +740,9 @@ int32 *CRunningScript::GetPointerToScriptVariable(uint32* pIp, int16 type)
 	return nil;
 }
 
+// The one script object the Lua command bridge keeps: it holds the arguments,
+// the condition flag and the AndOr state of the command being run, and nothing
+// else. It is reset before the first command, the way a script used to be.
 void CRunningScript::Init()
 {
 	strcpy(m_abScriptName, "noname");
@@ -766,45 +765,18 @@ void CRunningScript::Init()
 	m_bMissionFlag = false;
 }
 
-#ifdef USE_DEBUG_SCRIPT_LOADER
-int CTheScripts::ScriptToLoad = 0;
-
-int CTheScripts::OpenScript()
-{
-	CFileMgr::ChangeDir("\\");
-	switch (ScriptToLoad) {
-	case 0: return CFileMgr::OpenFile("data\\main.scm", "rb");
-	case 1: return CFileMgr::OpenFile("data\\freeroam_miami.scm", "rb");
-	case 2: return CFileMgr::OpenFile("data\\main_d.scm", "rb");
-	}
-	return CFileMgr::OpenFile("data\\main.scm", "rb");
-}
-#endif
-
 void CTheScripts::Init()
 {
 	for (int i = 0; i < SIZE_SCRIPT_SPACE; i++)
 		ScriptSpace[i] = 0;
-	pActiveScripts = pIdleScripts = nil;
-	for (int i = 0; i < MAX_NUM_SCRIPTS; i++){
-		ScriptsArray[i].Init();
-		ScriptsArray[i].AddScriptToList(&pIdleScripts);
-	}
 	MissionCleanUp.Init();
 	UpsideDownCars.Init();
 	StuckCars.Init();
-#ifdef USE_DEBUG_SCRIPT_LOADER
-	// glfwGetKey doesn't work because of CGame::Initialise is blocking
-	CPad::UpdatePads();
-	if(CPad::GetPad(0)->GetChar('G')) ScriptToLoad = 0;
-	if(CPad::GetPad(0)->GetChar('R')) ScriptToLoad = 1;
-	if(CPad::GetPad(0)->GetChar('D')) ScriptToLoad = 2;
-
-	int mainf = OpenScript();
-#else
+	// The variable space and the used-object table live in main.scm's header,
+	// and the converted scripts still name an object by its slot (a negative
+	// id), so the header is read even though no byte code is executed any more.
 	CFileMgr::SetDir("data");
 	int mainf = CFileMgr::OpenFile("main.scm", "rb");
-#endif
 	CFileMgr::Read(mainf, (char*)ScriptSpace, SIZE_MAIN_SCRIPT);
 	CFileMgr::CloseFile(mainf);
 	CFileMgr::SetDir("");
@@ -820,7 +792,6 @@ void CTheScripts::Init()
 	NumberOfUsedObjects = 0;
 	ReadObjectNamesFromScript();
 	UpdateObjectIndices();
-	bAlreadyRunningAMissionScript = false;
 	bUsingAMultiScriptFile = true;
 	for (int i = 0; i < MAX_NUM_MISSION_SCRIPTS; i++)
 		MultiScriptArray[i] = 0;
@@ -872,37 +843,6 @@ void CTheScripts::RemoveScriptTextureDictionary()
 	int slot = CTxdStore::FindTxdSlot("script");
 	if (slot != -1)
 		CTxdStore::RemoveTxd(slot);
-}
-
-void CRunningScript::RemoveScriptFromList(CRunningScript** ppScript)
-{
-	if (prev)
-		prev->next = next;
-	else
-		*ppScript = next;
-	if (next)
-		next->prev = prev;
-}
-
-void CRunningScript::AddScriptToList(CRunningScript** ppScript)
-{
-	next = *ppScript;
-	prev = nil;
-	if (*ppScript)
-		(*ppScript)->prev = this;
-	*ppScript = this;
-}
-
-CRunningScript* CTheScripts::StartNewScript(uint32 ip)
-{
-	CRunningScript* pNew = pIdleScripts;
-	script_assert(pNew);
-	pNew->RemoveScriptFromList(&pIdleScripts);
-	pNew->Init();
-	pNew->SetIP(ip);
-	pNew->AddScriptToList(&pActiveScripts);
-	pNew->m_bIsActive = true;
-	return pNew;
 }
 
 void CTheScripts::Process()
@@ -991,11 +931,6 @@ void CTheScripts::Process()
 #endif
 }
 
-CRunningScript* CTheScripts::StartTestScript()
-{
-	return StartNewScript(0);
-}
-
 static bool s_luaOnMission;
 
 bool CTheScripts::IsPlayerOnAMission()
@@ -1080,15 +1015,6 @@ int8 CRunningScript::ProcessCommands0To99(int32 command)
 		m_nWakeTime = CTimer::GetTimeInMilliseconds() + ScriptParams[0];
 		m_bSkipWakeTime = false;
 		return 1;
-	case COMMAND_GOTO:
-		CollectParameters(&m_nIp, 1);
-		SetIP(ScriptParams[0] >= 0 ? ScriptParams[0] : SIZE_MAIN_SCRIPT - ScriptParams[0]);
-		/* Known issue: GOTO to 0. It might have been "better" to use > instead of >= */
-		/* simply because it never makes sense to jump to start of the script */
-		/* but jumping to start of a custom mission is an issue for simple mission-like scripts */
-		/* However, it's not an issue for actual mission scripts, because they follow a structure */
-		/* and never start with a loop. */
-		return 0;
 	case COMMAND_SHAKE_CAM:
 		CollectParameters(&m_nIp, 1);
 		CamShakeNoPos(&TheCamera, ScriptParams[0] / 1000.0f);
@@ -1537,74 +1463,6 @@ int8 CRunningScript::ProcessCommands0To99(int32 command)
 	//case COMMAND_IS_FLOAT_VAR_NOT_EQUAL_TO_FLOAT_VAR:
 	//case COMMAND_IS_FLOAT_LVAR_NOT_EQUAL_TO_FLOAT_LVAR:
 	//case COMMAND_IS_FLOAT_VAR_NOT_EQUAL_TO_FLOAT_LVAR:
-	/*
-	case COMMAND_GOTO_IF_TRUE:
-		CollectParameters(&m_nIp, 1);
-		if (m_bCondResult)
-			SetIP(ScriptParams[0] >= 0 ? ScriptParams[0] : SIZE_MAIN_SCRIPT - ScriptParams[0]);
-		return 0;
-	*/
-	case COMMAND_GOTO_IF_FALSE:
-		CollectParameters(&m_nIp, 1);
-		if (!m_bCondResult)
-			SetIP(ScriptParams[0] >= 0 ? ScriptParams[0] : SIZE_MAIN_SCRIPT - ScriptParams[0]);
-		/* Check COMMAND_GOTO note. */
-		return 0;
-	case COMMAND_TERMINATE_THIS_SCRIPT:
-		if (m_bMissionFlag)
-			CTheScripts::bAlreadyRunningAMissionScript = false;
-		RemoveScriptFromList(&CTheScripts::pActiveScripts);
-		AddScriptToList(&CTheScripts::pIdleScripts);
-		m_bIsActive = false;
-#ifdef MISSION_REPLAY
-		if (m_bMissionFlag) {
-			CPlayerInfo* pPlayerInfo = &CWorld::Players[CWorld::PlayerInFocus];
-#if 0 // makeing autosave is pointless and is a bit buggy
-			if (pPlayerInfo->m_pPed->GetPedState() != PED_DEAD && pPlayerInfo->m_WBState == WBSTATE_PLAYING && !m_bDeatharrestExecuted)
-				SaveGameForPause(SAVE_TYPE_QUICKSAVE);
-#endif
-			oldTargetX = oldTargetY = 0.0f;
-			if (AllowMissionReplay == MISSION_RETRY_STAGE_WAIT_FOR_SCRIPT_TO_TERMINATE)
-				AllowMissionReplay = MISSION_RETRY_STAGE_START_PROCESSING;
-			// I am fairly sure they forgot to set return value here
-		}
-#endif
-		return 1;
-	case COMMAND_START_NEW_SCRIPT:
-	{
-		CollectParameters(&m_nIp, 1);
-		script_assert(ScriptParams[0] >= 0);
-		CRunningScript* pNew = CTheScripts::StartNewScript(ScriptParams[0]);
-		pNew->m_bIsActive = true;
-		int8 type = CTheScripts::Read1ByteFromScript(&m_nIp);
-		float tmp;
-		for (int i = 0; type != ARGUMENT_END; type = CTheScripts::Read1ByteFromScript(&m_nIp), i++) {
-			switch (type) {
-			case ARGUMENT_INT32:
-				pNew->m_anLocalVariables[i] = CTheScripts::Read4BytesFromScript(&m_nIp);
-				break;
-			case ARGUMENT_GLOBALVAR:
-				pNew->m_anLocalVariables[i] = *(int32*)&CTheScripts::ScriptSpace[(uint16)CTheScripts::Read2BytesFromScript(&m_nIp)];
-				break;
-			case ARGUMENT_LOCALVAR:
-				pNew->m_anLocalVariables[i] = m_anLocalVariables[CTheScripts::Read2BytesFromScript(&m_nIp)];
-				break;
-			case ARGUMENT_INT8:
-				pNew->m_anLocalVariables[i] = CTheScripts::Read1ByteFromScript(&m_nIp);
-				break;
-			case ARGUMENT_INT16:
-				pNew->m_anLocalVariables[i] = CTheScripts::Read2BytesFromScript(&m_nIp);
-				break;
-			case ARGUMENT_FLOAT:
-				tmp = CTheScripts::ReadFloatFromScript(&m_nIp);
-				pNew->m_anLocalVariables[i] = *(int32*)&tmp;
-				break;
-			default:
-				break;
-			}
-		}
-		return 0;
-	}
 	case COMMAND_GOSUB:
 		CollectParameters(&m_nIp, 1);
 		script_assert(m_nStackPointer < MAX_STACK_DEPTH);
@@ -2708,13 +2566,6 @@ int8 CRunningScript::ProcessCommands200To299(int32 command)
 			script_assert(0 && "COMMAND_ANDOR: invalid ANDOR state");
 		}
 		return 0;
-	case COMMAND_LAUNCH_MISSION:
-	{
-		CollectParameters(&m_nIp, 1);
-		CRunningScript* pNew = CTheScripts::StartNewScript(ScriptParams[0]);
-		pNew->m_bIsMissionScript = true;
-		return 0;
-	}
 	case COMMAND_MISSION_HAS_FINISHED:
 	{
 		if (!m_bIsMissionScript)

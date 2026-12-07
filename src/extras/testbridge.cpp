@@ -500,9 +500,7 @@ RunCommand(char *line)
 		if(pp)
 			pp->SetWantedLevel(atoi(line + 7));
 	}else if(strcmp(line, "freemode") == 0){
-		// the R key on the start menu: the freeroam story, and the .scm that
-		// came with it when the byte code runtime is on
-		CTheScripts::ScriptToLoad = 1;
+		// the R key on the start menu: the freeroam story
 		CScriptManager::SelectStory("freeroam");
 		FrontEndMenuManager.m_bMenuActive = false;
 		CTimer::EndUserPause();
@@ -510,7 +508,6 @@ RunCommand(char *line)
 	}else if(strcmp(line, "start") == 0){
 		// the same thing NEW GAME does: the main story, and the start menu
 		// asks the skeleton to shut down and start the game
-		CTheScripts::ScriptToLoad = 0;
 		CScriptManager::SelectStory("main");
 		FrontEndMenuManager.m_bMenuActive = false;
 		CTimer::EndUserPause();

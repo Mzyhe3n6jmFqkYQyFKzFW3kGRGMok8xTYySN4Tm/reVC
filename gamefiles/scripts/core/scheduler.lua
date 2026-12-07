@@ -156,8 +156,28 @@ function scheduler.nameAt(index)
     return thread and thread.name or nil
 end
 
---- The name of a mission thread that is running, other than the caller's own.
---- A mission is one at a time, and this is what mission.lua asks before it
+--- The name a script gave itself (SCRIPT_NAME), kept next to the thread's own
+--- name so stopping it by that name is possible without renaming the thread the
+--- engine reports.
+---@param name string
+function scheduler.setName(name)
+    if current ~= nil then
+        current.scmName = name
+    end
+end
+
+--- Stops every thread named the way SCRIPT_NAME named it, or by its file name.
+---@param name string
+function scheduler.stopByName(name)
+    for i = #threads, 1, -1 do
+        local thread = threads[i]
+        if thread.scmName == name or thread.name == name then
+            table.remove(threads, i)
+        end
+    end
+end
+
+--- The name of a mission thread that is running, other than the caller's own.--- A mission is one at a time, and this is what mission.lua asks before it
 --- starts another one; a converted mission counts too, because it is a mission
 --- thread the same way.
 ---@return string|nil

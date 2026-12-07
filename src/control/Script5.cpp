@@ -1951,19 +1951,6 @@ bool CRunningScript::CheckDamagedWeaponType(int32 actual, int32 type)
 	return false;
 }
 
-void CTheScripts::PrintListSizes()
-{
-	int active = 0;
-	int idle = 0;
-
-	for (CRunningScript* pScript = pActiveScripts; pScript; pScript = pScript->GetNext())
-		active++;
-	for (CRunningScript* pScript = pIdleScripts; pScript; pScript = pScript->GetNext())
-		idle++;
-
-	debug("active: %d, idle: %d", active, idle);
-}
-
 uint32 DbgLineColour = 0x0000FFFF; // r = 0, g = 0, b = 255, a = 255
 
 void CTheScripts::DrawDebugSquare(float infX, float infY, float supX, float supY)
@@ -2081,8 +2068,6 @@ void CTheScripts::SaveAllScripts(uint8* buf, uint32* size)
 INITSAVEBUF
 	uint32 varSpace = GetSizeOfVariableSpace();
 	uint32 runningScripts = 0;
-	for (CRunningScript* pScript = pActiveScripts; pScript; pScript = pScript->GetNext())
-		runningScripts++;
 	*size = CRunningScript::nSaveStructSize * runningScripts + varSpace + SCRIPT_DATA_SIZE + SAVE_HEADER_SIZE + 3 * sizeof(uint32);
 	WriteSaveHeader(buf, 'S', 'C', 'R', '\0', *size - SAVE_HEADER_SIZE);
 	WriteSaveBuf(buf, varSpace);
@@ -2151,8 +2136,6 @@ INITSAVEBUF
 	WriteSaveBuf(buf, NumberOfMissionScripts);
 	WriteSaveBuf(buf, NumberOfExclusiveMissionScripts);
 	WriteSaveBuf(buf, runningScripts);
-	for (CRunningScript* pScript = pActiveScripts; pScript; pScript = pScript->GetNext())
-		pScript->Save(buf);
 VALIDATESAVEBUF(*size)
 }
 
@@ -2233,8 +2216,9 @@ INITSAVEBUF
 	script_assert(tmp16 == NumberOfExclusiveMissionScripts);
 	uint32 runningScripts;
 	ReadSaveBuf(&runningScripts, buf);
+	// the threads are Lua's; an old save's script blocks are skipped, not run
 	for (uint32 i = 0; i < runningScripts; i++)
-		StartNewScript(0)->Load(buf);
+		SkipSaveBuf(buf, CRunningScript::nSaveStructSize);
 VALIDATESAVEBUF(size)
 }
 

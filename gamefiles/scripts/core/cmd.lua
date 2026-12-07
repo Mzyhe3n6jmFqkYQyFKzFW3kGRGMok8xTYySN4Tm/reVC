@@ -199,6 +199,19 @@ function cmd.USE_TEXT_COMMANDS(on)
 end
 cmd.ported.USE_TEXT_COMMANDS = true
 
+-- The name a script gives itself, and stopping the scripts that carry one. The
+-- byte code had a thread list keyed by that name; here it is a field on the
+-- scheduler's thread, and script.start names a thread by its file.
+function cmd.SCRIPT_NAME(name)
+    scheduler.setName(name)
+end
+cmd.ported.SCRIPT_NAME = true
+
+function cmd.TERMINATE_ALL_SCRIPTS_WITH_THIS_NAME(name)
+    scheduler.stopByName(name)
+end
+cmd.ported.TERMINATE_ALL_SCRIPTS_WITH_THIS_NAME = true
+
 -- The stat opcodes: each one is a single call, so they are one line each.
 local statOps = {
     ADD_MONEY_SPENT_ON_CLOTHES           = stats.moneySpentOnClothes,
@@ -559,6 +572,17 @@ cmd.ported.DELETE_CHAR = true
 -- through CModelRegistry::ForScript, which expects the id the .scm used, and
 -- with mods moving models a value that is already a slot does not survive it.
 -- It needs a converted mission (which passes script ids) to verify.
+--
+-- What it does need here is its model in memory: the ped is built with the
+-- model (its clump and animation frames), so an unloaded one built a ped with
+-- nothing to animate. The cop types pick their model from the one the script
+-- named, so the request is right for them too.
+function cmd.CREATE_CHAR(pedType, model, x, y, z)
+    streaming.request(model)
+    streaming.loadAll()
+    return cmdImpl.CREATE_CHAR(pedType, model, x, y, z)
+end
+cmd.ported.CREATE_CHAR = true
 
 cmd.ported.CLEAR_THIS_BIG_PRINT = true
 cmd.ported.REMOVE_BLIP = true

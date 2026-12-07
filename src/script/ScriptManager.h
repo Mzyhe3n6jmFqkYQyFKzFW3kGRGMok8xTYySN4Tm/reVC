@@ -24,7 +24,6 @@ public:
 
 	// False when the Lua scripts own the game and the SCM runtime does not run.
 	// Scripts/Scm in the ini turns the old byte code back on for comparison.
-	static bool ScmEnabled(void);
 
 	static void Unload(void);
 	static bool Reload(const char *name);

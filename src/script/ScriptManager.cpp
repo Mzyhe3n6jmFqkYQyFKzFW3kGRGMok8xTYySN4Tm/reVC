@@ -45,7 +45,6 @@ std::string s_selectedStory;
 std::vector<ScriptEntry> s_scripts;
 bool s_loaded;
 bool s_scanned;
-bool s_scm = false;	// the ini may ask for the SCM runtime while both exist
 
 std::string
 Trim(const std::string &text)
@@ -199,17 +198,6 @@ CScriptManager::Scan(void)
 	if(ReadIniIfExists("Scripts", "Story", selected, sizeof(selected)))
 		s_selectedStory = selected;
 
-	// The Lua scripts run the game; the SCM runtime stays off unless the ini
-	// asks for it (Scripts/Scm=1), which is only useful while comparing the two.
-	char scm[8];
-	s_scm = ReadIniIfExists("Scripts", "Scm", scm, sizeof(scm)) && atoi(scm) != 0;
-}
-
-bool
-CScriptManager::ScmEnabled(void)
-{
-	Scan();
-	return s_scm;
 }
 
 void

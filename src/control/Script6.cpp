@@ -39,10 +39,6 @@
 #include "Pickups.h"
 #include "Fluff.h"
 
-#ifdef USE_DEBUG_SCRIPT_LOADER
-extern const char* scriptfile;
-#endif
-
 bool CRunningScript::ThisIsAValidRandomCop(uint32 mi, int cop, int swat, int fbi, int army, int miami)
 {
 	int32 _mi = mi;
@@ -354,62 +350,6 @@ int8 CRunningScript::ProcessCommands1000To1099(int32 command)
 		CollectParameters(&m_nIp, 2);
 		CWorld::Players[ScriptParams[0]].m_bGetOutOfHospitalFree = !!ScriptParams[1];
 		return 0;
-	/*
-	case COMMAND_IS_CAR_DOOR_CLOSED:
-	{
-		CollectParameters(&m_nIp, 2);
-		CVehicle* pVehicle = CPools::GetVehiclePool()->GetAt(ScriptParams[0]);
-		script_assert(pVehicle);
-		UpdateCompareFlag(!pVehicle->IsDoorMissing((eDoors)ScriptParams[1]) && pVehicle->IsDoorClosed((eDoors)ScriptParams[1]));
-		return 0;
-	}
-	*/
-	case COMMAND_LOAD_AND_LAUNCH_MISSION:
-		return 0;
-	case COMMAND_LOAD_AND_LAUNCH_MISSION_INTERNAL:
-	{
-#ifdef USE_MISSION_REPLAY_OVERRIDE_FOR_NON_MOBILE_SCRIPT
-		uint32 oldIp = m_nIp;
-#endif
-		CollectParameters(&m_nIp, 1);
-
-		if (CTheScripts::NumberOfExclusiveMissionScripts > 0 && ScriptParams[0] <= UINT16_MAX - 2)
-			return 0;
-#ifdef MISSION_REPLAY
-		missionRetryScriptIndex = ScriptParams[0];
-#ifdef USE_MISSION_REPLAY_OVERRIDE_FOR_NON_MOBILE_SCRIPT
-		if (!UsingMobileScript && CTheScripts::MissionSupportsMissionReplay(missionRetryScriptIndex)){
-			if (!AlreadySavedGame) {
-				m_nIp = oldIp - 2;
-				SaveGameForPause(SAVE_TYPE_QUICKSAVE_FOR_SCRIPT);
-				AlreadySavedGame = true;
-				return 0;
-			}
-			else {
-				AlreadySavedGame = false;
-			}
-		}
-#endif
-#endif
-		CTimer::Suspend();
-		int offset = CTheScripts::MultiScriptArray[ScriptParams[0]];
-#ifdef USE_DEBUG_SCRIPT_LOADER
-		int handle = CTheScripts::OpenScript();
-#else
-		CFileMgr::ChangeDir("\\");
-		int handle = CFileMgr::OpenFile("data\\main.scm", "rb");
-#endif
-		CFileMgr::Seek(handle, offset, 0);
-		CFileMgr::Read(handle, (char*)&CTheScripts::ScriptSpace[SIZE_MAIN_SCRIPT], SIZE_MISSION_SCRIPT);
-		CFileMgr::CloseFile(handle);
-		CRunningScript* pMissionScript = CTheScripts::StartNewScript(SIZE_MAIN_SCRIPT);
-		CTimer::Resume();
-		pMissionScript->m_bIsMissionScript = true;
-		pMissionScript->m_bMissionFlag = true;
-		CTheScripts::bAlreadyRunningAMissionScript = true;
-		CGameLogic::ClearShortCut();
-		return 0;
-	}
 	case COMMAND_SET_OBJECT_DRAW_LAST:
 	{
 		CollectParameters(&m_nIp, 2);
@@ -1046,22 +986,9 @@ int8 CRunningScript::ProcessCommands1100To1199(int32 command)
 	}
 	*/
 	case COMMAND_TERMINATE_ALL_SCRIPTS_WITH_THIS_NAME:
-	{
-		CTheScripts::ReadTextLabelFromScript(&m_nIp, tmp);
-		for (int i = 0; i < KEY_LENGTH_IN_SCRIPT; i++)
-			tmp[i] = tolower(tmp[i]);
-		m_nIp += 8;
-		CRunningScript* pScript = CTheScripts::pActiveScripts;
-		while (pScript) {
-			CRunningScript* pNext = pScript->next;
-			if (strcmp(pScript->m_abScriptName, tmp) == 0) {
-				pScript->RemoveScriptFromList(&CTheScripts::pActiveScripts);
-				pScript->AddScriptToList(&CTheScripts::pIdleScripts);
-			}
-			pScript = pNext;
-		}
+		// the threads are Lua's, and a converted script names the one it means
+		// (script.stop); there is no byte code list left to walk
 		return 0;
-	}
 	case COMMAND_FAIL_CURRENT_MISSION:
 		CTheScripts::FailCurrentMission = 2;
 #ifdef MISSION_REPLAY

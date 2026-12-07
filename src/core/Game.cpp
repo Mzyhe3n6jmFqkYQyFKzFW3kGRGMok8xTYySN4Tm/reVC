@@ -618,14 +618,9 @@ bool CGame::Initialise(const char* datFile)
 		// The scripts take the slot the byte code had: the world is about to be
 		// ready, so this is where the story starts. CTheScripts::Process is
 		// still driven every frame for the things the engine keeps there
-		// (spheres, mission clean up); it just has no script to run when SCM is
-		// off.
-		bool scm = CScriptManager::ScmEnabled();
-		if(scm)
-			CTheScripts::StartTestScript();
+		// (spheres, mission clean up, the text lines).
 		CScriptManager::BeginGame();
-		if(scm)
-			CTheScripts::Process();
+		CTheScripts::Process();
 		TheCamera.Process();
 	}
 	LoadPhase("start script");
@@ -793,7 +788,6 @@ void CGame::ReInitGameObjectVariables(void)
 #endif
 	{
 		CCranes::InitCranes();
-		CTheScripts::StartTestScript();
 		CTheScripts::Process();
 		TheCamera.Process();
 		CTrain::InitTrains();

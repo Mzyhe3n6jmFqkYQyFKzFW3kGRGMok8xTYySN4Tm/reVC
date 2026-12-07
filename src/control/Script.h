@@ -252,11 +252,11 @@ public:
 
 public:
 	void SetIP(uint32 ip) { m_nIp = ip; }
-	CRunningScript* GetNext() const { return next; }
 
 	void Save(uint8*& buf);
 	void Load(uint8*& buf);
 
+	// Resets the one command runner the Lua bridge keeps.
 	void Init();
 
 	// One command, with the arguments already in ScriptParams and the results
@@ -276,8 +276,6 @@ public:
 	static int32 s_directOut[18];
 	static int32 s_directOutAt;
 
-	void RemoveScriptFromList(CRunningScript**);
-	void AddScriptToList(CRunningScript**);
 
 	static const uint32 nSaveStructSize;
 
@@ -371,7 +369,6 @@ enum {
 };
 
 enum {
-	MAX_NUM_SCRIPTS = 128,
 	MAX_NUM_INTRO_RECTANGLES = 16,
 	MAX_NUM_SCRIPT_SRPITES = 16,
 	MAX_NUM_USED_OBJECTS = 220,
@@ -385,7 +382,6 @@ class CTheScripts
 {
 public:
 	static uint8 ScriptSpace[SIZE_SCRIPT_SPACE];
-	static CRunningScript ScriptsArray[MAX_NUM_SCRIPTS];
 	static intro_script_rectangle IntroRectangles[MAX_NUM_INTRO_RECTANGLES];
 	static CSprite2d ScriptSprites[MAX_NUM_SCRIPT_SRPITES];
 	static tUsedObject UsedObjectArray[MAX_NUM_USED_OBJECTS];
@@ -400,12 +396,9 @@ public:
 	static CUpsideDownCarCheck UpsideDownCars;
 	static int32 StoreVehicleIndex;
 	static bool StoreVehicleWasRandom;
-	static CRunningScript *pIdleScripts;
-	static CRunningScript *pActiveScripts;
 	static int32 NextFreeCollectiveIndex;
 	static int32 LastRandomPedId;
 	static uint16 NumberOfUsedObjects;
-	static bool bAlreadyRunningAMissionScript;
 	static bool bUsingAMultiScriptFile;
 	static uint16 NumberOfMissionScripts;
 	static uint32 LargestMissionScriptSize;
@@ -433,7 +426,6 @@ public:
 	static void Init();
 	static void Process();
 
-	static CRunningScript* StartTestScript();
 	static bool IsPlayerOnAMission();
 	// The Lua side owns the flag now: a mission sets it while it runs.
 	static void SetPlayerOnAMission(bool on);
@@ -508,7 +500,6 @@ public:
 		return Read4BytesFromScript(&tmp);
 	}
 
-	static CRunningScript* StartNewScript(uint32);
 
 	static void CleanUpThisVehicle(CVehicle*);
 	static void CleanUpThisPed(CPed*);
@@ -518,7 +509,6 @@ public:
 	static bool IsPlayerStopped(CPlayerInfo*);
 	static bool IsVehicleStopped(CVehicle*);
 
-	static void PrintListSizes();
 	static void ReadObjectNamesFromScript();
 	static void UpdateObjectIndices();
 	static void ReadMultiScriptFileOffsetsFromScript();
@@ -564,11 +554,6 @@ public:
 	{
 		return index >= 3 && index <= 35 || index >= 51 && index <= 65 || index >= 67 && index <= 74 || index >= 83 && index <= 87;
 	}
-#endif
-
-#ifdef USE_DEBUG_SCRIPT_LOADER
-	static int ScriptToLoad;
-	static int OpenScript();
 #endif
 
 #ifdef USE_ADVANCED_SCRIPT_DEBUG_OUTPUT
