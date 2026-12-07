@@ -10,7 +10,10 @@
 --   an_old_friend.start()
 --
 -- starts it on its own, without a story; from a story, `start()` runs the
--- mission in the caller's thread instead.
+-- mission in the caller's thread instead. A story that has it in its programme
+-- starts it from there, e.g. story/vice/main.lua:
+--
+--   vice:mission{ id = "HOTEL", contact = { ... }, start = an_old_friend.start }
 
 local mission = require("core.mission")
 local cutscene = require("core.cutscene")
@@ -189,18 +192,18 @@ local function tidyOffice()
     cmd.SET_VISIBILITY_OF_CLOSEST_OBJECT_OF_TYPE(OFFICE_X, OFFICE_Y, OFFICE_Z,
         OFFICE_RADIUS, OFFICE_DETAILS, 0)
 
-    -- The story's own radar work, which a mission cannot do from here: the two
-    -- REMOVE_BLIPs took away the blips the drive to the office put up, and the
-    -- ADD_SPRITE_BLIP_FOR_CONTACT_POINT added the next contact's. They name
-    -- script variables the story filled in ($66, $223, and the contact point in
-    -- floats 1824/1828/1832), which a Lua mission has no source for yet.
-    -- TODO: story/radar.lua, so the contact point is a module's job.
-
-    -- The mission that follows is a thread of its own: terminate_all_scripts
-    -- 'LAW1' then start_new_script @LAW1. A mission is the wrong place to
-    -- start one (it would run underneath this one's teardown), so the story
-    -- script starts it when the missions are ported.
-    -- TODO start the lawyer mission (LAW1) from the story, not from here.
+    -- The radar work the SCM did at this point belongs to the story, and it
+    -- happens without the mission: the two REMOVE_BLIPs took away the blips the
+    -- drive to the office put up, which this mission never adds, and the
+    -- ADD_SPRITE_BLIP_FOR_CONTACT_POINT at $456, $457, $458 was the lawyer's
+    -- contact point. core/campaign.lua puts that point up because HOTEL is
+    -- passed, and `start_new_script @LAW1` (after the
+    -- terminate_all_scripts_with_this_name 'LAW1' before it) is the watcher
+    -- thread the story keeps for it.
+    --
+    -- A mission must not start the next one from its own teardown: the
+    -- framework refuses a second mission while this one is finishing, so the
+    -- hand-over is the story's job and there is nothing to write here.
 end
 
 --- Gives the game back what the mission took. Safe to run twice: the body runs
@@ -242,8 +245,9 @@ local function leaveTheOffice(m)
     -- a mission that can be started alone has to leave the game playable.
     restoreWorld()
 
-    -- $222 = 1 said "the lawyer mission is available"; a Lua mission's progress
-    -- is save.story.completed, and the story reads that.
+    -- $222 = 1 said "the lawyer mission is available". The story says the same
+    -- thing with `requires = "HOTEL"`: the pass mission.run records here is what
+    -- offers the next mission, so no flag is set from this teardown.
 end
 
 local function body(m)

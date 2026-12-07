@@ -253,9 +253,16 @@ function mission.run(def)
     end
 
     -- the mission is over for the save as well, and before the event says so:
-    -- what a save keeps is that it was passed, not the script that ran it
+    -- what a save keeps is that it was passed, not the script that ran it. A
+    -- lost attempt is remembered too, and it is what keeps the mission on
+    -- offer: the story offers a failed mission again, the way main.scm leaves
+    -- $passed_<name> at 0 and its contact point up. A pass already earned is
+    -- never taken away by a later attempt.
     if passed then
         save.story.completed[def.id] = true
+        save.story.failed[def.id] = nil
+    elseif not save.story.completed[def.id] then
+        save.story.failed[def.id] = true
     end
     save.story.mission = nil
     save.story.phase = "free"

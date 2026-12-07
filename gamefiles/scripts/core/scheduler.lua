@@ -101,8 +101,16 @@ end
 --- Called from C++ (CGame::Process), never from a script.
 function scheduler.step()
     local at = now()
+    -- The list is walked as a copy: a thread that stops another one while it
+    -- runs (a story stopping a watcher) must not shorten the list under this
+    -- loop. A thread the stoppers took away is marked dead, so a copy that
+    -- still holds it does not run it.
+    local running = {}
     for i = 1, #threads do
-        local thread = threads[i]
+        running[i] = threads[i]
+    end
+    for i = 1, #running do
+        local thread = running[i]
         if not thread.dead and at >= thread.wake then
             resume(thread, at)
         end
@@ -122,6 +130,7 @@ end
 function scheduler.stop(name)
     for i = #threads, 1, -1 do
         if name == nil or threads[i].name == name then
+            threads[i].dead = true
             table.remove(threads, i)
             if name ~= nil then
                 return
@@ -135,12 +144,16 @@ end
 function scheduler.stopStarted()
     for i = #threads, 1, -1 do
         if string.sub(threads[i].name, 1, 4) == "lua:" then
+            threads[i].dead = true
             table.remove(threads, i)
         end
     end
 end
 
 function scheduler.stopAll()
+    for i = 1, #threads do
+        threads[i].dead = true
+    end
     threads = {}
 end
 
@@ -172,9 +185,25 @@ function scheduler.stopByName(name)
     for i = #threads, 1, -1 do
         local thread = threads[i]
         if thread.scmName == name or thread.name == name then
+            thread.dead = true
             table.remove(threads, i)
         end
     end
+end
+
+--- Whether a thread of this name is running now. What a caller that keeps a
+--- thread by name asks before starting it: start if not already running, which
+--- is what makes a story's call safe to repeat every tick.
+---@param name string
+---@return boolean
+function scheduler.running(name)
+    for i = 1, #threads do
+        local thread = threads[i]
+        if not thread.dead and (thread.name == name or thread.scmName == name) then
+            return true
+        end
+    end
+    return false
 end
 
 --- The name of a mission thread that is running, other than the caller's own.--- A mission is one at a time, and this is what mission.lua asks before it

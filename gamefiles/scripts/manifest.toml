@@ -22,6 +22,15 @@ path  = "story/demo"
 kind  = "story"
 order = 30
 
+# The hand-written Vice City campaign: main.scm's contact points and missions
+# written in Lua, starting with the hotel. core/campaign.lua keeps it in step.
+[[script]]
+name  = "vice"
+title = "Vice City (Lua)"
+path  = "story/vice"
+kind  = "story"
+order = 35
+
 [[script]]
 name  = "freeroam"
 title = "Free roam"

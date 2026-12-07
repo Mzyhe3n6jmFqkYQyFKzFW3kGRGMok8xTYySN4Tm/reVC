@@ -188,17 +188,67 @@ end, function(data)
 end)
 
 -- Story progress: ids and flags, never code. core/mission.lua writes the
--- mission fields as a mission starts and ends, so a save made during a mission
--- and one made after it both say what actually happened; the money is the
--- score, read at the moment of the save.
+-- mission fields as a mission starts and ends, and core/campaign.lua reads them
+-- to decide what is on offer, so a save made during a mission and one made after
+-- it both say what actually happened; the money is the score, read at the
+-- moment of the save.
+--
+-- What a mission is, as far as the file is concerned:
+--
+--   passed     its id is in completed
+--   failed     its id is in failed, and it is offered again, the way main.scm
+--              leaves $passed_<name> at 0 and keeps the contact point up
+--   running    phase is "mission" and mission is its id
+--   available  nothing is stored for it: whether a mission is on offer follows
+--              from the ids it requires, so a stored copy could only disagree
+--   locked     the same, the other way round
+--
+-- A mission is an id and never a script position, so rewriting a mission does
+-- not invalidate a save. The save has to say which ids were opened by something
+-- other than a pass (unlocked), because that has no other source: it is
+-- main.scm's `$222 = 1`, a story opening a mission by hand.
+--
+--   story = {
+--       phase    = "free",                 -- "mission" while one runs
+--       mission  = nil,                    -- the running mission's id
+--       completed = { HOTEL = true },      -- passed
+--       failed    = { LAWYER1 = true },    -- last attempt lost, offered again
+--       unlocked  = { LAWYER2 = true },    -- opened by the story, not by a pass
+--       money     = 1250,                  -- the score when it was written
+--   }
+--
+-- A save from before failed and unlocked existed has neither and starts them
+-- empty, which is why they are read with `or {}` and not required.
 ---@class saveStory
 ---@field phase "free"|"mission" "mission" while a Lua mission is running
 ---@field mission? string the running mission's id, absent when none is
 ---@field completed table<string, boolean> the mission ids that were passed
+---@field failed table<string, boolean> the mission ids whose last attempt was lost
+---@field unlocked table<string, boolean> ids the story opened without a pass
 ---@field money integer the score at the moment the save was written
 
 ---@type saveStory
-save.story = save.story or { phase = "free", mission = nil, completed = {}, money = 0 }
+save.story = save.story or { phase = "free", mission = nil, completed = {},
+                             failed = {}, unlocked = {}, money = 0 }
+
+-- A new game starts the story from nothing. BeginGame emits "init" before the
+-- story script starts, and a load is applied a frame or more after it (the
+-- engine waits for the player to exist before it reads the file), so clearing
+-- here is right for both paths: a load puts its own story section back a moment
+-- later, and a new game has none. Without it a game started after another one
+-- in the same process would inherit the progress of the one before, because the
+-- Lua state outlives the world.
+--
+-- This file is run twice, once by the engine bringing the Lua state up and once
+-- by the first script that requires it, so the hook is registered by the first
+-- of those only.
+if save.storyHooked == nil then
+    save.storyHooked = true
+    game.on("init", function()
+        save.story = { phase = "free", mission = nil, completed = {}, failed = {},
+                       unlocked = {}, money = 0 }
+    end)
+end
 
 save.register("story", function()
     -- the score is the only copy of the money: read it now rather than store
@@ -207,13 +257,16 @@ save.register("story", function()
     return save.story
 end, function(data)
     -- a load does not put a mission back: the script that was running is not
-    -- restored, only what it finished. A mission running right now keeps its
-    -- place, which is the case where the story got that far before the load
+    -- restored, only what it finished. A mission that is still running here
+    -- keeps its place, which is a save read by hand; the game's own load
+    -- restarts the world, and "init" has cleared this before the file is read
     local running = save.story.phase == "mission" and save.story.mission or nil
     save.story = {
         phase = running ~= nil and "mission" or "free",
         mission = running,
         completed = data.completed or {},
+        failed = data.failed or {},
+        unlocked = data.unlocked or {},
         money = data.money or 0,
     }
 end)
