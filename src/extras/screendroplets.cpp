@@ -556,7 +556,9 @@ ScreenDroplets::Fade(void)
 void
 ScreenDroplets::ScreenDrop::Fade(void)
 {
-	int delta = CTimer::GetTimeStepInMilliseconds();
+	// drawn once per frame, so the drop fades on the frame's time, not one
+	// 30 Hz tick
+	int delta = (int)CTimer::GetFrameDeltaInMilliseconds();
 	time += delta;
 	if(time < lifetime){
 		color.a = 255 - time/lifetime*255;
