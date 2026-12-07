@@ -5,12 +5,6 @@
 -- that Lua can write itself belongs in core/cmd/1400_1499.lua, which is
 -- loaded after this file and keeps the name.
 
-if cmd.SET_FADE_AND_JUMPCUT_AFTER_RC_EXPLOSION == nil then
-    function cmd.SET_FADE_AND_JUMPCUT_AFTER_RC_EXPLOSION(...)
-        return fx["setFadeAndJumpcutAfterRcExplosion"](...)
-    end
-end
-
 if cmd.REGISTER_VIGILANTE_LEVEL == nil then
     function cmd.REGISTER_VIGILANTE_LEVEL(...)
         return script["registerVigilanteLevel"](...)
@@ -67,7 +61,7 @@ end
 
 if cmd.DISPLAY_RADAR == nil then
     function cmd.DISPLAY_RADAR(...)
-        return radar["displayRadar"](...)
+        return radar["display"](...)
     end
 end
 

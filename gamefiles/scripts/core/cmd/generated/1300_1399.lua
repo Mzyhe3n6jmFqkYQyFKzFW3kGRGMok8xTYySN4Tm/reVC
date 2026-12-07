@@ -5,12 +5,6 @@
 -- that Lua can write itself belongs in core/cmd/1300_1399.lua, which is
 -- loaded after this file and keeps the name.
 
-if cmd.PRINT_HELP_FOREVER_WITH_NUMBER == nil then
-    function cmd.PRINT_HELP_FOREVER_WITH_NUMBER(...)
-        return messages["printHelpForeverWithNumber"](...)
-    end
-end
-
 if cmd.SET_CHAR_CAN_BE_DAMAGED_BY_MEMBERS_OF_GANG == nil then
     function cmd.SET_CHAR_CAN_BE_DAMAGED_BY_MEMBERS_OF_GANG(...)
         return peds["setCanBeDamagedByMembersOfGang"](...)
@@ -602,6 +596,12 @@ end
 if cmd.FREEZE_OBJECT_POSITION_AND_DONT_LOAD_COLLISION == nil then
     function cmd.FREEZE_OBJECT_POSITION_AND_DONT_LOAD_COLLISION(...)
         return objects["freezePositionAndDontLoadCollision"](...)
+    end
+end
+
+if cmd.SET_FADE_AND_JUMPCUT_AFTER_RC_EXPLOSION == nil then
+    function cmd.SET_FADE_AND_JUMPCUT_AFTER_RC_EXPLOSION(...)
+        return fx["setFadeAndJumpcutAfterRcExplosion"](...)
     end
 end
 

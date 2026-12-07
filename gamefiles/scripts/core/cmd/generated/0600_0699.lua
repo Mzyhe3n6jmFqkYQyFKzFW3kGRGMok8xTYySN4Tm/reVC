@@ -5,12 +5,6 @@
 -- that Lua can write itself belongs in core/cmd/0600_0699.lua, which is
 -- loaded after this file and keeps the name.
 
-if cmd.SET_COLL_OBJ_NO_OBJ == nil then
-    function cmd.SET_COLL_OBJ_NO_OBJ(...)
-        return script["setCollObjNoObj"](...)
-    end
-end
-
 if cmd.SET_COLL_OBJ_WAIT_ON_FOOT == nil then
     function cmd.SET_COLL_OBJ_WAIT_ON_FOOT(...)
         return script["setCollObjWaitOnFoot"](...)
@@ -602,6 +596,12 @@ end
 if cmd.GET_NUMBER_OF_CARS_COLLECTED_BY_GARAGE == nil then
     function cmd.GET_NUMBER_OF_CARS_COLLECTED_BY_GARAGE(...)
         return pickups["getNumberOfCarsCollectedByGarage"](...)
+    end
+end
+
+if cmd.HAS_CAR_BEEN_TAKEN_TO_GARAGE == nil then
+    function cmd.HAS_CAR_BEEN_TAKEN_TO_GARAGE(...)
+        return vehicles["hasBeenTakenToGarage"](...)
     end
 end
 

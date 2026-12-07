@@ -5,12 +5,6 @@
 -- that Lua can write itself belongs in core/cmd/1200_1299.lua, which is
 -- loaded after this file and keeps the name.
 
-if cmd.SET_LVAR_INT_TO_CONSTANT == nil then
-    function cmd.SET_LVAR_INT_TO_CONSTANT(...)
-        return script["setLvarIntToConstant"](...)
-    end
-end
-
 if cmd.IS_INT_VAR_GREATER_THAN_CONSTANT == nil then
     function cmd.IS_INT_VAR_GREATER_THAN_CONSTANT(...)
         return script["isIntVarGreaterThanConstant"](...)
@@ -602,6 +596,12 @@ end
 if cmd.PRINT_HELP_FOREVER == nil then
     function cmd.PRINT_HELP_FOREVER(...)
         return messages["printHelpForever"](...)
+    end
+end
+
+if cmd.PRINT_HELP_FOREVER_WITH_NUMBER == nil then
+    function cmd.PRINT_HELP_FOREVER_WITH_NUMBER(...)
+        return messages["printHelpForeverWithNumber"](...)
     end
 end
 

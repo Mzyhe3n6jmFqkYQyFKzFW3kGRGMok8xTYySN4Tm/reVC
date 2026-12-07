@@ -5,12 +5,6 @@
 -- that Lua can write itself belongs in core/cmd/0300_0399.lua, which is
 -- loaded after this file and keeps the name.
 
-if cmd.MAKE_CHAR_DO_NOTHING == nil then
-    function cmd.MAKE_CHAR_DO_NOTHING(...)
-        return peds["makeDoNothing"](...)
-    end
-end
-
 if cmd.SET_CHAR_INVINCIBLE == nil then
     function cmd.SET_CHAR_INVINCIBLE(...)
         return peds["setInvincible"](...)
@@ -349,7 +343,7 @@ end
 
 if cmd.REMOVE_BLIP == nil then
     function cmd.REMOVE_BLIP(...)
-        return radar["removeBlip"](...)
+        return radar["remove"](...)
     end
 end
 
@@ -602,6 +596,12 @@ end
 if cmd.REMOVE_SOUND == nil then
     function cmd.REMOVE_SOUND(...)
         return audio["remove"](...)
+    end
+end
+
+if cmd.IS_CAR_STUCK_ON_ROOF == nil then
+    function cmd.IS_CAR_STUCK_ON_ROOF(...)
+        return vehicles["isStuckOnRoof"](...)
     end
 end
 

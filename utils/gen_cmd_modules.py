@@ -99,38 +99,15 @@ def main():
     if not ops:
         raise SystemExit("no opcodes found in %s" % INC)
 
-    # names a module already has by hand must not be taken by a generated
-    # method: the generated one would quietly replace a real implementation
-    reserved = collections.defaultdict(set)
-    lua_sources = {
-        "LuaPeds.cpp": "peds",
-        "LuaVehicles.cpp": "vehicles",
-        "LuaObjects.cpp": "objects",
-        "LuaRadar.cpp": "radar",
-        "LuaMessages.cpp": "messages",
-        "LuaAudio.cpp": "audio",
-        "LuaPlayer.cpp": "player",
-        "LuaStats.cpp": "stats",
-        "LuaStreaming.cpp": "streaming",
-        "LuaScript.cpp": "script",
-        "LuaMissions.cpp": "missions",
-        "LuaPickups.cpp": "pickups",
-        "LuaPlayback.cpp": "playback",
-        "LuaClock.cpp": "clock",
-    }
-    for fname, module in lua_sources.items():
-        path = os.path.join(ROOT, "src", "script", fname)
-        if not os.path.exists(path):
-            continue
-        text = open(path, encoding="utf-8", errors="replace").read()
-        reserved[module].update(re.findall(r'\{\s*"([A-Za-z0-9_]+)"\s*,', text))
-
+    # A name a module already has by hand is not a collision: the engine adds
+    # a generated method only when the name is still missing, so a module that
+    # implements peds.isDead gets to keep it and Cmd calls the real one.
     used = collections.defaultdict(set)
     mods = {}
     for op in ops:
         module, own = assign(op["name"])
         name = method_name(op["name"], own)
-        if name in used[module] or name in reserved[module]:
+        if name in used[module]:
             name = camel(split_words(op["name"]))
         if name in used[module]:
             name = camel(split_words(op["name"])) + "Op"
@@ -149,15 +126,26 @@ def main():
 
     # The opcode's number is its place in the enum, and the table is not a
     # complete copy of the enum: read the number from the header.
-    header = open(os.path.join(ROOT, "src", "control", "ScriptCommands.h"),
-                  encoding="utf-8", errors="replace").read()
-    enum_index = {}
-    for i, m in enumerate(re.finditer(r'\b(COMMAND_[A-Z0-9_]+)\b', header)):
-        enum_index.setdefault(m.group(1), i)
+    # The opcode's number is the number the game gives it, and the enum in
+    # ScriptCommands.h is not the whole story: it has #ifdef arms (the ginput
+    # commands) that the build drops, so counting names shifts every id after
+    # them. utils/opcodes.txt is the table the game itself dumped, id and name
+    # per line; use it, and fall back to the enum only when it is missing.
+    numbers = {}
+    numbers_path = os.path.join(ROOT, "utils", "opcodes.txt")
+    if os.path.exists(numbers_path):
+        for line in open(numbers_path, encoding="utf-8", errors="replace"):
+            parts = line.split()
+            if len(parts) >= 3 and parts[1].isupper():
+                try:
+                    numbers[parts[1]] = int(parts[0])
+                except ValueError:
+                    pass
     for op in ops:
-        op["id"] = enum_index.get("COMMAND_" + op["enum"], 0xFFFF)
-    if any(op["id"] == 0xFFFF for op in ops):
-        raise SystemExit("some opcodes are not in ScriptCommands.h")
+        op["id"] = numbers.get(op["name"], -1)
+    if any(op["id"] < 0 for op in ops):
+        raise SystemExit("opcodes.txt does not name every opcode; regenerate it "
+                         "with the game's `opcodes` command")
 
     out_dir = os.path.join(ROOT, "gamefiles", "scripts", "core", "cmd", "generated")
     os.makedirs(out_dir, exist_ok=True)

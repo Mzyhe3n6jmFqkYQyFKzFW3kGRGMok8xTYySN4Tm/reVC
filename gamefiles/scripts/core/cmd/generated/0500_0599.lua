@@ -5,12 +5,6 @@
 -- that Lua can write itself belongs in core/cmd/0500_0599.lua, which is
 -- loaded after this file and keeps the name.
 
-if cmd.IS_CAR_IN_AIR_PROPER == nil then
-    function cmd.IS_CAR_IN_AIR_PROPER(...)
-        return vehicles["isInAirProper"](...)
-    end
-end
-
 if cmd.IS_CAR_UPSIDEDOWN == nil then
     function cmd.IS_CAR_UPSIDEDOWN(...)
         return vehicles["isUpsidedown"](...)
@@ -199,7 +193,7 @@ end
 
 if cmd.CREATE_PICKUP == nil then
     function cmd.CREATE_PICKUP(...)
-        return pickups["createPickup"](...)
+        return pickups["create"](...)
     end
 end
 
@@ -211,7 +205,7 @@ end
 
 if cmd.REMOVE_PICKUP == nil then
     function cmd.REMOVE_PICKUP(...)
-        return pickups["removePickup"](...)
+        return pickups["remove"](...)
     end
 end
 
@@ -511,7 +505,7 @@ end
 
 if cmd.REQUEST_MODEL == nil then
     function cmd.REQUEST_MODEL(...)
-        return streaming["requestModel"](...)
+        return streaming["request"](...)
     end
 end
 
@@ -583,13 +577,13 @@ end
 
 if cmd.STORE_CLOCK == nil then
     function cmd.STORE_CLOCK(...)
-        return clock["storeClock"](...)
+        return clock["store"](...)
     end
 end
 
 if cmd.RESTORE_CLOCK == nil then
     function cmd.RESTORE_CLOCK(...)
-        return clock["restoreClock"](...)
+        return clock["restore"](...)
     end
 end
 
@@ -602,6 +596,12 @@ end
 if cmd.IS_PLAYER_PLAYING == nil then
     function cmd.IS_PLAYER_PLAYING(...)
         return player["isPlaying"](...)
+    end
+end
+
+if cmd.SET_COLL_OBJ_NO_OBJ == nil then
+    function cmd.SET_COLL_OBJ_NO_OBJ(...)
+        return script["setCollObjNoObj"](...)
     end
 end
 

@@ -5,12 +5,6 @@
 -- that Lua can write itself belongs in core/cmd/1100_1199.lua, which is
 -- loaded after this file and keeps the name.
 
-if cmd.IS_CHAR_ON_FOOT == nil then
-    function cmd.IS_CHAR_ON_FOOT(...)
-        return peds["isOnFoot"](...)
-    end
-end
-
 if cmd.LOAD_COLLISION_WITH_SCREEN == nil then
     function cmd.LOAD_COLLISION_WITH_SCREEN(...)
         return world["loadCollisionWithScreen"](...)
@@ -602,6 +596,12 @@ end
 if cmd.SET_VAR_INT_TO_CONSTANT == nil then
     function cmd.SET_VAR_INT_TO_CONSTANT(...)
         return script["setVarIntToConstant"](...)
+    end
+end
+
+if cmd.SET_LVAR_INT_TO_CONSTANT == nil then
+    function cmd.SET_LVAR_INT_TO_CONSTANT(...)
+        return script["setLvarIntToConstant"](...)
     end
 end
 

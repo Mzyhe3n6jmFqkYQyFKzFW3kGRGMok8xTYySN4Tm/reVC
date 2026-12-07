@@ -5,12 +5,6 @@
 -- that Lua can write itself belongs in core/cmd/0400_0499.lua, which is
 -- loaded after this file and keeps the name.
 
-if cmd.IS_CAR_STUCK_ON_ROOF == nil then
-    function cmd.IS_CAR_STUCK_ON_ROOF(...)
-        return vehicles["isStuckOnRoof"](...)
-    end
-end
-
 if cmd.ADD_UPSIDEDOWN_CAR_CHECK == nil then
     function cmd.ADD_UPSIDEDOWN_CAR_CHECK(...)
         return vehicles["addUpsidedownCheck"](...)
@@ -602,6 +596,12 @@ end
 if cmd.SAVE_VAR_FLOAT == nil then
     function cmd.SAVE_VAR_FLOAT(...)
         return script["saveVarFloat"](...)
+    end
+end
+
+if cmd.IS_CAR_IN_AIR_PROPER == nil then
+    function cmd.IS_CAR_IN_AIR_PROPER(...)
+        return vehicles["isInAirProper"](...)
     end
 end
 

@@ -5,12 +5,6 @@
 -- that Lua can write itself belongs in core/cmd/1000_1099.lua, which is
 -- loaded after this file and keeps the name.
 
-if cmd.FLASH_HUD_OBJECT == nil then
-    function cmd.FLASH_HUD_OBJECT(...)
-        return objects["flashHud"](...)
-    end
-end
-
 if cmd.FLASH_RADAR_BLIP == nil then
     function cmd.FLASH_RADAR_BLIP(...)
         return radar["flash"](...)
@@ -602,6 +596,12 @@ end
 if cmd.IS_PLAYER_ON_FOOT == nil then
     function cmd.IS_PLAYER_ON_FOOT(...)
         return player["isOnFoot"](...)
+    end
+end
+
+if cmd.IS_CHAR_ON_FOOT == nil then
+    function cmd.IS_CHAR_ON_FOOT(...)
+        return peds["isOnFoot"](...)
     end
 end
 

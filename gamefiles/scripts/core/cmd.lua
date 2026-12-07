@@ -29,13 +29,25 @@ cmd.ported.DECLARE_MISSION_FLAG = true
 -- Blips are the first ported group: radar does the work, and the two forms the
 -- byte code has (a blip at a coordinate, a short range one) differ only in
 -- which call is made.
+-- A script says "put it on the ground" by passing a z under the map's limit;
+-- the opcode asked the world for the ground height then. MAP_Z_LOW_LIMIT is
+-- -100.0f in src/core/World.h.
+local function blipZ(x, y, z)
+    if z <= -100.0 then
+        return game.world.groundZ(x, y)
+    end
+    return z
+end
+
 function cmd.ADD_BLIP_FOR_COORD(x, y, z)
-    return radar.addCoord(x, y, z, radar.coord, radar.both)
+    local blip = radar.addCoord(x, y, blipZ(x, y, z), radar.coord, radar.both)
+    radar.scale(blip, 3)
+    return blip
 end
 cmd.ported.ADD_BLIP_FOR_COORD = true
 
 function cmd.ADD_SHORT_RANGE_SPRITE_BLIP_FOR_COORD(x, y, z, sprite)
-    local blip = radar.addShortRange(x, y, z, radar.coord, radar.both)
+    local blip = radar.addShortRange(x, y, blipZ(x, y, z), radar.coord, radar.both)
     if sprite ~= nil then
         radar.sprite(blip, sprite)
     end
@@ -44,7 +56,7 @@ end
 cmd.ported.ADD_SHORT_RANGE_SPRITE_BLIP_FOR_COORD = true
 
 function cmd.ADD_SPRITE_BLIP_FOR_COORD(x, y, z, sprite)
-    local blip = radar.addCoord(x, y, z, radar.coord, radar.both)
+    local blip = radar.addCoord(x, y, blipZ(x, y, z), radar.coord, radar.both)
     if sprite ~= nil then
         radar.sprite(blip, sprite)
     end
@@ -405,9 +417,10 @@ cmd.ported.GET_CHAR_HEADING = true
 
 function cmd.SET_CHAR_HEADING(handle, heading)
     local ped = game.ped(handle)
-    -- a ped in a car does not turn, the car does
+    -- a ped in a car does not turn, the car does; and the opcode sets the
+    -- rotation the ped is turning to, not only where it faces this frame
     if ped ~= nil and not ped:isInVehicle() then
-        ped:setHeading(math.rad(heading))
+        ped:setRotation(math.rad(heading))
     end
 end
 cmd.ported.SET_CHAR_HEADING = true
@@ -421,7 +434,19 @@ cmd.ported.GET_CHAR_HEALTH = true
 
 function cmd.SET_CHAR_HEALTH(handle, health)
     local ped = game.ped(handle)
-    if ped ~= nil then ped:setHealth(health) end
+    if ped == nil then
+        return
+    end
+    -- zero is not "no health left", it is the opcode's way of killing a
+    -- character: in a car the ped is set dead and flagged for destruction, on
+    -- foot it is set to die
+    if health ~= 0 then
+        ped:setHealth(health)
+    elseif ped:isInVehicle() then
+        ped:setDead()
+    else
+        ped:setDie()
+    end
 end
 cmd.ported.SET_CHAR_HEALTH = true
 
@@ -571,6 +596,9 @@ cmd.ported.CREATE_OBJECT = true
 
 function cmd.DELETE_OBJECT(handle)
     objects.remove(handle)
+    -- the engine took a deleted entity off the mission list as well; a stale
+    -- entry would later hand a reused pool slot back to the mission
+    missions.untrack(handle, "object")
 end
 cmd.ported.DELETE_OBJECT = true
 
@@ -583,11 +611,13 @@ cmd.ported.CREATE_CAR = true
 
 function cmd.DELETE_CAR(handle)
     vehicles.remove(handle)
+    missions.untrack(handle, "vehicle")
 end
 cmd.ported.DELETE_CAR = true
 
 function cmd.DELETE_CHAR(handle)
     script.removePed(handle)
+    missions.untrack(handle, "ped")
 end
 cmd.ported.DELETE_CHAR = true
 

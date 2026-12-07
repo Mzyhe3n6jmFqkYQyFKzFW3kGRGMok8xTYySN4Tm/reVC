@@ -5,12 +5,6 @@
 -- that Lua can write itself belongs in core/cmd/0700_0799.lua, which is
 -- loaded after this file and keeps the name.
 
-if cmd.HAS_CAR_BEEN_TAKEN_TO_GARAGE == nil then
-    function cmd.HAS_CAR_BEEN_TAKEN_TO_GARAGE(...)
-        return vehicles["hasBeenTakenToGarage"](...)
-    end
-end
-
 if cmd.SET_SWAT_REQUIRED == nil then
     function cmd.SET_SWAT_REQUIRED(...)
         return script["setSwatRequired"](...)
@@ -602,6 +596,12 @@ end
 if cmd.HAS_CAR_BEEN_DAMAGED_BY_WEAPON == nil then
     function cmd.HAS_CAR_BEEN_DAMAGED_BY_WEAPON(...)
         return vehicles["hasBeenDamagedByWeapon"](...)
+    end
+end
+
+if cmd.IS_CHAR_IN_CHARS_GROUP == nil then
+    function cmd.IS_CHAR_IN_CHARS_GROUP(...)
+        return peds["isInCharsGroup"](...)
     end
 end
 

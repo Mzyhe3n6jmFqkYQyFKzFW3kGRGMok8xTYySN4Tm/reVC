@@ -385,7 +385,7 @@ end
 
 if cmd.CREATE_OBJECT == nil then
     function cmd.CREATE_OBJECT(...)
-        return objects["createObject"](...)
+        return objects["create"](...)
     end
 end
 
@@ -596,6 +596,12 @@ end
 if cmd.WARP_PLAYER_FROM_CAR_TO_COORD == nil then
     function cmd.WARP_PLAYER_FROM_CAR_TO_COORD(...)
         return player["warpFromCarToCoord"](...)
+    end
+end
+
+if cmd.MAKE_CHAR_DO_NOTHING == nil then
+    function cmd.MAKE_CHAR_DO_NOTHING(...)
+        return peds["makeDoNothing"](...)
     end
 end
 

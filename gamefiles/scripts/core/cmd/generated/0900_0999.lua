@@ -5,12 +5,6 @@
 -- that Lua can write itself belongs in core/cmd/0900_0999.lua, which is
 -- loaded after this file and keeps the name.
 
-if cmd.IS_ICECREAM_JINGLE_ON == nil then
-    function cmd.IS_ICECREAM_JINGLE_ON(...)
-        return script["isIcecreamJingle"](...)
-    end
-end
-
 if cmd.PRINT_STRING_IN_STRING_NOW == nil then
     function cmd.PRINT_STRING_IN_STRING_NOW(...)
         return messages["printStringInStringNow"](...)
@@ -602,6 +596,12 @@ end
 if cmd.CLEAR_HELP == nil then
     function cmd.CLEAR_HELP(...)
         return messages["clearHelp"](...)
+    end
+end
+
+if cmd.FLASH_HUD_OBJECT == nil then
+    function cmd.FLASH_HUD_OBJECT(...)
+        return objects["flashHud"](...)
     end
 end
 

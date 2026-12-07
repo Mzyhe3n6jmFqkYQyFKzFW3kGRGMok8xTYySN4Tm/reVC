@@ -331,7 +331,7 @@ end
 
 if cmd.CREATE_CHAR == nil then
     function cmd.CREATE_CHAR(...)
-        return peds["createChar"](...)
+        return peds["create"](...)
     end
 end
 
@@ -397,7 +397,7 @@ end
 
 if cmd.CREATE_CAR == nil then
     function cmd.CREATE_CAR(...)
-        return vehicles["createCar"](...)
+        return vehicles["create"](...)
     end
 end
 

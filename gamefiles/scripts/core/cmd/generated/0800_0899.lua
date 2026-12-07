@@ -5,12 +5,6 @@
 -- that Lua can write itself belongs in core/cmd/0800_0899.lua, which is
 -- loaded after this file and keeps the name.
 
-if cmd.IS_CHAR_IN_CHARS_GROUP == nil then
-    function cmd.IS_CHAR_IN_CHARS_GROUP(...)
-        return peds["isInCharsGroup"](...)
-    end
-end
-
 if cmd.IS_CHAR_IN_PLAYERS_GROUP == nil then
     function cmd.IS_CHAR_IN_PLAYERS_GROUP(...)
         return peds["isInPlayersGroup"](...)
@@ -602,6 +596,12 @@ end
 if cmd.SET_OBJECT_COLLISION == nil then
     function cmd.SET_OBJECT_COLLISION(...)
         return objects["setCollision"](...)
+    end
+end
+
+if cmd.IS_ICECREAM_JINGLE_ON == nil then
+    function cmd.IS_ICECREAM_JINGLE_ON(...)
+        return script["isIcecreamJingle"](...)
     end
 end
 
