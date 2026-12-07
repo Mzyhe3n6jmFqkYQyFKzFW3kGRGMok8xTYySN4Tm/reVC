@@ -102,16 +102,30 @@ function cmd.CLEAR_MISSION_AUDIO(slot)
 end
 cmd.ported.CLEAR_MISSION_AUDIO = true
 
--- The mission bookkeeping. DECLARE_MISSION_FLAG names the slot the byte code
--- kept "on a mission" in, and MISSION_HAS_FINISHED ends the mission and takes
--- away what it created.
-function cmd.DECLARE_MISSION_FLAG(slot)
-    missions.declareFlag(slot)
+-- The mission bookkeeping: what a mission creates is remembered here, and
+-- MISSION_HAS_FINISHED takes it away before the engine's own cleanup runs.
+local missionsApi = require("core.missions")
+
+local function track(handle, kind)
+    if missions.running() then
+        missionsApi.add(handle, kind)
+    end
+    return handle
 end
-cmd.ported.DECLARE_MISSION_FLAG = true
+
+function cmd.CREATE_CHAR(...)
+    return track(cmdImpl.CREATE_CHAR(...), "ped")
+end
+cmd.ported.CREATE_CHAR = true
+
+function cmd.CREATE_OBJECT_NO_OFFSET(...)
+    return track(cmdImpl.CREATE_OBJECT_NO_OFFSET(...), "object")
+end
+cmd.ported.CREATE_OBJECT_NO_OFFSET = true
 
 function cmd.MISSION_HAS_FINISHED()
-    missions.hasFinished()
+    missionsApi.clearEntities()
+    return cmdImpl.MISSION_HAS_FINISHED()
 end
 cmd.ported.MISSION_HAS_FINISHED = true
 
@@ -468,7 +482,7 @@ cmd.ported.REMOVE_SPHERE = true
 -- objects: created in the world and identified by a pool handle, exactly like
 -- the byte code did.
 function cmd.CREATE_OBJECT(model, x, y, z)
-    return objects.create(model, x, y, z)
+    return track(objects.create(model, x, y, z), "object")
 end
 cmd.ported.CREATE_OBJECT = true
 
@@ -480,7 +494,7 @@ cmd.ported.DELETE_OBJECT = true
 -- vehicles: create is the opcode's own setup (abandoned, locked, autopilot
 -- cleared), and it returns the handle the byte code would have stored.
 function cmd.CREATE_CAR(model, x, y, z)
-    return vehicles.create(model, x, y, z)
+    return track(vehicles.create(model, x, y, z), "vehicle")
 end
 cmd.ported.CREATE_CAR = true
 
