@@ -361,6 +361,22 @@ typed are in `Player`.
 `reVC.ini` is read once on the first start after the switch and written back as
 TOML. The retail `gta_vc.set` is not read or written any more.
 
+## Save files
+
+A save is a Lua table in `saves/slot<N>.vsav`, written by `Save.write(slot)`
+(`scripts/core/save.lua` on top of `scripts/core/serialize.lua`, which encodes
+the table as bytes). It is a new binary format with a version of its own; the
+old `GTAVCsf*.b` files are neither read nor written.
+
+A save holds sections, each registered by the system that owns the state, and
+only state is stored: a mission is an id, a model is a name, never a line of a
+script or the slot number an IDE happened to give a model. A section that a
+save does not have is left alone on load, so a new system does not invalidate
+an old save and changing a mission's script does not break it.
+
+The player (position, health, money), the clock and the story progress are in
+the format; the world pools are the next section.
+
 ## Known issues
 
 - Collision is discrete: a vehicle that covers more than the thickness of an
