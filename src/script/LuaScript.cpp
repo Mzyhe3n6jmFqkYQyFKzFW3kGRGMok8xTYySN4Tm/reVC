@@ -15,6 +15,7 @@ extern "C" {
 // Script: the pieces of the script system a script itself uses, as Lua.
 //
 //   Script.drawSphere(handle, x, y, z, radius)
+//   Script.drawRect(rectangle)
 //
 // A sphere is a trigger volume: the mission script watches whether something
 // is inside it, and the list of them is scripts/core/spheres.lua. This is only
@@ -53,6 +54,64 @@ void
 CTheScripts::DrawScriptSpheres()
 {
 	CLuaVM::CallMethod(CLuaVM::State(), "spheres", "draw", 0, 0);
+}
+
+// One field of a rectangle table, with the value the engine's own rectangle
+// struct had, so a script only sets what it changes.
+static float
+RectNumber(lua_State *L, int table, const char *name, float fallback)
+{
+	lua_getfield(L, table, name);
+	float value = lua_isnumber(L, -1) ? (float)lua_tonumber(L, -1) : fallback;
+	lua_pop(L, 1);
+	return value;
+}
+
+static int32
+RectInt(lua_State *L, int table, const char *name, int32 fallback)
+{
+	lua_getfield(L, table, name);
+	int32 value = lua_isnumber(L, -1) ? (int32)lua_tointeger(L, -1) : fallback;
+	lua_pop(L, 1);
+	return value;
+}
+
+// script.drawRect{texture=-1, left=..., top=..., right=..., bottom=...,
+//                 red=..., green=..., blue=..., alpha=...}: one script
+// rectangle, drawn the way CHud drew it. The list of them is
+// scripts/core/rects.lua's; this is the drawing, so a script sprite keeps
+// being the engine's own CSprite2d and the engine keeps the top/bottom swap.
+static int
+l_script_drawrect(lua_State *L)
+{
+	luaL_checktype(L, 1, LUA_TTABLE);
+
+	// Yeah, top and bottom changed place. R* vision
+	CRect rect(RectNumber(L, 1, "left", 0.0f),
+	           RectNumber(L, 1, "bottom", 0.0f),
+	           RectNumber(L, 1, "right", 0.0f),
+	           RectNumber(L, 1, "top", 0.0f));
+	CRGBA colour((uint8)RectInt(L, 1, "red", 0), (uint8)RectInt(L, 1, "green", 0),
+	             (uint8)RectInt(L, 1, "blue", 0), (uint8)RectInt(L, 1, "alpha", 255));
+
+	int32 texture = RectInt(L, 1, "texture", -1);
+	if(texture >= 0 && texture < MAX_NUM_SCRIPT_SRPITES)
+		CTheScripts::ScriptSprites[texture].Draw(rect, colour);
+	else
+		CSprite2d::DrawRect(rect, colour);
+	return 0;
+}
+
+// The rectangles are Lua's too; CHud asks for the two passes and this asks it
+// to draw one, the way the text lines are drawn.
+void
+CTheScripts::DrawScriptRects(bool beforeFade)
+{
+	lua_State *L = CLuaVM::State();
+	if(L == nil)
+		return;
+	lua_pushboolean(L, beforeFade);
+	CLuaVM::CallMethod(L, "rects", "draw", 1, 0);
 }
 
 static int
@@ -97,6 +156,7 @@ OpenScriptAPI(lua_State *L)
 {
 	static const luaL_Reg functions[] = {
 		{ "drawSphere",		l_script_drawsphere },
+		{ "drawRect",		l_script_drawrect },
 		{ "clearSpace",		l_script_clearspace },
 		{ "removePed",		l_script_removeped },
 		{ "enter",		l_script_enter },

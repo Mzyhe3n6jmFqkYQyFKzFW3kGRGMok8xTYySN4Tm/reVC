@@ -1116,26 +1116,6 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 		pObject->AddToMoveSpeed(*(CVector*)&ScriptParams[1] * METERS_PER_SECOND_TO_GAME_SPEED);
 		return 0;
 	}
-	case COMMAND_DRAW_SPRITE:
-	{
-		CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].m_bIsUsed = true;
-		CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].m_nTextureId = ScriptParams[0] - 1;
-		CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].m_sRect = CRect(
-			*(float*)&ScriptParams[1], *(float*)&ScriptParams[2], *(float*)&ScriptParams[1] + *(float*)&ScriptParams[3], *(float*)&ScriptParams[2] + *(float*)&ScriptParams[4]);
-		CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].m_sColor = CRGBA(ScriptParams[5], ScriptParams[6], ScriptParams[7], ScriptParams[8]);
-		CTheScripts::NumberOfIntroRectanglesThisFrame++;
-		return 0;
-	}
-	case COMMAND_DRAW_RECT:
-	{
-		CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].m_bIsUsed = true;
-		CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].m_nTextureId = -1;
-		CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].m_sRect = CRect(
-			*(float*)&ScriptParams[0], *(float*)&ScriptParams[1], *(float*)&ScriptParams[0] + *(float*)&ScriptParams[2], *(float*)&ScriptParams[1] + *(float*)&ScriptParams[3]);
-		CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].m_sColor = CRGBA(ScriptParams[4], ScriptParams[5], ScriptParams[6], ScriptParams[7]);
-		CTheScripts::NumberOfIntroRectanglesThisFrame++;
-		return 0;
-	}
 	case COMMAND_LOAD_SPRITE:
 	{
 		CTheScripts::ReadTextLabelFromScript(str);
@@ -1664,21 +1644,6 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 #endif
 		return 0;
 	}
-	case COMMAND_ADD_STUCK_CAR_CHECK:
-	{
-		CVehicle* pVehicle = CPools::GetVehiclePool()->GetAt(ScriptParams[0]);
-		script_assert(pVehicle);
-		CTheScripts::StuckCars.AddCarToCheck(ScriptParams[0], *(float*)&ScriptParams[1], ScriptParams[2]);
-		return 0;
-	}
-	case COMMAND_REMOVE_STUCK_CAR_CHECK:
-	{
-		CTheScripts::StuckCars.RemoveCarFromCheck(ScriptParams[0]);
-		return 0;
-	}
-	case COMMAND_IS_CAR_STUCK:
-		UpdateCompareFlag(CTheScripts::StuckCars.HasCarBeenStuckForAWhile(ScriptParams[0]));
-		return 0;
 	case COMMAND_LOAD_MISSION_AUDIO:
 	{
 		CTheScripts::ReadTextLabelFromScript(str);
@@ -1800,9 +1765,6 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 		pPed->SetObjective(OBJECTIVE_LEAVE_CAR, pPed->m_pMyVehicle);
 		return 0;
 	}
-	case COMMAND_SET_SPRITES_DRAW_BEFORE_FADE:
-		CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].m_bBeforeFade = ScriptParams[0] != 0;
-		return 0;
 	case COMMAND_PRINT_HELP:
 	{
 		char key[KEY_LENGTH_IN_SCRIPT];

@@ -169,7 +169,10 @@ l_vehicles_remove(lua_State *L)
 static int
 l_vehicles_exists(lua_State *L)
 {
-	lua_pushboolean(L, CPools::GetVehiclePool()->GetAt((int32)luaL_checkinteger(L, 1)) != nil);
+	int32 handle = (int32)luaL_checkinteger(L, 1);
+	// a negative handle is not an index, and the pool would read behind its
+	// own flags for one
+	lua_pushboolean(L, handle >= 0 && CPools::GetVehiclePool()->GetAt(handle) != nil);
 	return 1;
 }
 

@@ -1103,31 +1103,9 @@ void CHud::Draw()
 	*/
 	if (!CTimer::GetIsUserPaused()) {
 		CTheScripts::DrawScriptText(true);
-		for (int i = 0; i < ARRAY_SIZE(CTheScripts::IntroRectangles); i++) {
-			intro_script_rectangle &IntroRect = CTheScripts::IntroRectangles[i];
-
-			// Yeah, top and bottom changed place. R* vision
-			if (IntroRect.m_bIsUsed && IntroRect.m_bBeforeFade) {
-				if (IntroRect.m_nTextureId >= 0) {
-					CRect rect (
-						IntroRect.m_sRect.left,
-						IntroRect.m_sRect.bottom,
-						IntroRect.m_sRect.right,
-						IntroRect.m_sRect.top );
-
-					CTheScripts::ScriptSprites[IntroRect.m_nTextureId].Draw(rect, IntroRect.m_sColor);
-				}
-				else {
-					CRect rect (
-						IntroRect.m_sRect.left,
-						IntroRect.m_sRect.bottom,
-						IntroRect.m_sRect.right,
-						IntroRect.m_sRect.top );
-
-					CSprite2d::DrawRect(rect, IntroRect.m_sColor);
-				}
-			}
-		}
+		// the script rectangles are Lua's list (scripts/core/rects.lua) and are
+		// drawn by the engine, in this pass and the after-fade one below
+		CTheScripts::DrawScriptRects(true);
 
 		/*
 			DrawSubtitles
@@ -1408,20 +1386,7 @@ void CHud::DrawAfterFade()
 		return;
 
 	CTheScripts::DrawScriptText(false);
-	for (int i = 0; i < ARRAY_SIZE(CTheScripts::IntroRectangles); i++) {
-		intro_script_rectangle &rectangle = CTheScripts::IntroRectangles[i];
-		if (rectangle.m_bIsUsed && !rectangle.m_bBeforeFade) {
-
-			// Yeah, top and bottom changed place. R* vision
-			if (rectangle.m_nTextureId >= 0) {
-				CTheScripts::ScriptSprites[rectangle.m_nTextureId].Draw(CRect(rectangle.m_sRect.left, rectangle.m_sRect.bottom,
-					rectangle.m_sRect.right, rectangle.m_sRect.top), rectangle.m_sColor);
-			} else {
-				CSprite2d::DrawRect(CRect(rectangle.m_sRect.left, rectangle.m_sRect.bottom,
-					rectangle.m_sRect.right, rectangle.m_sRect.top), rectangle.m_sColor);
-			}
-		}
-	}
+	CTheScripts::DrawScriptRects(false);
 
 	/*
 		DrawBigMessage2

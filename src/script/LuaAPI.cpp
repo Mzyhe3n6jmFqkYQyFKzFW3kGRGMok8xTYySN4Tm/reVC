@@ -168,6 +168,25 @@ l_veh_speed(lua_State *L)
 	return 1;
 }
 
+// The way the car is pointing, up: the checks a script puts on a car (a
+// converted mission's upside-down check) are about the car's own frame, and
+// this is the part of it that says it is on its roof.
+static int
+l_veh_up(lua_State *L)
+{
+	PushVector(L, ToVehicle(L, 1)->GetUp());
+	return 1;
+}
+
+// How fast the car is turning, as a vector: the same check wants the car to be
+// still, and a car spinning on its roof is not.
+static int
+l_veh_turnspeed(lua_State *L)
+{
+	PushVector(L, ToVehicle(L, 1)->GetTurnSpeed());
+	return 1;
+}
+
 static int
 l_veh_setcolour(lua_State *L)
 {
@@ -714,6 +733,8 @@ OpenGameAPI(lua_State *L)
 		{ "getHealth",		l_veh_health },
 		{ "setHealth",		l_veh_sethealth },
 		{ "getSpeed",		l_veh_speed },
+		{ "getUp",		l_veh_up },
+		{ "getTurnSpeed",	l_veh_turnspeed },
 		{ "setColour",		l_veh_setcolour },
 		{ "getColour",		l_veh_colour },
 		{ "setLocked",		l_veh_setlocked },

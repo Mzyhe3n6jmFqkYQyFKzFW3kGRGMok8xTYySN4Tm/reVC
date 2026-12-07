@@ -538,6 +538,27 @@ function cmd.DRAW_SPHERE(x, y, z, radius)
 end
 cmd.ported.DRAW_SPHERE = true
 
+-- Rectangles are script state for one frame, and the list is core/rects.lua's;
+-- the engine still draws them, in the two passes the hud asks for. DRAW_SPRITE
+-- names a sprite slot from 1 (LOAD_SPRITE's), and rects stores the engine's own
+-- index, where -1 is a plain rectangle.
+local rects = require("core.rects")
+
+function cmd.DRAW_RECT(x, y, w, h, r, g, b, a)
+    rects.add(x, y, w, h, r, g, b, a)
+end
+cmd.ported.DRAW_RECT = true
+
+function cmd.DRAW_SPRITE(sprite, x, y, w, h, r, g, b, a)
+    rects.sprite(sprite - 1, x, y, w, h, r, g, b, a)
+end
+cmd.ported.DRAW_SPRITE = true
+
+function cmd.SET_SPRITES_DRAW_BEFORE_FADE(on)
+    rects.beforeFade(on)
+end
+cmd.ported.SET_SPRITES_DRAW_BEFORE_FADE = true
+
 -- objects: created in the world and identified by a pool handle, exactly like
 -- the byte code did.
 function cmd.CREATE_OBJECT(model, x, y, z)
@@ -566,6 +587,42 @@ function cmd.DELETE_CHAR(handle)
     script.removePed(handle)
 end
 cmd.ported.DELETE_CHAR = true
+
+-- The stateful car checks: a car the script watches for being stuck or on its
+-- roof. The lists and the timers are core/vehiclechecks.lua's, stepped once a
+-- tick from C++; the thresholds are the ones the C++ check used.
+-- IS_CAR_UPSIDEDOWN is not here: that one is a single question about the car.
+local vehiclechecks = require("core.vehiclechecks")
+
+function cmd.ADD_STUCK_CAR_CHECK(handle, radius, time)
+    vehiclechecks.addStuck(handle, radius, time)
+end
+cmd.ported.ADD_STUCK_CAR_CHECK = true
+
+function cmd.REMOVE_STUCK_CAR_CHECK(handle)
+    vehiclechecks.removeStuck(handle)
+end
+cmd.ported.REMOVE_STUCK_CAR_CHECK = true
+
+function cmd.IS_CAR_STUCK(handle)
+    return vehiclechecks.isStuck(handle)
+end
+cmd.ported.IS_CAR_STUCK = true
+
+function cmd.ADD_UPSIDEDOWN_CAR_CHECK(handle)
+    vehiclechecks.addUpsideDown(handle)
+end
+cmd.ported.ADD_UPSIDEDOWN_CAR_CHECK = true
+
+function cmd.REMOVE_UPSIDEDOWN_CAR_CHECK(handle)
+    vehiclechecks.removeUpsideDown(handle)
+end
+cmd.ported.REMOVE_UPSIDEDOWN_CAR_CHECK = true
+
+function cmd.IS_CAR_STUCK_ON_ROOF(handle)
+    return vehiclechecks.isUpsideDownForAWhile(handle)
+end
+cmd.ported.IS_CAR_STUCK_ON_ROOF = true
 
 -- CREATE_CHAR stays on the generated table for now. peds.create is written
 -- (src/script/LuaPeds.cpp) but every test crashed: the script model id goes

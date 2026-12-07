@@ -56,7 +56,6 @@
 #endif
 
 uint8 CTheScripts::ScriptSpace[SIZE_SCRIPT_SPACE];
-intro_script_rectangle CTheScripts::IntroRectangles[MAX_NUM_INTRO_RECTANGLES];
 CSprite2d CTheScripts::ScriptSprites[MAX_NUM_SCRIPT_SRPITES];
 tUsedObject CTheScripts::UsedObjectArray[MAX_NUM_USED_OBJECTS];
 int32 CTheScripts::MultiScriptArray[MAX_NUM_MISSION_SCRIPTS];
@@ -76,10 +75,7 @@ uint32 CTheScripts::LargestMissionScriptSize;
 uint32 CTheScripts::MainScriptSize;
 uint8 CTheScripts::FailCurrentMission;
 uint16 CTheScripts::NumScriptDebugLines;
-uint16 CTheScripts::NumberOfIntroRectanglesThisFrame;
 CMissionCleanup CTheScripts::MissionCleanUp;
-CUpsideDownCarCheck CTheScripts::UpsideDownCars;
-CStuckCarCheck CTheScripts::StuckCars;
 uint16 CTheScripts::CommandsExecuted;
 uint16 CTheScripts::ScriptsUpdated;
 int32 ScriptParams[32];
@@ -317,6 +313,12 @@ void CMissionCleanup::RemoveEntityFromList(int32 id, uint8 type)
 	}
 }
 
+// Kept in C++, unlike the rest of the mission cleanup: this is collision
+// streaming, not script state. An entity a mission created is held out of the
+// moving list until the collision for where it stands has streamed in, and this
+// asks CColStore every frame whether that has happened and puts it back on the
+// moving list when it has. The list it walks is the engine's own copy
+// (CMissionCleanUp), which is why it can do that at all.
 void CMissionCleanup::CheckIfCollisionHasLoadedForMissionObjects()
 {
 	for (int i = 0; i < MAX_CLEANUP; i++) {
@@ -455,8 +457,9 @@ void CMissionCleanup::EndEngine()
 	CTheScripts::RiotIntensity = 0;
 	CTheScripts::StoreVehicleIndex = -1;
 	CTheScripts::StoreVehicleWasRandom = true;
-	CTheScripts::UpsideDownCars.Init();
-	CTheScripts::StuckCars.Init();
+	// the car checks are Lua's (scripts/core/vehiclechecks.lua): a mission that
+	// ends leaves none of them behind, which is what Init here did
+	CLuaVM::CallMethod(CLuaVM::State(), "vehiclechecks", "reset", 0, 0);
 	// The entities themselves are released by the mission that created them
 	// (scripts/core/missions.lua, or ReleaseEntities above for the byte code
 	// path), so all this list has left to do is be emptied.
@@ -471,165 +474,6 @@ void CMissionCleanup::EndEngine()
 		CWeather::ForceHurricaneWeather();
 	}
 #endif
-}
-
-/* NB: CUpsideDownCarCheck is not used by actual script at all
- * It has a weird usage: AreAnyCarsUpsideDown would fail any mission
- * just like death or arrest. */
-
-void CUpsideDownCarCheck::Init()
-{
-	for (int i = 0; i < MAX_UPSIDEDOWN_CAR_CHECKS; i++){
-		m_sCars[i].m_nVehicleIndex = -1;
-		m_sCars[i].m_nUpsideDownTimer = 0;
-	}
-}
-
-bool CUpsideDownCarCheck::IsCarUpsideDown(int32 id)
-{
-	CVehicle* pVehicle = CPools::GetVehiclePool()->GetAt(id);
-	return IsCarUpsideDown(pVehicle);
-}
-
-bool CUpsideDownCarCheck::IsCarUpsideDown(CVehicle* pVehicle)
-{
-	assert(pVehicle);
-	return pVehicle->GetUp().z <= UPSIDEDOWN_UP_THRESHOLD &&
-		pVehicle->GetMoveSpeed().Magnitude() < UPSIDEDOWN_MOVE_SPEED_THRESHOLD &&
-		pVehicle->GetTurnSpeed().Magnitude() < UPSIDEDOWN_TURN_SPEED_THRESHOLD;
-}
-
-void CUpsideDownCarCheck::UpdateTimers()
-{
-	uint32 timeStep = CTimer::GetTimeStepInMilliseconds();
-	for (int i = 0; i < MAX_UPSIDEDOWN_CAR_CHECKS; i++){
-		CVehicle* v = CPools::GetVehiclePool()->GetAt(m_sCars[i].m_nVehicleIndex);
-		if (v){
-			if (IsCarUpsideDown(m_sCars[i].m_nVehicleIndex))
-				m_sCars[i].m_nUpsideDownTimer += timeStep;
-			else
-				m_sCars[i].m_nUpsideDownTimer = 0;
-		}else{
-			m_sCars[i].m_nVehicleIndex = -1;
-			m_sCars[i].m_nUpsideDownTimer = 0;
-		}
-	}
-}
-
-bool CUpsideDownCarCheck::AreAnyCarsUpsideDown()
-{
-	for (int i = 0; i < MAX_UPSIDEDOWN_CAR_CHECKS; i++){
-		if (m_sCars[i].m_nVehicleIndex >= 0 && m_sCars[i].m_nUpsideDownTimer > UPSIDEDOWN_TIMER_THRESHOLD)
-			return true;
-	}
-	return false;
-}
-
-void CUpsideDownCarCheck::AddCarToCheck(int32 id)
-{
-	uint16 index = 0;
-	while (index < MAX_UPSIDEDOWN_CAR_CHECKS && m_sCars[index].m_nVehicleIndex >= 0)
-		index++;
-#ifdef FIX_BUGS
-	if (index >= MAX_UPSIDEDOWN_CAR_CHECKS)
-		return;
-#endif
-	m_sCars[index].m_nVehicleIndex = id;
-	m_sCars[index].m_nUpsideDownTimer = 0;
-}
-
-void CUpsideDownCarCheck::RemoveCarFromCheck(int32 id)
-{
-	for (int i = 0; i < MAX_UPSIDEDOWN_CAR_CHECKS; i++){
-		if (m_sCars[i].m_nVehicleIndex == id){
-			m_sCars[i].m_nVehicleIndex = -1;
-			m_sCars[i].m_nUpsideDownTimer = 0;
-		}
-	}
-}
-
-bool CUpsideDownCarCheck::HasCarBeenUpsideDownForAWhile(int32 id)
-{
-	for (int i = 0; i < MAX_UPSIDEDOWN_CAR_CHECKS; i++){
-		if (m_sCars[i].m_nVehicleIndex == id)
-			return m_sCars[i].m_nUpsideDownTimer > UPSIDEDOWN_TIMER_THRESHOLD;
-	}
-	return false;
-}
-
-void stuck_car_data::Reset()
-{
-	m_nVehicleIndex = -1;
-	m_vecPos = CVector(-5000.0f, -5000.0f, -5000.0f);
-	m_nLastCheck = -1;
-	m_fRadius = 0.0f;
-	m_nStuckTime = 0;
-	m_bStuck = false;
-}
-
-void CStuckCarCheck::Init()
-{
-	for (int i = 0; i < MAX_STUCK_CAR_CHECKS; i++) {
-		m_sCars[i].Reset();
-	}
-}
-
-void CStuckCarCheck::Process()
-{
-	uint32 timer = CTimer::GetTimeInMilliseconds();
-	for (int i = 0; i < MAX_STUCK_CAR_CHECKS; i++){
-		if (m_sCars[i].m_nVehicleIndex < 0)
-			continue;
-		if (timer <= m_sCars[i].m_nStuckTime + m_sCars[i].m_nLastCheck)
-			continue;
-		CVehicle* pv = CPools::GetVehiclePool()->GetAt(m_sCars[i].m_nVehicleIndex);
-		if (!pv){
-			m_sCars[i].Reset();
-			continue;
-		}
-		float distance = (pv->GetPosition() - m_sCars[i].m_vecPos).Magnitude();
-		m_sCars[i].m_bStuck = distance < m_sCars[i].m_fRadius;
-		m_sCars[i].m_vecPos = pv->GetPosition();
-		m_sCars[i].m_nLastCheck = timer;
-	}
-}
-
-void CStuckCarCheck::AddCarToCheck(int32 id, float radius, uint32 time)
-{
-	CVehicle* pv = CPools::GetVehiclePool()->GetAt(id);
-	if (!pv)
-		return;
-	int index = 0;
-	while (index < MAX_STUCK_CAR_CHECKS && m_sCars[index].m_nVehicleIndex >= 0)
-		index++;
-#ifdef FIX_BUGS
-	if (index >= MAX_STUCK_CAR_CHECKS)
-		return;
-#endif
-	m_sCars[index].m_nVehicleIndex = id;
-	m_sCars[index].m_vecPos = pv->GetPosition();
-	m_sCars[index].m_nLastCheck = CTimer::GetTimeInMilliseconds();
-	m_sCars[index].m_fRadius = radius;
-	m_sCars[index].m_nStuckTime = time;
-	m_sCars[index].m_bStuck = false;
-}
-
-void CStuckCarCheck::RemoveCarFromCheck(int32 id)
-{
-	for (int i = 0; i < MAX_STUCK_CAR_CHECKS; i++){
-		if (m_sCars[i].m_nVehicleIndex == id){
-			m_sCars[i].Reset();
-		}
-	}
-}
-
-bool CStuckCarCheck::HasCarBeenStuckForAWhile(int32 id)
-{
-	for (int i = 0; i < MAX_STUCK_CAR_CHECKS; i++){
-		if (m_sCars[i].m_nVehicleIndex == id)
-			return m_sCars[i].m_bStuck;
-	}
-	return false;
 }
 
 bool CRunningScript::s_directCommand;
@@ -652,8 +496,6 @@ void CTheScripts::Init()
 	for (int i = 0; i < SIZE_SCRIPT_SPACE; i++)
 		ScriptSpace[i] = 0;
 	MissionCleanUp.Init();
-	UpsideDownCars.Init();
-	StuckCars.Init();
 	// The variable space and the used-object table live in main.scm's header,
 	// and the converted scripts still name an object by its slot (a negative
 	// id), so the header is read even though no byte code is executed any more.
@@ -688,18 +530,13 @@ void CTheScripts::Init()
 	RiotIntensity = 0;
 	bPlayerHasMetDebbieHarry = false;
 	bPlayerIsInTheStatium = false;
-	// the sphere and text lists are Lua's now (scripts/core/spheres.lua,
-	// scripts/core/text.lua)
+	// the sphere, text and rectangle lists are Lua's now
+	// (scripts/core/spheres.lua, scripts/core/text.lua, scripts/core/rects.lua),
+	// and so are the car checks (scripts/core/vehiclechecks.lua)
 	CLuaVM::CallMethod(CLuaVM::State(), "spheres", "clear", 0, 0);
 	CLuaVM::CallMethod(CLuaVM::State(), "text", "reset", 0, 0);
-	for (int i = 0; i < MAX_NUM_INTRO_RECTANGLES; i++){
-		IntroRectangles[i].m_bIsUsed = false;
-		IntroRectangles[i].m_bBeforeFade = false;
-		IntroRectangles[i].m_nTextureId = -1;
-		IntroRectangles[i].m_sRect = CRect(0.0f, 0.0f, 0.0f, 0.0f);
-		IntroRectangles[i].m_sColor = CRGBA(255, 255, 255, 255);
-	}
-	NumberOfIntroRectanglesThisFrame = 0;
+	CLuaVM::CallMethod(CLuaVM::State(), "rects", "reset", 0, 0);
+	CLuaVM::CallMethod(CLuaVM::State(), "vehiclechecks", "reset", 0, 0);
 	RemoveScriptTextureDictionary();
 	for (int i = 0; i < MAX_NUM_BUILDING_SWAPS; i++){
 		BuildingSwapArray[i].m_pBuilding = nil;
@@ -733,24 +570,22 @@ void CTheScripts::Process()
 		return;
 	CommandsExecuted = 0;
 	ScriptsUpdated = 0;
-	UpsideDownCars.UpdateTimers();
-	StuckCars.Process();
+	// the two stateful car checks are Lua's (scripts/core/vehiclechecks.lua):
+	// one step for both lists, with the clock and the tick length the C++
+	// checks read themselves
+	LuaVehicleChecksTick();
 	MissionCleanUp.CheckIfCollisionHasLoadedForMissionObjects();
 	// a new tick: the one-tick markers (DRAW_SPHERE) are forgotten, and the
 	// spheres themselves are drawn in the frame they appear in (CHud::Draw)
 	CLuaVM::CallMethod(CLuaVM::State(), "spheres", "tick", 0, 0);
 	if (FailCurrentMission)
 		--FailCurrentMission;
-	// the text lines are Lua's (scripts/core/text.lua), which also knows when
-	// the story wants them to last (USE_TEXT_COMMANDS); the rectangles are
-	// still here and follow the same rule
-	if (LuaTextTick()){
-		for (int i = 0; i < MAX_NUM_INTRO_RECTANGLES; i++){
-			IntroRectangles[i].m_bIsUsed = false;
-			IntroRectangles[i].m_bBeforeFade = false;
-		}
-		NumberOfIntroRectanglesThisFrame = 0;
-	}
+	// the text lines and the rectangles are Lua's (scripts/core/text.lua,
+	// scripts/core/rects.lua), and both last one tick or, when the story says
+	// so (USE_TEXT_COMMANDS), until it clears them: text answers the question,
+	// the rectangles follow the same rule
+	if (LuaTextTick())
+		CLuaVM::CallMethod(CLuaVM::State(), "rects", "tick", 0, 0);
 
 #ifdef MISSION_REPLAY
 	static uint32 TimeToWaitTill;

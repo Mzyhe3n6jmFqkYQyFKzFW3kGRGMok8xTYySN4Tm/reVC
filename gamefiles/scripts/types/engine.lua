@@ -501,7 +501,7 @@ function vehicles.list() end
 ---@field getHealth fun(self: vehicle): number
 ---@field setHealth fun(self: vehicle, health: number)
 ---@field getSpeed fun(self: vehicle): { x: number, y: number, z: number } per tick
----@field getUp fun(self: vehicle): { x: number, y: number, z: number } the car's own up vector; z below -0.97 is on its roof
+---@field getUp fun(self: vehicle): { x: number, y: number, z: number } the car's own up vector
 ---@field getTurnSpeed fun(self: vehicle): { x: number, y: number, z: number }
 ---@field setColour fun(self: vehicle, first: integer, second?: integer)
 ---@field getColour fun(self: vehicle): integer, integer

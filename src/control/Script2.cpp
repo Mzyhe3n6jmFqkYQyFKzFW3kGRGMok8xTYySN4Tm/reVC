@@ -677,13 +677,6 @@ int8 CRunningScript::ProcessCommands300To399(int32 command)
 		delete obj;
 		return 0;
 	}
-	case COMMAND_IS_CAR_STUCK_ON_ROOF:
-	{
-		CVehicle* pVehicle = CPools::GetVehiclePool()->GetAt(ScriptParams[0]);
-		script_assert(pVehicle);
-		UpdateCompareFlag(CTheScripts::UpsideDownCars.HasCarBeenUpsideDownForAWhile(ScriptParams[0]));
-		return 0;
-	}
 	default:
 		script_assert(0);
 	}
@@ -693,19 +686,6 @@ int8 CRunningScript::ProcessCommands300To399(int32 command)
 int8 CRunningScript::ProcessCommands400To499(int32 command)
 {
 	switch (command) {
-	case COMMAND_ADD_UPSIDEDOWN_CAR_CHECK:
-	{
-		CVehicle* pVehicle = CPools::GetVehiclePool()->GetAt(ScriptParams[0]);
-		script_assert(pVehicle);
-		CTheScripts::UpsideDownCars.AddCarToCheck(ScriptParams[0]);
-		return 0;
-	}
-	case COMMAND_REMOVE_UPSIDEDOWN_CAR_CHECK:
-	{
-		CVehicle* pVehicle = CPools::GetVehiclePool()->GetAt(ScriptParams[0]);
-		CTheScripts::UpsideDownCars.RemoveCarFromCheck(ScriptParams[0]);
-		return 0;
-	}
 	case COMMAND_SET_CHAR_OBJ_WAIT_ON_FOOT:
 	{
 		CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);

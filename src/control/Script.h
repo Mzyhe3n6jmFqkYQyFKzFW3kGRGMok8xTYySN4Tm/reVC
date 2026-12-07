@@ -25,11 +25,6 @@ void FlushLog();
 #define PED_FIND_Z_OFFSET (5.0f)
 #define COP_PED_FIND_Z_OFFSET (10.0f)
 
-#define UPSIDEDOWN_UP_THRESHOLD (-0.97f)
-#define UPSIDEDOWN_MOVE_SPEED_THRESHOLD (0.01f)
-#define UPSIDEDOWN_TURN_SPEED_THRESHOLD (0.02f)
-#define UPSIDEDOWN_TIMER_THRESHOLD (1000)
-
 #define SPHERE_MARKER_R (252)
 #define SPHERE_MARKER_G (138)
 #define SPHERE_MARKER_B (242)
@@ -50,20 +45,6 @@ void FlushLog();
 #define KEY_LENGTH_IN_SCRIPT (8)
 
 //#define GTA_SCRIPT_COLLECTIVE
-
-struct intro_script_rectangle 
-{
-	bool m_bIsUsed;
-	bool m_bBeforeFade;
-	int16 m_nTextureId;
-	CRect m_sRect;
-	CRGBA m_sColor;
-	
-	intro_script_rectangle() { }
-	~intro_script_rectangle() { }
-};
-
-VALIDATE_SIZE(intro_script_rectangle, 0x18);
 
 enum {
 	SCRIPT_TEXT_MAX_LENGTH = 100
@@ -92,9 +73,7 @@ struct cleanup_entity_struct
 };
 
 enum {
-	MAX_CLEANUP = 50,
-	MAX_UPSIDEDOWN_CAR_CHECKS = 6,
-	MAX_STUCK_CAR_CHECKS = 16
+	MAX_CLEANUP = 50
 };
 
 class CMissionCleanup
@@ -123,51 +102,9 @@ void LuaMissionEntity(int32 handle, uint8 type, bool added);
 // lines are per frame" or not.
 bool LuaTextTick(void);
 
-struct upsidedown_car_data
-{
-	int32 m_nVehicleIndex;
-	uint32 m_nUpsideDownTimer;
-};
-
-class CUpsideDownCarCheck
-{
-	upsidedown_car_data m_sCars[MAX_UPSIDEDOWN_CAR_CHECKS];
-
-public:
-	void Init();
-	bool IsCarUpsideDown(int32);
-	bool IsCarUpsideDown(CVehicle*);
-	void UpdateTimers();
-	bool AreAnyCarsUpsideDown();
-	void AddCarToCheck(int32);
-	void RemoveCarFromCheck(int32);
-	bool HasCarBeenUpsideDownForAWhile(int32);
-};
-
-struct stuck_car_data
-{
-	int32 m_nVehicleIndex;
-	CVector m_vecPos;
-	int32 m_nLastCheck;
-	float m_fRadius;
-	uint32 m_nStuckTime;
-	bool m_bStuck;
-
-	stuck_car_data() { }
-	void Reset();
-};
-
-class CStuckCarCheck
-{
-	stuck_car_data m_sCars[MAX_STUCK_CAR_CHECKS];
-
-public:
-	void Init();
-	void Process();
-	void AddCarToCheck(int32, float, uint32);
-	void RemoveCarFromCheck(int32);
-	bool HasCarBeenStuckForAWhile(int32);
-};
+// src/script/LuaVehicles.cpp: one step for the two stateful car checks, whose
+// lists and timers are scripts/core/vehiclechecks.lua's (CTheScripts::Process).
+void LuaVehicleChecksTick(void);
 
 struct tCollectiveData
 {
@@ -326,7 +263,6 @@ enum {
 };
 
 enum {
-	MAX_NUM_INTRO_RECTANGLES = 16,
 	MAX_NUM_SCRIPT_SRPITES = 16,
 	MAX_NUM_USED_OBJECTS = 220,
 	MAX_NUM_MISSION_SCRIPTS = 120,
@@ -339,7 +275,6 @@ class CTheScripts
 {
 public:
 	static uint8 ScriptSpace[SIZE_SCRIPT_SPACE];
-	static intro_script_rectangle IntroRectangles[MAX_NUM_INTRO_RECTANGLES];
 	static CSprite2d ScriptSprites[MAX_NUM_SCRIPT_SRPITES];
 	static tUsedObject UsedObjectArray[MAX_NUM_USED_OBJECTS];
 	static int32 MultiScriptArray[MAX_NUM_MISSION_SCRIPTS];
@@ -349,8 +284,6 @@ public:
 	static bool DbgFlag;
 	static uint32 OnAMissionFlag;
 	static CMissionCleanup MissionCleanUp;
-	static CStuckCarCheck StuckCars;
-	static CUpsideDownCarCheck UpsideDownCars;
 	static int32 StoreVehicleIndex;
 	static bool StoreVehicleWasRandom;
 	static int32 NextFreeCollectiveIndex;
@@ -362,7 +295,6 @@ public:
 	static uint32 MainScriptSize;
 	static uint8 FailCurrentMission;
 	static uint16 NumScriptDebugLines;
-	static uint16 NumberOfIntroRectanglesThisFrame;
 	static uint16 CommandsExecuted;
 	static uint16 ScriptsUpdated;
 	static uint32 LastMissionPassedTime;
@@ -447,6 +379,7 @@ public:
 	static void ReadMultiScriptFileOffsetsFromScript();
 	static void DrawScriptSpheres();
 	static void DrawScriptText(bool beforeFade);
+	static void DrawScriptRects(bool beforeFade);
 	static void HighlightImportantArea(uint32, float, float, float, float, float);
 	static void HighlightImportantAngledArea(uint32, float, float, float, float, float, float, float, float, float);
 	static void DrawDebugSquare(float, float, float, float);
