@@ -27,6 +27,7 @@ void OpenVehiclesAPI(lua_State *L);
 void OpenPedsAPI(lua_State *L);
 void OpenAudioAPI(lua_State *L);
 void OpenMissionsAPI(lua_State *L);
+void OpenPlaybackAPI(lua_State *L);
 // Writes the opcode table the converter reads (id name cond args | results).
 void DumpOpcodeTable(const char *path);
 // Logs every Cmd call, for following a converted script.
