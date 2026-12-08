@@ -4,10 +4,9 @@
 #include "Dummy.h"
 
 // actually unused
-class CDummyPed : CDummy
-{
-	int32 pedType;
-	int32 unknown;
+class CDummyPed : CDummy {
+  int32 pedType;
+  int32 unknown;
 };
 
 #endif // __GTA_DUMMYPED_H__

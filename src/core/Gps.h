@@ -7,28 +7,27 @@
 
 // A route from the player to the target marker, over the car path nodes, drawn
 // on the radar and on the pause menu map. The target marker already exists; the
-// engine only had no use for a route, so this is the same search the traffic and
-// the cab mission run, from the player to the marker. When there is no road
+// engine only had no use for a route, so this is the same search the traffic
+// and the cab mission run, from the player to the marker. When there is no road
 // route (a marker on a map with no path data, or off the road network) a direct
 // line is drawn instead, so the marker always has a direction.
-class CGps
-{
+class CGps {
 public:
-	static bool ms_bEnabled;
-	static bool ms_bHasTarget;	// a marker was seen, even if no route was found
-	static CPathNode *ms_aNodes[GPS_MAX_POINTS];
-	static int16 ms_nNodes;		// 0 or 1 means "draw the direct line"
-	static CVector ms_vecTarget;
-	static CVector ms_vecStart;
-	static uint32 ms_nLastSearch;
+  static bool ms_bEnabled;
+  static bool ms_bHasTarget; // a marker was seen, even if no route was found
+  static CPathNode *ms_aNodes[GPS_MAX_POINTS];
+  static int16 ms_nNodes; // 0 or 1 means "draw the direct line"
+  static CVector ms_vecTarget;
+  static CVector ms_vecStart;
+  static uint32 ms_nLastSearch;
 
-	// Runs the search again when the marker changed, the player left the road
-	// the route starts on, or a second passed since the last one.
-	static void Update(void);
-	static void Clear(void);
+  // Runs the search again when the marker changed, the player left the road
+  // the route starts on, or a second passed since the last one.
+  static void Update(void);
+  static void Clear(void);
 
-	static void DrawOnRadar(void);
-	static void DrawOnMenuMap(void);
+  static void DrawOnRadar(void);
+  static void DrawOnMenuMap(void);
 };
 
 #endif

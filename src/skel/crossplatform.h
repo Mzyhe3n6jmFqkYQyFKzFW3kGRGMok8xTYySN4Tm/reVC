@@ -3,23 +3,24 @@
 
 #ifndef GTA_PS2
 
-#include <time.h>
 #include <limits.h>
+#include <time.h>
 
 #ifdef LIBRW_SDL2
 #include <SDL.h>
 #endif
 
-// This is the common include for platform/renderer specific skeletons(glfw.cpp, win.cpp etc.) and using cross platform things (like Windows directories wrapper, platform specific global arrays etc.) 
-// Functions that's different on glfw and win but have same signature, should be located on platform.h.
+// This is the common include for platform/renderer specific skeletons(glfw.cpp,
+// win.cpp etc.) and using cross platform things (like Windows directories
+// wrapper, platform specific global arrays etc.) Functions that's different on
+// glfw and win but have same signature, should be located on platform.h.
 
-enum eWinVersion
-{
-    OS_WIN95 = 0,
-    OS_WIN98,
-    OS_WINNT,
-    OS_WIN2000,
-    OS_WINXP,
+enum eWinVersion {
+  OS_WIN95 = 0,
+  OS_WIN98,
+  OS_WINNT,
+  OS_WIN2000,
+  OS_WINXP,
 };
 
 #if !defined(_MSC_VER) && !defined(__CWCC__)
@@ -28,14 +29,17 @@ char *_strdate(char *buf);
 
 #ifdef _WIN32
 
-// As long as WITHWINDOWS isn't defined / <Windows.h> isn't included, we only need type definitions so let's include <IntSafe.h>.
-// NOTE: It's perfectly fine to include <Windows.h> here, but it can increase build size and time in *some* conditions, and maybe substantially in future if we'll use crossplatform.h more.
+// As long as WITHWINDOWS isn't defined / <Windows.h> isn't included, we only
+// need type definitions so let's include <IntSafe.h>. NOTE: It's perfectly fine
+// to include <Windows.h> here, but it can increase build size and time in
+// *some* conditions, and maybe substantially in future if we'll use
+// crossplatform.h more.
 #ifndef _INC_WINDOWS
-	#ifndef __MWERKS__
-		#include <IntSafe.h>
-	#else
-		#include <Windows.h>
-	#endif
+#ifndef __MWERKS__
+#include <IntSafe.h>
+#else
+#include <Windows.h>
+#endif
 #endif
 #if defined RW_D3D9 || defined RWLIBS
 #include "win.h"
@@ -48,18 +52,15 @@ char *strupr(char *str);
 char *strlwr(char *str);
 
 enum {
-	LANG_OTHER,
-	LANG_GERMAN,
-	LANG_FRENCH,
-	LANG_ENGLISH,
-	LANG_ITALIAN,
-	LANG_SPANISH,
+  LANG_OTHER,
+  LANG_GERMAN,
+  LANG_FRENCH,
+  LANG_ENGLISH,
+  LANG_ITALIAN,
+  LANG_SPANISH,
 };
 
-enum {
-	SUBLANG_OTHER,
-	SUBLANG_ENGLISH_AUS
-};
+enum { SUBLANG_OTHER, SUBLANG_ENGLISH_AUS };
 
 extern long _dwOperatingSystemVersion;
 char *casepath(char const *path, bool checkPathFirst = true);
@@ -70,21 +71,19 @@ int _caserename(const char *old_filename, const char *new_filename);
 #endif
 
 #if defined(RW_GL3)
-typedef struct
-{
+typedef struct {
 #if defined(LIBRW_SDL2)
-    SDL_Window* window;
+  SDL_Window *window;
 #else
-    GLFWwindow* window;
+  GLFWwindow *window;
 #endif
-    RwBool		fullScreen;
-    RwV2d		lastMousePos;
-    double      mouseWheel; // glfw doesn't cache it
-    bool        cursorIsInWindow;
-    RwInt8      joy1id;
-    RwInt8      joy2id;
-}
-psGlobalType;
+  RwBool fullScreen;
+  RwV2d lastMousePos;
+  double mouseWheel; // glfw doesn't cache it
+  bool cursorIsInWindow;
+  RwInt8 joy1id;
+  RwInt8 joy2id;
+} psGlobalType;
 
 #define PSGLOBAL(var) (((psGlobalType *)(RsGlobal.ps))->var)
 
@@ -96,18 +95,17 @@ void joysChangeCB(int jid, int event);
 extern char gSelectedJoystickName[128];
 #endif
 
-enum eGameState
-{
-    GS_START_UP = 0,
-    GS_INIT_LOGO_MPEG,
-    GS_LOGO_MPEG,
-    GS_INIT_INTRO_MPEG,
-    GS_INTRO_MPEG,
-    GS_INIT_ONCE,
-    GS_INIT_FRONTEND,
-    GS_FRONTEND,
-    GS_INIT_PLAYING_GAME,
-    GS_PLAYING_GAME,
+enum eGameState {
+  GS_START_UP = 0,
+  GS_INIT_LOGO_MPEG,
+  GS_LOGO_MPEG,
+  GS_INIT_INTRO_MPEG,
+  GS_INTRO_MPEG,
+  GS_INIT_ONCE,
+  GS_INIT_FRONTEND,
+  GS_FRONTEND,
+  GS_INIT_PLAYING_GAME,
+  GS_PLAYING_GAME,
 };
 extern RwUInt32 gGameState;
 
@@ -118,11 +116,11 @@ const char *GetMacOSUserFilesFolder();
 #endif
 
 #ifndef MAX_PATH
-    #if !defined _WIN32 || defined __MINGW32__
-    #define MAX_PATH PATH_MAX
-    #else
-    #define MAX_PATH 260
-    #endif
+#if !defined _WIN32 || defined __MINGW32__
+#define MAX_PATH PATH_MAX
+#else
+#define MAX_PATH 260
+#endif
 #endif
 
 // Codes compatible with Windows and Linux
@@ -131,52 +129,52 @@ const char *GetMacOSUserFilesFolder();
 
 // Needed for save games
 struct SYSTEMTIME {
-    RwUInt16 wYear;
-    RwUInt16 wMonth;
-    RwUInt16 wDayOfWeek;
-    RwUInt16 wDay;
-    RwUInt16 wHour;
-    RwUInt16 wMinute;
-    RwUInt16 wSecond;
-    RwUInt16 wMilliseconds;
+  RwUInt16 wYear;
+  RwUInt16 wMonth;
+  RwUInt16 wDayOfWeek;
+  RwUInt16 wDay;
+  RwUInt16 wHour;
+  RwUInt16 wMinute;
+  RwUInt16 wSecond;
+  RwUInt16 wMilliseconds;
 };
 
-void GetLocalTime_CP(SYSTEMTIME* out);
+void GetLocalTime_CP(SYSTEMTIME *out);
 #define GetLocalTime GetLocalTime_CP
-#define OutputDebugString(s) re3_debug("[DBG-2]: %s\n",s)
+#define OutputDebugString(s) re3_debug("[DBG-2]: %s\n", s)
 #endif
 
 // Compatible with Linux/POSIX and MinGW on Windows
 #ifndef _WIN32
-#include <iostream>
 #include <dirent.h>
-#include <sys/types.h>
-#include <sys/stat.h>
+#include <iostream>
 #include <langinfo.h>
+#include <sys/stat.h>
+#include <sys/types.h>
 #include <unistd.h>
 
-typedef void* HANDLE;
+typedef void *HANDLE;
 #define INVALID_HANDLE_VALUE NULL
-#define FindClose(h) \
-    do { \
-        if (h != nil) \
-            closedir((DIR*)h); \
-    } while(0)
+#define FindClose(h)                                                           \
+  do {                                                                         \
+    if (h != nil)                                                              \
+      closedir((DIR *)h);                                                      \
+  } while (0)
 
 #define LOCALE_USER_DEFAULT 0
 #define DATE_SHORTDATE 0
 
 struct WIN32_FIND_DATA {
-    char extension[32]; // for searching
-    char folder[MAX_PATH];	// for searching
-    char cFileName[256]; // because tSkinInfo has it 256
-    time_t ftLastWriteTime;
+  char extension[32];    // for searching
+  char folder[MAX_PATH]; // for searching
+  char cFileName[256];   // because tSkinInfo has it 256
+  time_t ftLastWriteTime;
 };
 
-HANDLE FindFirstFile(const char*, WIN32_FIND_DATA*);
-bool FindNextFile(HANDLE, WIN32_FIND_DATA*);
-void FileTimeToSystemTime(time_t*, SYSTEMTIME*);
-void GetDateFormat(int, int, SYSTEMTIME*, int, char*, int);
+HANDLE FindFirstFile(const char *, WIN32_FIND_DATA *);
+bool FindNextFile(HANDLE, WIN32_FIND_DATA *);
+void FileTimeToSystemTime(time_t *, SYSTEMTIME *);
+void GetDateFormat(int, int, SYSTEMTIME *, int, char *, int);
 #endif
 
 #ifdef __SWITCH__
@@ -184,22 +182,22 @@ void GetDateFormat(int, int, SYSTEMTIME*, int, char*, int);
 #ifndef LIBRW_SDL2
 // tweak glfw values for switch to match expected pc bindings
 #ifdef GLFW_GAMEPAD_BUTTON_A
-    #undef GLFW_GAMEPAD_BUTTON_A
+#undef GLFW_GAMEPAD_BUTTON_A
 #endif
 #define GLFW_GAMEPAD_BUTTON_A 1
 
 #ifdef GLFW_GAMEPAD_BUTTON_B
-    #undef GLFW_GAMEPAD_BUTTON_B
+#undef GLFW_GAMEPAD_BUTTON_B
 #endif
 #define GLFW_GAMEPAD_BUTTON_B 0
 
 #ifdef GLFW_GAMEPAD_BUTTON_X
-    #undef GLFW_GAMEPAD_BUTTON_X
+#undef GLFW_GAMEPAD_BUTTON_X
 #endif
 #define GLFW_GAMEPAD_BUTTON_X 3
 
 #ifdef GLFW_GAMEPAD_BUTTON_Y
-    #undef GLFW_GAMEPAD_BUTTON_Y
+#undef GLFW_GAMEPAD_BUTTON_Y
 #endif
 #define GLFW_GAMEPAD_BUTTON_Y 2
 #endif

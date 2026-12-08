@@ -1,28 +1,27 @@
 #ifndef __GTA_DIRECTORY_H__
 #define __GTA_DIRECTORY_H__
 
-class CDirectory
-{
+class CDirectory {
 public:
-	struct DirectoryInfo {
-		uint32 offset;
-		uint32 size;
-		char name[24];
-	};
-	DirectoryInfo *entries;
-	int32 maxEntries;
-	int32 numEntries;
+  struct DirectoryInfo {
+    uint32 offset;
+    uint32 size;
+    char name[24];
+  };
+  DirectoryInfo *entries;
+  int32 maxEntries;
+  int32 numEntries;
 
-	CDirectory(int32 maxEntries);
-	~CDirectory(void);
+  CDirectory(int32 maxEntries);
+  ~CDirectory(void);
 
-	void ReadDirFile(const char *filename);
-	bool WriteDirFile(const char *filename);
-	void AddItem(const DirectoryInfo &dirinfo);
-	void AddItem(const DirectoryInfo &dirinfo, int32 imgId);
-	// doubles the array when it is full
-	void Grow(void);
-	bool FindItem(const char *name, uint32 &offset, uint32 &size);
+  void ReadDirFile(const char *filename);
+  bool WriteDirFile(const char *filename);
+  void AddItem(const DirectoryInfo &dirinfo);
+  void AddItem(const DirectoryInfo &dirinfo, int32 imgId);
+  // doubles the array when it is full
+  void Grow(void);
+  bool FindItem(const char *name, uint32 &offset, uint32 &size);
 };
 
 #endif // __GTA_DIRECTORY_H__

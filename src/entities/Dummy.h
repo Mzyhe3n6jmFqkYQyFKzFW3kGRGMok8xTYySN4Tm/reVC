@@ -1,22 +1,21 @@
 #ifndef __GTA_DUMMY_H__
 #define __GTA_DUMMY_H__
 
-#include "Lists.h"
 #include "Entity.h"
+#include "Lists.h"
 
-class CDummy : public CEntity
-{
+class CDummy : public CEntity {
 public:
-	CEntryInfoList m_entryInfoList;
+  CEntryInfoList m_entryInfoList;
 
-	CDummy(void) { m_type = ENTITY_TYPE_DUMMY; }
-	void Add(void);
-	void Remove(void);
+  CDummy(void) { m_type = ENTITY_TYPE_DUMMY; }
+  void Add(void);
+  void Remove(void);
 
-	static void *operator new(size_t) throw();
-	static void operator delete(void*, size_t) throw();
+  static void *operator new(size_t) throw();
+  static void operator delete(void *, size_t) throw();
 };
 
-bool IsDummyPointerValid(CDummy* pDummy);
+bool IsDummyPointerValid(CDummy *pDummy);
 
 #endif // __GTA_DUMMY_H__

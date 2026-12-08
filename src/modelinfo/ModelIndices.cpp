@@ -4,7 +4,7 @@
 #include "ModelIndices.h"
 
 #define X(name, var) int16 var = -1;
-	MODELINDICES
+MODELINDICES
 #undef X
 
 // The vanilla ids, by the value they had as constants. The registry replaces
@@ -309,28 +309,20 @@ int16 MI_CUTOBJ03 = 297;
 int16 MI_CUTOBJ04 = 298;
 int16 MI_CUTOBJ05 = 299;
 
-void
-InitModelIndices(void)
-{
+void InitModelIndices(void) {
 #define X(name, var) var = -1;
-	MODELINDICES
+  MODELINDICES
 #undef X
 }
 
-void
-MatchModelString(const char *modelname, int16 id)
-{
-#define X(name, var) \
-	if(!CGeneral::faststrcmp(name, modelname)){ \
-		var = id; \
-		return; \
-	}
-	MODELINDICES
+void MatchModelString(const char *modelname, int16 id) {
+#define X(name, var)                                                           \
+  if (!CGeneral::faststrcmp(name, modelname)) {                                \
+    var = id;                                                                  \
+    return;                                                                    \
+  }
+  MODELINDICES
 #undef X
 }
 
-void
-TestModelIndices(void)
-{
-	;
-}
+void TestModelIndices(void) { ; }

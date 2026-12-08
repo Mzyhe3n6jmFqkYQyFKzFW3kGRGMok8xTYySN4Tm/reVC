@@ -6,69 +6,57 @@
 
 namespace CustomPipes {
 
-
 extern rw::TexDictionary *neoTxd;
 
-struct CustomMatExt
-{
-	rw::Texture *glossTex;
-	bool haveGloss;
+struct CustomMatExt {
+  rw::Texture *glossTex;
+  bool haveGloss;
 };
 extern rw::int32 CustomMatOffset;
 inline CustomMatExt *GetCustomMatExt(rw::Material *mat) {
-	return PLUGINOFFSET(CustomMatExt, mat, CustomMatOffset);
+  return PLUGINOFFSET(CustomMatExt, mat, CustomMatOffset);
 }
 
-
-struct Color
-{
-	float r, g, b, a;
-	Color(void) {}
-	Color(float r, float g, float b, float a) : r(r), g(g), b(b), a(a) {}
+struct Color {
+  float r, g, b, a;
+  Color(void) {}
+  Color(float r, float g, float b, float a) : r(r), g(g), b(b), a(a) {}
 };
 
-class InterpolatedValue
-{
+class InterpolatedValue {
 public:
-	virtual void Read(char *s, int line, int field) = 0;
+  virtual void Read(char *s, int line, int field) = 0;
 };
 
-class InterpolatedFloat : public InterpolatedValue
-{
+class InterpolatedFloat : public InterpolatedValue {
 public:
-	float data[24][NUMWEATHERS];
-	float curInterpolator;
-	float curVal;
+  float data[24][NUMWEATHERS];
+  float curInterpolator;
+  float curVal;
 
-	InterpolatedFloat(float init);
-	void Read(char *s, int line, int field);
-	float Get(void);
+  InterpolatedFloat(float init);
+  void Read(char *s, int line, int field);
+  float Get(void);
 };
 
-class InterpolatedColor : public InterpolatedValue
-{
+class InterpolatedColor : public InterpolatedValue {
 public:
-	Color data[24][NUMWEATHERS];
-	float curInterpolator;
-	Color curVal;
+  Color data[24][NUMWEATHERS];
+  float curInterpolator;
+  Color curVal;
 
-	InterpolatedColor(const Color &init);
-	void Read(char *s, int line, int field);
-	Color Get(void);
+  InterpolatedColor(const Color &init);
+  void Read(char *s, int line, int field);
+  Color Get(void);
 };
 
-class InterpolatedLight : public InterpolatedColor
-{
+class InterpolatedLight : public InterpolatedColor {
 public:
-	InterpolatedLight(const Color &init) : InterpolatedColor(init) {}
-	void Read(char *s, int line, int field);
+  InterpolatedLight(const Color &init) : InterpolatedColor(init) {}
+  void Read(char *s, int line, int field);
 };
 
 char *ReadTweakValueTable(char *fp, InterpolatedValue &interp);
-
-
-
-
 
 void CustomPipeRegister(void);
 void CustomPipeRegisterGL(void);
@@ -83,10 +71,7 @@ extern rw::Texture *EnvMapTex;
 extern rw::Texture *EnvMaskTex;
 void EnvMapRender(void);
 
-enum {
-	VEHICLEPIPE_MATFX,
-	VEHICLEPIPE_NEO
-};
+enum { VEHICLEPIPE_MATFX, VEHICLEPIPE_NEO };
 extern int32 VehiclePipeSwitch;
 extern float VehicleShininess;
 extern float VehicleSpecularity;
@@ -132,16 +117,16 @@ void DestroyRimLightPipes(void);
 void AttachRimPipe(rw::Atomic *atomic);
 void AttachRimPipe(rw::Clump *clump);
 
-}
+} // namespace CustomPipes
 
 #endif
 
-namespace WorldRender{
+namespace WorldRender {
 extern int numBlendInsts[3];
 void AtomicFirstPass(RpAtomic *atomic, int pass);
 void AtomicFullyTransparent(RpAtomic *atomic, int pass, int fadeAlpha);
 void RenderBlendPass(int pass);
-}
+} // namespace WorldRender
 
 #endif
 

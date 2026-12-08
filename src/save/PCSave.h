@@ -1,42 +1,35 @@
 #ifndef __GTA_PCSAVE_H__
 #define __GTA_PCSAVE_H__
 
-enum eSaveStatus
-{
-	SAVESTATUS_SUCCESSFUL = 0,
-	SAVESTATUS_ERR_SAVE_CREATE,
-	SAVESTATUS_ERR_SAVE_WRITE,
-	SAVESTATUS_ERR_SAVE_CLOSE,
-	SAVESTATUS_ERR_LOAD_OPEN,
-	SAVESTATUS_ERR_LOAD_READ,
-	SAVESTATUS_ERR_LOAD_CLOSE,
-	SAVESTATUS_ERR_DATA_INVALID,
+enum eSaveStatus {
+  SAVESTATUS_SUCCESSFUL = 0,
+  SAVESTATUS_ERR_SAVE_CREATE,
+  SAVESTATUS_ERR_SAVE_WRITE,
+  SAVESTATUS_ERR_SAVE_CLOSE,
+  SAVESTATUS_ERR_LOAD_OPEN,
+  SAVESTATUS_ERR_LOAD_READ,
+  SAVESTATUS_ERR_LOAD_CLOSE,
+  SAVESTATUS_ERR_DATA_INVALID,
 
-	// unused
-	SAVESTATUS_DELETEFAILED8,
-	SAVESTATUS_DELETEFAILED9,
-	SAVESTATUS_DELETEFAILED10,
+  // unused
+  SAVESTATUS_DELETEFAILED8,
+  SAVESTATUS_DELETEFAILED9,
+  SAVESTATUS_DELETEFAILED10,
 };
 
-enum
-{
-	SLOT_OK = 0,
-	SLOT_EMPTY,
-	SLOT_CORRUPTED
-};
+enum { SLOT_OK = 0, SLOT_EMPTY, SLOT_CORRUPTED };
 
-class C_PcSave
-{
+class C_PcSave {
 public:
-	eSaveStatus nErrorCode;
+  eSaveStatus nErrorCode;
 
-	C_PcSave() : nErrorCode(SAVESTATUS_SUCCESSFUL) {}
-	// Lists the saves of a story; nil means the story the game would start now.
-	// The Load Game page lists the story the player picked there, which is not
-	// the selected one until the load is confirmed.
-	void PopulateSlotInfo(const char *story = nil);
-	bool DeleteSlot(int32 slot);
-	int8 SaveSlot(int32 slot);
+  C_PcSave() : nErrorCode(SAVESTATUS_SUCCESSFUL) {}
+  // Lists the saves of a story; nil means the story the game would start now.
+  // The Load Game page lists the story the player picked there, which is not
+  // the selected one until the load is confirmed.
+  void PopulateSlotInfo(const char *story = nil);
+  bool DeleteSlot(int32 slot);
+  int8 SaveSlot(int32 slot);
 };
 
 extern C_PcSave PcSaveHelper;

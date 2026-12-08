@@ -2,9 +2,8 @@
 #define __GTA_OAL_UTILS_H__
 
 #ifdef AUDIO_OAL
-#include "eax.h"
 #include "AL/efx.h"
-
+#include "eax.h"
 
 void EFXInit();
 void EAX3_Set(ALuint effect, const EAXLISTENERPROPERTIES *props);
@@ -48,7 +47,7 @@ extern LPALGETFILTERIV alGetFilteriv;
 extern LPALGETFILTERF alGetFilterf;
 extern LPALGETFILTERFV alGetFilterfv;
 
-}
+} // namespace re3_openal
 
 using namespace re3_openal;
 

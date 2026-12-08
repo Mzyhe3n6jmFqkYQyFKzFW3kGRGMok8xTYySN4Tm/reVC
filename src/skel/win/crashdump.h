@@ -10,7 +10,8 @@
 #define REVC_DUMP_DIR "dmps"
 
 // Creates logs/ and dmps/, installs the crash handler and sends the debug
-// output to logs/revc_<date>_<time>.log. Called once at startup, before anything else runs.
+// output to logs/revc_<date>_<time>.log. Called once at startup, before
+// anything else runs.
 void SetupDiagnostics(void);
 
 // Writes crash_<timestamp>.dmp and crash_<timestamp>.txt into REVC_DUMP_DIR
@@ -22,9 +23,9 @@ void WriteCrashDumpNow(const char *reason);
 // wrong but did not crash yet.
 void LogStack(const char *reason);
 
-// Where the game was when the report was written. Defined by the game (main.cpp)
-// because the zone table lives there; only reads, so the exception filter can
-// call it, and it says so itself when no level is loaded.
+// Where the game was when the report was written. Defined by the game
+// (main.cpp) because the zone table lives there; only reads, so the exception
+// filter can call it, and it says so itself when no level is loaded.
 void WriteGameStateForCrash(FILE *f);
 
 #endif

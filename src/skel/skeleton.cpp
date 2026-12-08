@@ -1,428 +1,355 @@
 #include "common.h"
 
-
-#include <stdio.h>
-#include <math.h>
 #include <ctype.h>
+#include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "rwcore.h"
 
-#include "skeleton.h"
-#include "platform.h"
-#include "main.h"
 #include "MemoryHeap.h"
+#include "main.h"
+#include "platform.h"
+#include "skeleton.h"
 
-static RwBool               DefaultVideoMode = TRUE;
+static RwBool DefaultVideoMode = TRUE;
 
-RsGlobalType                RsGlobal;
+RsGlobalType RsGlobal;
 
 #ifdef _WIN32
-RwUInt32    
+RwUInt32
 #else
 double
 #endif
-RsTimer(void)
-{
-	return psTimer();
-}
-
-
-/*
- *****************************************************************************
- */
-void
-RsCameraShowRaster(RwCamera * camera)
-{
-	psCameraShowRaster(camera);
-
-	return;
+RsTimer(void) {
+  return psTimer();
 }
 
 /*
  *****************************************************************************
  */
-RwBool
-RsCameraBeginUpdate(RwCamera * camera)
-{
-	return psCameraBeginUpdate(camera);
+void RsCameraShowRaster(RwCamera *camera) {
+  psCameraShowRaster(camera);
+
+  return;
 }
 
 /*
  *****************************************************************************
  */
-RwImage*
-RsGrabScreen(RwCamera *camera)
-{
-	return psGrabScreen(camera);
+RwBool RsCameraBeginUpdate(RwCamera *camera) {
+  return psCameraBeginUpdate(camera);
 }
 
 /*
  *****************************************************************************
  */
-RwBool
-RsRegisterImageLoader(void)
-{
-	return TRUE;
+RwImage *RsGrabScreen(RwCamera *camera) { return psGrabScreen(camera); }
+
+/*
+ *****************************************************************************
+ */
+RwBool RsRegisterImageLoader(void) { return TRUE; }
+
+/*
+ *****************************************************************************
+ */
+static RwBool RsSetDebug(void) { return TRUE; }
+
+/*
+ *****************************************************************************
+ */
+void RsMouseSetPos(RwV2d *pos) {
+  psMouseSetPos(pos);
+
+  return;
 }
 
 /*
  *****************************************************************************
  */
-static              RwBool
-RsSetDebug(void)
-{
-	return TRUE;
+RwBool RsSelectDevice(void) { return psSelectDevice(); }
+
+/*
+ *****************************************************************************
+ */
+RwBool RsInputDeviceAttach(RsInputDeviceType inputDevice,
+                           RsInputEventHandler inputEventHandler) {
+  switch (inputDevice) {
+  case rsKEYBOARD: {
+    RsGlobal.keyboard.inputEventHandler = inputEventHandler;
+    RsGlobal.keyboard.used = TRUE;
+    break;
+  }
+  case rsMOUSE: {
+    RsGlobal.mouse.inputEventHandler = inputEventHandler;
+    RsGlobal.mouse.used = TRUE;
+    break;
+  }
+  case rsPAD: {
+    RsGlobal.pad.inputEventHandler = inputEventHandler;
+    RsGlobal.pad.used = TRUE;
+    break;
+  }
+  default: {
+    return FALSE;
+  }
+  }
+
+  return TRUE;
 }
 
 /*
  *****************************************************************************
  */
-void
-RsMouseSetPos(RwV2d * pos)
-{
-	psMouseSetPos(pos);
+static RwBool rsCommandLine(RwChar *arg) {
+  RsEventHandler(rsFILELOAD, arg);
 
-	return;
+  return TRUE;
 }
 
 /*
  *****************************************************************************
  */
-RwBool
-RsSelectDevice(void)
-{
-	return psSelectDevice();
-}
+static RwBool rsPreInitCommandLine(RwChar *arg) {
+  if (!strcmp(arg, RWSTRING("-vms"))) {
+    DefaultVideoMode = FALSE;
 
-/*
- *****************************************************************************
- */
-RwBool
-RsInputDeviceAttach(RsInputDeviceType inputDevice,
-					RsInputEventHandler inputEventHandler)
-{
-	switch (inputDevice)
-	{
-		case rsKEYBOARD:
-			{
-				RsGlobal.keyboard.inputEventHandler = inputEventHandler;
-				RsGlobal.keyboard.used = TRUE;
-				break;
-			}
-		case rsMOUSE:
-			{
-				RsGlobal.mouse.inputEventHandler = inputEventHandler;
-				RsGlobal.mouse.used = TRUE;
-				break;
-			}
-		case rsPAD:
-			{
-				RsGlobal.pad.inputEventHandler = inputEventHandler;
-				RsGlobal.pad.used = TRUE;
-				break;
-			}
-		default:
-			{
-				return FALSE;
-			}
-	}
-
-	return TRUE;
-}
-
-
-/*
- *****************************************************************************
- */
-static RwBool
-rsCommandLine(RwChar *arg)
-{
-	RsEventHandler(rsFILELOAD, arg);
-
-	return TRUE;
-}
-
-
-/*
- *****************************************************************************
- */
-static RwBool
-rsPreInitCommandLine(RwChar *arg)
-{
-	if( !strcmp(arg, RWSTRING("-vms")) )
-	{
-		DefaultVideoMode = FALSE;
-
-		return TRUE;
-	}
+    return TRUE;
+  }
 #ifndef MASTER
-	if (!strcmp(arg, RWSTRING("-animviewer")))
-	{
-		gbModelViewer = TRUE;
+  if (!strcmp(arg, RWSTRING("-animviewer"))) {
+    gbModelViewer = TRUE;
 
-		return TRUE;
-	}
+    return TRUE;
+  }
 #endif
-	return FALSE;
+  return FALSE;
 }
 
 /*
  *****************************************************************************
  */
-RsEventStatus
-RsKeyboardEventHandler(RsEvent event, void *param)
-{
-	if (RsGlobal.keyboard.used)
-	{
-		return RsGlobal.keyboard.inputEventHandler(event, param);
-	}
+RsEventStatus RsKeyboardEventHandler(RsEvent event, void *param) {
+  if (RsGlobal.keyboard.used) {
+    return RsGlobal.keyboard.inputEventHandler(event, param);
+  }
 
-	return rsEVENTNOTPROCESSED;
+  return rsEVENTNOTPROCESSED;
 }
 
 /*
  *****************************************************************************
  */
-RsEventStatus
-RsPadEventHandler(RsEvent event, void *param)
-{
-	if (RsGlobal.pad.used)
-	{
-		return RsGlobal.pad.inputEventHandler(event, param);
-	}
+RsEventStatus RsPadEventHandler(RsEvent event, void *param) {
+  if (RsGlobal.pad.used) {
+    return RsGlobal.pad.inputEventHandler(event, param);
+  }
 
-	return rsEVENTNOTPROCESSED;
+  return rsEVENTNOTPROCESSED;
 }
 
 /*
  *****************************************************************************
  */
-RsEventStatus
-RsEventHandler(RsEvent event, void *param)
-{
-	RsEventStatus       result;
-	RsEventStatus       es;
-  
-	/*
-	 * Give the application an opportunity to override any events...
-	 */
-	es = AppEventHandler(event, param);
+RsEventStatus RsEventHandler(RsEvent event, void *param) {
+  RsEventStatus result;
+  RsEventStatus es;
 
-	/*
-	 * We never allow the app to replace the quit behaviour,
-	 * only to intercept...
-	 */
-	if (event == rsQUITAPP)
-	{
-		/*
-		 * Set the flag which causes the event loop to exit...
-		 */
-		RsGlobal.quit = TRUE;
-	}
+  /*
+   * Give the application an opportunity to override any events...
+   */
+  es = AppEventHandler(event, param);
 
-	if (es == rsEVENTNOTPROCESSED)
-	{
-		switch (event)
-		{
-			case rsSELECTDEVICE:
-				result =
-					(RsSelectDevice()? rsEVENTPROCESSED : rsEVENTERROR);
-				break;
+  /*
+   * We never allow the app to replace the quit behaviour,
+   * only to intercept...
+   */
+  if (event == rsQUITAPP) {
+    /*
+     * Set the flag which causes the event loop to exit...
+     */
+    RsGlobal.quit = TRUE;
+  }
 
-			case rsCOMMANDLINE:
-				result = (rsCommandLine((RwChar *) param) ?
-						  rsEVENTPROCESSED : rsEVENTERROR);
-				break;
-			case rsPREINITCOMMANDLINE:
-				result = (rsPreInitCommandLine((RwChar *) param) ?
-						  rsEVENTPROCESSED : rsEVENTERROR);
-				break;
-			case rsINITDEBUG:
-				result =
-					(RsSetDebug()? rsEVENTPROCESSED : rsEVENTERROR);
-				break;
+  if (es == rsEVENTNOTPROCESSED) {
+    switch (event) {
+    case rsSELECTDEVICE:
+      result = (RsSelectDevice() ? rsEVENTPROCESSED : rsEVENTERROR);
+      break;
 
-			case rsREGISTERIMAGELOADER:
-				result = (RsRegisterImageLoader()?
-						  rsEVENTPROCESSED : rsEVENTERROR);
-				break;
+    case rsCOMMANDLINE:
+      result =
+          (rsCommandLine((RwChar *)param) ? rsEVENTPROCESSED : rsEVENTERROR);
+      break;
+    case rsPREINITCOMMANDLINE:
+      result = (rsPreInitCommandLine((RwChar *)param) ? rsEVENTPROCESSED
+                                                      : rsEVENTERROR);
+      break;
+    case rsINITDEBUG:
+      result = (RsSetDebug() ? rsEVENTPROCESSED : rsEVENTERROR);
+      break;
 
-			case rsRWTERMINATE:
-				RsRwTerminate();
-				result = (rsEVENTPROCESSED);
-				break;
+    case rsREGISTERIMAGELOADER:
+      result = (RsRegisterImageLoader() ? rsEVENTPROCESSED : rsEVENTERROR);
+      break;
 
-			case rsRWINITIALIZE:
-				result = (RsRwInitialize(param) ?
-						  rsEVENTPROCESSED : rsEVENTERROR);
-				break;
+    case rsRWTERMINATE:
+      RsRwTerminate();
+      result = (rsEVENTPROCESSED);
+      break;
 
-			case rsTERMINATE:
-				RsTerminate();
-				result = (rsEVENTPROCESSED);
-				break;
+    case rsRWINITIALIZE:
+      result = (RsRwInitialize(param) ? rsEVENTPROCESSED : rsEVENTERROR);
+      break;
 
-			case rsINITIALIZE:
-				result =
-					(RsInitialize()? rsEVENTPROCESSED : rsEVENTERROR);
-				break;
+    case rsTERMINATE:
+      RsTerminate();
+      result = (rsEVENTPROCESSED);
+      break;
 
-			default:
-				result = (es);
-				break;
+    case rsINITIALIZE:
+      result = (RsInitialize() ? rsEVENTPROCESSED : rsEVENTERROR);
+      break;
 
-		}
-	}
-	else
-	{
-		result = (es);
-	}
+    default:
+      result = (es);
+      break;
+    }
+  } else {
+    result = (es);
+  }
 
-	return result;
+  return result;
 }
 
 /*
  *****************************************************************************
  */
-void
-RsRwTerminate(void)
-{
-	/* Close RenderWare */
+void RsRwTerminate(void) {
+  /* Close RenderWare */
 
-	RwEngineStop();
-	RwEngineClose();
-	RwEngineTerm();
+  RwEngineStop();
+  RwEngineClose();
+  RwEngineTerm();
 
-	return;
+  return;
 }
 
 /*
  *****************************************************************************
  */
-RwBool
-RsRwInitialize(void *displayID)
-{
-	RwEngineOpenParams  openParams;
+RwBool RsRwInitialize(void *displayID) {
+  RwEngineOpenParams openParams;
 
-	/*
-	 * Start RenderWare...
-	 */
-	 
-	if (!RwEngineInit(psGetMemoryFunctions(), 0, rsRESOURCESDEFAULTARENASIZE))
-	{
-		return (FALSE);
-	}
+  /*
+   * Start RenderWare...
+   */
 
-	/*
-	 * Install any platform specific file systems...
-	 */
-	psInstallFileSystem();
-	
-	/*
-	 * Initialize debug message handling...
-	 */
-	RsEventHandler(rsINITDEBUG, nil);
+  if (!RwEngineInit(psGetMemoryFunctions(), 0, rsRESOURCESDEFAULTARENASIZE)) {
+    return (FALSE);
+  }
 
-	/*
-	 * Attach all plugins...
-	 */
-	if (RsEventHandler(rsPLUGINATTACH, nil) == rsEVENTERROR)
-	{
-		return (FALSE);
-	}
+  /*
+   * Install any platform specific file systems...
+   */
+  psInstallFileSystem();
 
-	/*
-	 * Attach input devices...
-	 */
-	if (RsEventHandler(rsINPUTDEVICEATTACH, nil) == rsEVENTERROR)
-	{
-		return (FALSE);
-	}
-	
-	openParams.displayID = displayID;
+  /*
+   * Initialize debug message handling...
+   */
+  RsEventHandler(rsINITDEBUG, nil);
 
-	if (!RwEngineOpen(&openParams))
-	{
-		RwEngineTerm();
-		return (FALSE);
-	}
-	
-	if (RsEventHandler(rsSELECTDEVICE, displayID) == rsEVENTERROR)
-	{
-		RwEngineClose();
-		RwEngineTerm();
-		return (FALSE);
-	}
-	
-	if (!RwEngineStart())
-	{
-		RwEngineClose();
-		RwEngineTerm();
-		return (FALSE);
-	}
+  /*
+   * Attach all plugins...
+   */
+  if (RsEventHandler(rsPLUGINATTACH, nil) == rsEVENTERROR) {
+    return (FALSE);
+  }
 
-	/*
-	 * Register loaders for an image with a particular file extension...
-	 */
-	RsEventHandler(rsREGISTERIMAGELOADER, nil);
+  /*
+   * Attach input devices...
+   */
+  if (RsEventHandler(rsINPUTDEVICEATTACH, nil) == rsEVENTERROR) {
+    return (FALSE);
+  }
 
-	psNativeTextureSupport();
+  openParams.displayID = displayID;
 
-	RwTextureSetAutoMipmapping(TRUE);
-	RwTextureSetMipmapping(FALSE);
+  if (!RwEngineOpen(&openParams)) {
+    RwEngineTerm();
+    return (FALSE);
+  }
 
-	return TRUE;
+  if (RsEventHandler(rsSELECTDEVICE, displayID) == rsEVENTERROR) {
+    RwEngineClose();
+    RwEngineTerm();
+    return (FALSE);
+  }
+
+  if (!RwEngineStart()) {
+    RwEngineClose();
+    RwEngineTerm();
+    return (FALSE);
+  }
+
+  /*
+   * Register loaders for an image with a particular file extension...
+   */
+  RsEventHandler(rsREGISTERIMAGELOADER, nil);
+
+  psNativeTextureSupport();
+
+  RwTextureSetAutoMipmapping(TRUE);
+  RwTextureSetMipmapping(FALSE);
+
+  return TRUE;
 }
 
 /*
  *****************************************************************************
  */
-void
-RsTerminate(void)
-{
-	psTerminate();
+void RsTerminate(void) {
+  psTerminate();
 
-	return;
+  return;
 }
 
 /*
  *****************************************************************************
  */
-RwBool
-RsInitialize(void)
-{
-	/*
-	 * Initialize Platform independent data...
-	 */
-	RwBool              result;
+RwBool RsInitialize(void) {
+  /*
+   * Initialize Platform independent data...
+   */
+  RwBool result;
 
-	RsGlobal.appName = RWSTRING("GTA: Vice City");
-	RsGlobal.maximumWidth = DEFAULT_SCREEN_WIDTH;
-	RsGlobal.maximumHeight = DEFAULT_SCREEN_HEIGHT;
-	RsGlobal.width = DEFAULT_SCREEN_WIDTH;
-	RsGlobal.height = DEFAULT_SCREEN_HEIGHT;
-	
-	RsGlobal.maxFPS = 30;
-	 
-	RsGlobal.quit = FALSE;
+  RsGlobal.appName = RWSTRING("GTA: Vice City");
+  RsGlobal.maximumWidth = DEFAULT_SCREEN_WIDTH;
+  RsGlobal.maximumHeight = DEFAULT_SCREEN_HEIGHT;
+  RsGlobal.width = DEFAULT_SCREEN_WIDTH;
+  RsGlobal.height = DEFAULT_SCREEN_HEIGHT;
 
-	/* setup the keyboard */
-	RsGlobal.keyboard.inputDeviceType = rsKEYBOARD;
-	RsGlobal.keyboard.inputEventHandler = nil;
-	RsGlobal.keyboard.used = FALSE;
+  RsGlobal.maxFPS = 30;
 
-	/* setup the mouse */
-	RsGlobal.mouse.inputDeviceType = rsMOUSE;
-	RsGlobal.mouse.inputEventHandler = nil;
-	RsGlobal.mouse.used = FALSE;
+  RsGlobal.quit = FALSE;
 
-	/* setup the pad */
-	RsGlobal.pad.inputDeviceType = rsPAD;
-	RsGlobal.pad.inputEventHandler = nil;
-	RsGlobal.pad.used = FALSE;
+  /* setup the keyboard */
+  RsGlobal.keyboard.inputDeviceType = rsKEYBOARD;
+  RsGlobal.keyboard.inputEventHandler = nil;
+  RsGlobal.keyboard.used = FALSE;
 
-	result = psInitialize();
+  /* setup the mouse */
+  RsGlobal.mouse.inputDeviceType = rsMOUSE;
+  RsGlobal.mouse.inputEventHandler = nil;
+  RsGlobal.mouse.used = FALSE;
 
-	return result;
+  /* setup the pad */
+  RsGlobal.pad.inputDeviceType = rsPAD;
+  RsGlobal.pad.inputEventHandler = nil;
+  RsGlobal.pad.used = FALSE;
+
+  result = psInitialize();
+
+  return result;
 }

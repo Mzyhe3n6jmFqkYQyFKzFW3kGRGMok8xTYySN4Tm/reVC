@@ -3,10 +3,9 @@
 
 #include "Object.h"
 
-class CProjectile : public CObject
-{
+class CProjectile : public CObject {
 public:
-	CProjectile(int32);
+  CProjectile(int32);
 };
 
 #endif // __GTA_PROJECTILE_H__

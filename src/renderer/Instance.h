@@ -5,13 +5,13 @@
 
 // unused
 
-class CInstance : public CPlaceable
-{
+class CInstance : public CPlaceable {
 public:
-	int m_modelIndex;
+  int m_modelIndex;
+
 public:
-	~CInstance() { }
-	void Shutdown();
+  ~CInstance() {}
+  void Shutdown();
 };
 
 #endif // __GTA_INSTANCE_H__

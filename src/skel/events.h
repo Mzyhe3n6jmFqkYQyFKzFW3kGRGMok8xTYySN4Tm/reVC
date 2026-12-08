@@ -1,7 +1,7 @@
 #ifndef EVENTS_H
 #define EVENTS_H
 
-#include <rwcore.h>
 #include "skeleton.h"
+#include <rwcore.h>
 
 #endif /* EVENTS_H */

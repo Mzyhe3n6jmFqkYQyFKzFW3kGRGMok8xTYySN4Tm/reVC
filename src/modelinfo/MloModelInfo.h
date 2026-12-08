@@ -3,15 +3,15 @@
 
 #include "ClumpModelInfo.h"
 
-class CMloModelInfo : public CClumpModelInfo
-{
+class CMloModelInfo : public CClumpModelInfo {
 public:
-	float drawDist;
-	int firstInstance;
-	int lastInstance;
+  float drawDist;
+  int firstInstance;
+  int lastInstance;
+
 public:
-	CMloModelInfo(void) : CClumpModelInfo(MITYPE_MLO) {}
-	void ConstructClump();
+  CMloModelInfo(void) : CClumpModelInfo(MITYPE_MLO) {}
+  void ConstructClump();
 };
 
 #endif // __GTA_MLOMODELINFO_H__

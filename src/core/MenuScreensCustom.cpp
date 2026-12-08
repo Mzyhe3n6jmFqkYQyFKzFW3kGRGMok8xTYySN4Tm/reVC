@@ -3,37 +3,37 @@
 #include <windows.h>
 #include <xinput.h>
 #if !defined(PSAPI_VERSION) || (PSAPI_VERSION > 1)
-#pragma comment( lib, "Xinput9_1_0.lib" )
+#pragma comment(lib, "Xinput9_1_0.lib")
 #else
-#pragma comment( lib, "Xinput.lib" )
+#pragma comment(lib, "Xinput.lib")
 #endif
 #endif
-#include "platform.h"
-#include "crossplatform.h"
-#include "Renderer.h"
-#include "Frontend.h"
-#include "Font.h"
 #include "Camera.h"
-#include "main.h"
-#include "MBlur.h"
-#include "postfx.h"
-#include "custompipes.h"
-#include "RwHelper.h"
-#include "Text.h"
-#include "Streaming.h"
-#include "FileLoader.h"
+#include "CarCtrl.h"
 #include "Collision.h"
-#include "ModelInfo.h"
-#include "Pad.h"
 #include "ControllerConfig.h"
 #include "DMAudio.h"
-#include "IniFile.h"
-#include "CarCtrl.h"
-#include "Population.h"
-#include "ModLoader.h"
-#include "ScriptManager.h"
+#include "FileLoader.h"
+#include "Font.h"
+#include "Frontend.h"
 #include "GenericGameStorage.h"
+#include "IniFile.h"
+#include "MBlur.h"
+#include "ModLoader.h"
+#include "ModelInfo.h"
 #include "PCSave.h"
+#include "Pad.h"
+#include "Population.h"
+#include "Renderer.h"
+#include "RwHelper.h"
+#include "ScriptManager.h"
+#include "Streaming.h"
+#include "Text.h"
+#include "crossplatform.h"
+#include "custompipes.h"
+#include "main.h"
+#include "platform.h"
+#include "postfx.h"
 
 // Menu screens array is at the bottom of the file.
 
@@ -42,205 +42,259 @@
 #ifdef CUSTOM_FRONTEND_OPTIONS
 
 #if defined(IMPROVED_VIDEOMODE) && !defined(GTA_HANDHELD)
-	#define VIDEOMODE_SELECTOR MENUACTION_CFO_SELECT, "FEM_SCF", { new CCFOSelect((int8*)&FrontEndMenuManager.m_nPrefsWindowed, "VideoMode", "Windowed", screenModes, 2, true, ScreenModeAfterChange, true) }, 0, 0, MENUALIGN_LEFT,
+#define VIDEOMODE_SELECTOR                                                     \
+  MENUACTION_CFO_SELECT, "FEM_SCF",                                            \
+      {new CCFOSelect((int8 *)&FrontEndMenuManager.m_nPrefsWindowed,           \
+                      "VideoMode", "Windowed", screenModes, 2, true,           \
+                      ScreenModeAfterChange, true)},                           \
+      0, 0, MENUALIGN_LEFT,
 #else
-	#define VIDEOMODE_SELECTOR
+#define VIDEOMODE_SELECTOR
 #endif
 
 #ifdef MULTISAMPLING
-	#define MULTISAMPLING_SELECTOR MENUACTION_CFO_DYNAMIC, "FED_AAS", { new CCFODynamic((int8*)&FrontEndMenuManager.m_nPrefsMSAALevel, "Graphics", "MultiSampling", MultiSamplingDraw, MultiSamplingButtonPress) }, 0, 0, MENUALIGN_LEFT,
+#define MULTISAMPLING_SELECTOR                                                 \
+  MENUACTION_CFO_DYNAMIC, "FED_AAS",                                           \
+      {new CCFODynamic((int8 *)&FrontEndMenuManager.m_nPrefsMSAALevel,         \
+                       "Graphics", "MultiSampling", MultiSamplingDraw,         \
+                       MultiSamplingButtonPress)},                             \
+      0, 0, MENUALIGN_LEFT,
 #else
-	#define MULTISAMPLING_SELECTOR
+#define MULTISAMPLING_SELECTOR
 #endif
 
 #ifdef CUTSCENE_BORDERS_SWITCH
-	#define CUTSCENE_BORDERS_TOGGLE MENUACTION_CFO_SELECT, "FEM_CSB", { new CCFOSelect((int8 *)&FrontEndMenuManager.m_PrefsCutsceneBorders, "Display", "CutsceneBorders", off_on, 2, false) }, 0, 0, MENUALIGN_LEFT,
+#define CUTSCENE_BORDERS_TOGGLE                                                \
+  MENUACTION_CFO_SELECT, "FEM_CSB",                                            \
+      {new CCFOSelect((int8 *)&FrontEndMenuManager.m_PrefsCutsceneBorders,     \
+                      "Display", "CutsceneBorders", off_on, 2, false)},        \
+      0, 0, MENUALIGN_LEFT,
 #else
-	#define CUTSCENE_BORDERS_TOGGLE
+#define CUTSCENE_BORDERS_TOGGLE
 #endif
 
 #ifdef FREE_CAM
-	#define FREE_CAM_TOGGLE MENUACTION_CFO_SELECT, "FEC_FRC", { new CCFOSelect((int8*)&TheCamera.bFreeCam, "Display", "FreeCam", off_on, 2, false) }, 0, 0, MENUALIGN_LEFT,
+#define FREE_CAM_TOGGLE                                                        \
+  MENUACTION_CFO_SELECT, "FEC_FRC",                                            \
+      {new CCFOSelect((int8 *)&TheCamera.bFreeCam, "Display", "FreeCam",       \
+                      off_on, 2, false)},                                      \
+      0, 0, MENUALIGN_LEFT,
 #else
-	#define FREE_CAM_TOGGLE
+#define FREE_CAM_TOGGLE
 #endif
 
 #ifdef PS2_ALPHA_TEST
-	#define DUALPASS_SELECTOR MENUACTION_CFO_SELECT, "FEM_2PR", { new CCFOSelect((int8*)&gPS2alphaTest, "Graphics", "PS2AlphaTest", off_on, 2, false) }, 0, 0, MENUALIGN_LEFT,
+#define DUALPASS_SELECTOR                                                      \
+  MENUACTION_CFO_SELECT, "FEM_2PR",                                            \
+      {new CCFOSelect((int8 *)&gPS2alphaTest, "Graphics", "PS2AlphaTest",      \
+                      off_on, 2, false)},                                      \
+      0, 0, MENUALIGN_LEFT,
 #else
-	#define DUALPASS_SELECTOR 
+#define DUALPASS_SELECTOR
 #endif
 
 #ifdef PED_CAR_DENSITY_SLIDERS
-	// 0.2f - 3.4f makes it possible to have 1.0f somewhere inbetween
-	#define DENSITY_SLIDERS \
-		MENUACTION_CFO_SLIDER, "FEM_PED", { new CCFOSlider(&CIniFile::PedNumberMultiplier, "Display", "PedDensity", 0.2f, 3.4f, PedDensityChange) }, 0, 0, MENUALIGN_LEFT, \
-		MENUACTION_CFO_SLIDER, "FEM_CAR", { new CCFOSlider(&CIniFile::CarNumberMultiplier, "Display", "CarDensity", 0.2f, 3.4f, CarDensityChange) }, 0, 0, MENUALIGN_LEFT, 
+// 0.2f - 3.4f makes it possible to have 1.0f somewhere inbetween
+#define DENSITY_SLIDERS                                                        \
+  MENUACTION_CFO_SLIDER, "FEM_PED",                                            \
+      {new CCFOSlider(&CIniFile::PedNumberMultiplier, "Display", "PedDensity", \
+                      0.2f, 3.4f, PedDensityChange)},                          \
+      0, 0, MENUALIGN_LEFT, MENUACTION_CFO_SLIDER, "FEM_CAR",                  \
+      {new CCFOSlider(&CIniFile::CarNumberMultiplier, "Display", "CarDensity", \
+                      0.2f, 3.4f, CarDensityChange)},                          \
+      0, 0, MENUALIGN_LEFT,
 #else
-	#define DENSITY_SLIDERS 
+#define DENSITY_SLIDERS
 #endif
 
-
 #ifdef EXTENDED_COLOURFILTER
-	#define POSTFX_SELECTORS \
-		MENUACTION_CFO_SELECT, "FED_CLF", { new CCFOSelect((int8*)&CPostFX::EffectSwitch, "Graphics", "ColourFilter", filterNames, ARRAY_SIZE(filterNames), false) }, 0, 0, MENUALIGN_LEFT, \
-		MENUACTION_CFO_SELECT, "FED_MBL", { new CCFOSelect((int8*)&CPostFX::MotionBlurOn, "Graphics", "MotionBlur", off_on, 2, false) }, 0, 0, MENUALIGN_LEFT,
+#define POSTFX_SELECTORS                                                       \
+  MENUACTION_CFO_SELECT, "FED_CLF",                                            \
+      {new CCFOSelect((int8 *)&CPostFX::EffectSwitch, "Graphics",              \
+                      "ColourFilter", filterNames, ARRAY_SIZE(filterNames),    \
+                      false)},                                                 \
+      0, 0, MENUALIGN_LEFT, MENUACTION_CFO_SELECT, "FED_MBL",                  \
+      {new CCFOSelect((int8 *)&CPostFX::MotionBlurOn, "Graphics",              \
+                      "MotionBlur", off_on, 2, false)},                        \
+      0, 0, MENUALIGN_LEFT,
 #else
-	#define POSTFX_SELECTORS
-#endif	
+#define POSTFX_SELECTORS
+#endif
 
 #ifdef INVERT_LOOK_FOR_PAD
-	#define INVERT_PAD_SELECTOR MENUACTION_CFO_SELECT, "FEC_ILU", { new CCFOSelect((int8*)&CPad::bInvertLook4Pad, "Controller", "InvertPad", off_on, 2, false) }, 0, 0, MENUALIGN_LEFT,
+#define INVERT_PAD_SELECTOR                                                    \
+  MENUACTION_CFO_SELECT, "FEC_ILU",                                            \
+      {new CCFOSelect((int8 *)&CPad::bInvertLook4Pad, "Controller",            \
+                      "InvertPad", off_on, 2, false)},                         \
+      0, 0, MENUALIGN_LEFT,
 #else
-	#define INVERT_PAD_SELECTOR
+#define INVERT_PAD_SELECTOR
 #endif
 
 #ifdef GAMEPAD_MENU
-	#define SELECT_CONTROLLER_TYPE  MENUACTION_CFO_SELECT, "FEC_TYP", { new CCFOSelect((int8*)&FrontEndMenuManager.m_PrefsControllerType, "Controller", "Type", controllerTypes, ARRAY_SIZE(controllerTypes), false, ControllerTypeAfterChange) }, 0, 0, MENUALIGN_LEFT,
+#define SELECT_CONTROLLER_TYPE                                                 \
+  MENUACTION_CFO_SELECT, "FEC_TYP",                                            \
+      {new CCFOSelect((int8 *)&FrontEndMenuManager.m_PrefsControllerType,      \
+                      "Controller", "Type", controllerTypes,                   \
+                      ARRAY_SIZE(controllerTypes), false,                      \
+                      ControllerTypeAfterChange)},                             \
+      0, 0, MENUALIGN_LEFT,
 #else
-	#define SELECT_CONTROLLER_TYPE
+#define SELECT_CONTROLLER_TYPE
 #endif
 
-const char *filterNames[] = { "FEM_NON", "FEM_SIM", "FEM_NRM", "FEM_MOB" };
-const char *off_on[] = { "FEM_OFF", "FEM_ON" };
+const char *filterNames[] = {"FEM_NON", "FEM_SIM", "FEM_NRM", "FEM_MOB"};
+const char *off_on[] = {"FEM_OFF", "FEM_ON"};
 
 void RestoreDefGraphics(int8 action) {
-	if (action != FEOPTION_ACTION_SELECT)
-		return;
+  if (action != FEOPTION_ACTION_SELECT)
+    return;
 
-	#ifdef PS2_ALPHA_TEST
-		gPS2alphaTest = false;
-	#endif
-	#ifdef MULTISAMPLING
-		FrontEndMenuManager.m_nPrefsMSAALevel = FrontEndMenuManager.m_nDisplayMSAALevel = 0;
-	#endif
-		#ifdef GRAPHICS_MENU_OPTIONS // otherwise Frontend will handle those
-		FrontEndMenuManager.m_PrefsVsyncDisp = true;
-		#ifdef LEGACY_MENU_OPTIONS
-			FrontEndMenuManager.m_PrefsVsync = true;
-		#endif
-		FrontEndMenuManager.m_PrefsUseWideScreen = false;
-		FrontEndMenuManager.m_nDisplayVideoMode = FrontEndMenuManager.m_nPrefsVideoMode;
-		CMBlur::BlurOn = false;
-		FrontEndMenuManager.SaveSettings();
-	#endif
+#ifdef PS2_ALPHA_TEST
+  gPS2alphaTest = false;
+#endif
+#ifdef MULTISAMPLING
+  FrontEndMenuManager.m_nPrefsMSAALevel =
+      FrontEndMenuManager.m_nDisplayMSAALevel = 0;
+#endif
+#ifdef GRAPHICS_MENU_OPTIONS // otherwise Frontend will handle those
+  FrontEndMenuManager.m_PrefsVsyncDisp = true;
+#ifdef LEGACY_MENU_OPTIONS
+  FrontEndMenuManager.m_PrefsVsync = true;
+#endif
+  FrontEndMenuManager.m_PrefsUseWideScreen = false;
+  FrontEndMenuManager.m_nDisplayVideoMode =
+      FrontEndMenuManager.m_nPrefsVideoMode;
+  CMBlur::BlurOn = false;
+  FrontEndMenuManager.SaveSettings();
+#endif
 }
 
 void RestoreDefDisplay(int8 action) {
-	if (action != FEOPTION_ACTION_SELECT)
-		return;
+  if (action != FEOPTION_ACTION_SELECT)
+    return;
 
-	#ifdef CUTSCENE_BORDERS_SWITCH
-		FrontEndMenuManager.m_PrefsCutsceneBorders = true;
-	#endif
-	#ifdef FREE_CAM
-		TheCamera.bFreeCam = false;
-	#endif
-	#ifdef PED_CAR_DENSITY_SLIDERS
-		CIniFile::LoadIniFile();
-	#endif
-	#ifdef GRAPHICS_MENU_OPTIONS // otherwise Frontend will handle those
-		FrontEndMenuManager.m_PrefsBrightness = 256;
-		FrontEndMenuManager.m_PrefsLOD = 1.2f;
-		CRenderer::ms_lodDistScale = 1.2f;
-		FrontEndMenuManager.m_PrefsShowSubtitles = false;
-		FrontEndMenuManager.m_PrefsShowLegends = true;
-		FrontEndMenuManager.m_PrefsRadarMode = 0;
-		FrontEndMenuManager.m_PrefsShowHud = true;
-		FrontEndMenuManager.SaveSettings();
-	#endif
+#ifdef CUTSCENE_BORDERS_SWITCH
+  FrontEndMenuManager.m_PrefsCutsceneBorders = true;
+#endif
+#ifdef FREE_CAM
+  TheCamera.bFreeCam = false;
+#endif
+#ifdef PED_CAR_DENSITY_SLIDERS
+  CIniFile::LoadIniFile();
+#endif
+#ifdef GRAPHICS_MENU_OPTIONS // otherwise Frontend will handle those
+  FrontEndMenuManager.m_PrefsBrightness = 256;
+  FrontEndMenuManager.m_PrefsLOD = 1.2f;
+  CRenderer::ms_lodDistScale = 1.2f;
+  FrontEndMenuManager.m_PrefsShowSubtitles = false;
+  FrontEndMenuManager.m_PrefsShowLegends = true;
+  FrontEndMenuManager.m_PrefsRadarMode = 0;
+  FrontEndMenuManager.m_PrefsShowHud = true;
+  FrontEndMenuManager.SaveSettings();
+#endif
 }
 
 #ifdef PED_CAR_DENSITY_SLIDERS
 void PedDensityChange(float before, float after) {
-	CPopulation::MaxNumberOfPedsInUse = DEFAULT_MAX_NUMBER_OF_PEDS * after;
-	CPopulation::MaxNumberOfPedsInUseInterior = DEFAULT_MAX_NUMBER_OF_PEDS_INTERIOR * after;
+  CPopulation::MaxNumberOfPedsInUse = DEFAULT_MAX_NUMBER_OF_PEDS * after;
+  CPopulation::MaxNumberOfPedsInUseInterior =
+      DEFAULT_MAX_NUMBER_OF_PEDS_INTERIOR * after;
 }
 
 void CarDensityChange(float before, float after) {
-	CCarCtrl::MaxNumberOfCarsInUse = DEFAULT_MAX_NUMBER_OF_CARS * after;
+  CCarCtrl::MaxNumberOfCarsInUse = DEFAULT_MAX_NUMBER_OF_CARS * after;
 }
 #endif
 
 #ifndef MULTISAMPLING
-void GraphicsGoBack() {
-}
+void GraphicsGoBack() {}
 #else
 void GraphicsGoBack() {
-	FrontEndMenuManager.m_nDisplayMSAALevel = FrontEndMenuManager.m_nPrefsMSAALevel;
+  FrontEndMenuManager.m_nDisplayMSAALevel =
+      FrontEndMenuManager.m_nPrefsMSAALevel;
 }
 
 void MultiSamplingButtonPress(int8 action) {
-	if (action == FEOPTION_ACTION_SELECT) {
-		if (FrontEndMenuManager.m_nDisplayMSAALevel != FrontEndMenuManager.m_nPrefsMSAALevel) {
-			FrontEndMenuManager.m_nPrefsMSAALevel = FrontEndMenuManager.m_nDisplayMSAALevel;
-			_psSelectScreenVM(FrontEndMenuManager.m_nPrefsVideoMode);
-			DMAudio.ChangeMusicMode(MUSICMODE_FRONTEND);
-			DMAudio.Service();
-			FrontEndMenuManager.SetHelperText(0);
-			FrontEndMenuManager.SaveSettings();
-		}
-	} else if (action == FEOPTION_ACTION_LEFT || action == FEOPTION_ACTION_RIGHT) {
-		if (FrontEndMenuManager.m_bGameNotLoaded) {
-			FrontEndMenuManager.m_nDisplayMSAALevel += (action == FEOPTION_ACTION_RIGHT ? 1 : -1);
+  if (action == FEOPTION_ACTION_SELECT) {
+    if (FrontEndMenuManager.m_nDisplayMSAALevel !=
+        FrontEndMenuManager.m_nPrefsMSAALevel) {
+      FrontEndMenuManager.m_nPrefsMSAALevel =
+          FrontEndMenuManager.m_nDisplayMSAALevel;
+      _psSelectScreenVM(FrontEndMenuManager.m_nPrefsVideoMode);
+      DMAudio.ChangeMusicMode(MUSICMODE_FRONTEND);
+      DMAudio.Service();
+      FrontEndMenuManager.SetHelperText(0);
+      FrontEndMenuManager.SaveSettings();
+    }
+  } else if (action == FEOPTION_ACTION_LEFT ||
+             action == FEOPTION_ACTION_RIGHT) {
+    if (FrontEndMenuManager.m_bGameNotLoaded) {
+      FrontEndMenuManager.m_nDisplayMSAALevel +=
+          (action == FEOPTION_ACTION_RIGHT ? 1 : -1);
 
-			int i = 0;
-			int maxAA = RwD3D8EngineGetMaxMultiSamplingLevels();
-			while (maxAA != 1) {
-				i++;
-				maxAA >>= 1;
-			}
+      int i = 0;
+      int maxAA = RwD3D8EngineGetMaxMultiSamplingLevels();
+      while (maxAA != 1) {
+        i++;
+        maxAA >>= 1;
+      }
 
-			if (FrontEndMenuManager.m_nDisplayMSAALevel < 0)
-				FrontEndMenuManager.m_nDisplayMSAALevel = i;
-			else if (FrontEndMenuManager.m_nDisplayMSAALevel > i)
-				FrontEndMenuManager.m_nDisplayMSAALevel = 0;
-		}
-	} else if (action == FEOPTION_ACTION_FOCUSLOSS) {
-		if (FrontEndMenuManager.m_nDisplayMSAALevel != FrontEndMenuManager.m_nPrefsMSAALevel) {
-			FrontEndMenuManager.m_nDisplayMSAALevel = FrontEndMenuManager.m_nPrefsMSAALevel;
-			FrontEndMenuManager.SetHelperText(3);
-		}
-	}
+      if (FrontEndMenuManager.m_nDisplayMSAALevel < 0)
+        FrontEndMenuManager.m_nDisplayMSAALevel = i;
+      else if (FrontEndMenuManager.m_nDisplayMSAALevel > i)
+        FrontEndMenuManager.m_nDisplayMSAALevel = 0;
+    }
+  } else if (action == FEOPTION_ACTION_FOCUSLOSS) {
+    if (FrontEndMenuManager.m_nDisplayMSAALevel !=
+        FrontEndMenuManager.m_nPrefsMSAALevel) {
+      FrontEndMenuManager.m_nDisplayMSAALevel =
+          FrontEndMenuManager.m_nPrefsMSAALevel;
+      FrontEndMenuManager.SetHelperText(3);
+    }
+  }
 }
 
-wchar* MultiSamplingDraw(bool *disabled, bool userHovering) {
-	static wchar unicodeTemp[64];
-	if (userHovering) {
-		if (FrontEndMenuManager.m_nDisplayMSAALevel == FrontEndMenuManager.m_nPrefsMSAALevel) {
-			if (FrontEndMenuManager.m_nHelperTextMsgId == 1) // Press enter to apply
-				FrontEndMenuManager.ResetHelperText();
-		} else {
-			FrontEndMenuManager.SetHelperText(1);
-		}
-	} else {
-		if (FrontEndMenuManager.m_nDisplayMSAALevel != FrontEndMenuManager.m_nPrefsMSAALevel) {
-			FrontEndMenuManager.m_nDisplayMSAALevel = FrontEndMenuManager.m_nPrefsMSAALevel;
-		}
-	}
+wchar *MultiSamplingDraw(bool *disabled, bool userHovering) {
+  static wchar unicodeTemp[64];
+  if (userHovering) {
+    if (FrontEndMenuManager.m_nDisplayMSAALevel ==
+        FrontEndMenuManager.m_nPrefsMSAALevel) {
+      if (FrontEndMenuManager.m_nHelperTextMsgId == 1) // Press enter to apply
+        FrontEndMenuManager.ResetHelperText();
+    } else {
+      FrontEndMenuManager.SetHelperText(1);
+    }
+  } else {
+    if (FrontEndMenuManager.m_nDisplayMSAALevel !=
+        FrontEndMenuManager.m_nPrefsMSAALevel) {
+      FrontEndMenuManager.m_nDisplayMSAALevel =
+          FrontEndMenuManager.m_nPrefsMSAALevel;
+    }
+  }
 
-	if (!FrontEndMenuManager.m_bGameNotLoaded)
-		*disabled = true;
+  if (!FrontEndMenuManager.m_bGameNotLoaded)
+    *disabled = true;
 
-	switch (FrontEndMenuManager.m_nDisplayMSAALevel) {
-		case 0:
-			return TheText.Get("FEM_OFF");
-		default:
-			sprintf(gString, "%iX", 1 << (FrontEndMenuManager.m_nDisplayMSAALevel));
-			AsciiToUnicode(gString, unicodeTemp);
-			return unicodeTemp;
-	}
+  switch (FrontEndMenuManager.m_nDisplayMSAALevel) {
+  case 0:
+    return TheText.Get("FEM_OFF");
+  default:
+    sprintf(gString, "%iX", 1 << (FrontEndMenuManager.m_nDisplayMSAALevel));
+    AsciiToUnicode(gString, unicodeTemp);
+    return unicodeTemp;
+  }
 }
 #endif
 
 #ifdef IMPROVED_VIDEOMODE
-const char* screenModes[] = { "FED_FLS", "FED_WND" };
-void ScreenModeAfterChange(int8 before, int8 after)
-{
-	_psSelectScreenVM(FrontEndMenuManager.m_nPrefsVideoMode); // apply same resolution
-	DMAudio.ChangeMusicMode(MUSICMODE_FRONTEND);
-	DMAudio.Service();
-	FrontEndMenuManager.SetHelperText(0);
+const char *screenModes[] = {"FED_FLS", "FED_WND"};
+void ScreenModeAfterChange(int8 before, int8 after) {
+  _psSelectScreenVM(
+      FrontEndMenuManager.m_nPrefsVideoMode); // apply same resolution
+  DMAudio.ChangeMusicMode(MUSICMODE_FRONTEND);
+  DMAudio.Service();
+  FrontEndMenuManager.SetHelperText(0);
 }
 
 #endif
@@ -249,104 +303,110 @@ void ScreenModeAfterChange(int8 before, int8 after)
 wchar selectedJoystickUnicode[128];
 int cachedButtonNum = -1;
 
-wchar* DetectJoystickDraw(bool* disabled, bool userHovering) {
+wchar *DetectJoystickDraw(bool *disabled, bool userHovering) {
 
 #if defined RW_GL3 && !defined LIBRW_SDL2
-	int numButtons;
-	int found = -1;
-	const char *joyname;
-	if (userHovering) {
-		for (int i = 0; i <= GLFW_JOYSTICK_LAST; i++) {
-			if ((joyname = glfwGetJoystickName(i))) {
-				const uint8* buttons = glfwGetJoystickButtons(i, &numButtons);
-				for (int j = 0; j < numButtons; j++) {
-					if (buttons[j]) {
-						found = i;
-						break;
-					}
-				}
-				if (found != -1)
-					break;
-			}
-		}
+  int numButtons;
+  int found = -1;
+  const char *joyname;
+  if (userHovering) {
+    for (int i = 0; i <= GLFW_JOYSTICK_LAST; i++) {
+      if ((joyname = glfwGetJoystickName(i))) {
+        const uint8 *buttons = glfwGetJoystickButtons(i, &numButtons);
+        for (int j = 0; j < numButtons; j++) {
+          if (buttons[j]) {
+            found = i;
+            break;
+          }
+        }
+        if (found != -1)
+          break;
+      }
+    }
 
-		if (found != -1 && PSGLOBAL(joy1id) != found) {
-			if (PSGLOBAL(joy1id) != -1 && PSGLOBAL(joy1id) != found)
-				PSGLOBAL(joy2id) = PSGLOBAL(joy1id);
-			else
-				PSGLOBAL(joy2id) = -1;
+    if (found != -1 && PSGLOBAL(joy1id) != found) {
+      if (PSGLOBAL(joy1id) != -1 && PSGLOBAL(joy1id) != found)
+        PSGLOBAL(joy2id) = PSGLOBAL(joy1id);
+      else
+        PSGLOBAL(joy2id) = -1;
 
-			strcpy(gSelectedJoystickName, joyname);
-			PSGLOBAL(joy1id) = found;
-			cachedButtonNum = numButtons;
-		}
-	}
-	if (PSGLOBAL(joy1id) == -1)
+      strcpy(gSelectedJoystickName, joyname);
+      PSGLOBAL(joy1id) = found;
+      cachedButtonNum = numButtons;
+    }
+  }
+  if (PSGLOBAL(joy1id) == -1)
 #elif defined XINPUT
-	int found = -1;
-	XINPUT_STATE xstate;
-	memset(&xstate, 0, sizeof(XINPUT_STATE));
-	if (userHovering) {
-		for (int i = 0; i <= 3; i++) {
-			if (XInputGetState(i, &xstate) == ERROR_SUCCESS) {
-				if (xstate.Gamepad.bLeftTrigger || xstate.Gamepad.bRightTrigger) {
-					found = i;
-					break;
-				}
-				for (int j = XINPUT_GAMEPAD_DPAD_UP; j != XINPUT_GAMEPAD_Y << 1; j = (j << 1)) {
-					if (xstate.Gamepad.wButtons & j) {
-						found = i;
-						break;
-					}
-				}
-				if (found != -1)
-					break;
-			}
-		}
-		if (found != -1 && CPad::XInputJoy1 != found) {
-			// We should never leave pads -1, so we can process them when they're connected and kinda support hotplug.
-			CPad::XInputJoy2 = (CPad::XInputJoy1 == -1 ? (found + 1) % 4 : CPad::XInputJoy1);
-			CPad::XInputJoy1 = found;
-			cachedButtonNum = 0; // fake too, because xinput bypass CControllerConfig
-		}
-	}
-	sprintf(gSelectedJoystickName, "%d", CPad::XInputJoy1); // fake, on xinput we only store gamepad ids(thanks MS) so this is a temp variable to be used below
-	if (CPad::XInputJoy1 == -1)
+  int found = -1;
+  XINPUT_STATE xstate;
+  memset(&xstate, 0, sizeof(XINPUT_STATE));
+  if (userHovering) {
+    for (int i = 0; i <= 3; i++) {
+      if (XInputGetState(i, &xstate) == ERROR_SUCCESS) {
+        if (xstate.Gamepad.bLeftTrigger || xstate.Gamepad.bRightTrigger) {
+          found = i;
+          break;
+        }
+        for (int j = XINPUT_GAMEPAD_DPAD_UP; j != XINPUT_GAMEPAD_Y << 1;
+             j = (j << 1)) {
+          if (xstate.Gamepad.wButtons & j) {
+            found = i;
+            break;
+          }
+        }
+        if (found != -1)
+          break;
+      }
+    }
+    if (found != -1 && CPad::XInputJoy1 != found) {
+      // We should never leave pads -1, so we can process them when they're
+      // connected and kinda support hotplug.
+      CPad::XInputJoy2 =
+          (CPad::XInputJoy1 == -1 ? (found + 1) % 4 : CPad::XInputJoy1);
+      CPad::XInputJoy1 = found;
+      cachedButtonNum = 0; // fake too, because xinput bypass CControllerConfig
+    }
+  }
+  sprintf(gSelectedJoystickName, "%d",
+          CPad::XInputJoy1); // fake, on xinput we only store gamepad ids(thanks
+                             // MS) so this is a temp variable to be used below
+  if (CPad::XInputJoy1 == -1)
 #endif
-		AsciiToUnicode("Not found", selectedJoystickUnicode);
-	else
-		AsciiToUnicode(gSelectedJoystickName, selectedJoystickUnicode);
+    AsciiToUnicode("Not found", selectedJoystickUnicode);
+  else
+    AsciiToUnicode(gSelectedJoystickName, selectedJoystickUnicode);
 
-	return selectedJoystickUnicode;
+  return selectedJoystickUnicode;
 }
 
 void DetectJoystickGoBack() {
-	if (cachedButtonNum != -1) {
+  if (cachedButtonNum != -1) {
 #ifdef LOAD_INI_SETTINGS
-		ControlsManager.InitDefaultControlConfigJoyPad(cachedButtonNum);
-		SaveINIControllerSettings();
+    ControlsManager.InitDefaultControlConfigJoyPad(cachedButtonNum);
+    SaveINIControllerSettings();
 #else
-		// Otherwise no way to save gSelectedJoystickName or ms_padButtonsInited anyway :shrug: Why do you even use this config.??
+    // Otherwise no way to save gSelectedJoystickName or ms_padButtonsInited
+    // anyway :shrug: Why do you even use this config.??
 #endif
-		cachedButtonNum = -1;
-	}
+    cachedButtonNum = -1;
+  }
 }
 #endif
 
 #ifdef GAMEPAD_MENU
-const char* controllerTypes[] = { "FEC_DS2", "FEC_DS3", "FEC_DS4", "FEC_360", "FEC_ONE", "FEC_NSW" };
-void ControllerTypeAfterChange(int8 before, int8 after)
-{
-	FrontEndMenuManager.LoadController(after);
+const char *controllerTypes[] = {"FEC_DS2", "FEC_DS3", "FEC_DS4",
+                                 "FEC_360", "FEC_ONE", "FEC_NSW"};
+void ControllerTypeAfterChange(int8 before, int8 after) {
+  FrontEndMenuManager.LoadController(after);
 }
 #endif
 
 // The rows that close a list page sit at the foot of the menu, outside the list
 // itself, so they stay there whatever the list holds. They are placed by their
 // own Y instead of following the last row of the list.
-#define MENU_LIST_FIRST_FOOT_Y	295
-#define MENU_LIST_SECOND_FOOT_Y	320
-#define MENU_LIST_BACK_Y	345
+#define MENU_LIST_FIRST_FOOT_Y 295
+#define MENU_LIST_SECOND_FOOT_Y 320
+#define MENU_LIST_BACK_Y 345
 
 // MENUPAGE_MODS: the mod list as a normal frontend page. One row per mod with
 // its switch and priority, then the profile above it and, at the foot of the
@@ -357,50 +417,42 @@ void ControllerTypeAfterChange(int8 before, int8 after)
 // Eight per page keeps the list at nine rows, and the three rows under it are
 // pinned, so the whole page is twelve rows - what the menu shows without a
 // scrollbar, so the wheel is free to adjust the values.
-#define MODS_PAGE_ROWS	8
+#define MODS_PAGE_ROWS 8
 #define MODS_ROW_PROFILE 0
-#define MODS_ROW_FIRST	1
-#define MODS_ROW_PAGE	(MODS_ROW_FIRST + MODS_PAGE_ROWS)
-#define MODS_ROW_RELOAD	(MODS_ROW_PAGE + 1)
-#define MODS_ROW_BACK	(MODS_ROW_RELOAD + 1)
+#define MODS_ROW_FIRST 1
+#define MODS_ROW_PAGE (MODS_ROW_FIRST + MODS_PAGE_ROWS)
+#define MODS_ROW_RELOAD (MODS_ROW_PAGE + 1)
+#define MODS_ROW_BACK (MODS_ROW_RELOAD + 1)
 
 static int modsPage;
 static int modsPending[MODS_PAGE_ROWS];
 static wchar modsText[MODS_PAGE_ROWS][64];
 
-static int
-ModsPageCount(void)
-{
-	int count = CModLoader::GetModCount();
-	return count > 0 ? (count + MODS_PAGE_ROWS - 1) / MODS_PAGE_ROWS : 1;
+static int ModsPageCount(void) {
+  int count = CModLoader::GetModCount();
+  return count > 0 ? (count + MODS_PAGE_ROWS - 1) / MODS_PAGE_ROWS : 1;
 }
 
 // The mod on this slot of the page that is shown, or -1 for one past the end.
-static int
-ModsModAtSlot(int slot)
-{
-	int index = modsPage * MODS_PAGE_ROWS + slot;
-	return index < CModLoader::GetModCount() ? index : -1;
+static int ModsModAtSlot(int slot) {
+  int index = modsPage * MODS_PAGE_ROWS + slot;
+  return index < CModLoader::GetModCount() ? index : -1;
 }
 
-static wchar *
-ModsWide(int slot, const char *ascii)
-{
-	int i = 0;
-	for(; i < 63 && ascii[i] != '\0'; i++)
-		modsText[slot][i] = (unsigned char)ascii[i];
-	modsText[slot][i] = '\0';
-	return modsText[slot];
+static wchar *ModsWide(int slot, const char *ascii) {
+  int i = 0;
+  for (; i < 63 && ascii[i] != '\0'; i++)
+    modsText[slot][i] = (unsigned char)ascii[i];
+  modsText[slot][i] = '\0';
+  return modsText[slot];
 }
 
-static int
-ModsUsedSlots(void)
-{
-	int used = 0;
-	for(int slot = 0; slot < MODS_PAGE_ROWS; slot++)
-		if(ModsModAtSlot(slot) >= 0)
-			used++;
-	return used;
+static int ModsUsedSlots(void) {
+  int used = 0;
+  for (int slot = 0; slot < MODS_PAGE_ROWS; slot++)
+    if (ModsModAtSlot(slot) >= 0)
+      used++;
+  return used;
 }
 
 // The rows as they are in the array to begin with: the page is rebuilt from
@@ -411,197 +463,185 @@ static bool modsCaptured;
 
 // Takes the priorities of the page that is now shown, so a change made with
 // the arrows can be kept when the cursor leaves it.
-static void
-ModsResetPending(void)
-{
-	for(int slot = 0; slot < MODS_PAGE_ROWS; slot++){
-		int mod = ModsModAtSlot(slot);
-		modsPending[slot] = mod >= 0 ? CModLoader::GetModPriority(mod) : 0;
-	}
+static void ModsResetPending(void) {
+  for (int slot = 0; slot < MODS_PAGE_ROWS; slot++) {
+    int mod = ModsModAtSlot(slot);
+    modsPending[slot] = mod >= 0 ? CModLoader::GetModPriority(mod) : 0;
+  }
 }
 
 // Lays the page out for the current page and mod count. Called before the menu
 // is processed, never while it is being drawn.
-void
-ModsMenuRefresh(void)
-{
-	CMenuScreenCustom &screen = aScreens[MENUPAGE_MODS];
+void ModsMenuRefresh(void) {
+  CMenuScreenCustom &screen = aScreens[MENUPAGE_MODS];
 
-	if(!modsCaptured){
-		for(int i = 0; i <= MODS_ROW_BACK; i++)
-			modsEntries[i] = screen.m_aEntries[i];
-		modsCaptured = true;
-	}
+  if (!modsCaptured) {
+    for (int i = 0; i <= MODS_ROW_BACK; i++)
+      modsEntries[i] = screen.m_aEntries[i];
+    modsCaptured = true;
+  }
 
-	int pages = ModsPageCount();
-	if(modsPage >= pages)
-		modsPage = pages - 1;
+  int pages = ModsPageCount();
+  if (modsPage >= pages)
+    modsPage = pages - 1;
 
-	ModsResetPending();
+  ModsResetPending();
 
-	CMenuScreenCustom::CMenuEntry rows[NUM_MENUROWS];
-	memset(rows, 0, sizeof(rows));
+  CMenuScreenCustom::CMenuEntry rows[NUM_MENUROWS];
+  memset(rows, 0, sizeof(rows));
 
-	int count = 0;
-	rows[count++] = modsEntries[MODS_ROW_PROFILE];
-	for(int slot = 0; slot < MODS_PAGE_ROWS; slot++){
-		if(ModsModAtSlot(slot) < 0)
-			break;
-		rows[count++] = modsEntries[MODS_ROW_FIRST + slot];
-	}
+  int count = 0;
+  rows[count++] = modsEntries[MODS_ROW_PROFILE];
+  for (int slot = 0; slot < MODS_PAGE_ROWS; slot++) {
+    if (ModsModAtSlot(slot) < 0)
+      break;
+    rows[count++] = modsEntries[MODS_ROW_FIRST + slot];
+  }
 
-	// the list ends here and the rest of the page is below it, pinned: the page
-	// row, the reload and back do not move with the number of mods
-	rows[count] = modsEntries[MODS_ROW_PAGE];
-	rows[count].m_X = 40;
-	rows[count].m_Y = MENU_LIST_FIRST_FOOT_Y;
-	count++;
+  // the list ends here and the rest of the page is below it, pinned: the page
+  // row, the reload and back do not move with the number of mods
+  rows[count] = modsEntries[MODS_ROW_PAGE];
+  rows[count].m_X = 40;
+  rows[count].m_Y = MENU_LIST_FIRST_FOOT_Y;
+  count++;
 
-	rows[count] = modsEntries[MODS_ROW_RELOAD];
-	rows[count].m_X = 40;
-	rows[count].m_Y = MENU_LIST_SECOND_FOOT_Y;
-	count++;
+  rows[count] = modsEntries[MODS_ROW_RELOAD];
+  rows[count].m_X = 40;
+  rows[count].m_Y = MENU_LIST_SECOND_FOOT_Y;
+  count++;
 
-	rows[count] = modsEntries[MODS_ROW_BACK];
-	rows[count].m_X = 320;
-	rows[count].m_Y = MENU_LIST_BACK_Y;
-	count++;
+  rows[count] = modsEntries[MODS_ROW_BACK];
+  rows[count].m_X = 320;
+  rows[count].m_Y = MENU_LIST_BACK_Y;
+  count++;
 
-	for(int i = count; i < NUM_MENUROWS; i++)
-		rows[i].m_Action = MENUACTION_NOTHING;
+  for (int i = count; i < NUM_MENUROWS; i++)
+    rows[i].m_Action = MENUACTION_NOTHING;
 
-	memcpy(screen.m_aEntries, rows, sizeof(rows));
+  memcpy(screen.m_aEntries, rows, sizeof(rows));
 
-	FrontEndMenuManager.m_nTotalListRow = count;
-	FrontEndMenuManager.m_nFirstVisibleRowOnList = 0;
-	if(FrontEndMenuManager.m_nCurrOption >= count)
-		FrontEndMenuManager.m_nCurrOption = count - 1;
+  FrontEndMenuManager.m_nTotalListRow = count;
+  FrontEndMenuManager.m_nFirstVisibleRowOnList = 0;
+  if (FrontEndMenuManager.m_nCurrOption >= count)
+    FrontEndMenuManager.m_nCurrOption = count - 1;
 
-	// the mouse marker is drawn without checking what the row is, so a row that
-	// no longer exists would leave a bar under the list
-	if(FrontEndMenuManager.m_nCurrScreen == MENUPAGE_MODS &&
-	   FrontEndMenuManager.m_nOptionMouseHovering >= count)
-		FrontEndMenuManager.m_nOptionMouseHovering = -1;
+  // the mouse marker is drawn without checking what the row is, so a row that
+  // no longer exists would leave a bar under the list
+  if (FrontEndMenuManager.m_nCurrScreen == MENUPAGE_MODS &&
+      FrontEndMenuManager.m_nOptionMouseHovering >= count)
+    FrontEndMenuManager.m_nOptionMouseHovering = -1;
 
-	CModLoader::UpdateMenuText(modsPage);
+  CModLoader::UpdateMenuText(modsPage);
 }
 
-static wchar *
-ModsProfileDraw(bool *disabled, bool)
-{
-	char text[128];
-	int index = CModLoader::GetProfileIndex();
-	sprintf(text, "%s (%d/%d)", CModLoader::GetProfileName(index), index + 1, CModLoader::GetProfileCount());
-	if(CModLoader::IsProfileLocked())
-		*disabled = true;
-	return ModsWide(0, text);
+static wchar *ModsProfileDraw(bool *disabled, bool) {
+  char text[128];
+  int index = CModLoader::GetProfileIndex();
+  sprintf(text, "%s (%d/%d)", CModLoader::GetProfileName(index), index + 1,
+          CModLoader::GetProfileCount());
+  if (CModLoader::IsProfileLocked())
+    *disabled = true;
+  return ModsWide(0, text);
 }
 
-static void
-ModsProfilePress(int8 action)
-{
-	if(action != FEOPTION_ACTION_SELECT && action != FEOPTION_ACTION_LEFT && action != FEOPTION_ACTION_RIGHT)
-		return;
+static void ModsProfilePress(int8 action) {
+  if (action != FEOPTION_ACTION_SELECT && action != FEOPTION_ACTION_LEFT &&
+      action != FEOPTION_ACTION_RIGHT)
+    return;
 
-	int count = CModLoader::GetProfileCount();
-	if(count <= 1 || CModLoader::IsProfileLocked())
-		return;
+  int count = CModLoader::GetProfileCount();
+  if (count <= 1 || CModLoader::IsProfileLocked())
+    return;
 
-	int step = action == FEOPTION_ACTION_LEFT ? -1 : 1;
-	CModLoader::SelectProfile((CModLoader::GetProfileIndex() + step + count) % count);
-	ModsResetPending();
+  int step = action == FEOPTION_ACTION_LEFT ? -1 : 1;
+  CModLoader::SelectProfile((CModLoader::GetProfileIndex() + step + count) %
+                            count);
+  ModsResetPending();
 }
 
-static wchar *
-ModsRowDraw(int slot, bool *disabled, bool)
-{
-	int mod = ModsModAtSlot(slot);
-	if(mod < 0){
-		*disabled = true;
-		return ModsWide(slot, "");
-	}
+static wchar *ModsRowDraw(int slot, bool *disabled, bool) {
+  int mod = ModsModAtSlot(slot);
+  if (mod < 0) {
+    *disabled = true;
+    return ModsWide(slot, "");
+  }
 
-	char text[32];
-	sprintf(text, "%s  %d", CModLoader::GetModEnabled(mod) ? "ON" : "OFF", modsPending[slot]);
-	return ModsWide(slot, text);
+  char text[32];
+  sprintf(text, "%s  %d", CModLoader::GetModEnabled(mod) ? "ON" : "OFF",
+          modsPending[slot]);
+  return ModsWide(slot, text);
 }
 
-static void
-ModsRowPress(int slot, int8 action)
-{
-	int mod = ModsModAtSlot(slot);
-	if(mod < 0)
-		return;
+static void ModsRowPress(int slot, int8 action) {
+  int mod = ModsModAtSlot(slot);
+  if (mod < 0)
+    return;
 
-	switch(action){
-	case FEOPTION_ACTION_SELECT:
-		CModLoader::SetModEnabled(mod, !CModLoader::GetModEnabled(mod));
-		ModsResetPending();
-		break;
-	case FEOPTION_ACTION_LEFT:
-		if(modsPending[slot] > 0)
-			modsPending[slot]--;
-		break;
-	case FEOPTION_ACTION_RIGHT:
-		if(modsPending[slot] < 100)
-			modsPending[slot]++;
-		break;
-	case FEOPTION_ACTION_FOCUSLOSS:
-		if(modsPending[slot] != CModLoader::GetModPriority(mod))
-			CModLoader::SetModPriority(mod, modsPending[slot]);
-		break;
-	}
+  switch (action) {
+  case FEOPTION_ACTION_SELECT:
+    CModLoader::SetModEnabled(mod, !CModLoader::GetModEnabled(mod));
+    ModsResetPending();
+    break;
+  case FEOPTION_ACTION_LEFT:
+    if (modsPending[slot] > 0)
+      modsPending[slot]--;
+    break;
+  case FEOPTION_ACTION_RIGHT:
+    if (modsPending[slot] < 100)
+      modsPending[slot]++;
+    break;
+  case FEOPTION_ACTION_FOCUSLOSS:
+    if (modsPending[slot] != CModLoader::GetModPriority(mod))
+      CModLoader::SetModPriority(mod, modsPending[slot]);
+    break;
+  }
 }
 
-static wchar *
-ModsPageDraw(bool *disabled, bool)
-{
-	char text[32];
-	int pages = ModsPageCount();
-	sprintf(text, "%d/%d", modsPage + 1, pages);
-	if(pages <= 1)
-		*disabled = true;
-	return ModsWide(0, text);
+static wchar *ModsPageDraw(bool *disabled, bool) {
+  char text[32];
+  int pages = ModsPageCount();
+  sprintf(text, "%d/%d", modsPage + 1, pages);
+  if (pages <= 1)
+    *disabled = true;
+  return ModsWide(0, text);
 }
 
-static void
-ModsPagePress(int8 action)
-{
-	if(action != FEOPTION_ACTION_SELECT && action != FEOPTION_ACTION_LEFT && action != FEOPTION_ACTION_RIGHT)
-		return;
+static void ModsPagePress(int8 action) {
+  if (action != FEOPTION_ACTION_SELECT && action != FEOPTION_ACTION_LEFT &&
+      action != FEOPTION_ACTION_RIGHT)
+    return;
 
-	int pages = ModsPageCount();
-	if(pages <= 1)
-		return;
+  int pages = ModsPageCount();
+  if (pages <= 1)
+    return;
 
-	int next = modsPage + (action == FEOPTION_ACTION_LEFT ? -1 : 1);
-	if(next < 0 || next >= pages)
-		return;
+  int next = modsPage + (action == FEOPTION_ACTION_LEFT ? -1 : 1);
+  if (next < 0 || next >= pages)
+    return;
 
-	modsPage = next;
-	ModsMenuRefresh();
-	FrontEndMenuManager.m_nCurrOption = 1 + ModsUsedSlots();
+  modsPage = next;
+  ModsMenuRefresh();
+  FrontEndMenuManager.m_nCurrOption = 1 + ModsUsedSlots();
 }
 
-static wchar *
-ModsReloadDraw(bool *, bool) { return ModsWide(0, ""); }
+static wchar *ModsReloadDraw(bool *, bool) { return ModsWide(0, ""); }
 
-static void
-ModsReloadPress(int8 action)
-{
-	if(action != FEOPTION_ACTION_SELECT)
-		return;
-	// The scripts and the files are read again in place. A changed IDE or a new
-	// model needs the game started again, which is a new game, not a row here.
-	CModLoader::Reload();
-	ModsMenuRefresh();
+static void ModsReloadPress(int8 action) {
+  if (action != FEOPTION_ACTION_SELECT)
+    return;
+  // The scripts and the files are read again in place. A changed IDE or a new
+  // model needs the game started again, which is a new game, not a row here.
+  CModLoader::Reload();
+  ModsMenuRefresh();
 }
 
 // The frontend callbacks get no context, so each row gets a small wrapper that
 // knows its slot in the page.
-#define MODS_ROW_CALLBACKS(n) \
-	static wchar *ModsRowDraw##n(bool *disabled, bool hovering) { return ModsRowDraw(n, disabled, hovering); } \
-	static void ModsRowPress##n(int8 action) { ModsRowPress(n, action); }
+#define MODS_ROW_CALLBACKS(n)                                                  \
+  static wchar *ModsRowDraw##n(bool *disabled, bool hovering) {                \
+    return ModsRowDraw(n, disabled, hovering);                                 \
+  }                                                                            \
+  static void ModsRowPress##n(int8 action) { ModsRowPress(n, action); }
 MODS_ROW_CALLBACKS(0)
 MODS_ROW_CALLBACKS(1)
 MODS_ROW_CALLBACKS(2)
@@ -612,70 +652,70 @@ MODS_ROW_CALLBACKS(6)
 MODS_ROW_CALLBACKS(7)
 #undef MODS_ROW_CALLBACKS
 
-#define MODS_ROW_ENTRY(n, key) \
-	MENUACTION_CFO_DYNAMIC, key, { new CCFODynamic(nil, nil, nil, ModsRowDraw##n, ModsRowPress##n) }, 0, 0, MENUALIGN_LEFT,
+#define MODS_ROW_ENTRY(n, key)                                                 \
+  MENUACTION_CFO_DYNAMIC, key,                                                 \
+      {new CCFODynamic(nil, nil, nil, ModsRowDraw##n, ModsRowPress##n)}, 0, 0, \
+      MENUALIGN_LEFT,
 
 // MENUPAGE_NEW_GAME: what the pause menu's "START NEW GAME" row opens - a new
 // game, and the saves of the story that is running. Saving from the menu is an
 // option ([Frontend] PauseSave), and a row that is off is not there at all
 // rather than a row that does nothing, so the page is laid out again with the
 // rows the setting asks for.
-#define NEWGAME_ROW_NEW	0
-#define NEWGAME_ROW_SAVE	1
-#define NEWGAME_ROW_LOAD	2
+#define NEWGAME_ROW_NEW 0
+#define NEWGAME_ROW_SAVE 1
+#define NEWGAME_ROW_LOAD 2
 #define NEWGAME_ROW_DELETE 3
-#define NEWGAME_ROW_BACK	4
+#define NEWGAME_ROW_BACK 4
 #define NEWGAME_ROW_COUNT (NEWGAME_ROW_BACK + 1)
-#define NEWGAME_FIRST_Y	155
+#define NEWGAME_FIRST_Y 155
 
 static CMenuScreenCustom::CMenuEntry newGameEntries[NEWGAME_ROW_COUNT];
 static bool newGameCaptured;
 
 // Lays the page out for the setting that offers a save. Called before the page
 // is processed, never while it is being drawn.
-void
-NewGameMenuRefresh(void)
-{
-	CMenuScreenCustom &page = aScreens[MENUPAGE_NEW_GAME];
+void NewGameMenuRefresh(void) {
+  CMenuScreenCustom &page = aScreens[MENUPAGE_NEW_GAME];
 
-	if(!newGameCaptured){
-		for(int i = 0; i < NEWGAME_ROW_COUNT; i++)
-			newGameEntries[i] = page.m_aEntries[i];
-		newGameCaptured = true;
-	}
+  if (!newGameCaptured) {
+    for (int i = 0; i < NEWGAME_ROW_COUNT; i++)
+      newGameEntries[i] = page.m_aEntries[i];
+    newGameCaptured = true;
+  }
 
-	CMenuScreenCustom::CMenuEntry rows[NUM_MENUROWS];
-	memset(rows, 0, sizeof(rows));
+  CMenuScreenCustom::CMenuEntry rows[NUM_MENUROWS];
+  memset(rows, 0, sizeof(rows));
 
-	int count = 0;
-	rows[count++] = newGameEntries[NEWGAME_ROW_NEW];
-	// the row is there when the setting asks for it, and not there at all when
-	// it does not: a row that does nothing would be a row the player cannot use
-	if(PauseSaveEnabled())
-		rows[count++] = newGameEntries[NEWGAME_ROW_SAVE];
-	rows[count++] = newGameEntries[NEWGAME_ROW_LOAD];
-	rows[count++] = newGameEntries[NEWGAME_ROW_DELETE];
-	rows[count++] = newGameEntries[NEWGAME_ROW_BACK];
+  int count = 0;
+  rows[count++] = newGameEntries[NEWGAME_ROW_NEW];
+  // the row is there when the setting asks for it, and not there at all when
+  // it does not: a row that does nothing would be a row the player cannot use
+  if (PauseSaveEnabled())
+    rows[count++] = newGameEntries[NEWGAME_ROW_SAVE];
+  rows[count++] = newGameEntries[NEWGAME_ROW_LOAD];
+  rows[count++] = newGameEntries[NEWGAME_ROW_DELETE];
+  rows[count++] = newGameEntries[NEWGAME_ROW_BACK];
 
-	for(int i = count; i < NUM_MENUROWS; i++)
-		rows[i].m_Action = MENUACTION_NOTHING;
+  for (int i = count; i < NUM_MENUROWS; i++)
+    rows[i].m_Action = MENUACTION_NOTHING;
 
-	// the first row keeps its place and the rest follow it, so a page without
-	// the save row closes the gap instead of leaving one
-	for(int i = 0; i < count; i++){
-		rows[i].m_X = 320;
-		rows[i].m_Y = i == 0 ? NEWGAME_FIRST_Y : 0;
-	}
+  // the first row keeps its place and the rest follow it, so a page without
+  // the save row closes the gap instead of leaving one
+  for (int i = 0; i < count; i++) {
+    rows[i].m_X = 320;
+    rows[i].m_Y = i == 0 ? NEWGAME_FIRST_Y : 0;
+  }
 
-	memcpy(page.m_aEntries, rows, sizeof(rows));
+  memcpy(page.m_aEntries, rows, sizeof(rows));
 
-	FrontEndMenuManager.m_nTotalListRow = count;
-	FrontEndMenuManager.m_nFirstVisibleRowOnList = 0;
-	if(FrontEndMenuManager.m_nCurrOption >= count)
-		FrontEndMenuManager.m_nCurrOption = count - 1;
-	if(FrontEndMenuManager.m_nCurrScreen == MENUPAGE_NEW_GAME &&
-	   FrontEndMenuManager.m_nOptionMouseHovering >= count)
-		FrontEndMenuManager.m_nOptionMouseHovering = -1;
+  FrontEndMenuManager.m_nTotalListRow = count;
+  FrontEndMenuManager.m_nFirstVisibleRowOnList = 0;
+  if (FrontEndMenuManager.m_nCurrOption >= count)
+    FrontEndMenuManager.m_nCurrOption = count - 1;
+  if (FrontEndMenuManager.m_nCurrScreen == MENUPAGE_NEW_GAME &&
+      FrontEndMenuManager.m_nOptionMouseHovering >= count)
+    FrontEndMenuManager.m_nOptionMouseHovering = -1;
 }
 
 // MENUPAGE_STORY_SELECT: which campaign "START NEW GAME" begins, and
@@ -692,262 +732,237 @@ NewGameMenuRefresh(void)
 
 // The pages that list the stories: the one a new game starts, and the one the
 // load game reads its slots from. They differ only in what a row press means.
-enum {
-	STORY_LIST_NEW_GAME,
-	STORY_LIST_LOAD,
-	STORY_LIST_COUNT
-};
+enum { STORY_LIST_NEW_GAME, STORY_LIST_LOAD, STORY_LIST_COUNT };
 
 static int storyPage[STORY_LIST_COUNT];
 static wchar storyText[STORY_PAGE_ROWS][64];
 
 // The entries that do not move between rebuilds, as they are in the array.
-static CMenuScreenCustom::CMenuEntry storyEntries[STORY_LIST_COUNT][STORY_ROW_COUNT];
+static CMenuScreenCustom::CMenuEntry storyEntries[STORY_LIST_COUNT]
+                                                 [STORY_ROW_COUNT];
 static bool storyCaptured[STORY_LIST_COUNT];
 
 // The slot list below is what a story row of the load page leads to, so it owns
 // the pick; the story pages only hand the name over.
 static void SlotMenuStorySet(const char *name);
 
-static int
-StoryListOfScreen(int screen)
-{
-	return screen == MENUPAGE_LOAD_STORY_SELECT ? STORY_LIST_LOAD : STORY_LIST_NEW_GAME;
+static int StoryListOfScreen(int screen) {
+  return screen == MENUPAGE_LOAD_STORY_SELECT ? STORY_LIST_LOAD
+                                              : STORY_LIST_NEW_GAME;
 }
 
-static int
-StoryPageCount(void)
-{
-	int count = CScriptManager::StoryCount();
-	return count > 0 ? (count + STORY_PAGE_ROWS - 1) / STORY_PAGE_ROWS : 1;
+static int StoryPageCount(void) {
+  int count = CScriptManager::StoryCount();
+  return count > 0 ? (count + STORY_PAGE_ROWS - 1) / STORY_PAGE_ROWS : 1;
 }
 
 // The campaign on this slot of the page that is shown, or -1 past the end.
-static int
-StoryAtSlot(int list, int slot)
-{
-	int index = storyPage[list] * STORY_PAGE_ROWS + slot;
-	return index < CScriptManager::StoryCount() ? index : -1;
+static int StoryAtSlot(int list, int slot) {
+  int index = storyPage[list] * STORY_PAGE_ROWS + slot;
+  return index < CScriptManager::StoryCount() ? index : -1;
 }
 
-static wchar *
-AsciiWide(wchar *out, int size, const char *ascii)
-{
-	int i = 0;
-	for(; i < size - 1 && ascii[i] != '\0'; i++)
-		out[i] = (unsigned char)ascii[i];
-	out[i] = '\0';
-	return out;
+static wchar *AsciiWide(wchar *out, int size, const char *ascii) {
+  int i = 0;
+  for (; i < size - 1 && ascii[i] != '\0'; i++)
+    out[i] = (unsigned char)ascii[i];
+  out[i] = '\0';
+  return out;
 }
 
-static wchar *
-StoryWide(int slot, const char *ascii)
-{
-	return AsciiWide(storyText[slot], 64, ascii);
+static wchar *StoryWide(int slot, const char *ascii) {
+  return AsciiWide(storyText[slot], 64, ascii);
 }
 
-static int
-StoryUsedSlots(int list)
-{
-	int used = 0;
-	for(int slot = 0; slot < STORY_PAGE_ROWS; slot++)
-		if(StoryAtSlot(list, slot) >= 0)
-			used++;
-	return used;
+static int StoryUsedSlots(int list) {
+  int used = 0;
+  for (int slot = 0; slot < STORY_PAGE_ROWS; slot++)
+    if (StoryAtSlot(list, slot) >= 0)
+      used++;
+  return used;
 }
 
 // Lays one of the story pages out for its page and story count. Called before
 // the page is processed, never while it is being drawn.
-static void
-StoryMenuRefreshList(int list, int screen)
-{
-	// the manifest is read here too: the page can be opened before a game has
-	// loaded the scripts
-	CScriptManager::Scan();
+static void StoryMenuRefreshList(int list, int screen) {
+  // the manifest is read here too: the page can be opened before a game has
+  // loaded the scripts
+  CScriptManager::Scan();
 
-	CMenuScreenCustom &page = aScreens[screen];
+  CMenuScreenCustom &page = aScreens[screen];
 
-	if(!storyCaptured[list]){
-		for(int i = 0; i < STORY_ROW_COUNT; i++)
-			storyEntries[list][i] = page.m_aEntries[i];
-		storyCaptured[list] = true;
-	}
+  if (!storyCaptured[list]) {
+    for (int i = 0; i < STORY_ROW_COUNT; i++)
+      storyEntries[list][i] = page.m_aEntries[i];
+    storyCaptured[list] = true;
+  }
 
-	int pages = StoryPageCount();
-	if(storyPage[list] >= pages)
-		storyPage[list] = pages - 1;
+  int pages = StoryPageCount();
+  if (storyPage[list] >= pages)
+    storyPage[list] = pages - 1;
 
-	bool any = CScriptManager::StoryCount() > 0;
+  bool any = CScriptManager::StoryCount() > 0;
 
-	CMenuScreenCustom::CMenuEntry rows[NUM_MENUROWS];
-	memset(rows, 0, sizeof(rows));
+  CMenuScreenCustom::CMenuEntry rows[NUM_MENUROWS];
+  memset(rows, 0, sizeof(rows));
 
-	int count = 0;
-	if(any){
-		for(int slot = 0; slot < STORY_PAGE_ROWS; slot++)
-			if(StoryAtSlot(list, slot) >= 0)
-				rows[count++] = storyEntries[list][STORY_ROW_FIRST + slot];
-		rows[count++] = storyEntries[list][STORY_ROW_PAGE];
-		// a new game starts what its page picked, so that page has the row that
-		// says so; loading a slot needs no such row
-		if(list == STORY_LIST_NEW_GAME)
-			rows[count++] = storyEntries[list][STORY_ROW_START];
-	}else{
-		// nothing to start: one row says so instead of a START that cannot
-		rows[count++] = storyEntries[list][STORY_ROW_FIRST];
-	}
-	rows[count++] = storyEntries[list][STORY_ROW_BACK];
+  int count = 0;
+  if (any) {
+    for (int slot = 0; slot < STORY_PAGE_ROWS; slot++)
+      if (StoryAtSlot(list, slot) >= 0)
+        rows[count++] = storyEntries[list][STORY_ROW_FIRST + slot];
+    rows[count++] = storyEntries[list][STORY_ROW_PAGE];
+    // a new game starts what its page picked, so that page has the row that
+    // says so; loading a slot needs no such row
+    if (list == STORY_LIST_NEW_GAME)
+      rows[count++] = storyEntries[list][STORY_ROW_START];
+  } else {
+    // nothing to start: one row says so instead of a START that cannot
+    rows[count++] = storyEntries[list][STORY_ROW_FIRST];
+  }
+  rows[count++] = storyEntries[list][STORY_ROW_BACK];
 
-	for(int i = count; i < NUM_MENUROWS; i++)
-		rows[i].m_Action = MENUACTION_NOTHING;
+  for (int i = count; i < NUM_MENUROWS; i++)
+    rows[i].m_Action = MENUACTION_NOTHING;
 
-	// the positions are worked out again on the next draw
-	for(int i = 0; i < count; i++){
-		rows[i].m_X = i == count - 1 ? 320 : 0;	// the back row is centred
-		rows[i].m_Y = 0;
-	}
+  // the positions are worked out again on the next draw
+  for (int i = 0; i < count; i++) {
+    rows[i].m_X = i == count - 1 ? 320 : 0; // the back row is centred
+    rows[i].m_Y = 0;
+  }
 
-	memcpy(page.m_aEntries, rows, sizeof(rows));
+  memcpy(page.m_aEntries, rows, sizeof(rows));
 
-	FrontEndMenuManager.m_nTotalListRow = count;
-	FrontEndMenuManager.m_nFirstVisibleRowOnList = 0;
-	if(FrontEndMenuManager.m_nCurrOption >= count)
-		FrontEndMenuManager.m_nCurrOption = count - 1;
+  FrontEndMenuManager.m_nTotalListRow = count;
+  FrontEndMenuManager.m_nFirstVisibleRowOnList = 0;
+  if (FrontEndMenuManager.m_nCurrOption >= count)
+    FrontEndMenuManager.m_nCurrOption = count - 1;
 
-	// a row that no longer exists would leave the mouse bar under the list
-	if(FrontEndMenuManager.m_nCurrScreen == screen &&
-	   FrontEndMenuManager.m_nOptionMouseHovering >= count)
-		FrontEndMenuManager.m_nOptionMouseHovering = -1;
+  // a row that no longer exists would leave the mouse bar under the list
+  if (FrontEndMenuManager.m_nCurrScreen == screen &&
+      FrontEndMenuManager.m_nOptionMouseHovering >= count)
+    FrontEndMenuManager.m_nOptionMouseHovering = -1;
 
-	// the titles and the fixed labels are not strings in the GXT
-	wchar wide[128];
-	TheText.AddCustomKey("MEN_SPG", AsciiWide(wide, 128, "PAGE"));
-	if(list == STORY_LIST_NEW_GAME){
-		TheText.AddCustomKey("FET_STO", AsciiWide(wide, 128, "NEW GAME"));
-		TheText.AddCustomKey("MEN_SST", AsciiWide(wide, 128, "START GAME"));
-	}else{
-		TheText.AddCustomKey("FET_LST", AsciiWide(wide, 128, "LOAD GAME"));
-	}
+  // the titles and the fixed labels are not strings in the GXT
+  wchar wide[128];
+  TheText.AddCustomKey("MEN_SPG", AsciiWide(wide, 128, "PAGE"));
+  if (list == STORY_LIST_NEW_GAME) {
+    TheText.AddCustomKey("FET_STO", AsciiWide(wide, 128, "NEW GAME"));
+    TheText.AddCustomKey("MEN_SST", AsciiWide(wide, 128, "START GAME"));
+  } else {
+    TheText.AddCustomKey("FET_LST", AsciiWide(wide, 128, "LOAD GAME"));
+  }
 
-	for(int slot = 0; slot < STORY_PAGE_ROWS; slot++){
-		int index = StoryAtSlot(list, slot);
-		const char *text = "";
-		if(!any && slot == 0)
-			text = "(NO STORY SCRIPTS)";
-		else if(index >= 0)
-			text = CScriptManager::StoryTitleAt(index);
+  for (int slot = 0; slot < STORY_PAGE_ROWS; slot++) {
+    int index = StoryAtSlot(list, slot);
+    const char *text = "";
+    if (!any && slot == 0)
+      text = "(NO STORY SCRIPTS)";
+    else if (index >= 0)
+      text = CScriptManager::StoryTitleAt(index);
 
-		char key[8];
-		// the two pages register the same rows, so each needs its own keys
-		sprintf(key, "%s%02d", list == STORY_LIST_LOAD ? "LS" : "MS", slot + 1);
-		TheText.AddCustomKey(key, AsciiWide(storyText[slot], 64, text));
-	}
+    char key[8];
+    // the two pages register the same rows, so each needs its own keys
+    sprintf(key, "%s%02d", list == STORY_LIST_LOAD ? "LS" : "MS", slot + 1);
+    TheText.AddCustomKey(key, AsciiWide(storyText[slot], 64, text));
+  }
 }
 
-void
-StoryMenuRefresh(void)
-{
-	StoryMenuRefreshList(STORY_LIST_NEW_GAME, MENUPAGE_STORY_SELECT);
+void StoryMenuRefresh(void) {
+  StoryMenuRefreshList(STORY_LIST_NEW_GAME, MENUPAGE_STORY_SELECT);
 }
 
-void
-LoadStoryMenuRefresh(void)
-{
-	StoryMenuRefreshList(STORY_LIST_LOAD, MENUPAGE_LOAD_STORY_SELECT);
+void LoadStoryMenuRefresh(void) {
+  StoryMenuRefreshList(STORY_LIST_LOAD, MENUPAGE_LOAD_STORY_SELECT);
 }
 
 // The row label is the title; the right side is the script name, and the one a
 // new game would begin says so.
-static wchar *
-StoryRowDraw(int slot, bool *disabled, bool)
-{
-	int list = StoryListOfScreen(FrontEndMenuManager.m_nCurrScreen);
-	int index = StoryAtSlot(list, slot);
-	if(index < 0){
-		*disabled = true;
-		return StoryWide(slot, "");
-	}
+static wchar *StoryRowDraw(int slot, bool *disabled, bool) {
+  int list = StoryListOfScreen(FrontEndMenuManager.m_nCurrScreen);
+  int index = StoryAtSlot(list, slot);
+  if (index < 0) {
+    *disabled = true;
+    return StoryWide(slot, "");
+  }
 
-	const char *name = CScriptManager::StoryNameAt(index);
-	const char *selected = CScriptManager::SelectedStory();
-	char text[80];
-	if(list == STORY_LIST_LOAD)
-		snprintf(text, sizeof(text), "%s", name ? name : "");
-	else
-		snprintf(text, sizeof(text), "%s%s", name ? name : "",
-		         name != nil && strcmp(name, selected) == 0 ? "  (current)" : "");
-	return StoryWide(slot, text);
+  const char *name = CScriptManager::StoryNameAt(index);
+  const char *selected = CScriptManager::SelectedStory();
+  char text[80];
+  if (list == STORY_LIST_LOAD)
+    snprintf(text, sizeof(text), "%s", name ? name : "");
+  else
+    snprintf(text, sizeof(text), "%s%s", name ? name : "",
+             name != nil && strcmp(name, selected) == 0 ? "  (current)" : "");
+  return StoryWide(slot, text);
 }
 
-static void
-StoryRowPress(int slot, int8 action)
-{
-	if(action != FEOPTION_ACTION_SELECT)
-		return;
+static void StoryRowPress(int slot, int8 action) {
+  if (action != FEOPTION_ACTION_SELECT)
+    return;
 
-	int list = StoryListOfScreen(FrontEndMenuManager.m_nCurrScreen);
-	int index = StoryAtSlot(list, slot);
-	if(index < 0)
-		return;
+  int list = StoryListOfScreen(FrontEndMenuManager.m_nCurrScreen);
+  int index = StoryAtSlot(list, slot);
+  if (index < 0)
+    return;
 
-	const char *name = CScriptManager::StoryNameAt(index);
-	if(name == nil)
-		return;
+  const char *name = CScriptManager::StoryNameAt(index);
+  if (name == nil)
+    return;
 
-	if(list == STORY_LIST_LOAD){
-		// the story is only remembered here: the ini keeps the story the game
-		// starts until a load is what the player confirmed
-		SlotMenuStorySet(name);
-		FrontEndMenuManager.SwitchToNewScreen(MENUPAGE_CHOOSE_LOAD_SLOT);
-		return;
-	}
+  if (list == STORY_LIST_LOAD) {
+    // the story is only remembered here: the ini keeps the story the game
+    // starts until a load is what the player confirmed
+    SlotMenuStorySet(name);
+    FrontEndMenuManager.SwitchToNewScreen(MENUPAGE_CHOOSE_LOAD_SLOT);
+    return;
+  }
 
-	if(CScriptManager::SelectStory(name)){
-		debug("story: %s starts the next new game\n", name);
-		StoryMenuRefresh();
-	}
+  if (CScriptManager::SelectStory(name)) {
+    debug("story: %s starts the next new game\n", name);
+    StoryMenuRefresh();
+  }
 }
 
-static wchar *
-StoryPageDraw(bool *disabled, bool)
-{
-	int list = StoryListOfScreen(FrontEndMenuManager.m_nCurrScreen);
-	char text[32];
-	int pages = StoryPageCount();
-	sprintf(text, "%d/%d", storyPage[list] + 1, pages);
-	if(pages <= 1)
-		*disabled = true;
-	return StoryWide(0, text);
+static wchar *StoryPageDraw(bool *disabled, bool) {
+  int list = StoryListOfScreen(FrontEndMenuManager.m_nCurrScreen);
+  char text[32];
+  int pages = StoryPageCount();
+  sprintf(text, "%d/%d", storyPage[list] + 1, pages);
+  if (pages <= 1)
+    *disabled = true;
+  return StoryWide(0, text);
 }
 
-static void
-StoryPagePress(int8 action)
-{
-	if(action != FEOPTION_ACTION_SELECT && action != FEOPTION_ACTION_LEFT && action != FEOPTION_ACTION_RIGHT)
-		return;
+static void StoryPagePress(int8 action) {
+  if (action != FEOPTION_ACTION_SELECT && action != FEOPTION_ACTION_LEFT &&
+      action != FEOPTION_ACTION_RIGHT)
+    return;
 
-	int pages = StoryPageCount();
-	if(pages <= 1)
-		return;
+  int pages = StoryPageCount();
+  if (pages <= 1)
+    return;
 
-	int list = StoryListOfScreen(FrontEndMenuManager.m_nCurrScreen);
-	int next = storyPage[list] + (action == FEOPTION_ACTION_LEFT ? -1 : 1);
-	if(next < 0 || next >= pages)
-		return;
+  int list = StoryListOfScreen(FrontEndMenuManager.m_nCurrScreen);
+  int next = storyPage[list] + (action == FEOPTION_ACTION_LEFT ? -1 : 1);
+  if (next < 0 || next >= pages)
+    return;
 
-	storyPage[list] = next;
-	if(list == STORY_LIST_LOAD)
-		LoadStoryMenuRefresh();
-	else
-		StoryMenuRefresh();
-	FrontEndMenuManager.m_nCurrOption = StoryUsedSlots(list);
+  storyPage[list] = next;
+  if (list == STORY_LIST_LOAD)
+    LoadStoryMenuRefresh();
+  else
+    StoryMenuRefresh();
+  FrontEndMenuManager.m_nCurrOption = StoryUsedSlots(list);
 }
 
 // The frontend callbacks get no context, so each row gets a small wrapper that
 // knows its slot in the page.
-#define STORY_ROW_CALLBACKS(n) \
-	static wchar *StoryRowDraw##n(bool *disabled, bool hovering) { return StoryRowDraw(n, disabled, hovering); } \
-	static void StoryRowPress##n(int8 action) { StoryRowPress(n, action); }
+#define STORY_ROW_CALLBACKS(n)                                                 \
+  static wchar *StoryRowDraw##n(bool *disabled, bool hovering) {               \
+    return StoryRowDraw(n, disabled, hovering);                                \
+  }                                                                            \
+  static void StoryRowPress##n(int8 action) { StoryRowPress(n, action); }
 STORY_ROW_CALLBACKS(0)
 STORY_ROW_CALLBACKS(1)
 STORY_ROW_CALLBACKS(2)
@@ -958,14 +973,15 @@ STORY_ROW_CALLBACKS(6)
 STORY_ROW_CALLBACKS(7)
 #undef STORY_ROW_CALLBACKS
 
-#define STORY_ROW_ENTRY(n, key) \
-	MENUACTION_CFO_DYNAMIC, key, { new CCFODynamic(nil, nil, nil, StoryRowDraw##n, StoryRowPress##n) }, 0, 0, MENUALIGN_LEFT,
+#define STORY_ROW_ENTRY(n, key)                                                \
+  MENUACTION_CFO_DYNAMIC, key,                                                 \
+      {new CCFODynamic(nil, nil, nil, StoryRowDraw##n, StoryRowPress##n)}, 0,  \
+      0, MENUALIGN_LEFT,
 
-
-// The slot pages: the saves of one story, ten to a page, then the row that turns
-// the page and the row that closes the list. The two rows under the list are
-// pinned to the foot of the menu; the list is the only part that moves, so a
-// full page is ten slots and the page never has to scroll.
+// The slot pages: the saves of one story, ten to a page, then the row that
+// turns the page and the row that closes the list. The two rows under the list
+// are pinned to the foot of the menu; the list is the only part that moves, so
+// a full page is ten slots and the page never has to scroll.
 #define SLOT_PAGE_ROWS 10
 #define SLOT_ROW_FIRST 0
 #define SLOT_ROW_PAGE (SLOT_ROW_FIRST + SLOT_PAGE_ROWS)
@@ -974,12 +990,7 @@ STORY_ROW_CALLBACKS(7)
 
 // The three pages that list slots differ in what picking a row does and in the
 // row that closes the page; the slot rows themselves are the same.
-enum {
-	SLOT_LIST_LOAD,
-	SLOT_LIST_SAVE,
-	SLOT_LIST_DELETE,
-	SLOT_LIST_COUNT
-};
+enum { SLOT_LIST_LOAD, SLOT_LIST_SAVE, SLOT_LIST_DELETE, SLOT_LIST_COUNT };
 
 static int slotPage;
 // Set when the page was turned by its own row: the refresh keeps the page
@@ -992,297 +1003,276 @@ static bool pendingStorySet;
 // The story the list that is open is about, for the page row.
 static char slotStory[80];
 static wchar slotText[SLOT_PAGE_ROWS][128];
-static CMenuScreenCustom::CMenuEntry slotEntries[SLOT_LIST_COUNT][SLOT_ROW_COUNT];
+static CMenuScreenCustom::CMenuEntry slotEntries[SLOT_LIST_COUNT]
+                                                [SLOT_ROW_COUNT];
 static bool slotCaptured[SLOT_LIST_COUNT];
 
-static int
-SlotListOfScreen(int screen)
-{
-	switch(screen){
-	case MENUPAGE_CHOOSE_SAVE_SLOT: return SLOT_LIST_SAVE;
-	case MENUPAGE_CHOOSE_DELETE_SLOT: return SLOT_LIST_DELETE;
-	default: return SLOT_LIST_LOAD;
-	}
+static int SlotListOfScreen(int screen) {
+  switch (screen) {
+  case MENUPAGE_CHOOSE_SAVE_SLOT:
+    return SLOT_LIST_SAVE;
+  case MENUPAGE_CHOOSE_DELETE_SLOT:
+    return SLOT_LIST_DELETE;
+  default:
+    return SLOT_LIST_LOAD;
+  }
 }
 
-static int
-SlotConfirmScreen(int screen)
-{
-	switch(screen){
-	case MENUPAGE_CHOOSE_LOAD_SLOT: return MENUPAGE_LOAD_SLOT_CONFIRM;
-	case MENUPAGE_CHOOSE_SAVE_SLOT: return MENUPAGE_SAVE_OVERWRITE_CONFIRM;
-	case MENUPAGE_CHOOSE_DELETE_SLOT: return MENUPAGE_DELETE_SLOT_CONFIRM;
-	}
-	return MENUPAGE_NONE;
+static int SlotConfirmScreen(int screen) {
+  switch (screen) {
+  case MENUPAGE_CHOOSE_LOAD_SLOT:
+    return MENUPAGE_LOAD_SLOT_CONFIRM;
+  case MENUPAGE_CHOOSE_SAVE_SLOT:
+    return MENUPAGE_SAVE_OVERWRITE_CONFIRM;
+  case MENUPAGE_CHOOSE_DELETE_SLOT:
+    return MENUPAGE_DELETE_SLOT_CONFIRM;
+  }
+  return MENUPAGE_NONE;
 }
 
 // The story of the page that is open: the load page has one of its own, the
 // others are about the story the game is set to.
-static const char *
-SlotStoryOfScreen(int screen)
-{
-	if(SlotListOfScreen(screen) == SLOT_LIST_LOAD)
-		return SlotMenuStory();
-	return CScriptManager::SelectedStory();
+static const char *SlotStoryOfScreen(int screen) {
+  if (SlotListOfScreen(screen) == SLOT_LIST_LOAD)
+    return SlotMenuStory();
+  return CScriptManager::SelectedStory();
 }
 
-static const char *
-StoryTitleOf(const char *name)
-{
-	for(int i = 0; i < CScriptManager::StoryCount(); i++)
-		if(CScriptManager::StoryNameAt(i) != nil && strcmp(CScriptManager::StoryNameAt(i), name) == 0)
-			return CScriptManager::StoryTitleAt(i);
-	return name;
+static const char *StoryTitleOf(const char *name) {
+  for (int i = 0; i < CScriptManager::StoryCount(); i++)
+    if (CScriptManager::StoryNameAt(i) != nil &&
+        strcmp(CScriptManager::StoryNameAt(i), name) == 0)
+      return CScriptManager::StoryTitleAt(i);
+  return name;
 }
 
-static int
-SlotAtRow(int row)
-{
-	int slot = slotPage * SLOT_PAGE_ROWS + row;
-	return slot < SLOT_COUNT ? slot : -1;
+static int SlotAtRow(int row) {
+  int slot = slotPage * SLOT_PAGE_ROWS + row;
+  return slot < SLOT_COUNT ? slot : -1;
 }
 
 // The slots that hold something, as a count: a save or a broken one, since both
 // take the slot.
-static int
-SlotUsedSlots(void)
-{
-	int used = 0;
-	for(int i = 0; i < SLOT_COUNT; i++)
-		if(Slots[i] != SLOT_EMPTY)
-			used = i + 1;
-	return used;
+static int SlotUsedSlots(void) {
+  int used = 0;
+  for (int i = 0; i < SLOT_COUNT; i++)
+    if (Slots[i] != SLOT_EMPTY)
+      used = i + 1;
+  return used;
 }
 
 // How many slots the list is about: every slot on the save page, so a save can
 // be written to any of them, and on the other pages everything up to the last
 // slot that holds something.
-static int
-SlotListTotal(void)
-{
-	if(FrontEndMenuManager.m_nCurrScreen == MENUPAGE_CHOOSE_SAVE_SLOT)
-		return SLOT_COUNT;
-	int used = SlotUsedSlots();
-	return used < 1 ? 1 : used;
+static int SlotListTotal(void) {
+  if (FrontEndMenuManager.m_nCurrScreen == MENUPAGE_CHOOSE_SAVE_SLOT)
+    return SLOT_COUNT;
+  int used = SlotUsedSlots();
+  return used < 1 ? 1 : used;
 }
 
 // The slots on the page that is shown, never more than fit.
-static int
-SlotListRows(void)
-{
-	int rows = SlotListTotal() - slotPage * SLOT_PAGE_ROWS;
-	if(rows > SLOT_PAGE_ROWS)
-		rows = SLOT_PAGE_ROWS;
-	return rows > 0 ? rows : 0;
+static int SlotListRows(void) {
+  int rows = SlotListTotal() - slotPage * SLOT_PAGE_ROWS;
+  if (rows > SLOT_PAGE_ROWS)
+    rows = SLOT_PAGE_ROWS;
+  return rows > 0 ? rows : 0;
 }
 
-static int
-SlotPageCount(void)
-{
-	return (SlotListTotal() + SLOT_PAGE_ROWS - 1) / SLOT_PAGE_ROWS;
+static int SlotPageCount(void) {
+  return (SlotListTotal() + SLOT_PAGE_ROWS - 1) / SLOT_PAGE_ROWS;
 }
 
-static wchar *
-SlotWide(int row, const char *ascii)
-{
-	int i = 0;
-	for(; i < 127 && ascii[i] != '\0'; i++)
-		slotText[row][i] = (unsigned char)ascii[i];
-	slotText[row][i] = '\0';
-	return slotText[row];
+static wchar *SlotWide(int row, const char *ascii) {
+  int i = 0;
+  for (; i < 127 && ascii[i] != '\0'; i++)
+    slotText[row][i] = (unsigned char)ascii[i];
+  slotText[row][i] = '\0';
+  return slotText[row];
 }
 
 // Lays the slot page that is open out for its page, story and slots. Called
 // before the page is processed, never while it is being drawn.
-void
-SlotMenuRefresh(void)
-{
-	int screen = FrontEndMenuManager.m_nCurrScreen;
-	if(screen != MENUPAGE_CHOOSE_LOAD_SLOT &&
-	   screen != MENUPAGE_CHOOSE_SAVE_SLOT &&
-	   screen != MENUPAGE_CHOOSE_DELETE_SLOT)
-		return;
+void SlotMenuRefresh(void) {
+  int screen = FrontEndMenuManager.m_nCurrScreen;
+  if (screen != MENUPAGE_CHOOSE_LOAD_SLOT &&
+      screen != MENUPAGE_CHOOSE_SAVE_SLOT &&
+      screen != MENUPAGE_CHOOSE_DELETE_SLOT)
+    return;
 
-	// a visit starts at the first page; coming back from a question keeps the
-	// page the slot was picked on, and so does the page row that turned it
-	int prev = FrontEndMenuManager.m_nPrevScreen;
-	if(!slotKeepPage &&
-	   prev != MENUPAGE_LOAD_SLOT_CONFIRM &&
-	   prev != MENUPAGE_SAVE_OVERWRITE_CONFIRM &&
-	   prev != MENUPAGE_DELETE_SLOT_CONFIRM)
-		slotPage = 0;
-	slotKeepPage = false;
+  // a visit starts at the first page; coming back from a question keeps the
+  // page the slot was picked on, and so does the page row that turned it
+  int prev = FrontEndMenuManager.m_nPrevScreen;
+  if (!slotKeepPage && prev != MENUPAGE_LOAD_SLOT_CONFIRM &&
+      prev != MENUPAGE_SAVE_OVERWRITE_CONFIRM &&
+      prev != MENUPAGE_DELETE_SLOT_CONFIRM)
+    slotPage = 0;
+  slotKeepPage = false;
 
-	int list = SlotListOfScreen(screen);
-	CMenuScreenCustom &page = aScreens[screen];
+  int list = SlotListOfScreen(screen);
+  CMenuScreenCustom &page = aScreens[screen];
 
-	if(!slotCaptured[list]){
-		for(int i = 0; i < SLOT_ROW_COUNT; i++)
-			slotEntries[list][i] = page.m_aEntries[i];
-		slotCaptured[list] = true;
-	}
+  if (!slotCaptured[list]) {
+    for (int i = 0; i < SLOT_ROW_COUNT; i++)
+      slotEntries[list][i] = page.m_aEntries[i];
+    slotCaptured[list] = true;
+  }
 
-	// the rows are the saves of the story the page is about
-	snprintf(slotStory, sizeof(slotStory), "%s", SlotStoryOfScreen(screen));
-	PcSaveHelper.PopulateSlotInfo(slotStory);
+  // the rows are the saves of the story the page is about
+  snprintf(slotStory, sizeof(slotStory), "%s", SlotStoryOfScreen(screen));
+  PcSaveHelper.PopulateSlotInfo(slotStory);
 
-	int pages = SlotPageCount();
-	if(slotPage >= pages)
-		slotPage = pages - 1;
-	if(slotPage < 0)
-		slotPage = 0;
+  int pages = SlotPageCount();
+  if (slotPage >= pages)
+    slotPage = pages - 1;
+  if (slotPage < 0)
+    slotPage = 0;
 
-	CMenuScreenCustom::CMenuEntry rows[NUM_MENUROWS];
-	memset(rows, 0, sizeof(rows));
+  CMenuScreenCustom::CMenuEntry rows[NUM_MENUROWS];
+  memset(rows, 0, sizeof(rows));
 
-	int count = 0;
-	int slots = SlotListRows();
-	for(int i = 0; i < slots; i++){
-		// the slot a row is, not where the row happens to be: the page moves
-		rows[count] = slotEntries[list][SLOT_ROW_FIRST + i];
-		rows[count].m_SaveSlot = SlotAtRow(i) + SAVESLOT_1;
-		count++;
-	}
+  int count = 0;
+  int slots = SlotListRows();
+  for (int i = 0; i < slots; i++) {
+    // the slot a row is, not where the row happens to be: the page moves
+    rows[count] = slotEntries[list][SLOT_ROW_FIRST + i];
+    rows[count].m_SaveSlot = SlotAtRow(i) + SAVESLOT_1;
+    count++;
+  }
 
-	// The list ends here: the page row and the row that closes the page are
-	// pinned to the foot of the menu, so they stay there whatever the list
-	// holds and only the rows above them move with it.
-	rows[count] = slotEntries[list][SLOT_ROW_PAGE];
-	rows[count].m_X = 40;
-	rows[count].m_Y = MENU_LIST_SECOND_FOOT_Y;
-	count++;
+  // The list ends here: the page row and the row that closes the page are
+  // pinned to the foot of the menu, so they stay there whatever the list
+  // holds and only the rows above them move with it.
+  rows[count] = slotEntries[list][SLOT_ROW_PAGE];
+  rows[count].m_X = 40;
+  rows[count].m_Y = MENU_LIST_SECOND_FOOT_Y;
+  count++;
 
-	rows[count] = slotEntries[list][SLOT_ROW_LAST];
-	rows[count].m_X = 320;
-	rows[count].m_Y = MENU_LIST_BACK_Y;
-	count++;
+  rows[count] = slotEntries[list][SLOT_ROW_LAST];
+  rows[count].m_X = 320;
+  rows[count].m_Y = MENU_LIST_BACK_Y;
+  count++;
 
-	for(int i = count; i < NUM_MENUROWS; i++)
-		rows[i].m_Action = MENUACTION_NOTHING;
+  for (int i = count; i < NUM_MENUROWS; i++)
+    rows[i].m_Action = MENUACTION_NOTHING;
 
-	memcpy(page.m_aEntries, rows, sizeof(rows));
+  memcpy(page.m_aEntries, rows, sizeof(rows));
 
-	FrontEndMenuManager.m_nTotalListRow = count;
-	FrontEndMenuManager.m_nFirstVisibleRowOnList = 0;
-	if(FrontEndMenuManager.m_nCurrOption >= count)
-		FrontEndMenuManager.m_nCurrOption = count - 1;
+  FrontEndMenuManager.m_nTotalListRow = count;
+  FrontEndMenuManager.m_nFirstVisibleRowOnList = 0;
+  if (FrontEndMenuManager.m_nCurrOption >= count)
+    FrontEndMenuManager.m_nCurrOption = count - 1;
 
-	// a row that no longer exists would leave the mouse bar under the list
-	if(FrontEndMenuManager.m_nCurrScreen == screen &&
-	   FrontEndMenuManager.m_nOptionMouseHovering >= count)
-		FrontEndMenuManager.m_nOptionMouseHovering = -1;
+  // a row that no longer exists would leave the mouse bar under the list
+  if (FrontEndMenuManager.m_nCurrScreen == screen &&
+      FrontEndMenuManager.m_nOptionMouseHovering >= count)
+    FrontEndMenuManager.m_nOptionMouseHovering = -1;
 
-	// the empty slots have no name of their own and the GXT only names the
-	// first eight, so a row is labelled with its slot number
-	wchar wide[128];
-	TheText.AddCustomKey("MEN_SPG", AsciiWide(wide, 128, "PAGE"));
-	for(int i = 0; i < slots; i++){
-		char text[32];
-		sprintf(text, "SLOT %d", SlotAtRow(i) + 1);
-		char key[8];
-		sprintf(key, "SL%02d", i + 1);
-		TheText.AddCustomKey(key, SlotWide(i, text));
-	}
+  // the empty slots have no name of their own and the GXT only names the
+  // first eight, so a row is labelled with its slot number
+  wchar wide[128];
+  TheText.AddCustomKey("MEN_SPG", AsciiWide(wide, 128, "PAGE"));
+  for (int i = 0; i < slots; i++) {
+    char text[32];
+    sprintf(text, "SLOT %d", SlotAtRow(i) + 1);
+    char key[8];
+    sprintf(key, "SL%02d", i + 1);
+    TheText.AddCustomKey(key, SlotWide(i, text));
+  }
 }
 
-const char *
-SlotMenuStory(void)
-{
-	if(!pendingStorySet || pendingStory[0] == '\0'){
-		snprintf(pendingStory, sizeof(pendingStory), "%s", CScriptManager::SelectedStory());
-		pendingStorySet = true;
-	}
-	return pendingStory;
+const char *SlotMenuStory(void) {
+  if (!pendingStorySet || pendingStory[0] == '\0') {
+    snprintf(pendingStory, sizeof(pendingStory), "%s",
+             CScriptManager::SelectedStory());
+    pendingStorySet = true;
+  }
+  return pendingStory;
 }
 
-static void
-SlotMenuStorySet(const char *name)
-{
-	if(name == nil || name[0] == '\0')
-		return;
-	snprintf(pendingStory, sizeof(pendingStory), "%s", name);
-	pendingStorySet = true;
+static void SlotMenuStorySet(const char *name) {
+  if (name == nil || name[0] == '\0')
+    return;
+  snprintf(pendingStory, sizeof(pendingStory), "%s", name);
+  pendingStorySet = true;
 }
 
 // The left side of a slot row is the name of the save and the right side is its
-// date, which the frontend fills in for a row that has a slot. A slot that holds
-// nothing has no date and, on the pages that read or delete, cannot be picked.
-static wchar *
-SlotRowDraw(int row, bool *disabled, bool)
-{
-	int slot = SlotAtRow(row);
-	if(slot < 0){
-		*disabled = true;
-		return nil;
-	}
-	if(Slots[slot] != SLOT_OK){
-		// a save writes over a slot that holds nothing, so its page still
-		// offers the row; a load or a delete has nothing to point at
-		if(FrontEndMenuManager.m_nCurrScreen != MENUPAGE_CHOOSE_SAVE_SLOT)
-			*disabled = true;
-		return nil;
-	}
-	return GetSavedGameDateAndTime(slot);
+// date, which the frontend fills in for a row that has a slot. A slot that
+// holds nothing has no date and, on the pages that read or delete, cannot be
+// picked.
+static wchar *SlotRowDraw(int row, bool *disabled, bool) {
+  int slot = SlotAtRow(row);
+  if (slot < 0) {
+    *disabled = true;
+    return nil;
+  }
+  if (Slots[slot] != SLOT_OK) {
+    // a save writes over a slot that holds nothing, so its page still
+    // offers the row; a load or a delete has nothing to point at
+    if (FrontEndMenuManager.m_nCurrScreen != MENUPAGE_CHOOSE_SAVE_SLOT)
+      *disabled = true;
+    return nil;
+  }
+  return GetSavedGameDateAndTime(slot);
 }
 
-static void
-SlotRowPress(int row, int8 action)
-{
-	if(action != FEOPTION_ACTION_SELECT)
-		return;
+static void SlotRowPress(int row, int8 action) {
+  if (action != FEOPTION_ACTION_SELECT)
+    return;
 
-	int slot = SlotAtRow(row);
-	if(slot < 0)
-		return;
+  int slot = SlotAtRow(row);
+  if (slot < 0)
+    return;
 
-	int screen = FrontEndMenuManager.m_nCurrScreen;
-	int target = SlotConfirmScreen(screen);
-	if(target == MENUPAGE_NONE)
-		return;
+  int screen = FrontEndMenuManager.m_nCurrScreen;
+  int target = SlotConfirmScreen(screen);
+  if (target == MENUPAGE_NONE)
+    return;
 
-	// there is nothing to load or delete in an empty slot; a save writes over one
-	if(screen != MENUPAGE_CHOOSE_SAVE_SLOT && Slots[slot] != SLOT_OK)
-		return;
+  // there is nothing to load or delete in an empty slot; a save writes over one
+  if (screen != MENUPAGE_CHOOSE_SAVE_SLOT && Slots[slot] != SLOT_OK)
+    return;
 
-	FrontEndMenuManager.m_nCurrSaveSlot = slot;
-	FrontEndMenuManager.SwitchToNewScreen(target);
+  FrontEndMenuManager.m_nCurrSaveSlot = slot;
+  FrontEndMenuManager.SwitchToNewScreen(target);
 }
 
-static wchar *
-SlotPageDraw(bool *disabled, bool)
-{
-	char text[128];
-	snprintf(text, sizeof(text), "%s  %d/%d", StoryTitleOf(slotStory), slotPage + 1, SlotPageCount());
-	if(SlotPageCount() <= 1)
-		*disabled = true;
-	return SlotWide(0, text);
+static wchar *SlotPageDraw(bool *disabled, bool) {
+  char text[128];
+  snprintf(text, sizeof(text), "%s  %d/%d", StoryTitleOf(slotStory),
+           slotPage + 1, SlotPageCount());
+  if (SlotPageCount() <= 1)
+    *disabled = true;
+  return SlotWide(0, text);
 }
 
-static void
-SlotPagePress(int8 action)
-{
-	if(action != FEOPTION_ACTION_SELECT && action != FEOPTION_ACTION_LEFT && action != FEOPTION_ACTION_RIGHT)
-		return;
+static void SlotPagePress(int8 action) {
+  if (action != FEOPTION_ACTION_SELECT && action != FEOPTION_ACTION_LEFT &&
+      action != FEOPTION_ACTION_RIGHT)
+    return;
 
-	int pages = SlotPageCount();
-	if(pages <= 1)
-		return;
+  int pages = SlotPageCount();
+  if (pages <= 1)
+    return;
 
-	int next = slotPage + (action == FEOPTION_ACTION_LEFT ? -1 : 1);
-	if(next < 0 || next >= pages)
-		return;
+  int next = slotPage + (action == FEOPTION_ACTION_LEFT ? -1 : 1);
+  if (next < 0 || next >= pages)
+    return;
 
-	slotPage = next;
-	slotKeepPage = true;
-	SlotMenuRefresh();
-	FrontEndMenuManager.m_nCurrOption = SlotListRows();
+  slotPage = next;
+  slotKeepPage = true;
+  SlotMenuRefresh();
+  FrontEndMenuManager.m_nCurrOption = SlotListRows();
 }
 
 // The frontend callbacks get no context, so each row gets a small wrapper that
 // knows its slot in the page.
-#define SLOT_ROW_CALLBACKS(n) \
-	static wchar *SlotRowDraw##n(bool *disabled, bool hovering) { return SlotRowDraw(n, disabled, hovering); } \
-	static void SlotRowPress##n(int8 action) { SlotRowPress(n, action); }
+#define SLOT_ROW_CALLBACKS(n)                                                  \
+  static wchar *SlotRowDraw##n(bool *disabled, bool hovering) {                \
+    return SlotRowDraw(n, disabled, hovering);                                 \
+  }                                                                            \
+  static void SlotRowPress##n(int8 action) { SlotRowPress(n, action); }
 SLOT_ROW_CALLBACKS(0)
 SLOT_ROW_CALLBACKS(1)
 SLOT_ROW_CALLBACKS(2)
@@ -1295,506 +1285,1492 @@ SLOT_ROW_CALLBACKS(8)
 SLOT_ROW_CALLBACKS(9)
 #undef SLOT_ROW_CALLBACKS
 
-#define SLOT_ROW_ENTRY(n, key) \
-	MENUACTION_CFO_DYNAMIC, key, { new CCFODynamic(nil, nil, nil, SlotRowDraw##n, SlotRowPress##n) }, 0, 0, MENUALIGN_LEFT,
-
+#define SLOT_ROW_ENTRY(n, key)                                                 \
+  MENUACTION_CFO_DYNAMIC, key,                                                 \
+      {new CCFODynamic(nil, nil, nil, SlotRowDraw##n, SlotRowPress##n)}, 0, 0, \
+      MENUALIGN_LEFT,
 
 CMenuScreenCustom aScreens[] = {
-	// MENUPAGE_STATS = 0
-	{ "FEH_STA", MENUPAGE_NONE, nil, nil,
-		MENUACTION_GOBACK, "FEDS_TB", {nil, SAVESLOT_NONE, MENUPAGE_NONE}, 190, 320, MENUALIGN_RIGHT,
-	},
+    // MENUPAGE_STATS = 0
+    {
+        "FEH_STA",
+        MENUPAGE_NONE,
+        nil,
+        nil,
+        MENUACTION_GOBACK,
+        "FEDS_TB",
+        {nil, SAVESLOT_NONE, MENUPAGE_NONE},
+        190,
+        320,
+        MENUALIGN_RIGHT,
+    },
 
-	// MENUPAGE_NEW_GAME = 1
-	// The rows are rebuilt by NewGameMenuRefresh before the page is shown, since
-	// the Save Game row is only there when the setting offers it.
-	{ "FEP_STG", MENUPAGE_NONE, nil, nil,
-		MENUACTION_CHANGEMENU, "FES_NGA", {nil, SAVESLOT_NONE, MENUPAGE_STORY_SELECT}, 320, 155, MENUALIGN_CENTER,
-		MENUACTION_CHANGEMENU, "FET_SG",	{nil, SAVESLOT_NONE, MENUPAGE_CHOOSE_SAVE_SLOT}, 0, 0, MENUALIGN_CENTER,
-		MENUACTION_CHANGEMENU, "FES_LOA",  {nil, SAVESLOT_NONE, MENUPAGE_LOAD_STORY_SELECT}, 0, 0, MENUALIGN_CENTER,
-		MENUACTION_CHANGEMENU, "FES_DEL", {nil, SAVESLOT_NONE, MENUPAGE_CHOOSE_DELETE_SLOT}, 0, 0, MENUALIGN_CENTER,
-		MENUACTION_GOBACK, "FEDS_TB", {nil, SAVESLOT_NONE, MENUPAGE_NONE}, 0, 0, MENUALIGN_CENTER,
-	},
+    // MENUPAGE_NEW_GAME = 1
+    // The rows are rebuilt by NewGameMenuRefresh before the page is shown,
+    // since
+    // the Save Game row is only there when the setting offers it.
+    {
+        "FEP_STG",
+        MENUPAGE_NONE,
+        nil,
+        nil,
+        MENUACTION_CHANGEMENU,
+        "FES_NGA",
+        {nil, SAVESLOT_NONE, MENUPAGE_STORY_SELECT},
+        320,
+        155,
+        MENUALIGN_CENTER,
+        MENUACTION_CHANGEMENU,
+        "FET_SG",
+        {nil, SAVESLOT_NONE, MENUPAGE_CHOOSE_SAVE_SLOT},
+        0,
+        0,
+        MENUALIGN_CENTER,
+        MENUACTION_CHANGEMENU,
+        "FES_LOA",
+        {nil, SAVESLOT_NONE, MENUPAGE_LOAD_STORY_SELECT},
+        0,
+        0,
+        MENUALIGN_CENTER,
+        MENUACTION_CHANGEMENU,
+        "FES_DEL",
+        {nil, SAVESLOT_NONE, MENUPAGE_CHOOSE_DELETE_SLOT},
+        0,
+        0,
+        MENUALIGN_CENTER,
+        MENUACTION_GOBACK,
+        "FEDS_TB",
+        {nil, SAVESLOT_NONE, MENUPAGE_NONE},
+        0,
+        0,
+        MENUALIGN_CENTER,
+    },
 
-	// MENUPAGE_BRIEFS = 2
-	{ "FEH_BRI", MENUPAGE_NONE, nil, nil,
-		MENUACTION_GOBACK, "FEDS_TB", {nil, SAVESLOT_NONE, MENUPAGE_NONE}, 190, 320, MENUALIGN_RIGHT,
-	},
+    // MENUPAGE_BRIEFS = 2
+    {
+        "FEH_BRI",
+        MENUPAGE_NONE,
+        nil,
+        nil,
+        MENUACTION_GOBACK,
+        "FEDS_TB",
+        {nil, SAVESLOT_NONE, MENUPAGE_NONE},
+        190,
+        320,
+        MENUALIGN_RIGHT,
+    },
 
-	// MENUPAGE_SOUND_SETTINGS = 3
-	{ "FEH_AUD", MENUPAGE_OPTIONS, nil, nil,
-		MENUACTION_MUSICVOLUME,		"FEA_MUS", {nil, SAVESLOT_NONE, MENUPAGE_SOUND_SETTINGS}, 40, 76, MENUALIGN_LEFT,
-		MENUACTION_SFXVOLUME,		"FEA_SFX", {nil, SAVESLOT_NONE, MENUPAGE_SOUND_SETTINGS}, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_MP3VOLUMEBOOST,	"FEA_MPB", {nil, SAVESLOT_NONE, MENUPAGE_SOUND_SETTINGS}, 0, 0, MENUALIGN_LEFT,
+    // MENUPAGE_SOUND_SETTINGS = 3
+    {
+        "FEH_AUD",
+        MENUPAGE_OPTIONS,
+        nil,
+        nil,
+        MENUACTION_MUSICVOLUME,
+        "FEA_MUS",
+        {nil, SAVESLOT_NONE, MENUPAGE_SOUND_SETTINGS},
+        40,
+        76,
+        MENUALIGN_LEFT,
+        MENUACTION_SFXVOLUME,
+        "FEA_SFX",
+        {nil, SAVESLOT_NONE, MENUPAGE_SOUND_SETTINGS},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        MENUACTION_MP3VOLUMEBOOST,
+        "FEA_MPB",
+        {nil, SAVESLOT_NONE, MENUPAGE_SOUND_SETTINGS},
+        0,
+        0,
+        MENUALIGN_LEFT,
 #ifdef EXTERNAL_3D_SOUND
-		MENUACTION_AUDIOHW,			"FEA_3DH", {nil, SAVESLOT_NONE, MENUPAGE_SOUND_SETTINGS}, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_SPEAKERCONF,		"FEA_SPK", {nil, SAVESLOT_NONE, MENUPAGE_SOUND_SETTINGS}, 0, 0, MENUALIGN_LEFT,
+        MENUACTION_AUDIOHW,
+        "FEA_3DH",
+        {nil, SAVESLOT_NONE, MENUPAGE_SOUND_SETTINGS},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        MENUACTION_SPEAKERCONF,
+        "FEA_SPK",
+        {nil, SAVESLOT_NONE, MENUPAGE_SOUND_SETTINGS},
+        0,
+        0,
+        MENUALIGN_LEFT,
 #endif
-		MENUACTION_DYNAMICACOUSTIC,	"FET_DAM", {nil, SAVESLOT_NONE, MENUPAGE_SOUND_SETTINGS}, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_RADIO,			"FEA_RSS", {nil, SAVESLOT_NONE, MENUPAGE_SOUND_SETTINGS}, 0, 0, MENUALIGN_LEFT,
+        MENUACTION_DYNAMICACOUSTIC,
+        "FET_DAM",
+        {nil, SAVESLOT_NONE, MENUPAGE_SOUND_SETTINGS},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        MENUACTION_RADIO,
+        "FEA_RSS",
+        {nil, SAVESLOT_NONE, MENUPAGE_SOUND_SETTINGS},
+        0,
+        0,
+        MENUALIGN_LEFT,
 #ifdef EXTERNAL_3D_SOUND
-		MENUACTION_RESTOREDEF,		"FET_DEF", {nil, SAVESLOT_NONE, MENUPAGE_SOUND_SETTINGS}, 320, 367, MENUALIGN_CENTER,
+        MENUACTION_RESTOREDEF,
+        "FET_DEF",
+        {nil, SAVESLOT_NONE, MENUPAGE_SOUND_SETTINGS},
+        320,
+        367,
+        MENUALIGN_CENTER,
 #else
-		MENUACTION_RESTOREDEF,		"FET_DEF", {nil, SAVESLOT_NONE, MENUPAGE_SOUND_SETTINGS}, 320, 327, MENUALIGN_CENTER,
+        MENUACTION_RESTOREDEF,
+        "FET_DEF",
+        {nil, SAVESLOT_NONE, MENUPAGE_SOUND_SETTINGS},
+        320,
+        327,
+        MENUALIGN_CENTER,
 #endif
-		MENUACTION_GOBACK,			"FEDS_TB", {nil, SAVESLOT_NONE, MENUPAGE_NONE}, 0, 0, MENUALIGN_CENTER,
-	},
+        MENUACTION_GOBACK,
+        "FEDS_TB",
+        {nil, SAVESLOT_NONE, MENUPAGE_NONE},
+        0,
+        0,
+        MENUALIGN_CENTER,
+    },
 
-	// MENUPAGE_DISPLAY_SETTINGS = 4
+// MENUPAGE_DISPLAY_SETTINGS = 4
 #ifndef GRAPHICS_MENU_OPTIONS
-	{ "FEH_DIS", MENUPAGE_OPTIONS, new CCustomScreenLayout({40, 78, 25, true}), nil,
-		MENUACTION_BRIGHTNESS,	"FED_BRI", {nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS}, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_DRAWDIST,	"FEM_LOD", {nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS}, 0, 0, MENUALIGN_LEFT,
-		DENSITY_SLIDERS
+    {
+        "FEH_DIS",
+        MENUPAGE_OPTIONS,
+        new CCustomScreenLayout({40, 78, 25, true}),
+        nil,
+        MENUACTION_BRIGHTNESS,
+        "FED_BRI",
+        {nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        MENUACTION_DRAWDIST,
+        "FEM_LOD",
+        {nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        DENSITY_SLIDERS
 #ifdef LEGACY_MENU_OPTIONS
-		MENUACTION_FRAMESYNC,	"FEM_VSC", {nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS}, 0, 0, MENUALIGN_LEFT,
+            MENUACTION_FRAMESYNC,
+        "FEM_VSC",
+        {nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS},
+        0,
+        0,
+        MENUALIGN_LEFT,
 #endif
 #if defined LEGACY_MENU_OPTIONS && !defined EXTENDED_COLOURFILTER
-		MENUACTION_TRAILS,		"FED_TRA", {nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS}, 0, 0, MENUALIGN_LEFT,
+        MENUACTION_TRAILS,
+        "FED_TRA",
+        {nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS},
+        0,
+        0,
+        MENUALIGN_LEFT,
 #endif
-		MENUACTION_SUBTITLES,	"FED_SUB", {nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS}, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_WIDESCREEN,	"FED_WIS", {nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS}, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_LEGENDS,		"MAP_LEG", {nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS}, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_RADARMODE,	"FED_RDR", {nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS}, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_HUD,			"FED_HUD", {nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS}, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_SCREENRES,	"FED_RES", {nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS}, 0, 0, MENUALIGN_LEFT,
-		VIDEOMODE_SELECTOR
-		MULTISAMPLING_SELECTOR
-		DUALPASS_SELECTOR
-		CUTSCENE_BORDERS_TOGGLE
-		FREE_CAM_TOGGLE
-		POSTFX_SELECTORS
-		// re3.cpp inserts here pipeline selectors if neo/neo.txd exists and EXTENDED_PIPELINES defined
-		MENUACTION_RESTOREDEF,	"FET_DEF", {nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS}, 320, 0, MENUALIGN_CENTER,
-		MENUACTION_GOBACK,		"FEDS_TB", {nil, SAVESLOT_NONE, MENUPAGE_NONE}, 320, 0, MENUALIGN_CENTER,
-	},
+        MENUACTION_SUBTITLES,
+        "FED_SUB",
+        {nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        MENUACTION_WIDESCREEN,
+        "FED_WIS",
+        {nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        MENUACTION_LEGENDS,
+        "MAP_LEG",
+        {nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        MENUACTION_RADARMODE,
+        "FED_RDR",
+        {nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        MENUACTION_HUD,
+        "FED_HUD",
+        {nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        MENUACTION_SCREENRES,
+        "FED_RES",
+        {nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        VIDEOMODE_SELECTOR MULTISAMPLING_SELECTOR DUALPASS_SELECTOR
+            CUTSCENE_BORDERS_TOGGLE FREE_CAM_TOGGLE POSTFX_SELECTORS
+                // re3.cpp inserts here pipeline selectors if neo/neo.txd exists
+                // and EXTENDED_PIPELINES defined
+                    MENUACTION_RESTOREDEF,
+        "FET_DEF",
+        {nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS},
+        320,
+        0,
+        MENUALIGN_CENTER,
+        MENUACTION_GOBACK,
+        "FEDS_TB",
+        {nil, SAVESLOT_NONE, MENUPAGE_NONE},
+        320,
+        0,
+        MENUALIGN_CENTER,
+    },
 #else
-	{ "FEH_DIS", MENUPAGE_OPTIONS, new CCustomScreenLayout({40, 78, 25, true}), nil,
-		MENUACTION_BRIGHTNESS,	"FED_BRI", { nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS }, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_DRAWDIST,	"FEM_LOD", { nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS }, 0, 0, MENUALIGN_LEFT,
-		DENSITY_SLIDERS
-		CUTSCENE_BORDERS_TOGGLE
-		FREE_CAM_TOGGLE
-		MENUACTION_LEGENDS,		"MAP_LEG", { nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS }, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_RADARMODE,	"FED_RDR", { nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS }, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_HUD,			"FED_HUD", { nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS }, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_SUBTITLES,	"FED_SUB", { nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS }, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_CFO_DYNAMIC,	"FET_DEF", { new CCFODynamic(nil, nil, nil, nil, RestoreDefDisplay) }, 320, 0, MENUALIGN_CENTER,
-		MENUACTION_GOBACK,		"FEDS_TB", { nil, SAVESLOT_NONE, MENUPAGE_NONE}, 320, 0, MENUALIGN_CENTER,
-	},
+    {
+        "FEH_DIS",
+        MENUPAGE_OPTIONS,
+        new CCustomScreenLayout({40, 78, 25, true}),
+        nil,
+        MENUACTION_BRIGHTNESS,
+        "FED_BRI",
+        {nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        MENUACTION_DRAWDIST,
+        "FEM_LOD",
+        {nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        DENSITY_SLIDERS CUTSCENE_BORDERS_TOGGLE FREE_CAM_TOGGLE
+            MENUACTION_LEGENDS,
+        "MAP_LEG",
+        {nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        MENUACTION_RADARMODE,
+        "FED_RDR",
+        {nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        MENUACTION_HUD,
+        "FED_HUD",
+        {nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        MENUACTION_SUBTITLES,
+        "FED_SUB",
+        {nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        MENUACTION_CFO_DYNAMIC,
+        "FET_DEF",
+        {new CCFODynamic(nil, nil, nil, nil, RestoreDefDisplay)},
+        320,
+        0,
+        MENUALIGN_CENTER,
+        MENUACTION_GOBACK,
+        "FEDS_TB",
+        {nil, SAVESLOT_NONE, MENUPAGE_NONE},
+        320,
+        0,
+        MENUALIGN_CENTER,
+    },
 #endif
 
-	// MENUPAGE_LANGUAGE_SETTINGS = 5
-	{ "FEH_LAN", MENUPAGE_OPTIONS, nil, nil,
-		MENUACTION_LANG_ENG,	"FEL_ENG", {nil, SAVESLOT_NONE, MENUPAGE_LANGUAGE_SETTINGS}, 320, 132, MENUALIGN_CENTER,
-		MENUACTION_LANG_FRE,	"FEL_FRE", {nil, SAVESLOT_NONE, MENUPAGE_LANGUAGE_SETTINGS}, 0, 0, MENUALIGN_CENTER,
-		MENUACTION_LANG_GER,	"FEL_GER", {nil, SAVESLOT_NONE, MENUPAGE_LANGUAGE_SETTINGS}, 0, 0, MENUALIGN_CENTER,
-		MENUACTION_LANG_ITA,	"FEL_ITA", {nil, SAVESLOT_NONE, MENUPAGE_LANGUAGE_SETTINGS}, 0, 0, MENUALIGN_CENTER,
-		MENUACTION_LANG_SPA,    "FEL_SPA", {nil, SAVESLOT_NONE, MENUPAGE_LANGUAGE_SETTINGS}, 0, 0, MENUALIGN_CENTER,
-		MENUACTION_GOBACK,		"FEDS_TB", {nil, SAVESLOT_NONE, MENUPAGE_NONE}, 0, 0, MENUALIGN_CENTER,
-	},
+    // MENUPAGE_LANGUAGE_SETTINGS = 5
+    {
+        "FEH_LAN",
+        MENUPAGE_OPTIONS,
+        nil,
+        nil,
+        MENUACTION_LANG_ENG,
+        "FEL_ENG",
+        {nil, SAVESLOT_NONE, MENUPAGE_LANGUAGE_SETTINGS},
+        320,
+        132,
+        MENUALIGN_CENTER,
+        MENUACTION_LANG_FRE,
+        "FEL_FRE",
+        {nil, SAVESLOT_NONE, MENUPAGE_LANGUAGE_SETTINGS},
+        0,
+        0,
+        MENUALIGN_CENTER,
+        MENUACTION_LANG_GER,
+        "FEL_GER",
+        {nil, SAVESLOT_NONE, MENUPAGE_LANGUAGE_SETTINGS},
+        0,
+        0,
+        MENUALIGN_CENTER,
+        MENUACTION_LANG_ITA,
+        "FEL_ITA",
+        {nil, SAVESLOT_NONE, MENUPAGE_LANGUAGE_SETTINGS},
+        0,
+        0,
+        MENUALIGN_CENTER,
+        MENUACTION_LANG_SPA,
+        "FEL_SPA",
+        {nil, SAVESLOT_NONE, MENUPAGE_LANGUAGE_SETTINGS},
+        0,
+        0,
+        MENUALIGN_CENTER,
+        MENUACTION_GOBACK,
+        "FEDS_TB",
+        {nil, SAVESLOT_NONE, MENUPAGE_NONE},
+        0,
+        0,
+        MENUALIGN_CENTER,
+    },
 
-	// MENUPAGE_MAP = 6
-	{ "FEH_MAP", MENUPAGE_NONE, nil, nil,
-		 MENUACTION_GOBACK,	"FEDS_TB", {nil, SAVESLOT_NONE, MENUPAGE_NONE}, 70, 380, MENUALIGN_CENTER,
-	},
+    // MENUPAGE_MAP = 6
+    {
+        "FEH_MAP",
+        MENUPAGE_NONE,
+        nil,
+        nil,
+        MENUACTION_GOBACK,
+        "FEDS_TB",
+        {nil, SAVESLOT_NONE, MENUPAGE_NONE},
+        70,
+        380,
+        MENUALIGN_CENTER,
+    },
 
-	// MENUPAGE_NEW_GAME_RELOAD = 7
-	{ "FES_NGA", MENUPAGE_NEW_GAME, nil, nil,
-		MENUACTION_LABEL,		"FESZ_QR",	{nil, SAVESLOT_NONE,	0}, 0, 0, 0,
-		MENUACTION_NO,			"FEM_NO",	{nil, SAVESLOT_NONE,	MENUPAGE_STORY_SELECT}, 320, 200, MENUALIGN_CENTER,
-		MENUACTION_NEWGAME,		"FEM_YES",	{nil, SAVESLOT_NONE,	MENUPAGE_NEW_GAME_RELOAD}, 320, 225, MENUALIGN_CENTER,
-	},
+    // MENUPAGE_NEW_GAME_RELOAD = 7
+    {
+        "FES_NGA",
+        MENUPAGE_NEW_GAME,
+        nil,
+        nil,
+        MENUACTION_LABEL,
+        "FESZ_QR",
+        {nil, SAVESLOT_NONE, 0},
+        0,
+        0,
+        0,
+        MENUACTION_NO,
+        "FEM_NO",
+        {nil, SAVESLOT_NONE, MENUPAGE_STORY_SELECT},
+        320,
+        200,
+        MENUALIGN_CENTER,
+        MENUACTION_NEWGAME,
+        "FEM_YES",
+        {nil, SAVESLOT_NONE, MENUPAGE_NEW_GAME_RELOAD},
+        320,
+        225,
+        MENUALIGN_CENTER,
+    },
 
-	// MENUPAGE_CHOOSE_LOAD_SLOT = 8
-	// The rows are rebuilt by SlotMenuRefresh before the page is shown: the
-	// saves of the story the load page picked, ten to a page.
-	{ "FET_LG", MENUPAGE_LOAD_STORY_SELECT, new CCustomScreenLayout({40, 78, 25, true, true}), nil,
-		SLOT_ROW_ENTRY(0, "SL01")
-		SLOT_ROW_ENTRY(1, "SL02")
-		SLOT_ROW_ENTRY(2, "SL03")
-		SLOT_ROW_ENTRY(3, "SL04")
-		SLOT_ROW_ENTRY(4, "SL05")
-		SLOT_ROW_ENTRY(5, "SL06")
-		SLOT_ROW_ENTRY(6, "SL07")
-		SLOT_ROW_ENTRY(7, "SL08")
-		SLOT_ROW_ENTRY(8, "SL09")
-		SLOT_ROW_ENTRY(9, "SL10")
-		MENUACTION_CFO_DYNAMIC, "MEN_SPG", { new CCFODynamic(nil, nil, nil, SlotPageDraw, SlotPagePress) }, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_GOBACK,		"FEDS_TB", {nil, SAVESLOT_NONE,	MENUPAGE_NONE}, 320, 0, MENUALIGN_CENTER,
-	},
+    // MENUPAGE_CHOOSE_LOAD_SLOT = 8
+    // The rows are rebuilt by SlotMenuRefresh before the page is shown: the
+    // saves of the story the load page picked, ten to a page.
+    {
+        "FET_LG",
+        MENUPAGE_LOAD_STORY_SELECT,
+        new CCustomScreenLayout({40, 78, 25, true, true}),
+        nil,
+        SLOT_ROW_ENTRY(0, "SL01") SLOT_ROW_ENTRY(1, "SL02") SLOT_ROW_ENTRY(
+            2, "SL03") SLOT_ROW_ENTRY(3, "SL04") SLOT_ROW_ENTRY(4, "SL05")
+            SLOT_ROW_ENTRY(5, "SL06") SLOT_ROW_ENTRY(6, "SL07")
+                SLOT_ROW_ENTRY(7, "SL08") SLOT_ROW_ENTRY(8, "SL09")
+                    SLOT_ROW_ENTRY(9, "SL10") MENUACTION_CFO_DYNAMIC,
+        "MEN_SPG",
+        {new CCFODynamic(nil, nil, nil, SlotPageDraw, SlotPagePress)},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        MENUACTION_GOBACK,
+        "FEDS_TB",
+        {nil, SAVESLOT_NONE, MENUPAGE_NONE},
+        320,
+        0,
+        MENUALIGN_CENTER,
+    },
 
-	// MENUPAGE_CHOOSE_DELETE_SLOT = 9
-	{ "FES_DEL", MENUPAGE_NEW_GAME, new CCustomScreenLayout({40, 78, 25, true, true}), nil,
-		SLOT_ROW_ENTRY(0, "SL01")
-		SLOT_ROW_ENTRY(1, "SL02")
-		SLOT_ROW_ENTRY(2, "SL03")
-		SLOT_ROW_ENTRY(3, "SL04")
-		SLOT_ROW_ENTRY(4, "SL05")
-		SLOT_ROW_ENTRY(5, "SL06")
-		SLOT_ROW_ENTRY(6, "SL07")
-		SLOT_ROW_ENTRY(7, "SL08")
-		SLOT_ROW_ENTRY(8, "SL09")
-		SLOT_ROW_ENTRY(9, "SL10")
-		MENUACTION_CFO_DYNAMIC, "MEN_SPG", { new CCFODynamic(nil, nil, nil, SlotPageDraw, SlotPagePress) }, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_GOBACK,		"FEDS_TB", {nil, SAVESLOT_NONE,	MENUPAGE_NONE}, 320, 0, MENUALIGN_CENTER,
-	},
+    // MENUPAGE_CHOOSE_DELETE_SLOT = 9
+    {
+        "FES_DEL",
+        MENUPAGE_NEW_GAME,
+        new CCustomScreenLayout({40, 78, 25, true, true}),
+        nil,
+        SLOT_ROW_ENTRY(0, "SL01") SLOT_ROW_ENTRY(1, "SL02") SLOT_ROW_ENTRY(
+            2, "SL03") SLOT_ROW_ENTRY(3, "SL04") SLOT_ROW_ENTRY(4, "SL05")
+            SLOT_ROW_ENTRY(5, "SL06") SLOT_ROW_ENTRY(6, "SL07")
+                SLOT_ROW_ENTRY(7, "SL08") SLOT_ROW_ENTRY(8, "SL09")
+                    SLOT_ROW_ENTRY(9, "SL10") MENUACTION_CFO_DYNAMIC,
+        "MEN_SPG",
+        {new CCFODynamic(nil, nil, nil, SlotPageDraw, SlotPagePress)},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        MENUACTION_GOBACK,
+        "FEDS_TB",
+        {nil, SAVESLOT_NONE, MENUPAGE_NONE},
+        320,
+        0,
+        MENUALIGN_CENTER,
+    },
 
-	// MENUPAGE_LOAD_SLOT_CONFIRM = 10
-	{ "FET_LG", MENUPAGE_CHOOSE_LOAD_SLOT, nil, nil,
-		 MENUACTION_LABEL,		"FESZ_QL",	{nil, SAVESLOT_NONE,	0}, 0, 0, 0,
-		 MENUACTION_NO,			"FEM_NO",	{nil, SAVESLOT_NONE,	MENUPAGE_CHOOSE_LOAD_SLOT}, 320, 200, MENUALIGN_CENTER,
-		 MENUACTION_YES,		"FEM_YES",	{nil, SAVESLOT_NONE,	MENUPAGE_LOADING_IN_PROGRESS}, 320, 225, MENUALIGN_CENTER,
-	},
+    // MENUPAGE_LOAD_SLOT_CONFIRM = 10
+    {
+        "FET_LG",
+        MENUPAGE_CHOOSE_LOAD_SLOT,
+        nil,
+        nil,
+        MENUACTION_LABEL,
+        "FESZ_QL",
+        {nil, SAVESLOT_NONE, 0},
+        0,
+        0,
+        0,
+        MENUACTION_NO,
+        "FEM_NO",
+        {nil, SAVESLOT_NONE, MENUPAGE_CHOOSE_LOAD_SLOT},
+        320,
+        200,
+        MENUALIGN_CENTER,
+        MENUACTION_YES,
+        "FEM_YES",
+        {nil, SAVESLOT_NONE, MENUPAGE_LOADING_IN_PROGRESS},
+        320,
+        225,
+        MENUALIGN_CENTER,
+    },
 
-	// MENUPAGE_DELETE_SLOT_CONFIRM = 11
-	{ "FES_DEL", MENUPAGE_CHOOSE_DELETE_SLOT, nil, nil,
-		 MENUACTION_LABEL,		"FESZ_QD",	{nil, SAVESLOT_NONE,  MENUPAGE_NONE}, 0, 0, 0,
-		 MENUACTION_NO,			"FEM_NO",	{nil, SAVESLOT_NONE,  MENUPAGE_CHOOSE_DELETE_SLOT}, 320, 200, MENUALIGN_CENTER,
-		 MENUACTION_YES,		"FEM_YES",	{nil, SAVESLOT_NONE,	MENUPAGE_DELETING_IN_PROGRESS}, 320, 225, MENUALIGN_CENTER,
-	},
+    // MENUPAGE_DELETE_SLOT_CONFIRM = 11
+    {
+        "FES_DEL",
+        MENUPAGE_CHOOSE_DELETE_SLOT,
+        nil,
+        nil,
+        MENUACTION_LABEL,
+        "FESZ_QD",
+        {nil, SAVESLOT_NONE, MENUPAGE_NONE},
+        0,
+        0,
+        0,
+        MENUACTION_NO,
+        "FEM_NO",
+        {nil, SAVESLOT_NONE, MENUPAGE_CHOOSE_DELETE_SLOT},
+        320,
+        200,
+        MENUALIGN_CENTER,
+        MENUACTION_YES,
+        "FEM_YES",
+        {nil, SAVESLOT_NONE, MENUPAGE_DELETING_IN_PROGRESS},
+        320,
+        225,
+        MENUALIGN_CENTER,
+    },
 
-	// MENUPAGE_LOADING_IN_PROGRESS = 12
-	{ "FET_LG", MENUPAGE_CHOOSE_LOAD_SLOT, nil, nil,
-	},
+    // MENUPAGE_LOADING_IN_PROGRESS = 12
+    {
+        "FET_LG",
+        MENUPAGE_CHOOSE_LOAD_SLOT,
+        nil,
+        nil,
+    },
 
-	// MENUPAGE_DELETING_IN_PROGRESS = 13
-	{ "FES_DEL", MENUPAGE_CHOOSE_DELETE_SLOT, nil, nil,
-	},
+    // MENUPAGE_DELETING_IN_PROGRESS = 13
+    {
+        "FES_DEL",
+        MENUPAGE_CHOOSE_DELETE_SLOT,
+        nil,
+        nil,
+    },
 
-	// MENUPAGE_DELETE_SUCCESSFUL = 14
-	{ "FES_DEL", MENUPAGE_NEW_GAME, nil, nil,
-		 MENUACTION_LABEL,		"FES_DSC",	{nil, SAVESLOT_NONE,	0}, 0, 0, 0,
-		 MENUACTION_CHANGEMENU,	"FEM_OK",	{nil, SAVESLOT_NONE,	MENUPAGE_NEW_GAME}, 320, 225, MENUALIGN_CENTER,
-	},
+    // MENUPAGE_DELETE_SUCCESSFUL = 14
+    {
+        "FES_DEL",
+        MENUPAGE_NEW_GAME,
+        nil,
+        nil,
+        MENUACTION_LABEL,
+        "FES_DSC",
+        {nil, SAVESLOT_NONE, 0},
+        0,
+        0,
+        0,
+        MENUACTION_CHANGEMENU,
+        "FEM_OK",
+        {nil, SAVESLOT_NONE, MENUPAGE_NEW_GAME},
+        320,
+        225,
+        MENUALIGN_CENTER,
+    },
 
-	// MENUPAGE_CHOOSE_SAVE_SLOT = 15
-	// The rows are rebuilt by SlotMenuRefresh before the page is shown: the
-	// saves of the story the game is playing, and a free slot after them.
-	{ "FET_SG", MENUPAGE_DISABLED, new CCustomScreenLayout({40, 78, 25, true, true}), nil,
-		SLOT_ROW_ENTRY(0, "SL01")
-		SLOT_ROW_ENTRY(1, "SL02")
-		SLOT_ROW_ENTRY(2, "SL03")
-		SLOT_ROW_ENTRY(3, "SL04")
-		SLOT_ROW_ENTRY(4, "SL05")
-		SLOT_ROW_ENTRY(5, "SL06")
-		SLOT_ROW_ENTRY(6, "SL07")
-		SLOT_ROW_ENTRY(7, "SL08")
-		SLOT_ROW_ENTRY(8, "SL09")
-		SLOT_ROW_ENTRY(9, "SL10")
-		MENUACTION_CFO_DYNAMIC, "MEN_SPG", { new CCFODynamic(nil, nil, nil, SlotPageDraw, SlotPagePress) }, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_RESUME_FROM_SAVEZONE,"FESZ_CA", {nil, SAVESLOT_NONE,	0}, 320, 0, MENUALIGN_CENTER,
-	},
+    // MENUPAGE_CHOOSE_SAVE_SLOT = 15
+    // The rows are rebuilt by SlotMenuRefresh before the page is shown: the
+    // saves of the story the game is playing, and a free slot after them.
+    {
+        "FET_SG",
+        MENUPAGE_DISABLED,
+        new CCustomScreenLayout({40, 78, 25, true, true}),
+        nil,
+        SLOT_ROW_ENTRY(0, "SL01") SLOT_ROW_ENTRY(1, "SL02") SLOT_ROW_ENTRY(
+            2, "SL03") SLOT_ROW_ENTRY(3, "SL04") SLOT_ROW_ENTRY(4, "SL05")
+            SLOT_ROW_ENTRY(5, "SL06") SLOT_ROW_ENTRY(6, "SL07")
+                SLOT_ROW_ENTRY(7, "SL08") SLOT_ROW_ENTRY(8, "SL09")
+                    SLOT_ROW_ENTRY(9, "SL10") MENUACTION_CFO_DYNAMIC,
+        "MEN_SPG",
+        {new CCFODynamic(nil, nil, nil, SlotPageDraw, SlotPagePress)},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        MENUACTION_RESUME_FROM_SAVEZONE,
+        "FESZ_CA",
+        {nil, SAVESLOT_NONE, 0},
+        320,
+        0,
+        MENUALIGN_CENTER,
+    },
 
-	// MENUPAGE_SAVE_OVERWRITE_CONFIRM = 16
-	{ "FET_SG", MENUPAGE_CHOOSE_SAVE_SLOT, nil, nil,
-		MENUACTION_LABEL,		"FESZ_QZ", {nil, SAVESLOT_NONE, MENUPAGE_NONE}, 0, 0, 0,
-		MENUACTION_NO,			"FEM_NO", {nil, SAVESLOT_NONE, MENUPAGE_CHOOSE_SAVE_SLOT}, 320, 200, MENUALIGN_CENTER,
-		MENUACTION_YES,			"FEM_YES",  {nil, SAVESLOT_NONE, MENUPAGE_SAVING_IN_PROGRESS}, 320, 225, MENUALIGN_CENTER,
-	},
+    // MENUPAGE_SAVE_OVERWRITE_CONFIRM = 16
+    {
+        "FET_SG",
+        MENUPAGE_CHOOSE_SAVE_SLOT,
+        nil,
+        nil,
+        MENUACTION_LABEL,
+        "FESZ_QZ",
+        {nil, SAVESLOT_NONE, MENUPAGE_NONE},
+        0,
+        0,
+        0,
+        MENUACTION_NO,
+        "FEM_NO",
+        {nil, SAVESLOT_NONE, MENUPAGE_CHOOSE_SAVE_SLOT},
+        320,
+        200,
+        MENUALIGN_CENTER,
+        MENUACTION_YES,
+        "FEM_YES",
+        {nil, SAVESLOT_NONE, MENUPAGE_SAVING_IN_PROGRESS},
+        320,
+        225,
+        MENUALIGN_CENTER,
+    },
 
-	// MENUPAGE_SAVING_IN_PROGRESS = 17
-	{ "FET_SG", MENUPAGE_CHOOSE_SAVE_SLOT, nil, nil,
-	},
+    // MENUPAGE_SAVING_IN_PROGRESS = 17
+    {
+        "FET_SG",
+        MENUPAGE_CHOOSE_SAVE_SLOT,
+        nil,
+        nil,
+    },
 
-	// MENUPAGE_SAVE_SUCCESSFUL = 18
-	{ "FET_SG", MENUPAGE_CHOOSE_SAVE_SLOT, nil, nil,
-		MENUACTION_LABEL,					"FES_SSC",	{nil, SAVESLOT_LABEL,	MENUPAGE_NONE}, 0, 0, 0,
-		MENUACTION_RESUME_FROM_SAVEZONE,	"FEM_OK",	{nil, SAVESLOT_NONE,	MENUPAGE_CHOOSE_SAVE_SLOT}, 320, 225, MENUALIGN_CENTER,
-	},
+    // MENUPAGE_SAVE_SUCCESSFUL = 18
+    {
+        "FET_SG",
+        MENUPAGE_CHOOSE_SAVE_SLOT,
+        nil,
+        nil,
+        MENUACTION_LABEL,
+        "FES_SSC",
+        {nil, SAVESLOT_LABEL, MENUPAGE_NONE},
+        0,
+        0,
+        0,
+        MENUACTION_RESUME_FROM_SAVEZONE,
+        "FEM_OK",
+        {nil, SAVESLOT_NONE, MENUPAGE_CHOOSE_SAVE_SLOT},
+        320,
+        225,
+        MENUALIGN_CENTER,
+    },
 
-	// MENUPAGE_SAVE_CUSTOM_WARNING = 19
-	{ "FET_SG", MENUPAGE_NONE, nil, nil,
-		MENUACTION_LABEL,		"",			{nil, SAVESLOT_NONE, 0}, 0, 0, 0,
-		MENUACTION_CHANGEMENU,	"FEM_OK",	{nil, SAVESLOT_NONE, MENUPAGE_CHOOSE_SAVE_SLOT}, 320, 225, MENUALIGN_CENTER,
-	},
+    // MENUPAGE_SAVE_CUSTOM_WARNING = 19
+    {
+        "FET_SG",
+        MENUPAGE_NONE,
+        nil,
+        nil,
+        MENUACTION_LABEL,
+        "",
+        {nil, SAVESLOT_NONE, 0},
+        0,
+        0,
+        0,
+        MENUACTION_CHANGEMENU,
+        "FEM_OK",
+        {nil, SAVESLOT_NONE, MENUPAGE_CHOOSE_SAVE_SLOT},
+        320,
+        225,
+        MENUALIGN_CENTER,
+    },
 
-	// MENUPAGE_SAVE_CHEAT_WARNING = 20
-	{ "FET_SG", MENUPAGE_NEW_GAME, nil, nil,
-		MENUACTION_LABEL,		"FES_CHE",	{nil, SAVESLOT_NONE,	MENUPAGE_NONE}, 0, 0, 0,
-		MENUACTION_CHANGEMENU,	"FEM_OK",	{nil, SAVESLOT_NONE,	MENUPAGE_CHOOSE_SAVE_SLOT}, 320, 225, MENUALIGN_CENTER,
-	},
+    // MENUPAGE_SAVE_CHEAT_WARNING = 20
+    {
+        "FET_SG",
+        MENUPAGE_NEW_GAME,
+        nil,
+        nil,
+        MENUACTION_LABEL,
+        "FES_CHE",
+        {nil, SAVESLOT_NONE, MENUPAGE_NONE},
+        0,
+        0,
+        0,
+        MENUACTION_CHANGEMENU,
+        "FEM_OK",
+        {nil, SAVESLOT_NONE, MENUPAGE_CHOOSE_SAVE_SLOT},
+        320,
+        225,
+        MENUALIGN_CENTER,
+    },
 
-	// MENUPAGE_SKIN_SELECT = 21
-	{ "FET_PS", MENUPAGE_OPTIONS, nil, nil,
-		 MENUACTION_GOBACK,		"FEDS_TB",	{nil, SAVESLOT_NONE, MENUPAGE_OPTIONS}, 0, 0, 0,
-	},
+    // MENUPAGE_SKIN_SELECT = 21
+    {
+        "FET_PS",
+        MENUPAGE_OPTIONS,
+        nil,
+        nil,
+        MENUACTION_GOBACK,
+        "FEDS_TB",
+        {nil, SAVESLOT_NONE, MENUPAGE_OPTIONS},
+        0,
+        0,
+        0,
+    },
 
-	// MENUPAGE_SAVE_UNUSED = 22
-	{ "FET_SG", MENUPAGE_NEW_GAME, nil, nil,
-		 MENUACTION_LABEL,		"FED_LWR",	{nil, SAVESLOT_NONE,	0}, 0, 0, 0,
-		 MENUACTION_CHANGEMENU,	"FEC_OKK",	{nil, SAVESLOT_NONE,	MENUPAGE_CHOOSE_SAVE_SLOT}, 0, 0, 0,
-	},
+    // MENUPAGE_SAVE_UNUSED = 22
+    {
+        "FET_SG",
+        MENUPAGE_NEW_GAME,
+        nil,
+        nil,
+        MENUACTION_LABEL,
+        "FED_LWR",
+        {nil, SAVESLOT_NONE, 0},
+        0,
+        0,
+        0,
+        MENUACTION_CHANGEMENU,
+        "FEC_OKK",
+        {nil, SAVESLOT_NONE, MENUPAGE_CHOOSE_SAVE_SLOT},
+        0,
+        0,
+        0,
+    },
 
-	// MENUPAGE_SAVE_FAILED = 23
-	{ "FET_SG", MENUPAGE_CHOOSE_SAVE_SLOT, nil, nil,
-		 MENUACTION_LABEL,		"FEC_SVU",	{nil, SAVESLOT_NONE,	0}, 0, 0, 0,
-		 MENUACTION_CHANGEMENU,	"FEC_OKK",	{nil, SAVESLOT_NONE,	MENUPAGE_CHOOSE_SAVE_SLOT}, 0, 0, 0,
-	},
+    // MENUPAGE_SAVE_FAILED = 23
+    {
+        "FET_SG",
+        MENUPAGE_CHOOSE_SAVE_SLOT,
+        nil,
+        nil,
+        MENUACTION_LABEL,
+        "FEC_SVU",
+        {nil, SAVESLOT_NONE, 0},
+        0,
+        0,
+        0,
+        MENUACTION_CHANGEMENU,
+        "FEC_OKK",
+        {nil, SAVESLOT_NONE, MENUPAGE_CHOOSE_SAVE_SLOT},
+        0,
+        0,
+        0,
+    },
 
-	// MENUPAGE_SAVE_FAILED_2 = 24
-	{ "FET_LG", MENUPAGE_CHOOSE_SAVE_SLOT, nil, nil,
-		 MENUACTION_LABEL,		"FEC_SVU",	{nil, SAVESLOT_NONE,	0}, 0, 0, 0,
-	},
+    // MENUPAGE_SAVE_FAILED_2 = 24
+    {
+        "FET_LG",
+        MENUPAGE_CHOOSE_SAVE_SLOT,
+        nil,
+        nil,
+        MENUACTION_LABEL,
+        "FEC_SVU",
+        {nil, SAVESLOT_NONE, 0},
+        0,
+        0,
+        0,
+    },
 
-	// MENUPAGE_LOAD_FAILED = 25
-	{ "FET_LG", MENUPAGE_NEW_GAME, nil, nil,
-		 MENUACTION_LABEL,		"FEC_LUN",	{nil, SAVESLOT_NONE,  0}, 0, 0, 0,
-		 MENUACTION_GOBACK,		"FEDS_TB",	{nil, SAVESLOT_NONE,  MENUPAGE_NEW_GAME}, 0, 0, 0,
-	},
+    // MENUPAGE_LOAD_FAILED = 25
+    {
+        "FET_LG",
+        MENUPAGE_NEW_GAME,
+        nil,
+        nil,
+        MENUACTION_LABEL,
+        "FEC_LUN",
+        {nil, SAVESLOT_NONE, 0},
+        0,
+        0,
+        0,
+        MENUACTION_GOBACK,
+        "FEDS_TB",
+        {nil, SAVESLOT_NONE, MENUPAGE_NEW_GAME},
+        0,
+        0,
+        0,
+    },
 
-	// MENUPAGE_CONTROLLER_PC = 26
-	{ "FET_CTL", MENUPAGE_OPTIONS, new CCustomScreenLayout({0, 0, MENU_DEFAULT_LINE_HEIGHT, false, false, 150}), nil,
+    // MENUPAGE_CONTROLLER_PC = 26
+    {
+        "FET_CTL",
+        MENUPAGE_OPTIONS,
+        new CCustomScreenLayout(
+            {0, 0, MENU_DEFAULT_LINE_HEIGHT, false, false, 150}),
+        nil,
 #ifdef PC_PLAYER_CONTROLS
-		MENUACTION_CTRLMETHOD,	"FET_STI", {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_PC}, 320, 150, MENUALIGN_CENTER,
-		MENUACTION_KEYBOARDCTRLS,"FEC_RED", {nil, SAVESLOT_NONE, MENUPAGE_KEYBOARD_CONTROLS}, 0, 0, MENUALIGN_CENTER,
+        MENUACTION_CTRLMETHOD,
+        "FET_STI",
+        {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_PC},
+        320,
+        150,
+        MENUALIGN_CENTER,
+        MENUACTION_KEYBOARDCTRLS,
+        "FEC_RED",
+        {nil, SAVESLOT_NONE, MENUPAGE_KEYBOARD_CONTROLS},
+        0,
+        0,
+        MENUALIGN_CENTER,
 #else
-		MENUACTION_KEYBOARDCTRLS,"FEC_RED", {nil, SAVESLOT_NONE, MENUPAGE_KEYBOARD_CONTROLS}, 320, 150, MENUALIGN_CENTER,
+        MENUACTION_KEYBOARDCTRLS,
+        "FEC_RED",
+        {nil, SAVESLOT_NONE, MENUPAGE_KEYBOARD_CONTROLS},
+        320,
+        150,
+        MENUALIGN_CENTER,
 #endif
 #ifdef GAMEPAD_MENU
-		MENUACTION_CHANGEMENU,	"FET_AGS", {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_SETTINGS}, 0, 0, MENUALIGN_CENTER,
+        MENUACTION_CHANGEMENU,
+        "FET_AGS",
+        {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_SETTINGS},
+        0,
+        0,
+        MENUALIGN_CENTER,
 #endif
 #ifdef DETECT_JOYSTICK_MENU
-		MENUACTION_CHANGEMENU,	"FEC_JOD", {nil, SAVESLOT_NONE, MENUPAGE_DETECT_JOYSTICK}, 0, 0, MENUALIGN_CENTER,
+        MENUACTION_CHANGEMENU,
+        "FEC_JOD",
+        {nil, SAVESLOT_NONE, MENUPAGE_DETECT_JOYSTICK},
+        0,
+        0,
+        MENUALIGN_CENTER,
 #endif
-		MENUACTION_CHANGEMENU,	"FEC_MOU", {nil, SAVESLOT_NONE, MENUPAGE_MOUSE_CONTROLS}, 0, 0, MENUALIGN_CENTER,
-		MENUACTION_RESTOREDEF,	"FET_DEF", {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_PC}, 320, 0, MENUALIGN_CENTER,
-		MENUACTION_GOBACK,		"FEDS_TB", {nil, SAVESLOT_NONE, 0}, 320, 0, MENUALIGN_CENTER,
-   },
+        MENUACTION_CHANGEMENU,
+        "FEC_MOU",
+        {nil, SAVESLOT_NONE, MENUPAGE_MOUSE_CONTROLS},
+        0,
+        0,
+        MENUALIGN_CENTER,
+        MENUACTION_RESTOREDEF,
+        "FET_DEF",
+        {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_PC},
+        320,
+        0,
+        MENUALIGN_CENTER,
+        MENUACTION_GOBACK,
+        "FEDS_TB",
+        {nil, SAVESLOT_NONE, 0},
+        320,
+        0,
+        MENUALIGN_CENTER,
+    },
 
-	// MENUPAGE_OPTIONS = 27
-	{ "FET_OPT", MENUPAGE_NONE, nil, nil,
+    // MENUPAGE_OPTIONS = 27
+    {
+        "FET_OPT",
+        MENUPAGE_NONE,
+        nil,
+        nil,
 #ifdef GTA_HANDHELD
-		 MENUACTION_CHANGEMENU,		"FEO_CON", {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_SETTINGS}, 320, 132, MENUALIGN_CENTER,
+        MENUACTION_CHANGEMENU,
+        "FEO_CON",
+        {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_SETTINGS},
+        320,
+        132,
+        MENUALIGN_CENTER,
 #else
-		 MENUACTION_CHANGEMENU,		"FEO_CON", {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_PC}, 320, 132, MENUALIGN_CENTER,
+        MENUACTION_CHANGEMENU,
+        "FEO_CON",
+        {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_PC},
+        320,
+        132,
+        MENUALIGN_CENTER,
 #endif
-		 MENUACTION_LOADRADIO,		"FEO_AUD", {nil, SAVESLOT_NONE, MENUPAGE_SOUND_SETTINGS}, 0, 0, MENUALIGN_CENTER,
-		 MENUACTION_CHANGEMENU,		"FEO_DIS", {nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS}, 0, 0, MENUALIGN_CENTER,
+        MENUACTION_LOADRADIO,
+        "FEO_AUD",
+        {nil, SAVESLOT_NONE, MENUPAGE_SOUND_SETTINGS},
+        0,
+        0,
+        MENUALIGN_CENTER,
+        MENUACTION_CHANGEMENU,
+        "FEO_DIS",
+        {nil, SAVESLOT_NONE, MENUPAGE_DISPLAY_SETTINGS},
+        0,
+        0,
+        MENUALIGN_CENTER,
 #ifdef GRAPHICS_MENU_OPTIONS
-		 MENUACTION_CHANGEMENU,		"FET_GFX", {nil, SAVESLOT_NONE, MENUPAGE_GRAPHICS_SETTINGS}, 0, 0, MENUALIGN_CENTER,
+        MENUACTION_CHANGEMENU,
+        "FET_GFX",
+        {nil, SAVESLOT_NONE, MENUPAGE_GRAPHICS_SETTINGS},
+        0,
+        0,
+        MENUALIGN_CENTER,
 #endif
-		 MENUACTION_CHANGEMENU,		"FEO_LAN", {nil, SAVESLOT_NONE, MENUPAGE_LANGUAGE_SETTINGS}, 0, 0, MENUALIGN_CENTER,
-		 MENUACTION_PLAYERSETUP,	"FET_PS", {nil, SAVESLOT_NONE, MENUPAGE_SKIN_SELECT}, 0, 0, MENUALIGN_CENTER,
-		 MENUACTION_GOBACK,			"FEDS_TB", {nil, SAVESLOT_NONE, 0}, 0, 0, MENUALIGN_CENTER,
-   },
+        MENUACTION_CHANGEMENU,
+        "FEO_LAN",
+        {nil, SAVESLOT_NONE, MENUPAGE_LANGUAGE_SETTINGS},
+        0,
+        0,
+        MENUALIGN_CENTER,
+        MENUACTION_PLAYERSETUP,
+        "FET_PS",
+        {nil, SAVESLOT_NONE, MENUPAGE_SKIN_SELECT},
+        0,
+        0,
+        MENUALIGN_CENTER,
+        MENUACTION_GOBACK,
+        "FEDS_TB",
+        {nil, SAVESLOT_NONE, 0},
+        0,
+        0,
+        MENUALIGN_CENTER,
+    },
 
-	// MENUPAGE_EXIT = 28
-	{ "FET_QG", MENUPAGE_NONE, nil, nil,
-		MENUACTION_LABEL,		"FEQ_SRE",	{nil, SAVESLOT_NONE, 0}, 0, 0, 0,
-		MENUACTION_DONTCANCEL,	"FEM_NO",	{nil, SAVESLOT_NONE, MENUPAGE_NONE}, 320, 200, MENUALIGN_CENTER,
-		MENUACTION_CANCELGAME,	"FEM_YES",	{nil, SAVESLOT_NONE, MENUPAGE_NONE}, 320, 225, MENUALIGN_CENTER,
-   },
+    // MENUPAGE_EXIT = 28
+    {
+        "FET_QG",
+        MENUPAGE_NONE,
+        nil,
+        nil,
+        MENUACTION_LABEL,
+        "FEQ_SRE",
+        {nil, SAVESLOT_NONE, 0},
+        0,
+        0,
+        0,
+        MENUACTION_DONTCANCEL,
+        "FEM_NO",
+        {nil, SAVESLOT_NONE, MENUPAGE_NONE},
+        320,
+        200,
+        MENUALIGN_CENTER,
+        MENUACTION_CANCELGAME,
+        "FEM_YES",
+        {nil, SAVESLOT_NONE, MENUPAGE_NONE},
+        320,
+        225,
+        MENUALIGN_CENTER,
+    },
 
-	// MENUPAGE_START_MENU = 29
-	{ "FEM_MM", MENUPAGE_DISABLED, nil, nil,
-		  MENUACTION_CHANGEMENU,	"FEP_STG",	{nil, SAVESLOT_NONE,	MENUPAGE_NEW_GAME}, 320, 170, MENUALIGN_CENTER,
-		  MENUACTION_CHANGEMENU,	"FEO_MOD",	{nil, SAVESLOT_NONE,	MENUPAGE_MODS}, 0, 0, MENUALIGN_CENTER,
-		  MENUACTION_CHANGEMENU,	"FEP_OPT",	{nil, SAVESLOT_NONE,	MENUPAGE_OPTIONS}, 0, 0, MENUALIGN_CENTER,
-		  MENUACTION_CHANGEMENU,	"FEP_QUI",	{nil, SAVESLOT_NONE,	MENUPAGE_EXIT}, 0, 0, MENUALIGN_CENTER,
-   },
+    // MENUPAGE_START_MENU = 29
+    {
+        "FEM_MM",
+        MENUPAGE_DISABLED,
+        nil,
+        nil,
+        MENUACTION_CHANGEMENU,
+        "FEP_STG",
+        {nil, SAVESLOT_NONE, MENUPAGE_NEW_GAME},
+        320,
+        170,
+        MENUALIGN_CENTER,
+        MENUACTION_CHANGEMENU,
+        "FEO_MOD",
+        {nil, SAVESLOT_NONE, MENUPAGE_MODS},
+        0,
+        0,
+        MENUALIGN_CENTER,
+        MENUACTION_CHANGEMENU,
+        "FEP_OPT",
+        {nil, SAVESLOT_NONE, MENUPAGE_OPTIONS},
+        0,
+        0,
+        MENUALIGN_CENTER,
+        MENUACTION_CHANGEMENU,
+        "FEP_QUI",
+        {nil, SAVESLOT_NONE, MENUPAGE_EXIT},
+        0,
+        0,
+        MENUALIGN_CENTER,
+    },
 
-	// MENUPAGE_KEYBOARD_CONTROLS = 30
-	{ "FET_STI", MENUPAGE_CONTROLLER_PC, nil, nil,
-   },
+    // MENUPAGE_KEYBOARD_CONTROLS = 30
+    {
+        "FET_STI",
+        MENUPAGE_CONTROLLER_PC,
+        nil,
+        nil,
+    },
 
-	// MENUPAGE_MOUSE_CONTROLS = 31
-	{ "FEC_MOU", MENUPAGE_CONTROLLER_PC, nil, nil,
-		MENUACTION_MOUSESENS,	"FEC_MSH",	{nil, SAVESLOT_NONE, MENUPAGE_MOUSE_CONTROLS}, 40, 170, MENUALIGN_LEFT,
-		MENUACTION_INVVERT,		"FEC_IVV",	{nil, SAVESLOT_NONE, MENUPAGE_MOUSE_CONTROLS}, 0, 0, MENUALIGN_LEFT,
+    // MENUPAGE_MOUSE_CONTROLS = 31
+    {
+        "FEC_MOU",
+        MENUPAGE_CONTROLLER_PC,
+        nil,
+        nil,
+        MENUACTION_MOUSESENS,
+        "FEC_MSH",
+        {nil, SAVESLOT_NONE, MENUPAGE_MOUSE_CONTROLS},
+        40,
+        170,
+        MENUALIGN_LEFT,
+        MENUACTION_INVVERT,
+        "FEC_IVV",
+        {nil, SAVESLOT_NONE, MENUPAGE_MOUSE_CONTROLS},
+        0,
+        0,
+        MENUALIGN_LEFT,
 #ifndef GAMEPAD_MENU
-	   INVERT_PAD_SELECTOR
+        INVERT_PAD_SELECTOR
 #endif
-		MENUACTION_MOUSESTEER,	"FET_MST",	{nil, SAVESLOT_NONE, MENUPAGE_MOUSE_CONTROLS}, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_GOBACK,		"FEDS_TB",	{nil, SAVESLOT_NONE, 0}, 320, 0, MENUALIGN_CENTER,
-		//MENUACTION_GOBACK,		"FEDS_TB",	{nil, SAVESLOT_NONE, 0}, 320, 260, MENUALIGN_CENTER, // original y
-   },
+            MENUACTION_MOUSESTEER,
+        "FET_MST",
+        {nil, SAVESLOT_NONE, MENUPAGE_MOUSE_CONTROLS},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        MENUACTION_GOBACK,
+        "FEDS_TB",
+        {nil, SAVESLOT_NONE, 0},
+        320,
+        0,
+        MENUALIGN_CENTER,
+        // MENUACTION_GOBACK,		"FEDS_TB",	{nil, SAVESLOT_NONE, 0},
+        // 320, 260, MENUALIGN_CENTER, // original y
+    },
 
-	// MENUPAGE_PAUSE_MENU = 32
-	// Save, Load and Delete are not rows here: the game's own save is the save
-	// point in the world, and this menu only has room for the original rows.
-	{ "FET_PAU", MENUPAGE_DISABLED, nil, nil,
-		MENUACTION_RESUME,		"FEP_RES",	{nil, SAVESLOT_NONE, 0}, 320, 120, MENUALIGN_CENTER,
-		MENUACTION_CHANGEMENU,	"FEH_SGA",	{nil, SAVESLOT_NONE, MENUPAGE_NEW_GAME}, 0, 0, MENUALIGN_CENTER,
-		MENUACTION_CHANGEMENU,	"FEO_MOD",	{nil, SAVESLOT_NONE, MENUPAGE_MODS}, 0, 0, MENUALIGN_CENTER,
-		MENUACTION_CHANGEMENU,	"FEH_MAP",	{nil, SAVESLOT_NONE, MENUPAGE_MAP}, 0, 0, MENUALIGN_CENTER,
-		MENUACTION_CHANGEMENU,	"FEP_STA",	{nil, SAVESLOT_NONE, MENUPAGE_STATS}, 0, 0, MENUALIGN_CENTER,
-		MENUACTION_CHANGEMENU,	"FEH_BRI",	{nil, SAVESLOT_NONE, MENUPAGE_BRIEFS}, 0, 0, MENUALIGN_CENTER,
-		MENUACTION_CHANGEMENU,	"FET_OPT",	{nil, SAVESLOT_NONE, MENUPAGE_OPTIONS}, 0, 0, MENUALIGN_CENTER,
-		MENUACTION_CHANGEMENU,	"FEP_QUI",	{nil, SAVESLOT_NONE, MENUPAGE_EXIT}, 0, 0, MENUALIGN_CENTER,
-   },
+    // MENUPAGE_PAUSE_MENU = 32
+    // Save, Load and Delete are not rows here: the game's own save is the save
+    // point in the world, and this menu only has room for the original rows.
+    {
+        "FET_PAU",
+        MENUPAGE_DISABLED,
+        nil,
+        nil,
+        MENUACTION_RESUME,
+        "FEP_RES",
+        {nil, SAVESLOT_NONE, 0},
+        320,
+        120,
+        MENUALIGN_CENTER,
+        MENUACTION_CHANGEMENU,
+        "FEH_SGA",
+        {nil, SAVESLOT_NONE, MENUPAGE_NEW_GAME},
+        0,
+        0,
+        MENUALIGN_CENTER,
+        MENUACTION_CHANGEMENU,
+        "FEO_MOD",
+        {nil, SAVESLOT_NONE, MENUPAGE_MODS},
+        0,
+        0,
+        MENUALIGN_CENTER,
+        MENUACTION_CHANGEMENU,
+        "FEH_MAP",
+        {nil, SAVESLOT_NONE, MENUPAGE_MAP},
+        0,
+        0,
+        MENUALIGN_CENTER,
+        MENUACTION_CHANGEMENU,
+        "FEP_STA",
+        {nil, SAVESLOT_NONE, MENUPAGE_STATS},
+        0,
+        0,
+        MENUALIGN_CENTER,
+        MENUACTION_CHANGEMENU,
+        "FEH_BRI",
+        {nil, SAVESLOT_NONE, MENUPAGE_BRIEFS},
+        0,
+        0,
+        MENUALIGN_CENTER,
+        MENUACTION_CHANGEMENU,
+        "FET_OPT",
+        {nil, SAVESLOT_NONE, MENUPAGE_OPTIONS},
+        0,
+        0,
+        MENUALIGN_CENTER,
+        MENUACTION_CHANGEMENU,
+        "FEP_QUI",
+        {nil, SAVESLOT_NONE, MENUPAGE_EXIT},
+        0,
+        0,
+        MENUALIGN_CENTER,
+    },
 
-	// MENUPAGE_NONE = 33
-	{ "", 0, nil, nil, },
+    // MENUPAGE_NONE = 33
+    {
+        "",
+        0,
+        nil,
+        nil,
+    },
 
 #ifdef GAMEPAD_MENU
 #ifdef GTA_HANDHELD
-	{ "FET_AGS", MENUPAGE_OPTIONS, new CCustomScreenLayout({40, 78, 25, true, true}), nil,
+    {
+        "FET_AGS",
+        MENUPAGE_OPTIONS,
+        new CCustomScreenLayout({40, 78, 25, true, true}),
+        nil,
 #else
-	{ "FET_AGS", MENUPAGE_CONTROLLER_PC, new CCustomScreenLayout({40, 78, 25, true, true}), nil,
+    {
+        "FET_AGS",
+        MENUPAGE_CONTROLLER_PC,
+        new CCustomScreenLayout({40, 78, 25, true, true}),
+        nil,
 #endif
-		MENUACTION_CTRLCONFIG,		"FEC_CCF", { nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_SETTINGS }, 40, 76, MENUALIGN_LEFT,
-		MENUACTION_CTRLDISPLAY,		"FEC_CDP", { nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_SETTINGS }, 0, 0, MENUALIGN_LEFT,
-		INVERT_PAD_SELECTOR
-		MENUACTION_CTRLVIBRATION,	"FEC_VIB", { nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_SETTINGS }, 0, 0, MENUALIGN_LEFT,
-		SELECT_CONTROLLER_TYPE
-		MENUACTION_GOBACK,		"FEDS_TB", { nil, SAVESLOT_NONE, MENUPAGE_NONE }, 0, 0, MENUALIGN_LEFT,
-	},
+        MENUACTION_CTRLCONFIG,
+        "FEC_CCF",
+        {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_SETTINGS},
+        40,
+        76,
+        MENUALIGN_LEFT,
+        MENUACTION_CTRLDISPLAY,
+        "FEC_CDP",
+        {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_SETTINGS},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        INVERT_PAD_SELECTOR MENUACTION_CTRLVIBRATION,
+        "FEC_VIB",
+        {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_SETTINGS},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        SELECT_CONTROLLER_TYPE MENUACTION_GOBACK,
+        "FEDS_TB",
+        {nil, SAVESLOT_NONE, MENUPAGE_NONE},
+        0,
+        0,
+        MENUALIGN_LEFT,
+    },
 #endif
 #ifdef LEGACY_MENU_OPTIONS
-	// MENUPAGE_DEBUG_MENU = 18
-	{ "FED_DBG", MENUPAGE_NONE, nil, nil,
-		MENUACTION_RELOADIDE,	"FED_RID", {nil, SAVESLOT_NONE, MENUPAGE_NONE}, 0, 0, 0,
-		MENUACTION_SETDBGFLAG,	"FED_DFL", {nil, SAVESLOT_NONE, MENUPAGE_NONE}, 0, 0, 0,
-		MENUACTION_SWITCHBIGWHITEDEBUGLIGHT,	"FED_DLS", {nil, SAVESLOT_NONE, MENUPAGE_NONE}, 0, 0, 0,
-		MENUACTION_COLLISIONPOLYS,	"FED_SCP", {nil, SAVESLOT_NONE, MENUPAGE_NONE}, 0, 0, 0,
-		MENUACTION_GOBACK,		"FEDS_TB", {nil, SAVESLOT_NONE, MENUPAGE_NONE}, 0, 0, 0,
-   },
+    // MENUPAGE_DEBUG_MENU = 18
+    {
+        "FED_DBG",
+        MENUPAGE_NONE,
+        nil,
+        nil,
+        MENUACTION_RELOADIDE,
+        "FED_RID",
+        {nil, SAVESLOT_NONE, MENUPAGE_NONE},
+        0,
+        0,
+        0,
+        MENUACTION_SETDBGFLAG,
+        "FED_DFL",
+        {nil, SAVESLOT_NONE, MENUPAGE_NONE},
+        0,
+        0,
+        0,
+        MENUACTION_SWITCHBIGWHITEDEBUGLIGHT,
+        "FED_DLS",
+        {nil, SAVESLOT_NONE, MENUPAGE_NONE},
+        0,
+        0,
+        0,
+        MENUACTION_COLLISIONPOLYS,
+        "FED_SCP",
+        {nil, SAVESLOT_NONE, MENUPAGE_NONE},
+        0,
+        0,
+        0,
+        MENUACTION_GOBACK,
+        "FEDS_TB",
+        {nil, SAVESLOT_NONE, MENUPAGE_NONE},
+        0,
+        0,
+        0,
+    },
 
-	// MENUPAGE_CONTROLLER_PC_OLD1 = 36
-	{ "FET_CTL", MENUPAGE_CONTROLLER_PC, nil, nil,
-		MENUACTION_GETKEY,	"FEC_PLB", {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_PC_OLD1}, 0, 0, 0,
-		MENUACTION_GETKEY,	"FEC_CWL", {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_PC_OLD1}, 0, 0, 0,
-		MENUACTION_GETKEY,	"FEC_CWR", {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_PC_OLD1}, 0, 0, 0,
-		MENUACTION_GETKEY,	"FEC_LKT", {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_PC_OLD1}, 0, 0, 0,
-		MENUACTION_GETKEY,	"FEC_PJP", {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_PC_OLD1}, 0, 0, 0,
-		MENUACTION_GETKEY,	"FEC_PSP", {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_PC_OLD1}, 0, 0, 0,
-		MENUACTION_GETKEY,	"FEC_TLF", {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_PC_OLD1}, 0, 0, 0,
-		MENUACTION_GETKEY,	"FEC_TRG", {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_PC_OLD1}, 0, 0, 0,
-		MENUACTION_GETKEY,	"FEC_CCM", {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_PC_OLD1}, 0, 0, 0,
-		MENUACTION_GOBACK,		"FEDS_TB", {nil, SAVESLOT_NONE, MENUPAGE_NONE}, 0, 0, 0,
-   },
+    // MENUPAGE_CONTROLLER_PC_OLD1 = 36
+    {
+        "FET_CTL",
+        MENUPAGE_CONTROLLER_PC,
+        nil,
+        nil,
+        MENUACTION_GETKEY,
+        "FEC_PLB",
+        {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_PC_OLD1},
+        0,
+        0,
+        0,
+        MENUACTION_GETKEY,
+        "FEC_CWL",
+        {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_PC_OLD1},
+        0,
+        0,
+        0,
+        MENUACTION_GETKEY,
+        "FEC_CWR",
+        {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_PC_OLD1},
+        0,
+        0,
+        0,
+        MENUACTION_GETKEY,
+        "FEC_LKT",
+        {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_PC_OLD1},
+        0,
+        0,
+        0,
+        MENUACTION_GETKEY,
+        "FEC_PJP",
+        {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_PC_OLD1},
+        0,
+        0,
+        0,
+        MENUACTION_GETKEY,
+        "FEC_PSP",
+        {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_PC_OLD1},
+        0,
+        0,
+        0,
+        MENUACTION_GETKEY,
+        "FEC_TLF",
+        {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_PC_OLD1},
+        0,
+        0,
+        0,
+        MENUACTION_GETKEY,
+        "FEC_TRG",
+        {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_PC_OLD1},
+        0,
+        0,
+        0,
+        MENUACTION_GETKEY,
+        "FEC_CCM",
+        {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_PC_OLD1},
+        0,
+        0,
+        0,
+        MENUACTION_GOBACK,
+        "FEDS_TB",
+        {nil, SAVESLOT_NONE, MENUPAGE_NONE},
+        0,
+        0,
+        0,
+    },
 
-	// MENUPAGE_CONTROLLER_PC_OLD2 = 37
-	{ "FET_CTL", MENUPAGE_CONTROLLER_PC, nil, nil,
+    // MENUPAGE_CONTROLLER_PC_OLD2 = 37
+    {
+        "FET_CTL",
+        MENUPAGE_CONTROLLER_PC,
+        nil,
+        nil,
 
-	},
+    },
 
-	// MENUPAGE_CONTROLLER_PC_OLD3 = 38
-	{ "FET_CTL", MENUPAGE_CONTROLLER_PC, nil, nil,
-		 MENUACTION_GETKEY,	"FEC_LUP", {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_PC_OLD3}, 0, 0, 0,
-		 MENUACTION_GETKEY,	"FEC_LDN", {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_PC_OLD3}, 0, 0, 0,
-		 MENUACTION_GETKEY,	"FEC_SMS", {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_PC_OLD3}, 0, 0, 0,
-		 MENUACTION_SHOWHEADBOB,	"FEC_GSL", {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_PC_OLD3}, 0, 0, 0,
-		 MENUACTION_GOBACK,		"FEDS_TB", {nil, SAVESLOT_NONE, MENUPAGE_NONE}, 0, 0, 0,
-   },
+    // MENUPAGE_CONTROLLER_PC_OLD3 = 38
+    {
+        "FET_CTL",
+        MENUPAGE_CONTROLLER_PC,
+        nil,
+        nil,
+        MENUACTION_GETKEY,
+        "FEC_LUP",
+        {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_PC_OLD3},
+        0,
+        0,
+        0,
+        MENUACTION_GETKEY,
+        "FEC_LDN",
+        {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_PC_OLD3},
+        0,
+        0,
+        0,
+        MENUACTION_GETKEY,
+        "FEC_SMS",
+        {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_PC_OLD3},
+        0,
+        0,
+        0,
+        MENUACTION_SHOWHEADBOB,
+        "FEC_GSL",
+        {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_PC_OLD3},
+        0,
+        0,
+        0,
+        MENUACTION_GOBACK,
+        "FEDS_TB",
+        {nil, SAVESLOT_NONE, MENUPAGE_NONE},
+        0,
+        0,
+        0,
+    },
 
-	// MENUPAGE_CONTROLLER_PC_OLD4 = 39
-	{ "FET_CTL", MENUPAGE_CONTROLLER_PC, nil, nil,
+    // MENUPAGE_CONTROLLER_PC_OLD4 = 39
+    {
+        "FET_CTL",
+        MENUPAGE_CONTROLLER_PC,
+        nil,
+        nil,
 
-	},
+    },
 
-	// MENUPAGE_CONTROLLER_DEBUG = 40
-	{ "FEC_DBG", MENUPAGE_CONTROLLER_PC, nil, nil,
-		 MENUACTION_GETKEY,	"FEC_TGD",	{nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_DEBUG}, 0, 0, 0,
-		 MENUACTION_GETKEY,	"FEC_TDO",	{nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_DEBUG}, 0, 0, 0,
-		 MENUACTION_GETKEY,	"FEC_TSS",	{nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_DEBUG}, 0, 0, 0,
-		 MENUACTION_GETKEY,	"FEC_SMS",	{nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_DEBUG}, 0, 0, 0,
-		 MENUACTION_GOBACK,	"FEDS_TB",	{nil, SAVESLOT_NONE, MENUPAGE_NONE}, 0, 0, 0,
-   },
+    // MENUPAGE_CONTROLLER_DEBUG = 40
+    {
+        "FEC_DBG",
+        MENUPAGE_CONTROLLER_PC,
+        nil,
+        nil,
+        MENUACTION_GETKEY,
+        "FEC_TGD",
+        {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_DEBUG},
+        0,
+        0,
+        0,
+        MENUACTION_GETKEY,
+        "FEC_TDO",
+        {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_DEBUG},
+        0,
+        0,
+        0,
+        MENUACTION_GETKEY,
+        "FEC_TSS",
+        {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_DEBUG},
+        0,
+        0,
+        0,
+        MENUACTION_GETKEY,
+        "FEC_SMS",
+        {nil, SAVESLOT_NONE, MENUPAGE_CONTROLLER_DEBUG},
+        0,
+        0,
+        0,
+        MENUACTION_GOBACK,
+        "FEDS_TB",
+        {nil, SAVESLOT_NONE, MENUPAGE_NONE},
+        0,
+        0,
+        0,
+    },
 #endif
 
 #ifdef GRAPHICS_MENU_OPTIONS
-	// MENUPAGE_GRAPHICS_SETTINGS
-	{ "FET_GFX", MENUPAGE_OPTIONS, new CCustomScreenLayout({40, 78, 25, true, true}), GraphicsGoBack,
+    // MENUPAGE_GRAPHICS_SETTINGS
+    {
+        "FET_GFX",
+        MENUPAGE_OPTIONS,
+        new CCustomScreenLayout({40, 78, 25, true, true}),
+        GraphicsGoBack,
 
 #ifndef GTA_HANDHELD
-		MENUACTION_SCREENRES,	"FED_RES", { nil, SAVESLOT_NONE, MENUPAGE_GRAPHICS_SETTINGS }, 0, 0, MENUALIGN_LEFT,
+        MENUACTION_SCREENRES,
+        "FED_RES",
+        {nil, SAVESLOT_NONE, MENUPAGE_GRAPHICS_SETTINGS},
+        0,
+        0,
+        MENUALIGN_LEFT,
 #endif
-		MENUACTION_WIDESCREEN,	"FED_WIS", { nil, SAVESLOT_NONE, MENUPAGE_GRAPHICS_SETTINGS }, 0, 0, MENUALIGN_LEFT,
-		VIDEOMODE_SELECTOR
+        MENUACTION_WIDESCREEN,
+        "FED_WIS",
+        {nil, SAVESLOT_NONE, MENUPAGE_GRAPHICS_SETTINGS},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        VIDEOMODE_SELECTOR
 #ifdef LEGACY_MENU_OPTIONS
-		MENUACTION_FRAMESYNC,	"FEM_VSC", {nil, SAVESLOT_NONE, MENUPAGE_GRAPHICS_SETTINGS}, 0, 0, MENUALIGN_LEFT,
+            MENUACTION_FRAMESYNC,
+        "FEM_VSC",
+        {nil, SAVESLOT_NONE, MENUPAGE_GRAPHICS_SETTINGS},
+        0,
+        0,
+        MENUALIGN_LEFT,
 #endif
-		MULTISAMPLING_SELECTOR
-		DUALPASS_SELECTOR
+        MULTISAMPLING_SELECTOR DUALPASS_SELECTOR
 #ifdef EXTENDED_COLOURFILTER
-		POSTFX_SELECTORS
+            POSTFX_SELECTORS
 #elif defined LEGACY_MENU_OPTIONS
-		MENUACTION_TRAILS,		"FED_TRA", { nil, SAVESLOT_NONE, MENUPAGE_GRAPHICS_SETTINGS }, 0, 0, MENUALIGN_LEFT,
+                MENUACTION_TRAILS,
+        "FED_TRA",
+        {nil, SAVESLOT_NONE, MENUPAGE_GRAPHICS_SETTINGS},
+        0,
+        0,
+        MENUALIGN_LEFT,
 #endif
-		// re3.cpp inserts here pipeline selectors if neo/neo.txd exists and EXTENDED_PIPELINES defined
-		MENUACTION_CFO_DYNAMIC,	"FET_DEF", { new CCFODynamic(nil, nil, nil, nil, RestoreDefGraphics) }, 320, 0, MENUALIGN_CENTER,
-		MENUACTION_GOBACK,		"FEDS_TB", {nil, SAVESLOT_NONE, MENUPAGE_NONE}, 320, 0, MENUALIGN_CENTER,
-	},
+                // re3.cpp inserts here pipeline selectors if neo/neo.txd exists
+                // and EXTENDED_PIPELINES defined
+                    MENUACTION_CFO_DYNAMIC,
+        "FET_DEF",
+        {new CCFODynamic(nil, nil, nil, nil, RestoreDefGraphics)},
+        320,
+        0,
+        MENUALIGN_CENTER,
+        MENUACTION_GOBACK,
+        "FEDS_TB",
+        {nil, SAVESLOT_NONE, MENUPAGE_NONE},
+        320,
+        0,
+        MENUALIGN_CENTER,
+    },
 #endif
 
 #ifdef DETECT_JOYSTICK_MENU
-	// MENUPAGE_DETECT_JOYSTICK
-	{ "FEC_JOD", MENUPAGE_CONTROLLER_PC, new CCustomScreenLayout({0, 0, 0, false, false, 30}), DetectJoystickGoBack,
-		MENUACTION_LABEL,	"FEC_JPR", { nil, SAVESLOT_NONE, MENUPAGE_NONE }, 0, 0, 0,
-		MENUACTION_CFO_DYNAMIC,	"FEC_JDE", { new CCFODynamic(nil, nil, nil, DetectJoystickDraw, nil) }, 80, 200, MENUALIGN_LEFT,
-		MENUACTION_GOBACK,		"FEDS_TB", {nil, SAVESLOT_NONE, MENUPAGE_NONE}, 320, 225, MENUALIGN_CENTER,
-	},
+    // MENUPAGE_DETECT_JOYSTICK
+    {
+        "FEC_JOD",
+        MENUPAGE_CONTROLLER_PC,
+        new CCustomScreenLayout({0, 0, 0, false, false, 30}),
+        DetectJoystickGoBack,
+        MENUACTION_LABEL,
+        "FEC_JPR",
+        {nil, SAVESLOT_NONE, MENUPAGE_NONE},
+        0,
+        0,
+        0,
+        MENUACTION_CFO_DYNAMIC,
+        "FEC_JDE",
+        {new CCFODynamic(nil, nil, nil, DetectJoystickDraw, nil)},
+        80,
+        200,
+        MENUALIGN_LEFT,
+        MENUACTION_GOBACK,
+        "FEDS_TB",
+        {nil, SAVESLOT_NONE, MENUPAGE_NONE},
+        320,
+        225,
+        MENUALIGN_CENTER,
+    },
 #endif
 
-		
 #ifdef MISSION_REPLAY
-	// MENUPAGE_MISSION_RETRY = 57 on mobile
+    // MENUPAGE_MISSION_RETRY = 57 on mobile
 
-	{ "M_FAIL", MENUPAGE_DISABLED, nil, nil,
-		MENUACTION_LABEL,			"FESZ_RM",  { nil, SAVESLOT_NONE, MENUPAGE_NONE }, 0, 0, 0,
-		MENUACTION_CHANGEMENU,		"FEM_YES",  { nil, SAVESLOT_NONE, MENUPAGE_LOADING_IN_PROGRESS }, 320, 200, MENUALIGN_CENTER,
-		MENUACTION_REJECT_RETRY,	"FEM_NO",   { nil, SAVESLOT_NONE, MENUPAGE_NONE }, 320, 225, MENUALIGN_CENTER,
-	},
+    {
+        "M_FAIL",
+        MENUPAGE_DISABLED,
+        nil,
+        nil,
+        MENUACTION_LABEL,
+        "FESZ_RM",
+        {nil, SAVESLOT_NONE, MENUPAGE_NONE},
+        0,
+        0,
+        0,
+        MENUACTION_CHANGEMENU,
+        "FEM_YES",
+        {nil, SAVESLOT_NONE, MENUPAGE_LOADING_IN_PROGRESS},
+        320,
+        200,
+        MENUALIGN_CENTER,
+        MENUACTION_REJECT_RETRY,
+        "FEM_NO",
+        {nil, SAVESLOT_NONE, MENUPAGE_NONE},
+        320,
+        225,
+        MENUALIGN_CENTER,
+    },
 #endif
 
-	// MENUPAGE_MODS
-	// Previous page is NONE: the menu resolves that to the pause menu in a game
-	// and to the main menu otherwise, which is where this page is opened from.
-	{ "FET_MOD", MENUPAGE_NONE, new CCustomScreenLayout({40, 78, 25, true, true}), nil,
-		MENUACTION_CFO_DYNAMIC, "MEN_MPF", { new CCFODynamic(nil, nil, nil, ModsProfileDraw, ModsProfilePress) }, 0, 0, MENUALIGN_LEFT,
-		MODS_ROW_ENTRY(0, "MM01")
-		MODS_ROW_ENTRY(1, "MM02")
-		MODS_ROW_ENTRY(2, "MM03")
-		MODS_ROW_ENTRY(3, "MM04")
-		MODS_ROW_ENTRY(4, "MM05")
-		MODS_ROW_ENTRY(5, "MM06")
-		MODS_ROW_ENTRY(6, "MM07")
-		MODS_ROW_ENTRY(7, "MM08")
-		MENUACTION_CFO_DYNAMIC, "MEN_MPG", { new CCFODynamic(nil, nil, nil, ModsPageDraw, ModsPagePress) }, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_CFO_DYNAMIC, "MEN_MPR", { new CCFODynamic(nil, nil, nil, ModsReloadDraw, ModsReloadPress) }, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_GOBACK, "FEDS_TB", {nil, SAVESLOT_NONE, MENUPAGE_NONE}, 320, 0, MENUALIGN_CENTER,
-	},
+    // MENUPAGE_MODS
+    // Previous page is NONE: the menu resolves that to the pause menu in a game
+    // and to the main menu otherwise, which is where this page is opened from.
+    {
+        "FET_MOD",
+        MENUPAGE_NONE,
+        new CCustomScreenLayout({40, 78, 25, true, true}),
+        nil,
+        MENUACTION_CFO_DYNAMIC,
+        "MEN_MPF",
+        {new CCFODynamic(nil, nil, nil, ModsProfileDraw, ModsProfilePress)},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        MODS_ROW_ENTRY(0, "MM01") MODS_ROW_ENTRY(1, "MM02") MODS_ROW_ENTRY(
+            2, "MM03") MODS_ROW_ENTRY(3, "MM04") MODS_ROW_ENTRY(4, "MM05")
+            MODS_ROW_ENTRY(5, "MM06") MODS_ROW_ENTRY(6, "MM07")
+                MODS_ROW_ENTRY(7, "MM08") MENUACTION_CFO_DYNAMIC,
+        "MEN_MPG",
+        {new CCFODynamic(nil, nil, nil, ModsPageDraw, ModsPagePress)},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        MENUACTION_CFO_DYNAMIC,
+        "MEN_MPR",
+        {new CCFODynamic(nil, nil, nil, ModsReloadDraw, ModsReloadPress)},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        MENUACTION_GOBACK,
+        "FEDS_TB",
+        {nil, SAVESLOT_NONE, MENUPAGE_NONE},
+        320,
+        0,
+        MENUALIGN_CENTER,
+    },
 
-	// MENUPAGE_STORY_SELECT
-	// The rows are rebuilt by StoryMenuRefresh before the page is shown; this is
-	// the layout they are rebuilt from, and the entries that do not move.
-	{ "FET_STO", MENUPAGE_NONE, new CCustomScreenLayout({40, 78, 25, true, true}), nil,
-		STORY_ROW_ENTRY(0, "MS01")
-		STORY_ROW_ENTRY(1, "MS02")
-		STORY_ROW_ENTRY(2, "MS03")
-		STORY_ROW_ENTRY(3, "MS04")
-		STORY_ROW_ENTRY(4, "MS05")
-		STORY_ROW_ENTRY(5, "MS06")
-		STORY_ROW_ENTRY(6, "MS07")
-		STORY_ROW_ENTRY(7, "MS08")
-		MENUACTION_CFO_DYNAMIC, "MEN_SPG", { new CCFODynamic(nil, nil, nil, StoryPageDraw, StoryPagePress) }, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_CHANGEMENU, "MEN_SST", {nil, SAVESLOT_NONE, MENUPAGE_NEW_GAME_RELOAD}, 0, 0, MENUALIGN_LEFT,
-		MENUACTION_GOBACK, "FEDS_TB", {nil, SAVESLOT_NONE, MENUPAGE_NONE}, 320, 0, MENUALIGN_CENTER,
-	},
+    // MENUPAGE_STORY_SELECT
+    // The rows are rebuilt by StoryMenuRefresh before the page is shown; this
+    // is
+    // the layout they are rebuilt from, and the entries that do not move.
+    {
+        "FET_STO",
+        MENUPAGE_NONE,
+        new CCustomScreenLayout({40, 78, 25, true, true}),
+        nil,
+        STORY_ROW_ENTRY(0, "MS01") STORY_ROW_ENTRY(1, "MS02") STORY_ROW_ENTRY(
+            2, "MS03") STORY_ROW_ENTRY(3, "MS04") STORY_ROW_ENTRY(4, "MS05")
+            STORY_ROW_ENTRY(5, "MS06") STORY_ROW_ENTRY(6, "MS07")
+                STORY_ROW_ENTRY(7, "MS08") MENUACTION_CFO_DYNAMIC,
+        "MEN_SPG",
+        {new CCFODynamic(nil, nil, nil, StoryPageDraw, StoryPagePress)},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        MENUACTION_CHANGEMENU,
+        "MEN_SST",
+        {nil, SAVESLOT_NONE, MENUPAGE_NEW_GAME_RELOAD},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        MENUACTION_GOBACK,
+        "FEDS_TB",
+        {nil, SAVESLOT_NONE, MENUPAGE_NONE},
+        320,
+        0,
+        MENUALIGN_CENTER,
+    },
 
-	// MENUPAGE_LOAD_STORY_SELECT
-	// Same as the new game page, one row less: a story row here picks the list
-	// of saves to load, it does not start anything.
-	{ "FET_LST", MENUPAGE_NONE, new CCustomScreenLayout({40, 78, 25, true, true}), nil,
-		STORY_ROW_ENTRY(0, "LS01")
-		STORY_ROW_ENTRY(1, "LS02")
-		STORY_ROW_ENTRY(2, "LS03")
-		STORY_ROW_ENTRY(3, "LS04")
-		STORY_ROW_ENTRY(4, "LS05")
-		STORY_ROW_ENTRY(5, "LS06")
-		STORY_ROW_ENTRY(6, "LS07")
-		STORY_ROW_ENTRY(7, "LS08")
-		MENUACTION_CFO_DYNAMIC, "MEN_SPG", { new CCFODynamic(nil, nil, nil, StoryPageDraw, StoryPagePress) }, 0, 0, MENUALIGN_LEFT,
-		// the new game page starts what was picked, this one does not: the row
-		// keeps the indices of the two pages the same and is never shown
-		MENUACTION_NOTHING, "", {nil, SAVESLOT_NONE, MENUPAGE_NONE}, 0, 0, 0,
-		MENUACTION_GOBACK, "FEDS_TB", {nil, SAVESLOT_NONE, MENUPAGE_NONE}, 320, 0, MENUALIGN_CENTER,
-	},
+    // MENUPAGE_LOAD_STORY_SELECT
+    // Same as the new game page, one row less: a story row here picks the list
+    // of saves to load, it does not start anything.
+    {
+        "FET_LST",
+        MENUPAGE_NONE,
+        new CCustomScreenLayout({40, 78, 25, true, true}),
+        nil,
+        STORY_ROW_ENTRY(0, "LS01") STORY_ROW_ENTRY(1, "LS02") STORY_ROW_ENTRY(
+            2, "LS03") STORY_ROW_ENTRY(3, "LS04") STORY_ROW_ENTRY(4, "LS05")
+            STORY_ROW_ENTRY(5, "LS06") STORY_ROW_ENTRY(6, "LS07")
+                STORY_ROW_ENTRY(7, "LS08") MENUACTION_CFO_DYNAMIC,
+        "MEN_SPG",
+        {new CCFODynamic(nil, nil, nil, StoryPageDraw, StoryPagePress)},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        // the new game page starts what was picked, this one does not: the row
+        // keeps the indices of the two pages the same and is never shown
+        MENUACTION_NOTHING,
+        "",
+        {nil, SAVESLOT_NONE, MENUPAGE_NONE},
+        0,
+        0,
+        0,
+        MENUACTION_GOBACK,
+        "FEDS_TB",
+        {nil, SAVESLOT_NONE, MENUPAGE_NONE},
+        320,
+        0,
+        MENUALIGN_CENTER,
+    },
 
-	// MENUPAGE_OUTRO = 34
-	{ "", 0, nil, nil, },
+    // MENUPAGE_OUTRO = 34
+    {
+        "",
+        0,
+        nil,
+        nil,
+    },
 };
 
 #endif

@@ -2,8 +2,4 @@
 
 #include "Instance.h"
 
-void
-CInstance::Shutdown()
-{
-	GetMatrix().Detach();
-}
+void CInstance::Shutdown() { GetMatrix().Detach(); }

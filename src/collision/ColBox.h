@@ -3,23 +3,24 @@
 
 #include "SurfaceTable.h"
 
-struct CBox
-{
-	CVector min;
-	CVector max;
-	CVector GetSize(void) { return max - min; }
-	void Set(const CVector &min, const CVector &max) {  this->min = min; this->max = max; }
+struct CBox {
+  CVector min;
+  CVector max;
+  CVector GetSize(void) { return max - min; }
+  void Set(const CVector &min, const CVector &max) {
+    this->min = min;
+    this->max = max;
+  }
 };
 
-struct CColBox : public CBox
-{
-	uint8 surface;
-	uint8 piece;
+struct CColBox : public CBox {
+  uint8 surface;
+  uint8 piece;
 
-	void Set(const CVector &min, const CVector &max, uint8 surf, uint8 piece);
-	using CBox::Set;
+  void Set(const CVector &min, const CVector &max, uint8 surf, uint8 piece);
+  using CBox::Set;
 
-	CColBox& operator=(const CColBox &other);
+  CColBox &operator=(const CColBox &other);
 };
 
 #endif // __GTA_COLBOX_H__

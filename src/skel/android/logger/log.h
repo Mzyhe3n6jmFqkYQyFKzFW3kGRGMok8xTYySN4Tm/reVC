@@ -8,9 +8,9 @@
 #if defined ANDROID
 
 namespace Logger {
-    void Log(const char* fmt, ...);
-    void CrashLog(const char* fmt, ...);
-}
+void Log(const char *fmt, ...);
+void CrashLog(const char *fmt, ...);
+} // namespace Logger
 #endif
 
 #endif

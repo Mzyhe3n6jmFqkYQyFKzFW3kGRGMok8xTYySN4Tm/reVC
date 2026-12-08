@@ -5,9 +5,6 @@
 #include <chrono>
 #endif
 
-#include "Game.h"
-#include "main.h"
-#include "RwHelper.h"
 #include "Accident.h"
 #include "Antennas.h"
 #include "Bridge.h"
@@ -32,20 +29,23 @@
 #include "Fluff.h"
 #include "Font.h"
 #include "Frontend.h"
-#include "frontendoption.h"
+#include "Game.h"
 #include "GameLogic.h"
 #include "Garages.h"
 #include "GenericGameStorage.h"
 #include "Glass.h"
+#include "Gps.h"
 #include "HandlingMgr.h"
 #include "Heli.h"
 #include "Hud.h"
 #include "IniFile.h"
 #include "Lights.h"
 #include "MBlur.h"
-#include "Messages.h"
 #include "MemoryCard.h"
 #include "MemoryHeap.h"
+#include "Messages.h"
+#include "ModLoader.h"
+#include "Occlusion.h"
 #include "Pad.h"
 #include "Particle.h"
 #include "ParticleObject.h"
@@ -56,25 +56,25 @@
 #include "PlayerSkin.h"
 #include "Population.h"
 #include "Radar.h"
-#include "Gps.h"
 #include "Record.h"
 #include "References.h"
 #include "Renderer.h"
 #include "Replay.h"
 #include "Restart.h"
 #include "RoadBlocks.h"
+#include "Ropes.h"
 #include "Rubbish.h"
+#include "RwHelper.h"
 #include "SceneEdit.h"
 #include "Script.h"
 #include "ScriptManager.h"
 #include "ScriptThreads.h"
+#include "SetPieces.h"
 #include "Shadows.h"
 #include "Skidmarks.h"
-#include "SetPieces.h"
 #include "SpecialFX.h"
 #include "Stats.h"
 #include "Streaming.h"
-#include "ModLoader.h"
 #include "SurfaceTable.h"
 #include "TempColModels.h"
 #include "Timecycle.h"
@@ -82,42 +82,43 @@
 #include "Train.h"
 #include "TxdStore.h"
 #include "User.h"
+#include "VarConsole.h"
 #include "VisibilityPlugins.h"
 #include "WaterCannon.h"
+#include "WaterCreatures.h"
 #include "WaterLevel.h"
 #include "Weapon.h"
 #include "WeaponEffects.h"
 #include "Weather.h"
+#include "WindModifiers.h"
 #include "World.h"
 #include "ZoneCull.h"
 #include "Zones.h"
-#include "Occlusion.h"
-#include "debugmenu.h"
-#include "Ropes.h"
-#include "WindModifiers.h"
-#include "WaterCreatures.h"
-#include "postfx.h"
 #include "custompipes.h"
+#include "debugmenu.h"
+#include "frontendoption.h"
+#include "main.h"
+#include "postfx.h"
 #include "screendroplets.h"
-#include "VarConsole.h"
 #ifdef USE_TEXTURE_POOL
 #include "TexturePools.h"
 #endif
 
 // A level load is the slowest thing the game does, and this map is twice the
 // size of the original, so every phase reports how long it took. The numbers
-// end up in logs\revc_<date>_<time>.log and answer "why was that slow" without a profiler.
+// end up in logs\revc_<date>_<time>.log and answer "why was that slow" without
+// a profiler.
 #ifndef MASTER
 static std::chrono::steady_clock::time_point s_loadMark;
 
-static void
-LoadPhase(const char *name)
-{
-	auto now = std::chrono::steady_clock::now();
-	if(s_loadMark.time_since_epoch().count() != 0)
-		debug("load: %-22s %5lld ms\n", name,
-			(long long)std::chrono::duration_cast<std::chrono::milliseconds>(now - s_loadMark).count());
-	s_loadMark = now;
+static void LoadPhase(const char *name) {
+  auto now = std::chrono::steady_clock::now();
+  if (s_loadMark.time_since_epoch().count() != 0)
+    debug("load: %-22s %5lld ms\n", name,
+          (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
+              now - s_loadMark)
+              .count());
+  s_loadMark = now;
 }
 #else
 #define LoadPhase(name) ((void)0)
@@ -147,64 +148,66 @@ int gameTxdSlot;
 uint8 gameProcessPirateCheck = 0;
 #endif
 
-bool DoRWStuffStartOfFrame(int16 TopRed, int16 TopGreen, int16 TopBlue, int16 BottomRed, int16 BottomGreen, int16 BottomBlue, int16 Alpha);
+bool DoRWStuffStartOfFrame(int16 TopRed, int16 TopGreen, int16 TopBlue,
+                           int16 BottomRed, int16 BottomGreen, int16 BottomBlue,
+                           int16 Alpha);
 void DoRWStuffEndOfFrame(void);
 #ifdef PS2_MENU
-void MessageScreen(char *msg)
-{
-	//TODO: stretch_screen
-	
-	CRect rect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
-	CRGBA color(255, 255, 255, 255);
+void MessageScreen(char *msg) {
+  // TODO: stretch_screen
 
-	DoRWStuffStartOfFrame(50, 50, 50, 0, 0, 0, 255);
-	
-	CSprite2d::InitPerFrame();
-	CFont::InitPerFrame();
-	DefinedState();
+  CRect rect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
+  CRGBA color(255, 255, 255, 255);
 
-	CSprite2d *splash = LoadSplash(NULL);
-	splash->Draw(rect, color, color, color, color);
-	splash->DrawRect(CRect(SCREEN_SCALE_X(20.0f), SCREEN_SCALE_Y(110.0f), SCREEN_SCALE_X(620.0f), SCREEN_SCALE_Y(300.0f)), CRGBA(50, 50, 50, 192));
-	
-	CFont::SetFontStyle(FONT_BANK);
-	CFont::SetBackgroundOff();
-	CFont::SetWrapx(SCREEN_SCALE_FROM_RIGHT(190.0f)); // 450.0f
-	CFont::SetScale(SCREEN_SCALE_X(1.0f), SCREEN_SCALE_Y(1.0f));
-	CFont::SetCentreOn();
-	CFont::SetCentreSize(SCREEN_SCALE_X(450.0f));
-	CFont::SetJustifyOff();
-	CFont::SetColor(CRGBA(255, 255, 255, 255));
-	CFont::SetDropColor(CRGBA(32, 32, 32, 255));
-	CFont::SetDropShadowPosition(3);
-	CFont::SetPropOn();
-	CFont::PrintString(SCREEN_SCALE_X(320.0f), SCREEN_SCALE_Y(130.0f), TheText.Get(msg));
-	CFont::DrawFonts();
-	
-	DoRWStuffEndOfFrame();
+  DoRWStuffStartOfFrame(50, 50, 50, 0, 0, 0, 255);
+
+  CSprite2d::InitPerFrame();
+  CFont::InitPerFrame();
+  DefinedState();
+
+  CSprite2d *splash = LoadSplash(NULL);
+  splash->Draw(rect, color, color, color, color);
+  splash->DrawRect(CRect(SCREEN_SCALE_X(20.0f), SCREEN_SCALE_Y(110.0f),
+                         SCREEN_SCALE_X(620.0f), SCREEN_SCALE_Y(300.0f)),
+                   CRGBA(50, 50, 50, 192));
+
+  CFont::SetFontStyle(FONT_BANK);
+  CFont::SetBackgroundOff();
+  CFont::SetWrapx(SCREEN_SCALE_FROM_RIGHT(190.0f)); // 450.0f
+  CFont::SetScale(SCREEN_SCALE_X(1.0f), SCREEN_SCALE_Y(1.0f));
+  CFont::SetCentreOn();
+  CFont::SetCentreSize(SCREEN_SCALE_X(450.0f));
+  CFont::SetJustifyOff();
+  CFont::SetColor(CRGBA(255, 255, 255, 255));
+  CFont::SetDropColor(CRGBA(32, 32, 32, 255));
+  CFont::SetDropShadowPosition(3);
+  CFont::SetPropOn();
+  CFont::PrintString(SCREEN_SCALE_X(320.0f), SCREEN_SCALE_Y(130.0f),
+                     TheText.Get(msg));
+  CFont::DrawFonts();
+
+  DoRWStuffEndOfFrame();
 }
 #endif
 
-bool
-CGame::InitialiseOnceBeforeRW(void)
-{
-	LoadPhase("start");
-	CFileMgr::Initialise();
-	CdStreamInit(MAX_CDCHANNELS);
-	debug("size of matrix %d\n", sizeof(CMatrix));
-	debug("size of placeable %d\n", sizeof(CPlaceable));
-	debug("size of entity %d\n", sizeof(CEntity));
-	debug("size of building %d\n", sizeof(CBuilding));
-	debug("size of dummy %d\n", sizeof(CDummy));
+bool CGame::InitialiseOnceBeforeRW(void) {
+  LoadPhase("start");
+  CFileMgr::Initialise();
+  CdStreamInit(MAX_CDCHANNELS);
+  debug("size of matrix %d\n", sizeof(CMatrix));
+  debug("size of placeable %d\n", sizeof(CPlaceable));
+  debug("size of entity %d\n", sizeof(CEntity));
+  debug("size of building %d\n", sizeof(CBuilding));
+  debug("size of dummy %d\n", sizeof(CDummy));
 #ifdef EXTENDED_COLOURFILTER
-	CPostFX::InitOnce();
+  CPostFX::InitOnce();
 #endif
 #ifdef CUSTOM_FRONTEND_OPTIONS
-	// Not needed here but may be needed in future
-	// if (numCustomFrontendOptions == 0 && numCustomFrontendScreens == 0)
-	CustomFrontendOptionsPopulate();
+  // Not needed here but may be needed in future
+  // if (numCustomFrontendOptions == 0 && numCustomFrontendScreens == 0)
+  CustomFrontendOptionsPopulate();
 #endif
-	return true;
+  return true;
 }
 
 #ifndef LIBRW
@@ -216,825 +219,823 @@ void ReplaceAtomicPipeCallback();
 #endif // PS2_ALPHA_TEST
 #endif // !LIBRW
 
-bool
-CGame::InitialiseRenderWare(void)
-{
-	CFileMgr::SetDir("");
-	ValidateVersion();
+bool CGame::InitialiseRenderWare(void) {
+  CFileMgr::SetDir("");
+  ValidateVersion();
 #ifdef USE_TEXTURE_POOL
-	_TexturePoolsInitialise();
+  _TexturePoolsInitialise();
 #endif
 
-	CTxdStore::Initialise();
-	CVisibilityPlugins::Initialise();
+  CTxdStore::Initialise();
+  CVisibilityPlugins::Initialise();
 
 #ifdef GTA_PS2
-	RpSkySelectTrueTSClipper(TRUE);
-	RpSkySelectTrueTLClipper(TRUE);
+  RpSkySelectTrueTSClipper(TRUE);
+  RpSkySelectTrueTLClipper(TRUE);
 
-	// PS2ManagerApplyDirectionalLightingCB() uploads the GTA lights
-	// directly without going through RpWorld and all that
-	SetupPS2ManagerDefaultLightingCallback();
-	PreAllocateRwObjects();
+  // PS2ManagerApplyDirectionalLightingCB() uploads the GTA lights
+  // directly without going through RpWorld and all that
+  SetupPS2ManagerDefaultLightingCallback();
+  PreAllocateRwObjects();
 #endif
 
-	/* Create camera */
-	Scene.camera = CameraCreate(SCREEN_WIDTH, SCREEN_HEIGHT, TRUE);
-	ASSERT(Scene.camera != nil);
-	if (!Scene.camera)
-	{
-		return (false);
-	}
-	
-	RwCameraSetFarClipPlane(Scene.camera, 2000.0f);
-	RwCameraSetNearClipPlane(Scene.camera, 0.9f);
-	
-	CameraSize(Scene.camera, nil, DEFAULT_VIEWWINDOW, DEFAULT_ASPECT_RATIO);
-	
-	/* Create a world */
-	RwBBox  bbox;
-	
-	bbox.sup.x = bbox.sup.y = bbox.sup.z = 10000.0f;
-	bbox.inf.x = bbox.inf.y = bbox.inf.z = -10000.0f;
+  /* Create camera */
+  Scene.camera = CameraCreate(SCREEN_WIDTH, SCREEN_HEIGHT, TRUE);
+  ASSERT(Scene.camera != nil);
+  if (!Scene.camera) {
+    return (false);
+  }
 
-	Scene.world = RpWorldCreate(&bbox);
-	ASSERT(Scene.world != nil);
-	if (!Scene.world)
-	{
-		CameraDestroy(Scene.camera);
-		Scene.camera = nil;
-		return (false);
-	}
-	
-	/* Add the camera to the world */
-	RpWorldAddCamera(Scene.world, Scene.camera);
-	LightsCreate(Scene.world);
+  RwCameraSetFarClipPlane(Scene.camera, 2000.0f);
+  RwCameraSetNearClipPlane(Scene.camera, 0.9f);
 
-	CreateDebugFont();
+  CameraSize(Scene.camera, nil, DEFAULT_VIEWWINDOW, DEFAULT_ASPECT_RATIO);
+
+  /* Create a world */
+  RwBBox bbox;
+
+  bbox.sup.x = bbox.sup.y = bbox.sup.z = 10000.0f;
+  bbox.inf.x = bbox.inf.y = bbox.inf.z = -10000.0f;
+
+  Scene.world = RpWorldCreate(&bbox);
+  ASSERT(Scene.world != nil);
+  if (!Scene.world) {
+    CameraDestroy(Scene.camera);
+    Scene.camera = nil;
+    return (false);
+  }
+
+  /* Add the camera to the world */
+  RpWorldAddCamera(Scene.world, Scene.camera);
+  LightsCreate(Scene.world);
+
+  CreateDebugFont();
 
 #ifdef LIBRW
 #ifdef PS2_MATFX
-	rw::MatFX::envMapApplyLight = true;
-	rw::MatFX::envMapUseMatColor = true;
-	rw::MatFX::envMapFlipU = true;
+  rw::MatFX::envMapApplyLight = true;
+  rw::MatFX::envMapUseMatColor = true;
+  rw::MatFX::envMapFlipU = true;
 #else
-	rw::MatFX::envMapApplyLight = false;
-	rw::MatFX::envMapUseMatColor = false;
-	rw::MatFX::envMapFlipU = false;
+  rw::MatFX::envMapApplyLight = false;
+  rw::MatFX::envMapUseMatColor = false;
+  rw::MatFX::envMapFlipU = false;
 #endif
-	rw::RGBA envcol = { 64, 64, 64, 255 };
-	rw::MatFX::envMapColor = envcol;
+  rw::RGBA envcol = {64, 64, 64, 255};
+  rw::MatFX::envMapColor = envcol;
 #else
 #ifdef PS2_MATFX
-	ReplaceMatFxCallback();
+  ReplaceMatFxCallback();
 #endif // PS2_MATFX
 #ifdef PS2_ALPHA_TEST
-	ReplaceAtomicPipeCallback();
+  ReplaceAtomicPipeCallback();
 #endif // PS2_ALPHA_TEST
 #endif // LIBRW
 
-	PUSH_MEMID(MEMID_TEXTURES);
-	CFont::Initialise();
-	CHud::Initialise();
-	CPlayerSkin::Initialise();
-	POP_MEMID();
+  PUSH_MEMID(MEMID_TEXTURES);
+  CFont::Initialise();
+  CHud::Initialise();
+  CPlayerSkin::Initialise();
+  POP_MEMID();
 
 #ifdef EXTENDED_PIPELINES
-	CustomPipes::CustomPipeInit();	// need Scene.world for this
+  CustomPipes::CustomPipeInit(); // need Scene.world for this
 #endif
 #ifdef SCREEN_DROPLETS
-	ScreenDroplets::InitDraw();
+  ScreenDroplets::InitDraw();
 #endif
 
-	return (true);
+  return (true);
 }
 
-void CGame::ShutdownRenderWare(void)
-{
+void CGame::ShutdownRenderWare(void) {
 #ifdef SCREEN_DROPLETS
-	ScreenDroplets::Shutdown();
+  ScreenDroplets::Shutdown();
 #endif
 #ifdef EXTENDED_PIPELINES
-	CustomPipes::CustomPipeShutdown();
+  CustomPipes::CustomPipeShutdown();
 #endif
 
-	DestroySplashScreen();
-	CHud::Shutdown();
-	CFont::Shutdown();
-	
-	for ( int32 i = 0; i < NUMPLAYERS; i++ )
-		CWorld::Players[i].DeletePlayerSkin();
+  DestroySplashScreen();
+  CHud::Shutdown();
+  CFont::Shutdown();
 
-	CPlayerSkin::Shutdown();
-	
-	DestroyDebugFont();
-	
-	/* Destroy world */
-	LightsDestroy(Scene.world);
-	RpWorldRemoveCamera(Scene.world, Scene.camera);
-	RpWorldDestroy(Scene.world);
-	
-	/* destroy camera */
-	CameraDestroy(Scene.camera);
-	
-	Scene.world = nil;
-	Scene.camera = nil;
-	
-	CVisibilityPlugins::Shutdown();
-	
+  for (int32 i = 0; i < NUMPLAYERS; i++)
+    CWorld::Players[i].DeletePlayerSkin();
+
+  CPlayerSkin::Shutdown();
+
+  DestroyDebugFont();
+
+  /* Destroy world */
+  LightsDestroy(Scene.world);
+  RpWorldRemoveCamera(Scene.world, Scene.camera);
+  RpWorldDestroy(Scene.world);
+
+  /* destroy camera */
+  CameraDestroy(Scene.camera);
+
+  Scene.world = nil;
+  Scene.camera = nil;
+
+  CVisibilityPlugins::Shutdown();
+
 #ifdef USE_TEXTURE_POOL
-	_TexturePoolsShutdown();
+  _TexturePoolsShutdown();
 #endif
 }
 
-bool CGame::InitialiseOnceAfterRW(void){
-	LoadPhase("rw init");
-	TheText.Load();
-	CTimer::Initialise();
-	CTempColModels::Initialise();
-	mod_HandlingManager.Initialise();
-	CSurfaceTable::Initialise("DATA\\SURFACE.DAT");
-	CPedStats::Initialise();
-	CTimeCycle::Initialise();
+bool CGame::InitialiseOnceAfterRW(void) {
+  LoadPhase("rw init");
+  TheText.Load();
+  CTimer::Initialise();
+  CTempColModels::Initialise();
+  mod_HandlingManager.Initialise();
+  CSurfaceTable::Initialise("DATA\\SURFACE.DAT");
+  CPedStats::Initialise();
+  CTimeCycle::Initialise();
 #ifdef GTA_PS2
-	LoadingScreen("Loading the Game", "Initialising audio", GetRandomSplashScreen());
+  LoadingScreen("Loading the Game", "Initialising audio",
+                GetRandomSplashScreen());
 #endif
-	DMAudio.Initialise();
+  DMAudio.Initialise();
 
 #ifndef GTA_PS2
 #ifdef EXTERNAL_3D_SOUND
-	if ( DMAudio.GetNum3DProvidersAvailable() == 0 )
-		FrontEndMenuManager.m_nPrefsAudio3DProviderIndex = NO_AUDIO_PROVIDER;
+  if (DMAudio.GetNum3DProvidersAvailable() == 0)
+    FrontEndMenuManager.m_nPrefsAudio3DProviderIndex = NO_AUDIO_PROVIDER;
 
-	if ( FrontEndMenuManager.m_nPrefsAudio3DProviderIndex == AUDIO_PROVIDER_NOT_DETERMINED || FrontEndMenuManager.m_nPrefsAudio3DProviderIndex == -2 )
-	{
-		FrontEndMenuManager.m_PrefsSpeakers = 0;
-		FrontEndMenuManager.m_nPrefsAudio3DProviderIndex = DMAudio.AutoDetect3DProviders();
-	}
+  if (FrontEndMenuManager.m_nPrefsAudio3DProviderIndex ==
+          AUDIO_PROVIDER_NOT_DETERMINED ||
+      FrontEndMenuManager.m_nPrefsAudio3DProviderIndex == -2) {
+    FrontEndMenuManager.m_PrefsSpeakers = 0;
+    FrontEndMenuManager.m_nPrefsAudio3DProviderIndex =
+        DMAudio.AutoDetect3DProviders();
+  }
 
-	DMAudio.SetCurrent3DProvider(FrontEndMenuManager.m_nPrefsAudio3DProviderIndex);
-	DMAudio.SetSpeakerConfig(FrontEndMenuManager.m_PrefsSpeakers);
+  DMAudio.SetCurrent3DProvider(
+      FrontEndMenuManager.m_nPrefsAudio3DProviderIndex);
+  DMAudio.SetSpeakerConfig(FrontEndMenuManager.m_PrefsSpeakers);
 #endif
-	DMAudio.SetDynamicAcousticModelingStatus(FrontEndMenuManager.m_PrefsDMA);
-	DMAudio.SetMusicMasterVolume(FrontEndMenuManager.m_PrefsMusicVolume);
-	DMAudio.SetEffectsMasterVolume(FrontEndMenuManager.m_PrefsSfxVolume);
-	DMAudio.SetEffectsFadeVol(127);
-	DMAudio.SetMusicFadeVol(127);
+  DMAudio.SetDynamicAcousticModelingStatus(FrontEndMenuManager.m_PrefsDMA);
+  DMAudio.SetMusicMasterVolume(FrontEndMenuManager.m_PrefsMusicVolume);
+  DMAudio.SetEffectsMasterVolume(FrontEndMenuManager.m_PrefsSfxVolume);
+  DMAudio.SetEffectsFadeVol(127);
+  DMAudio.SetMusicFadeVol(127);
 #endif
-	LoadPhase("text and audio");
+  LoadPhase("text and audio");
 
-	// The script system comes up with the game, not with the world: the Lua
-	// state and the system entries are ready before the new game menu, so a
-	// script can hook the start of the game instead of being loaded after it.
-	CScriptManager::Load();
-	LoadPhase("lua");
-	return true;
+  // The script system comes up with the game, not with the world: the Lua
+  // state and the system entries are ready before the new game menu, so a
+  // script can hook the start of the game instead of being loaded after it.
+  CScriptManager::Load();
+  LoadPhase("lua");
+  return true;
 }
 
-void
-CGame::FinalShutdown(void)
-{	
-	CTxdStore::Shutdown();
-	CPedStats::Shutdown();
-	CdStreamShutdown();
+void CGame::FinalShutdown(void) {
+  CTxdStore::Shutdown();
+  CPedStats::Shutdown();
+  CdStreamShutdown();
 }
 
-bool CGame::Initialise(const char* datFile)
-{
-	ResetLoadingScreenBar();
-	strcpy(aDatFile, datFile);
-
+bool CGame::Initialise(const char *datFile) {
+  ResetLoadingScreenBar();
+  strcpy(aDatFile, datFile);
 
 #ifdef GTA_PS2
-	// TODO: upload VU0 collision code here
+  // TODO: upload VU0 collision code here
 #endif
 
-	CPools::Initialise();
+  CPools::Initialise();
 
 #ifndef GTA_PS2
 #ifdef PED_CAR_DENSITY_SLIDERS
-	// Load density values from gta3.ini only if our reVC.ini have them 0.6f
-	if (CIniFile::PedNumberMultiplier == 0.6f && CIniFile::CarNumberMultiplier == 0.6f)
+  // Load density values from gta3.ini only if our reVC.ini have them 0.6f
+  if (CIniFile::PedNumberMultiplier == 0.6f &&
+      CIniFile::CarNumberMultiplier == 0.6f)
 #endif
-		CIniFile::LoadIniFile();
+    CIniFile::LoadIniFile();
 #endif
 #ifdef USE_TEXTURE_POOL
-	_TexturePoolsUnknown(false);
+  _TexturePoolsUnknown(false);
 #endif
-	currLevel = LEVEL_BEACH;
-	currArea = AREA_MAIN_MAP;
+  currLevel = LEVEL_BEACH;
+  currArea = AREA_MAIN_MAP;
 
-	PUSH_MEMID(MEMID_TEXTURES);
-	LoadingScreen("Loading the Game", "Loading generic textures", GetRandomSplashScreen());
-	gameTxdSlot = CTxdStore::AddTxdSlot("generic");
-	CTxdStore::Create(gameTxdSlot);
-	CTxdStore::AddRef(gameTxdSlot);
+  PUSH_MEMID(MEMID_TEXTURES);
+  LoadingScreen("Loading the Game", "Loading generic textures",
+                GetRandomSplashScreen());
+  gameTxdSlot = CTxdStore::AddTxdSlot("generic");
+  CTxdStore::Create(gameTxdSlot);
+  CTxdStore::AddRef(gameTxdSlot);
 
 #ifdef EXTENDED_PIPELINES
-	// for generic fallback
-	CustomPipes::SetTxdFindCallback();
+  // for generic fallback
+  CustomPipes::SetTxdFindCallback();
 #endif
 
-	LoadingScreen("Loading the Game", "Loading particles", nil);
-	int particleTxdSlot = CTxdStore::AddTxdSlot("particle");
-	CTxdStore::LoadTxd(particleTxdSlot, "MODELS/PARTICLE.TXD");
-	CTxdStore::AddRef(particleTxdSlot);
-	CTxdStore::SetCurrentTxd(gameTxdSlot);
-	LoadingScreen("Loading the Game", "Setup game variables", nil);
-	POP_MEMID();
+  LoadingScreen("Loading the Game", "Loading particles", nil);
+  int particleTxdSlot = CTxdStore::AddTxdSlot("particle");
+  CTxdStore::LoadTxd(particleTxdSlot, "MODELS/PARTICLE.TXD");
+  CTxdStore::AddRef(particleTxdSlot);
+  CTxdStore::SetCurrentTxd(gameTxdSlot);
+  LoadingScreen("Loading the Game", "Setup game variables", nil);
+  POP_MEMID();
 
-	LoadPhase("boot");
+  LoadPhase("boot");
 
 #ifdef GTA_PS2
-	CDma::SyncChannel(0, true);
+  CDma::SyncChannel(0, true);
 #endif
 
-	CGameLogic::InitAtStartOfGame();
-	CReferences::Init();
-	TheCamera.Init();
-	TheCamera.SetRwCamera(Scene.camera);
-	CDebug::DebugInitTextBuffer();
-	ThePaths.Init();
-	ThePaths.AllocatePathFindInfoMem(4500);
-	CScriptPaths::Init();
-	CWeather::Init();
-	CCullZones::Init();
-	COcclusion::Init();
-	CCollision::Init();
-	CSetPieces::Init();
-	CTheZones::Init();
-	CUserDisplay::Init();
-	CMessages::Init();
-	CMessages::ClearAllMessagesDisplayedByGame();
-	CRecordDataForGame::Init();
-	CRestart::Initialise();
+  CGameLogic::InitAtStartOfGame();
+  CReferences::Init();
+  TheCamera.Init();
+  TheCamera.SetRwCamera(Scene.camera);
+  CDebug::DebugInitTextBuffer();
+  ThePaths.Init();
+  ThePaths.AllocatePathFindInfoMem(4500);
+  CScriptPaths::Init();
+  CWeather::Init();
+  CCullZones::Init();
+  COcclusion::Init();
+  CCollision::Init();
+  CSetPieces::Init();
+  CTheZones::Init();
+  CUserDisplay::Init();
+  CMessages::Init();
+  CMessages::ClearAllMessagesDisplayedByGame();
+  CRecordDataForGame::Init();
+  CRestart::Initialise();
 
-	LoadPhase("subsystems");
+  LoadPhase("subsystems");
 
-	PUSH_MEMID(MEMID_WORLD);
-	CWorld::Initialise();
-	POP_MEMID();
+  PUSH_MEMID(MEMID_WORLD);
+  CWorld::Initialise();
+  POP_MEMID();
 
-	LoadPhase("world");
+  LoadPhase("world");
 
-	PUSH_MEMID(MEMID_TEXTURES);
-	CParticle::Initialise();
-	POP_MEMID();
+  PUSH_MEMID(MEMID_TEXTURES);
+  CParticle::Initialise();
+  POP_MEMID();
 
-	PUSH_MEMID(MEMID_ANIMATION);
-	CAnimManager::Initialise();
-	CCutsceneMgr::Initialise();
-	POP_MEMID();
+  PUSH_MEMID(MEMID_ANIMATION);
+  CAnimManager::Initialise();
+  CCutsceneMgr::Initialise();
+  POP_MEMID();
 
-	PUSH_MEMID(MEMID_CARS);
-	CCarCtrl::Init();
-	POP_MEMID();
+  PUSH_MEMID(MEMID_CARS);
+  CCarCtrl::Init();
+  POP_MEMID();
 
-	PUSH_MEMID(MEMID_DEF_MODELS);
-	InitModelIndices();
-	CModelInfo::Initialise();
-	CPickups::Init();
-	CTheCarGenerators::Init();
+  PUSH_MEMID(MEMID_DEF_MODELS);
+  InitModelIndices();
+  CModelInfo::Initialise();
+  CPickups::Init();
+  CTheCarGenerators::Init();
 
-	CdStreamAddImage("MODELS\\GTA3.IMG");
-	CModLoader::AddImages();
+  CdStreamAddImage("MODELS\\GTA3.IMG");
+  CModLoader::AddImages();
 
-	LoadPhase("models");
+  LoadPhase("models");
 
-	CFileLoader::LoadLevel("DATA\\DEFAULT.DAT");
-	LoadPhase("default.dat");
-	CFileLoader::LoadLevel(datFile);
-	LoadPhase("gta_vc.dat");
+  CFileLoader::LoadLevel("DATA\\DEFAULT.DAT");
+  LoadPhase("default.dat");
+  CFileLoader::LoadLevel(datFile);
+  LoadPhase("gta_vc.dat");
 
-	LoadingScreen("Loading the Game", "Add Particles", nil);
-	CWorld::AddParticles();
-	CVehicleModelInfo::LoadVehicleColours();
-	CVehicleModelInfo::LoadEnvironmentMaps();
-	CTheZones::PostZoneCreation();
-	POP_MEMID();
+  LoadingScreen("Loading the Game", "Add Particles", nil);
+  CWorld::AddParticles();
+  CVehicleModelInfo::LoadVehicleColours();
+  CVehicleModelInfo::LoadEnvironmentMaps();
+  CTheZones::PostZoneCreation();
+  POP_MEMID();
 
-	LoadingScreen("Loading the Game", "Setup paths", nil);
-	ThePaths.PreparePathData();
-	LoadPhase("paths");
-	for (int i = 0; i < NUMPLAYERS; i++)
-		CWorld::Players[i].Clear();
-	CWorld::Players[0].LoadPlayerSkin();
-	TestModelIndices();
+  LoadingScreen("Loading the Game", "Setup paths", nil);
+  ThePaths.PreparePathData();
+  LoadPhase("paths");
+  for (int i = 0; i < NUMPLAYERS; i++)
+    CWorld::Players[i].Clear();
+  CWorld::Players[0].LoadPlayerSkin();
+  TestModelIndices();
 
-	LoadingScreen("Loading the Game", "Setup water", nil);
-	CWaterLevel::Initialise();
-	LoadPhase("water");
-	TheConsole.Init();
-	CDraw::SetFOV(120.0f);
-	CDraw::ms_fLODDistance = 500.0f;
+  LoadingScreen("Loading the Game", "Setup water", nil);
+  CWaterLevel::Initialise();
+  LoadPhase("water");
+  TheConsole.Init();
+  CDraw::SetFOV(120.0f);
+  CDraw::ms_fLODDistance = 500.0f;
 
-	LoadingScreen("Loading the Game", "Setup streaming", nil);
-	CStreaming::LoadInitialVehicles();
-	CStreaming::LoadInitialPeds();
-	CStreaming::RequestBigBuildings(LEVEL_GENERIC);
-	CStreaming::LoadAllRequestedModels(false);
-	LoadPhase("big buildings");
-	CStreaming::RemoveIslandsNotUsed(currLevel);
-	printf("Streaming uses %zuK of its memory", CStreaming::ms_memoryUsed / 1024); // original modifier was %d
+  LoadingScreen("Loading the Game", "Setup streaming", nil);
+  CStreaming::LoadInitialVehicles();
+  CStreaming::LoadInitialPeds();
+  CStreaming::RequestBigBuildings(LEVEL_GENERIC);
+  CStreaming::LoadAllRequestedModels(false);
+  LoadPhase("big buildings");
+  CStreaming::RemoveIslandsNotUsed(currLevel);
+  printf("Streaming uses %zuK of its memory",
+         CStreaming::ms_memoryUsed / 1024); // original modifier was %d
 
-	LoadingScreen("Loading the Game", "Load animations", GetRandomSplashScreen());
-	PUSH_MEMID(MEMID_ANIMATION);
-	CAnimManager::LoadAnimFiles();
-	POP_MEMID();
-	LoadPhase("anims");
+  LoadingScreen("Loading the Game", "Load animations", GetRandomSplashScreen());
+  PUSH_MEMID(MEMID_ANIMATION);
+  CAnimManager::LoadAnimFiles();
+  POP_MEMID();
+  LoadPhase("anims");
 
-	CStreaming::LoadInitialWeapons();
-	CStreaming::LoadAllRequestedModels(0);
-	LoadPhase("weapons");
-	CPed::Initialise();
-	CRouteNode::Initialise();
-	CEventList::Initialise();
+  CStreaming::LoadInitialWeapons();
+  CStreaming::LoadAllRequestedModels(0);
+  LoadPhase("weapons");
+  CPed::Initialise();
+  CRouteNode::Initialise();
+  CEventList::Initialise();
 #ifdef SCREEN_DROPLETS
-	ScreenDroplets::Initialise();
+  ScreenDroplets::Initialise();
 #endif
-	LoadingScreen("Loading the Game", "Find big buildings", nil);
-	CRenderer::Init();
+  LoadingScreen("Loading the Game", "Find big buildings", nil);
+  CRenderer::Init();
 
-	LoadingScreen("Loading the Game", "Setup game variables", nil);
-	CRadar::Initialise();
-	CRadar::LoadTextures();
-	CWeapon::InitialiseWeapons();
+  LoadingScreen("Loading the Game", "Setup game variables", nil);
+  CRadar::Initialise();
+  CRadar::LoadTextures();
+  CWeapon::InitialiseWeapons();
 
-	LoadingScreen("Loading the Game", "Setup traffic lights", nil);
-	CTrafficLights::ScanForLightsOnMap();
-	CRoadBlocks::Init();
+  LoadingScreen("Loading the Game", "Setup traffic lights", nil);
+  CTrafficLights::ScanForLightsOnMap();
+  CRoadBlocks::Init();
 
-	LoadingScreen("Loading the Game", "Setup game variables", nil);
-	CPopulation::Initialise();
-	CWorld::PlayerInFocus = 0;
-	CCoronas::Init();
-	CShadows::Init();
-	CWeaponEffects::Init();
-	CSkidmarks::Init();
-	CAntennas::Init();
-	CGlass::Init();
-	gPhoneInfo.Initialise();
+  LoadingScreen("Loading the Game", "Setup game variables", nil);
+  CPopulation::Initialise();
+  CWorld::PlayerInFocus = 0;
+  CCoronas::Init();
+  CShadows::Init();
+  CWeaponEffects::Init();
+  CSkidmarks::Init();
+  CAntennas::Init();
+  CGlass::Init();
+  gPhoneInfo.Initialise();
 #ifdef GTA_SCENE_EDIT
-	CSceneEdit::Initialise();
+  CSceneEdit::Initialise();
 #endif
 
-	LoadingScreen("Loading the Game", "Load scripts", nil);
-	PUSH_MEMID(MEMID_SCRIPT);
-	CTheScripts::Init();
-	CGangs::Initialise();
-	POP_MEMID();
-	LoadPhase("scripts");
+  LoadingScreen("Loading the Game", "Load scripts", nil);
+  PUSH_MEMID(MEMID_SCRIPT);
+  CTheScripts::Init();
+  CGangs::Initialise();
+  POP_MEMID();
+  LoadPhase("scripts");
 
-	LoadingScreen("Loading the Game", "Setup game variables", nil);
-	CClock::Initialise(1000);
-	CHeli::InitHelis();
-	CCranes::InitCranes();
-	CMovingThings::Init();
-	CDarkel::Init();
-	CStats::Init();
-	CPacManPickups::Init();
-	CRubbish::Init();
-	CClouds::Init();
-	CSpecialFX::Init();
-	CRopes::Init();
-	CWaterCannons::Init();
-	CBridge::Init();
-	CGarages::Init();
+  LoadingScreen("Loading the Game", "Setup game variables", nil);
+  CClock::Initialise(1000);
+  CHeli::InitHelis();
+  CCranes::InitCranes();
+  CMovingThings::Init();
+  CDarkel::Init();
+  CStats::Init();
+  CPacManPickups::Init();
+  CRubbish::Init();
+  CClouds::Init();
+  CSpecialFX::Init();
+  CRopes::Init();
+  CWaterCannons::Init();
+  CBridge::Init();
+  CGarages::Init();
 
-	LoadingScreen("Loading the Game", "Position dynamic objects", nil);
-	LoadingScreen("Loading the Game", "Initialise vehicle paths", nil);
+  LoadingScreen("Loading the Game", "Position dynamic objects", nil);
+  LoadingScreen("Loading the Game", "Initialise vehicle paths", nil);
 
-	CTrain::InitTrains();
-	CPlane::InitPlanes();
-	CCredits::Init();
-	CRecordDataForChase::Init();
-	CReplay::Init();
+  CTrain::InitTrains();
+  CPlane::InitPlanes();
+  CCredits::Init();
+  CRecordDataForChase::Init();
+  CReplay::Init();
 
-	LoadingScreen("Loading the Game", "Start script", nil);
+  LoadingScreen("Loading the Game", "Start script", nil);
 #ifdef PS2_MENU
-	if ( !TheMemoryCard.m_bWantToLoad )
+  if (!TheMemoryCard.m_bWantToLoad)
 #endif
-	{
-		// The scripts take the slot the byte code had: the world is about to be
-		// ready, so this is where the story starts. CTheScripts::Process is
-		// still driven every frame for the things the engine keeps there
-		// (spheres, mission clean up, the text lines).
-		CScriptManager::BeginGame();
-		CTheScripts::Process();
-		// The camera follows the player, and the story is what puts one in the
-		// world (main.scm did it in its first lines). A story that has not got
-		// that far yet must not bring the null down here; the camera runs every
-		// frame after this one anyway.
-		if(FindPlayerPed() != nil)
-			TheCamera.Process();
-	}
-	LoadPhase("start script");
+  {
+    // The scripts take the slot the byte code had: the world is about to be
+    // ready, so this is where the story starts. CTheScripts::Process is
+    // still driven every frame for the things the engine keeps there
+    // (spheres, mission clean up, the text lines).
+    CScriptManager::BeginGame();
+    CTheScripts::Process();
+    // The camera follows the player, and the story is what puts one in the
+    // world (main.scm did it in its first lines). A story that has not got
+    // that far yet must not bring the null down here; the camera runs every
+    // frame after this one anyway.
+    if (FindPlayerPed() != nil)
+      TheCamera.Process();
+  }
+  LoadPhase("start script");
 
-	LoadingScreen("Loading the Game", "Load scene", nil);
-	CCollision::ms_collisionInMemory = currLevel;
-	LoadPhase("game variables");
-	for (int i = 0; i < MAX_PADS; i++)
-		CPad::GetPad(i)->Clear(true);
+  LoadingScreen("Loading the Game", "Load scene", nil);
+  CCollision::ms_collisionInMemory = currLevel;
+  LoadPhase("game variables");
+  for (int i = 0; i < MAX_PADS; i++)
+    CPad::GetPad(i)->Clear(true);
 #ifdef USE_TEXTURE_POOL
-	_TexturePoolsUnknown(true);
+  _TexturePoolsUnknown(true);
 #endif
 
 #ifndef MASTER
-	PlayerCoords = FindPlayerCoors();
-	VarConsole.Add("X PLAYER COORD", &PlayerCoords.x, 10.0f, -10000.0f, 10000.0f, true);
-	VarConsole.Add("Y PLAYER COORD", &PlayerCoords.y, 10.0f, -10000.0f, 10000.0f, true);
-	VarConsole.Add("Z PLAYER COORD", &PlayerCoords.z, 10.0f, -10000.0f, 10000.0f, true);
-	VarConsole.Add("UPDATE PLAYER COORD", &VarUpdatePlayerCoords, true);
+  PlayerCoords = FindPlayerCoors();
+  VarConsole.Add("X PLAYER COORD", &PlayerCoords.x, 10.0f, -10000.0f, 10000.0f,
+                 true);
+  VarConsole.Add("Y PLAYER COORD", &PlayerCoords.y, 10.0f, -10000.0f, 10000.0f,
+                 true);
+  VarConsole.Add("Z PLAYER COORD", &PlayerCoords.z, 10.0f, -10000.0f, 10000.0f,
+                 true);
+  VarConsole.Add("UPDATE PLAYER COORD", &VarUpdatePlayerCoords, true);
 #endif
 
+  // The Lua scripts are already up: the state and the system entries are
+  // started as soon as the game opens (InitialiseOnceAfterRW), and the story
+  // itself started with the "Start script" step above.
 
-	// The Lua scripts are already up: the state and the system entries are
-	// started as soon as the game opens (InitialiseOnceAfterRW), and the story
-	// itself started with the "Start script" step above.
-
-	DMAudio.SetStartingTrackPositions(TRUE);
-	DMAudio.ChangeMusicMode(MUSICMODE_GAME);
-	LoadPhase("done");
-	return true;
+  DMAudio.SetStartingTrackPositions(TRUE);
+  DMAudio.ChangeMusicMode(MUSICMODE_GAME);
+  LoadPhase("done");
+  return true;
 }
 
-bool CGame::ShutDown(void)
-{
+bool CGame::ShutDown(void) {
 #ifdef USE_TEXTURE_POOL
-	_TexturePoolsUnknown(false);
+  _TexturePoolsUnknown(false);
 #endif
-	CReplay::FinishPlayback();
-	CReplay::EmptyReplayBuffer();
-	CPlane::Shutdown();
-	CTrain::Shutdown();
-	CScriptPaths::Shutdown();
-	CWaterCreatures::RemoveAll();
-	CSpecialFX::Shutdown();
-	CGarages::Shutdown();
-	CMovingThings::Shutdown();
-	gPhoneInfo.Shutdown();
-	CWeapon::ShutdownWeapons();
-	CPedType::Shutdown();
-	
-	for (int32 i = 0; i < NUMPLAYERS; i++)
-	{
-		if ( CWorld::Players[i].m_pPed )
-		{
-			CWorld::Remove(CWorld::Players[i].m_pPed);
-			delete CWorld::Players[i].m_pPed;
-			CWorld::Players[i].m_pPed = nil;
-		}
-		
-		CWorld::Players[i].Clear();
-	}
-	
-	CRenderer::Shutdown();
-	CWorld::ShutDown();
-	DMAudio.DestroyAllGameCreatedEntities();
-	CModelInfo::ShutDown();
-	CAnimManager::Shutdown();
-	CCutsceneMgr::Shutdown();
-	CVehicleModelInfo::DeleteVehicleColourTextures();
-	CVehicleModelInfo::ShutdownEnvironmentMaps();
-	CRadar::Shutdown();
-	CStreaming::Shutdown();
-	CTxdStore::GameShutdown();
-	CCollision::Shutdown();
-	CWaterLevel::Shutdown();
-	CRubbish::Shutdown();
-	CClouds::Shutdown();
-	CShadows::Shutdown();
-	CCoronas::Shutdown();
-	CSkidmarks::Shutdown();
-	CWeaponEffects::Shutdown();
-	CParticle::Shutdown();
-	CPools::ShutDown();
-	CHud::ReInitialise();
-	CTxdStore::RemoveTxdSlot(gameTxdSlot);
-	CMBlur::MotionBlurClose();
-	CdStreamRemoveImages();
+  CReplay::FinishPlayback();
+  CReplay::EmptyReplayBuffer();
+  CPlane::Shutdown();
+  CTrain::Shutdown();
+  CScriptPaths::Shutdown();
+  CWaterCreatures::RemoveAll();
+  CSpecialFX::Shutdown();
+  CGarages::Shutdown();
+  CMovingThings::Shutdown();
+  gPhoneInfo.Shutdown();
+  CWeapon::ShutdownWeapons();
+  CPedType::Shutdown();
+
+  for (int32 i = 0; i < NUMPLAYERS; i++) {
+    if (CWorld::Players[i].m_pPed) {
+      CWorld::Remove(CWorld::Players[i].m_pPed);
+      delete CWorld::Players[i].m_pPed;
+      CWorld::Players[i].m_pPed = nil;
+    }
+
+    CWorld::Players[i].Clear();
+  }
+
+  CRenderer::Shutdown();
+  CWorld::ShutDown();
+  DMAudio.DestroyAllGameCreatedEntities();
+  CModelInfo::ShutDown();
+  CAnimManager::Shutdown();
+  CCutsceneMgr::Shutdown();
+  CVehicleModelInfo::DeleteVehicleColourTextures();
+  CVehicleModelInfo::ShutdownEnvironmentMaps();
+  CRadar::Shutdown();
+  CStreaming::Shutdown();
+  CTxdStore::GameShutdown();
+  CCollision::Shutdown();
+  CWaterLevel::Shutdown();
+  CRubbish::Shutdown();
+  CClouds::Shutdown();
+  CShadows::Shutdown();
+  CCoronas::Shutdown();
+  CSkidmarks::Shutdown();
+  CWeaponEffects::Shutdown();
+  CParticle::Shutdown();
+  CPools::ShutDown();
+  CHud::ReInitialise();
+  CTxdStore::RemoveTxdSlot(gameTxdSlot);
+  CMBlur::MotionBlurClose();
+  CdStreamRemoveImages();
 #ifdef USE_TEXTURE_POOL
-	_TexturePoolsFinalShutdown();
+  _TexturePoolsFinalShutdown();
 #endif
-	return true;
+  return true;
 }
 
-void CGame::ReInitGameObjectVariables(void)
-{
-	LoadPhase("reinit start");
-	CGameLogic::InitAtStartOfGame();
+void CGame::ReInitGameObjectVariables(void) {
+  LoadPhase("reinit start");
+  CGameLogic::InitAtStartOfGame();
 #ifdef PS2_MENU
-	if ( !TheMemoryCard.m_bWantToLoad )
+  if (!TheMemoryCard.m_bWantToLoad)
 #endif
-	{
-		TheCamera.Init();
-		TheCamera.SetRwCamera(Scene.camera);
-	}
-	CDebug::DebugInitTextBuffer();
-	CWeather::Init();
-	CUserDisplay::Init();
-	CMessages::Init();
-	CRestart::Initialise();
-	CWorld::bDoingCarCollisions = false;
-	CHud::ReInitialise();
-	CRadar::Initialise();
-	CCarCtrl::ReInit();
-	CTimeCycle::Initialise();
-	CDraw::SetFOV(120.0f);
-	CDraw::ms_fLODDistance = 500.0f;
-	CStreaming::RequestBigBuildings(LEVEL_GENERIC);
-	CStreaming::RemoveIslandsNotUsed(LEVEL_BEACH);
-	CStreaming::RemoveIslandsNotUsed(LEVEL_MAINLAND);
-	CStreaming::LoadAllRequestedModels(false);
-	LoadPhase("reinit stream");
-	currArea = AREA_MAIN_MAP;
-	CPed::Initialise();
-	CEventList::Initialise();
+  {
+    TheCamera.Init();
+    TheCamera.SetRwCamera(Scene.camera);
+  }
+  CDebug::DebugInitTextBuffer();
+  CWeather::Init();
+  CUserDisplay::Init();
+  CMessages::Init();
+  CRestart::Initialise();
+  CWorld::bDoingCarCollisions = false;
+  CHud::ReInitialise();
+  CRadar::Initialise();
+  CCarCtrl::ReInit();
+  CTimeCycle::Initialise();
+  CDraw::SetFOV(120.0f);
+  CDraw::ms_fLODDistance = 500.0f;
+  CStreaming::RequestBigBuildings(LEVEL_GENERIC);
+  CStreaming::RemoveIslandsNotUsed(LEVEL_BEACH);
+  CStreaming::RemoveIslandsNotUsed(LEVEL_MAINLAND);
+  CStreaming::LoadAllRequestedModels(false);
+  LoadPhase("reinit stream");
+  currArea = AREA_MAIN_MAP;
+  CPed::Initialise();
+  CEventList::Initialise();
 #ifdef SCREEN_DROPLETS
-	ScreenDroplets::Initialise();
+  ScreenDroplets::Initialise();
 #endif
-	CWeapon::InitialiseWeapons();
-	CPopulation::Initialise();
-	
-	for (int i = 0; i < NUMPLAYERS; i++)
-		CWorld::Players[i].Clear();
-	
-	CWorld::PlayerInFocus = 0;
-	CAntennas::Init();
-	CGlass::Init();
-	gPhoneInfo.Initialise();
+  CWeapon::InitialiseWeapons();
+  CPopulation::Initialise();
 
-	PUSH_MEMID(MEMID_SCRIPT);
-	CTheScripts::Init();
-	CGangs::Initialise();
-	POP_MEMID();
-	LoadPhase("reinit script");
+  for (int i = 0; i < NUMPLAYERS; i++)
+    CWorld::Players[i].Clear();
 
-	CTimer::Initialise();
-	CClock::Initialise(1000);
-	CTheCarGenerators::Init();
-	CHeli::InitHelis();
-	CMovingThings::Init();
-	CDarkel::Init();
-	CStats::Init();
-	CPickups::Init();
-	CPacManPickups::Init();
-	CGarages::Init();
-	CSpecialFX::Init();
-	CRopes::Init();
-	CWaterCannons::Init();
-	CScriptPaths::Init();
-	CParticle::ReloadConfig();
+  CWorld::PlayerInFocus = 0;
+  CAntennas::Init();
+  CGlass::Init();
+  gPhoneInfo.Initialise();
+
+  PUSH_MEMID(MEMID_SCRIPT);
+  CTheScripts::Init();
+  CGangs::Initialise();
+  POP_MEMID();
+  LoadPhase("reinit script");
+
+  CTimer::Initialise();
+  CClock::Initialise(1000);
+  CTheCarGenerators::Init();
+  CHeli::InitHelis();
+  CMovingThings::Init();
+  CDarkel::Init();
+  CStats::Init();
+  CPickups::Init();
+  CPacManPickups::Init();
+  CGarages::Init();
+  CSpecialFX::Init();
+  CRopes::Init();
+  CWaterCannons::Init();
+  CScriptPaths::Init();
+  CParticle::ReloadConfig();
 
 #ifdef PS2_MENU
-	if ( !TheMemoryCard.m_bWantToLoad )
+  if (!TheMemoryCard.m_bWantToLoad)
 #else
-	if ( !FrontEndMenuManager.m_bWantToLoad )
+  if (!FrontEndMenuManager.m_bWantToLoad)
 #endif
-	{
-		CCranes::InitCranes();
-		CTheScripts::Process();
-		TheCamera.Process();
-		CTrain::InitTrains();
-		CPlane::InitPlanes();
-	}
-	
-	for (int32 i = 0; i < MAX_PADS; i++)
-		CPad::GetPad(i)->Clear(true);
-	LoadPhase("reinit done");
+  {
+    CCranes::InitCranes();
+    CTheScripts::Process();
+    TheCamera.Process();
+    CTrain::InitTrains();
+    CPlane::InitPlanes();
+  }
+
+  for (int32 i = 0; i < MAX_PADS; i++)
+    CPad::GetPad(i)->Clear(true);
+  LoadPhase("reinit done");
 }
 
-void CGame::ReloadIPLs(void)
-{
-	// Empty and unused
+void CGame::ReloadIPLs(void) {
+  // Empty and unused
 }
 
-void CGame::ShutDownForRestart(void)
-{
+void CGame::ShutDownForRestart(void) {
 #ifdef USE_TEXTURE_POOL
-	_TexturePoolsUnknown(false);
+  _TexturePoolsUnknown(false);
 #endif
-	CReplay::FinishPlayback();
-	CReplay::EmptyReplayBuffer();
-	DMAudio.DestroyAllGameCreatedEntities();
-	CMovingThings::Shutdown();
-	
-	for (int i = 0; i < NUMPLAYERS; i++)
-		CWorld::Players[i].Clear();
+  CReplay::FinishPlayback();
+  CReplay::EmptyReplayBuffer();
+  DMAudio.DestroyAllGameCreatedEntities();
+  CMovingThings::Shutdown();
 
-	CGarages::SetAllDoorsBackToOriginalHeight();
-	CTheScripts::UndoBuildingSwaps();
-	CTheScripts::UndoEntityInvisibilitySettings();
-	CWorld::ClearForRestart();
-	CGameLogic::ClearShortCut();
-	CTimer::Shutdown();
-	CStreaming::ReInit();
-	CRadar::RemoveRadarSections();
-	FrontEndMenuManager.UnloadTextures();
-	CParticleObject::RemoveAllExpireableParticleObjects();
-	CWaterCreatures::RemoveAll(); 
-	CSetPieces::Init();
-	CPedType::Shutdown();
-	CSpecialFX::Shutdown();
+  for (int i = 0; i < NUMPLAYERS; i++)
+    CWorld::Players[i].Clear();
+
+  CGarages::SetAllDoorsBackToOriginalHeight();
+  CTheScripts::UndoBuildingSwaps();
+  CTheScripts::UndoEntityInvisibilitySettings();
+  CWorld::ClearForRestart();
+  CGameLogic::ClearShortCut();
+  CTimer::Shutdown();
+  CStreaming::ReInit();
+  CRadar::RemoveRadarSections();
+  FrontEndMenuManager.UnloadTextures();
+  CParticleObject::RemoveAllExpireableParticleObjects();
+  CWaterCreatures::RemoveAll();
+  CSetPieces::Init();
+  CPedType::Shutdown();
+  CSpecialFX::Shutdown();
 }
 
-void CGame::InitialiseWhenRestarting(void)
-{
-	CRect rect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
-	CRGBA color(255, 255, 255, 255);
-	
-	CTimer::Initialise();
-	CSprite2d::SetRecipNearClip();
+void CGame::InitialiseWhenRestarting(void) {
+  CRect rect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
+  CRGBA color(255, 255, 255, 255);
 
-	if (b_FoundRecentSavedGameWantToLoad || FrontEndMenuManager.m_bWantToLoad)
-	{
-		LoadSplash("splash1");
+  CTimer::Initialise();
+  CSprite2d::SetRecipNearClip();
+
+  if (b_FoundRecentSavedGameWantToLoad || FrontEndMenuManager.m_bWantToLoad) {
+    LoadSplash("splash1");
 #ifndef XBOX_MESSAGE_SCREEN
-		if (FrontEndMenuManager.m_bWantToLoad)
-			FrontEndMenuManager.MessageScreen("FELD_WR", true);
+    if (FrontEndMenuManager.m_bWantToLoad)
+      FrontEndMenuManager.MessageScreen("FELD_WR", true);
 #endif
-	}
+  }
 
-	b_FoundRecentSavedGameWantToLoad = false;
-	
-	TheCamera.Init();
-	
-	ReInitGameObjectVariables();
-	
-	// A load no longer puts the world back in place here: a save holds the state
-	// the scripts keep, and it is read once the story has made a player to put
-	// it back into (ReadDeferredSaveLoad). The radio is not in a save, so it
-	// starts where a new game leaves it.
-	InitRadioStationPositionList();
-	
-	CTimer::Update();
-	
-	DMAudio.ChangeMusicMode(MUSICMODE_GAME);
+  b_FoundRecentSavedGameWantToLoad = false;
+
+  TheCamera.Init();
+
+  ReInitGameObjectVariables();
+
+  // A load no longer puts the world back in place here: a save holds the state
+  // the scripts keep, and it is read once the story has made a player to put
+  // it back into (ReadDeferredSaveLoad). The radio is not in a save, so it
+  // starts where a new game leaves it.
+  InitRadioStationPositionList();
+
+  CTimer::Update();
+
+  DMAudio.ChangeMusicMode(MUSICMODE_GAME);
 #ifdef USE_TEXTURE_POOL
-	_TexturePoolsUnknown(true);
+  _TexturePoolsUnknown(true);
 #endif
 }
 
-void CGame::Process(void) 
-{
-	// A load of a Lua save is read here, not while the game was being built:
-	// the save holds the player's position, and it can only be put back into a
-	// world that has a player. Nothing happens until the story makes one.
-	ReadDeferredSaveLoad();
+void CGame::Process(void) {
+  // A load of a Lua save is read here, not while the game was being built:
+  // the save holds the player's position, and it can only be put back into a
+  // world that has a player. Nothing happens until the story makes one.
+  ReadDeferredSaveLoad();
 
-	CModLoader::PollReload();
-	CModLoader::ProcessMapReload();
+  CModLoader::PollReload();
+  CModLoader::ProcessMapReload();
 
-	CPad::UpdatePads();
+  CPad::UpdatePads();
 #ifdef USE_CUSTOM_ALLOCATOR
-	ProcessTidyUpMemory();
+  ProcessTidyUpMemory();
 #endif
 #ifdef DEBUGMENU
-	DebugMenuProcess();
+  DebugMenuProcess();
 #endif
-	CCutsceneMgr::Update();
+  CCutsceneMgr::Update();
 
-	if (!CCutsceneMgr::IsCutsceneProcessing() && !CTimer::GetIsCodePaused())
-		FrontEndMenuManager.Process();
+  if (!CCutsceneMgr::IsCutsceneProcessing() && !CTimer::GetIsCodePaused())
+    FrontEndMenuManager.Process();
 
-	CTheZones::Update();
+  CTheZones::Update();
 #ifdef SECUROM
-	if (CTimer::GetTimeInMilliseconds() >= (35 * 60 * 1000) && gameProcessPirateCheck == 0){
-		// if game not pirated
-		// gameProcessPirateCheck = 1;
-		// else
-		gameProcessPirateCheck = 2;
-	}
+  if (CTimer::GetTimeInMilliseconds() >= (35 * 60 * 1000) &&
+      gameProcessPirateCheck == 0) {
+    // if game not pirated
+    // gameProcessPirateCheck = 1;
+    // else
+    gameProcessPirateCheck = 2;
+  }
 #endif
-	uint32 startTime = CTimer::GetCurrentTimeInCycles() / CTimer::GetCyclesPerMillisecond();
-	CStreaming::Update();
-	uint32 processTime = CTimer::GetCurrentTimeInCycles() / CTimer::GetCyclesPerMillisecond() - startTime;
-	CWindModifiers::Number = 0;
-	if (!CTimer::GetIsPaused())
-	{
+  uint32 startTime =
+      CTimer::GetCurrentTimeInCycles() / CTimer::GetCyclesPerMillisecond();
+  CStreaming::Update();
+  uint32 processTime =
+      CTimer::GetCurrentTimeInCycles() / CTimer::GetCyclesPerMillisecond() -
+      startTime;
+  CWindModifiers::Number = 0;
+  if (!CTimer::GetIsPaused()) {
 #ifndef MASTER
-		if (VarUpdatePlayerCoords) {
-			FindPlayerPed()->Teleport(PlayerCoords);
-			VarUpdatePlayerCoords = false;
-		}
+    if (VarUpdatePlayerCoords) {
+      FindPlayerPed()->Teleport(PlayerCoords);
+      VarUpdatePlayerCoords = false;
+    }
 #endif
-		CSprite2d::SetRecipNearClip();
-		CSprite2d::InitPerFrame();
-		CFont::InitPerFrame();
-		CRecordDataForGame::SaveOrRetrieveDataForThisFrame();
-		CRecordDataForChase::SaveOrRetrieveDataForThisFrame();
-		CPad::DoCheats();
-		CClock::Update();
-		CWeather::Update();
+    CSprite2d::SetRecipNearClip();
+    CSprite2d::InitPerFrame();
+    CFont::InitPerFrame();
+    CRecordDataForGame::SaveOrRetrieveDataForThisFrame();
+    CRecordDataForChase::SaveOrRetrieveDataForThisFrame();
+    CPad::DoCheats();
+    CClock::Update();
+    CWeather::Update();
 
-		PUSH_MEMID(MEMID_SCRIPT);
-		CTheScripts::Process();
-		POP_MEMID();
+    PUSH_MEMID(MEMID_SCRIPT);
+    CTheScripts::Process();
+    POP_MEMID();
 
-		// the Lua scripts, driven the same way: each one runs until it waits
-		CScriptThreads::Process();
+    // the Lua scripts, driven the same way: each one runs until it waits
+    CScriptThreads::Process();
 
-		CCollision::Update();
-		CScriptPaths::Update();
-		CTrain::UpdateTrains();
-		CPlane::UpdatePlanes();
-		CHeli::UpdateHelis();
-		CDarkel::Update();
-		CSkidmarks::Update();
-		CAntennas::Update();
-		CGlass::Update();
+    CCollision::Update();
+    CScriptPaths::Update();
+    CTrain::UpdateTrains();
+    CPlane::UpdatePlanes();
+    CHeli::UpdateHelis();
+    CDarkel::Update();
+    CSkidmarks::Update();
+    CAntennas::Update();
+    CGlass::Update();
 #ifdef GTA_SCENE_EDIT
-		CSceneEdit::Update();
+    CSceneEdit::Update();
 #endif
-		CSetPieces::Update();
-		CEventList::Update();
-		CParticle::Update();
-		gFireManager.Update();
+    CSetPieces::Update();
+    CEventList::Update();
+    CParticle::Update();
+    gFireManager.Update();
 
-		// Otherwise even on 30 fps most probably you won't see any peds around Ocean View Hospital
+    // Otherwise even on 30 fps most probably you won't see any peds around
+    // Ocean View Hospital
 #if defined FIX_BUGS && !defined SQUEEZE_PERFORMANCE
-		if (processTime > 2) {
+    if (processTime > 2) {
 #else
-		if (processTime >= 2) {
+    if (processTime >= 2) {
 #endif
-			CPopulation::Update(false);
-		} else {
-			uint32 startTime = CTimer::GetCurrentTimeInCycles() / CTimer::GetCyclesPerMillisecond();
-			CPopulation::Update(true);
-			processTime = CTimer::GetCurrentTimeInCycles() / CTimer::GetCyclesPerMillisecond() - startTime;
-		}
-		CWeapon::UpdateWeapons();
-		if (!CCutsceneMgr::IsRunning())
-			CTheCarGenerators::Process();
-		if (!CReplay::IsPlayingBack())
-			CCranes::UpdateCranes();
-		CClouds::Update();
-		CMovingThings::Update();
-		CWaterCannons::Update();
-		CUserDisplay::Process();
-		CReplay::Update();
+      CPopulation::Update(false);
+    } else {
+      uint32 startTime =
+          CTimer::GetCurrentTimeInCycles() / CTimer::GetCyclesPerMillisecond();
+      CPopulation::Update(true);
+      processTime =
+          CTimer::GetCurrentTimeInCycles() / CTimer::GetCyclesPerMillisecond() -
+          startTime;
+    }
+    CWeapon::UpdateWeapons();
+    if (!CCutsceneMgr::IsRunning())
+      CTheCarGenerators::Process();
+    if (!CReplay::IsPlayingBack())
+      CCranes::UpdateCranes();
+    CClouds::Update();
+    CMovingThings::Update();
+    CWaterCannons::Update();
+    CUserDisplay::Process();
+    CReplay::Update();
 
-		PUSH_MEMID(MEMID_WORLD);
-		CWorld::Process();
-		POP_MEMID();
+    PUSH_MEMID(MEMID_WORLD);
+    CWorld::Process();
+    POP_MEMID();
 
-		gAccidentManager.Update();
-		CPacManPickups::Update();
-		CPickups::Update();
-		CGarages::Update();
-		CRubbish::Update();
-		CSpecialFX::Update();
-		CRopes::Update();
-		CTimeCycle::Update();
-		if (CReplay::ShouldStandardCameraBeProcessed())
-			TheCamera.Process();
-		CCullZones::Update();
-		if (!CReplay::IsPlayingBack())
-			CGameLogic::Update();
-		CBridge::Update();
-		CCoronas::DoSunAndMoon();
-		CCoronas::Update();
-		CShadows::UpdateStaticShadows();
-		CShadows::UpdatePermanentShadows();
-		gPhoneInfo.Update();
-		if (!CReplay::IsPlayingBack())
-		{
-			PUSH_MEMID(MEMID_CARS);
-			if (processTime < 2)
-				CCarCtrl::GenerateRandomCars();
-			CRoadBlocks::GenerateRoadBlocks();
-			CCarCtrl::RemoveDistantCars();
-			CCarCtrl::RemoveCarsIfThePoolGetsFull();
-			POP_MEMID();
-		}
+    gAccidentManager.Update();
+    CPacManPickups::Update();
+    CPickups::Update();
+    CGarages::Update();
+    CRubbish::Update();
+    CSpecialFX::Update();
+    CRopes::Update();
+    CTimeCycle::Update();
+    if (CReplay::ShouldStandardCameraBeProcessed())
+      TheCamera.Process();
+    CCullZones::Update();
+    if (!CReplay::IsPlayingBack())
+      CGameLogic::Update();
+    CBridge::Update();
+    CCoronas::DoSunAndMoon();
+    CCoronas::Update();
+    CShadows::UpdateStaticShadows();
+    CShadows::UpdatePermanentShadows();
+    gPhoneInfo.Update();
+    if (!CReplay::IsPlayingBack()) {
+      PUSH_MEMID(MEMID_CARS);
+      if (processTime < 2)
+        CCarCtrl::GenerateRandomCars();
+      CRoadBlocks::GenerateRoadBlocks();
+      CCarCtrl::RemoveDistantCars();
+      CCarCtrl::RemoveCarsIfThePoolGetsFull();
+      POP_MEMID();
+    }
 
-		CGps::Update();
-	}
+    CGps::Update();
+  }
 
-	// Frame time, so a hitch can be told apart from a slow phase: one line
-	// every 300 frames with the average and the worst frame of the window.
-	{
-		static uint32 lastMs;
-		static uint32 worstMs;
-		static uint32 sumMs;
-		static int32 frames;
-		uint32 now = CTimer::GetTimeInMilliseconds();
-		uint32 dt = now - lastMs;
-		lastMs = now;
-		if(frames > 0){
-			sumMs += dt;
-			if(dt > worstMs)
-				worstMs = dt;
-		}
-		if(++frames >= 300){
-			debug("frame time: avg %u ms, worst %u ms\n", sumMs / (frames - 1), worstMs);
-			frames = 0;
-			sumMs = 0;
-			worstMs = 0;
-		}
-	}
+  // Frame time, so a hitch can be told apart from a slow phase: one line
+  // every 300 frames with the average and the worst frame of the window.
+  {
+    static uint32 lastMs;
+    static uint32 worstMs;
+    static uint32 sumMs;
+    static int32 frames;
+    uint32 now = CTimer::GetTimeInMilliseconds();
+    uint32 dt = now - lastMs;
+    lastMs = now;
+    if (frames > 0) {
+      sumMs += dt;
+      if (dt > worstMs)
+        worstMs = dt;
+    }
+    if (++frames >= 300) {
+      debug("frame time: avg %u ms, worst %u ms\n", sumMs / (frames - 1),
+            worstMs);
+      frames = 0;
+      sumMs = 0;
+      worstMs = 0;
+    }
+  }
 #ifdef GTA_PS2
-	CMemCheck::DoTest();
+  CMemCheck::DoTest();
 #endif
 }
 
@@ -1044,381 +1045,364 @@ void CGame::Process(void)
 
 int32 gNumMemMoved;
 
-bool
-MoveMem(void** ptr)
-{
-	if (*ptr) {
-		gNumMemMoved++;
-		void* newPtr = gMainHeap.MoveMemory(*ptr);
-		if (*ptr != newPtr) {
-			*ptr = newPtr;
-			return true;
-		}
-	}
-	return false;
+bool MoveMem(void **ptr) {
+  if (*ptr) {
+    gNumMemMoved++;
+    void *newPtr = gMainHeap.MoveMemory(*ptr);
+    if (*ptr != newPtr) {
+      *ptr = newPtr;
+      return true;
+    }
+  }
+  return false;
 }
 
 // Some convenience structs
-struct SkyDataPrefix
-{
-	uint32 pktSize1;
-	uint32 data;	// pointer to data as read from TXD
-	uint32 pktSize2;
-	uint32 unused;
+struct SkyDataPrefix {
+  uint32 pktSize1;
+  uint32 data; // pointer to data as read from TXD
+  uint32 pktSize2;
+  uint32 unused;
 };
 
-struct DMAGIFUpload
-{
-	uint32 tag1_qwc, tag1_addr;	// dmaref
-	uint32 nop1, vif_direct1;
+struct DMAGIFUpload {
+  uint32 tag1_qwc, tag1_addr; // dmaref
+  uint32 nop1, vif_direct1;
 
-	uint32 giftag[4];
-	uint32 gs_bitbltbuf[4];
+  uint32 giftag[4];
+  uint32 gs_bitbltbuf[4];
 
-	uint32 tag2_qwc, tag2_addr;	// dmaref
-	uint32 nop2, vif_direct2;
+  uint32 tag2_qwc, tag2_addr; // dmaref
+  uint32 nop2, vif_direct2;
 };
 
-// This is very scary. it depends on the exact memory layout of the DMA chains and whatnot
-RwTexture*
-MoveTextureMemoryCB(RwTexture* texture, void* pData)
-{
+// This is very scary. it depends on the exact memory layout of the DMA chains
+// and whatnot
+RwTexture *MoveTextureMemoryCB(RwTexture *texture, void *pData) {
 #ifdef GTA_PS2
-	bool* pRet = (bool*)pData;
-	RwRaster* raster = RwTextureGetRaster(texture);
-	_SkyRasterExt* rasterExt = RASTEREXTFROMRASTER(raster);
-	if (raster->originalPixels == nil ||	// the raw data
-		raster->cpPixels == raster->originalPixels ||	// old format, can't handle it
-		rasterExt->dmaRefCount != 0 && rasterExt->dmaClrCount != 0)
-		return texture;
+  bool *pRet = (bool *)pData;
+  RwRaster *raster = RwTextureGetRaster(texture);
+  _SkyRasterExt *rasterExt = RASTEREXTFROMRASTER(raster);
+  if (raster->originalPixels == nil || // the raw data
+      raster->cpPixels ==
+          raster->originalPixels || // old format, can't handle it
+      rasterExt->dmaRefCount != 0 && rasterExt->dmaClrCount != 0)
+    return texture;
 
-	// this is the allocated pointer we will move
-	SkyDataPrefix* prefix = (SkyDataPrefix*)raster->originalPixels;
-	DMAGIFUpload* uploads = (DMAGIFUpload*)(prefix + 1);
+  // this is the allocated pointer we will move
+  SkyDataPrefix *prefix = (SkyDataPrefix *)raster->originalPixels;
+  DMAGIFUpload *uploads = (DMAGIFUpload *)(prefix + 1);
 
-	// We have 4qw for each upload,
-	// i.e. for each buffer width of mip levels,
-	// and the palette if there is one.
-	// NB: this code does NOT support mipmaps!
-	// so we assume two uploads (pixels and palette)
-	//
-	// each upload looks like this:
-	//    (DMAcnt; NOP; VIF DIRECT(2))
-	//     giftag (1, A+D)
-	//      GS_BITBLTBUF
-	//    (DMAref->pixel data; NOP; VIF DIRECT(5))
-	// the DMArefs are what we have to adjust
-	uintptr dataDiff, upload1Diff, upload2Diff, pixelDiff, paletteDiff;
-	dataDiff = prefix->data - (uintptr)raster->originalPixels;
-	upload1Diff = uploads[0].tag2_addr - (uintptr)raster->originalPixels;
-	if (raster->palette)
-		upload2Diff = uploads[1].tag2_addr - (uintptr)raster->originalPixels;
-	pixelDiff = (uintptr)raster->cpPixels - (uintptr)raster->originalPixels;
-	if (raster->palette)
-		paletteDiff = (uintptr)raster->palette - (uintptr)raster->originalPixels;
-	uint8* newptr = (uint8*)gMainHeap.MoveMemory(raster->originalPixels);
-	if (newptr != raster->originalPixels) {
-		// adjust everything
-		prefix->data = (uintptr)newptr + dataDiff;
-		uploads[0].tag2_addr = (uintptr)newptr + upload1Diff;
-		if (raster->palette)
-			uploads[1].tag2_addr = (uintptr)newptr + upload2Diff;
-		raster->originalPixels = newptr;
-		raster->cpPixels = newptr + pixelDiff;
-		if (raster->palette)
-			raster->palette = newptr + paletteDiff;
+  // We have 4qw for each upload,
+  // i.e. for each buffer width of mip levels,
+  // and the palette if there is one.
+  // NB: this code does NOT support mipmaps!
+  // so we assume two uploads (pixels and palette)
+  //
+  // each upload looks like this:
+  //    (DMAcnt; NOP; VIF DIRECT(2))
+  //     giftag (1, A+D)
+  //      GS_BITBLTBUF
+  //    (DMAref->pixel data; NOP; VIF DIRECT(5))
+  // the DMArefs are what we have to adjust
+  uintptr dataDiff, upload1Diff, upload2Diff, pixelDiff, paletteDiff;
+  dataDiff = prefix->data - (uintptr)raster->originalPixels;
+  upload1Diff = uploads[0].tag2_addr - (uintptr)raster->originalPixels;
+  if (raster->palette)
+    upload2Diff = uploads[1].tag2_addr - (uintptr)raster->originalPixels;
+  pixelDiff = (uintptr)raster->cpPixels - (uintptr)raster->originalPixels;
+  if (raster->palette)
+    paletteDiff = (uintptr)raster->palette - (uintptr)raster->originalPixels;
+  uint8 *newptr = (uint8 *)gMainHeap.MoveMemory(raster->originalPixels);
+  if (newptr != raster->originalPixels) {
+    // adjust everything
+    prefix->data = (uintptr)newptr + dataDiff;
+    uploads[0].tag2_addr = (uintptr)newptr + upload1Diff;
+    if (raster->palette)
+      uploads[1].tag2_addr = (uintptr)newptr + upload2Diff;
+    raster->originalPixels = newptr;
+    raster->cpPixels = newptr + pixelDiff;
+    if (raster->palette)
+      raster->palette = newptr + paletteDiff;
 
-		if (pRet) {
-			*pRet = true;
-			return nil;
-		}
-	}
+    if (pRet) {
+      *pRet = true;
+      return nil;
+    }
+  }
 #else
-	// nothing to do here really, everything should be in videomemory
+  // nothing to do here really, everything should be in videomemory
 #endif
-	return texture;
+  return texture;
 }
 
-bool
-MoveAtomicMemory(RpAtomic* atomic, bool onlyOne)
-{
-	RpGeometry* geo = RpAtomicGetGeometry(atomic);
+bool MoveAtomicMemory(RpAtomic *atomic, bool onlyOne) {
+  RpGeometry *geo = RpAtomicGetGeometry(atomic);
 
 #if THIS_IS_COMPATIBLE_WITH_GTA3_RW31
-	if (MoveMem((void**)&geo->triangles) && onlyOne)
-		return true;
-	if (MoveMem((void**)&geo->matList.materials) && onlyOne)
-		return true;
-	if (MoveMem((void**)&geo->preLitLum) && onlyOne)
-		return true;
-	if (MoveMem((void**)&geo->texCoords[0]) && onlyOne)
-		return true;
-	if (MoveMem((void**)&geo->texCoords[1]) && onlyOne)
-		return true;
+  if (MoveMem((void **)&geo->triangles) && onlyOne)
+    return true;
+  if (MoveMem((void **)&geo->matList.materials) && onlyOne)
+    return true;
+  if (MoveMem((void **)&geo->preLitLum) && onlyOne)
+    return true;
+  if (MoveMem((void **)&geo->texCoords[0]) && onlyOne)
+    return true;
+  if (MoveMem((void **)&geo->texCoords[1]) && onlyOne)
+    return true;
 
-	// verts and normals of morph target are allocated together
-	int vertDiff;
-	if (geo->morphTarget->normals)
-		vertDiff = geo->morphTarget->normals - geo->morphTarget->verts;
-	if (MoveMem((void**)&geo->morphTarget->verts)) {
-		if (geo->morphTarget->normals)
-			geo->morphTarget->normals = geo->morphTarget->verts + vertDiff;
-		if (onlyOne)
-			return true;
-	}
+  // verts and normals of morph target are allocated together
+  int vertDiff;
+  if (geo->morphTarget->normals)
+    vertDiff = geo->morphTarget->normals - geo->morphTarget->verts;
+  if (MoveMem((void **)&geo->morphTarget->verts)) {
+    if (geo->morphTarget->normals)
+      geo->morphTarget->normals = geo->morphTarget->verts + vertDiff;
+    if (onlyOne)
+      return true;
+  }
 
-	RpMeshHeader* oldmesh = geo->mesh;
-	if (MoveMem((void**)&geo->mesh)) {
-		// index pointers are allocated together with meshes,
-		// have to relocate those too
-		RpMesh* mesh = (RpMesh*)(geo->mesh + 1);
-		uintptr reloc = (uintptr)geo->mesh - (uintptr)oldmesh;
-		for (int i = 0; i < geo->mesh->numMeshes; i++)
-			mesh[i].indices = (RxVertexIndex*)((uintptr)mesh[i].indices + reloc);
-		if (onlyOne)
-			return true;
-	}
+  RpMeshHeader *oldmesh = geo->mesh;
+  if (MoveMem((void **)&geo->mesh)) {
+    // index pointers are allocated together with meshes,
+    // have to relocate those too
+    RpMesh *mesh = (RpMesh *)(geo->mesh + 1);
+    uintptr reloc = (uintptr)geo->mesh - (uintptr)oldmesh;
+    for (int i = 0; i < geo->mesh->numMeshes; i++)
+      mesh[i].indices = (RxVertexIndex *)((uintptr)mesh[i].indices + reloc);
+    if (onlyOne)
+      return true;
+  }
 #else
-	// we could do something in librw here
+  // we could do something in librw here
 #endif
-	return false;
+  return false;
 }
 
-bool
-MoveColModelMemory(CColModel& colModel, bool onlyOne)
-{
+bool MoveColModelMemory(CColModel &colModel, bool onlyOne) {
 #if GTA_VERSION >= GTA3_PS2_160
-	// hm...should probably only do this if ownsCollisionVolumes
-	// but it doesn't exist on PS2...
-	if (!colModel.ownsCollisionVolumes)
-		return false;
+  // hm...should probably only do this if ownsCollisionVolumes
+  // but it doesn't exist on PS2...
+  if (!colModel.ownsCollisionVolumes)
+    return false;
 #endif
 
-	if (MoveMem((void**)&colModel.spheres) && onlyOne)
-		return true;
-	if (MoveMem((void**)&colModel.lines) && onlyOne)
-		return true;
-	if (MoveMem((void**)&colModel.boxes) && onlyOne)
-		return true;
-	if (MoveMem((void**)&colModel.vertices) && onlyOne)
-		return true;
-	if (MoveMem((void**)&colModel.triangles) && onlyOne)
-		return true;
-	if (MoveMem((void**)&colModel.trianglePlanes) && onlyOne)
-		return true;
-	return false;
+  if (MoveMem((void **)&colModel.spheres) && onlyOne)
+    return true;
+  if (MoveMem((void **)&colModel.lines) && onlyOne)
+    return true;
+  if (MoveMem((void **)&colModel.boxes) && onlyOne)
+    return true;
+  if (MoveMem((void **)&colModel.vertices) && onlyOne)
+    return true;
+  if (MoveMem((void **)&colModel.triangles) && onlyOne)
+    return true;
+  if (MoveMem((void **)&colModel.trianglePlanes) && onlyOne)
+    return true;
+  return false;
 }
 
-RpAtomic*
-MoveAtomicMemoryCB(RpAtomic* atomic, void* pData)
-{
-	bool* pRet = (bool*)pData;
-	if (pRet == nil)
-		MoveAtomicMemory(atomic, false);
-	else if (MoveAtomicMemory(atomic, true)) {
-		*pRet = true;
-		return nil;
-	}
-	return atomic;
+RpAtomic *MoveAtomicMemoryCB(RpAtomic *atomic, void *pData) {
+  bool *pRet = (bool *)pData;
+  if (pRet == nil)
+    MoveAtomicMemory(atomic, false);
+  else if (MoveAtomicMemory(atomic, true)) {
+    *pRet = true;
+    return nil;
+  }
+  return atomic;
 }
 
-bool
-TidyUpModelInfo(CBaseModelInfo* modelInfo, bool onlyone)
-{
-	if (modelInfo->GetColModel() && modelInfo->DoesOwnColModel())
-		if (MoveColModelMemory(*modelInfo->GetColModel(), onlyone))
-			return true;
+bool TidyUpModelInfo(CBaseModelInfo *modelInfo, bool onlyone) {
+  if (modelInfo->GetColModel() && modelInfo->DoesOwnColModel())
+    if (MoveColModelMemory(*modelInfo->GetColModel(), onlyone))
+      return true;
 
-	RwObject* rwobj = modelInfo->GetRwObject();
-	if(rwobj){
-		if (RwObjectGetType(rwobj) == rpATOMIC)
-			if (MoveAtomicMemory((RpAtomic*)rwobj, onlyone))
-				return true;
-		if (RwObjectGetType(rwobj) == rpCLUMP) {
-			bool ret = false;
-			if (onlyone)
-				RpClumpForAllAtomics((RpClump*)rwobj, MoveAtomicMemoryCB, &ret);
-			else
-				RpClumpForAllAtomics((RpClump*)rwobj, MoveAtomicMemoryCB, nil);
-			if (ret)
-				return true;
-		}
-	}
+  RwObject *rwobj = modelInfo->GetRwObject();
+  if (rwobj) {
+    if (RwObjectGetType(rwobj) == rpATOMIC)
+      if (MoveAtomicMemory((RpAtomic *)rwobj, onlyone))
+        return true;
+    if (RwObjectGetType(rwobj) == rpCLUMP) {
+      bool ret = false;
+      if (onlyone)
+        RpClumpForAllAtomics((RpClump *)rwobj, MoveAtomicMemoryCB, &ret);
+      else
+        RpClumpForAllAtomics((RpClump *)rwobj, MoveAtomicMemoryCB, nil);
+      if (ret)
+        return true;
+    }
+  }
 
-	if (modelInfo->GetModelType() == MITYPE_PED && ((CPedModelInfo*)modelInfo)->m_hitColModel)
-		if (MoveColModelMemory(*((CPedModelInfo*)modelInfo)->m_hitColModel, onlyone))
-			return true;
+  if (modelInfo->GetModelType() == MITYPE_PED &&
+      ((CPedModelInfo *)modelInfo)->m_hitColModel)
+    if (MoveColModelMemory(*((CPedModelInfo *)modelInfo)->m_hitColModel,
+                           onlyone))
+      return true;
 
-	return false;
+  return false;
 }
 #endif
 
-
-void CGame::DrasticTidyUpMemory(bool flushDraw)
-{
+void CGame::DrasticTidyUpMemory(bool flushDraw) {
 #ifdef USE_CUSTOM_ALLOCATOR
-	bool removedCol = false;
+  bool removedCol = false;
 
-	TidyUpMemory(true, flushDraw);
+  TidyUpMemory(true, flushDraw);
 
-	if (gMainHeap.GetLargestFreeBlock() < 200000 && !playingIntro) {
-		CStreaming::RemoveIslandsNotUsed(LEVEL_INDUSTRIAL);
-		CStreaming::RemoveIslandsNotUsed(LEVEL_COMMERCIAL);
-		CStreaming::RemoveIslandsNotUsed(LEVEL_SUBURBAN);
-		TidyUpMemory(true, flushDraw);
-	}
+  if (gMainHeap.GetLargestFreeBlock() < 200000 && !playingIntro) {
+    CStreaming::RemoveIslandsNotUsed(LEVEL_INDUSTRIAL);
+    CStreaming::RemoveIslandsNotUsed(LEVEL_COMMERCIAL);
+    CStreaming::RemoveIslandsNotUsed(LEVEL_SUBURBAN);
+    TidyUpMemory(true, flushDraw);
+  }
 
-	if (gMainHeap.GetLargestFreeBlock() < 200000 && !playingIntro) {
-		CModelInfo::RemoveColModelsFromOtherLevels(LEVEL_GENERIC);
-		TidyUpMemory(true, flushDraw);
-		removedCol = true;
-	}
+  if (gMainHeap.GetLargestFreeBlock() < 200000 && !playingIntro) {
+    CModelInfo::RemoveColModelsFromOtherLevels(LEVEL_GENERIC);
+    TidyUpMemory(true, flushDraw);
+    removedCol = true;
+  }
 
-	if (gMainHeap.GetLargestFreeBlock() < 200000 && !playingIntro) {
-		CStreaming::RemoveBigBuildings(LEVEL_INDUSTRIAL);
-		CStreaming::RemoveBigBuildings(LEVEL_COMMERCIAL);
-		CStreaming::RemoveBigBuildings(LEVEL_SUBURBAN);
-		TidyUpMemory(true, flushDraw);
-	}
+  if (gMainHeap.GetLargestFreeBlock() < 200000 && !playingIntro) {
+    CStreaming::RemoveBigBuildings(LEVEL_INDUSTRIAL);
+    CStreaming::RemoveBigBuildings(LEVEL_COMMERCIAL);
+    CStreaming::RemoveBigBuildings(LEVEL_SUBURBAN);
+    TidyUpMemory(true, flushDraw);
+  }
 
-	if (removedCol) {
-		// different on PS2
-		CFileLoader::LoadCollisionFromDatFile(CCollision::ms_collisionInMemory);
-	}
+  if (removedCol) {
+    // different on PS2
+    CFileLoader::LoadCollisionFromDatFile(CCollision::ms_collisionInMemory);
+  }
 
-	if (!playingIntro)
-		CStreaming::RequestBigBuildings(currLevel);
+  if (!playingIntro)
+    CStreaming::RequestBigBuildings(currLevel);
 
-	CStreaming::LoadAllRequestedModels(true);
+  CStreaming::LoadAllRequestedModels(true);
 #endif
 }
 
-void CGame::TidyUpMemory(bool moveTextures, bool flushDraw)
-{
+void CGame::TidyUpMemory(bool moveTextures, bool flushDraw) {
 #ifdef USE_CUSTOM_ALLOCATOR
-	printf("Largest free block before tidy %d\n", gMainHeap.GetLargestFreeBlock());
+  printf("Largest free block before tidy %d\n",
+         gMainHeap.GetLargestFreeBlock());
 
-	if (moveTextures) {
-		if (flushDraw) {
+  if (moveTextures) {
+    if (flushDraw) {
 #ifdef GTA_PS2
-			for (int i = 0; i < sweMaxFlips + 1; i++) {
+      for (int i = 0; i < sweMaxFlips + 1; i++) {
 #else
-			for (int i = 0; i < 5; i++) {	// probably more than needed
+      for (int i = 0; i < 5; i++) { // probably more than needed
 #endif
-				RwCameraBeginUpdate(Scene.camera);
-				RwCameraEndUpdate(Scene.camera);
-				RwCameraShowRaster(Scene.camera, nil, 0);
-			}
-			}
-		int fontSlot = CTxdStore::FindTxdSlot("fonts");
+        RwCameraBeginUpdate(Scene.camera);
+        RwCameraEndUpdate(Scene.camera);
+        RwCameraShowRaster(Scene.camera, nil, 0);
+      }
+    }
+    int fontSlot = CTxdStore::FindTxdSlot("fonts");
 
-		for (int i = 0; i < CTxdStore::GetNumSlots(); i++) {
-			if (i == fontSlot ||
-				CTxdStore::GetSlot(i) == nil)
-				continue;
-			RwTexDictionary* txd = CTxdStore::GetSlot(i)->texDict;
-			if (txd)
-				RwTexDictionaryForAllTextures(txd, MoveTextureMemoryCB, nil);
-		}
-		}
+    for (int i = 0; i < CTxdStore::GetNumSlots(); i++) {
+      if (i == fontSlot || CTxdStore::GetSlot(i) == nil)
+        continue;
+      RwTexDictionary *txd = CTxdStore::GetSlot(i)->texDict;
+      if (txd)
+        RwTexDictionaryForAllTextures(txd, MoveTextureMemoryCB, nil);
+    }
+  }
 
-	// animations
-	for (int i = 0; i < NUMANIMATIONS; i++) {
-		CAnimBlendHierarchy* anim = CAnimManager::GetAnimation(i);
-		if (anim == nil)
-			continue;	// cannot happen
-		anim->MoveMemory();
-	}
+  // animations
+  for (int i = 0; i < NUMANIMATIONS; i++) {
+    CAnimBlendHierarchy *anim = CAnimManager::GetAnimation(i);
+    if (anim == nil)
+      continue; // cannot happen
+    anim->MoveMemory();
+  }
 
-	// model info
-	for (int i = 0; i < MODELINFOSIZE; i++) {
-		CBaseModelInfo* mi = CModelInfo::GetModelInfo(i);
-		if (mi == nil)
-			continue;
-		TidyUpModelInfo(mi, false);
-	}
+  // model info
+  for (int i = 0; i < MODELINFOSIZE; i++) {
+    CBaseModelInfo *mi = CModelInfo::GetModelInfo(i);
+    if (mi == nil)
+      continue;
+    TidyUpModelInfo(mi, false);
+  }
 
-	printf("Largest free block after tidy %d\n", gMainHeap.GetLargestFreeBlock());
+  printf("Largest free block after tidy %d\n", gMainHeap.GetLargestFreeBlock());
 #endif
-	}
+}
 
-void CGame::ProcessTidyUpMemory(void)
-{
+void CGame::ProcessTidyUpMemory(void) {
 #ifdef USE_CUSTOM_ALLOCATOR
-	static int32 modelIndex = 0;
-	static int32 animIndex = 0;
-	static int32 txdIndex = 0;
-	bool txdReturn = false;
-	RwTexDictionary* txd = nil;
-	gNumMemMoved = 0;
+  static int32 modelIndex = 0;
+  static int32 animIndex = 0;
+  static int32 txdIndex = 0;
+  bool txdReturn = false;
+  RwTexDictionary *txd = nil;
+  gNumMemMoved = 0;
 
-	// model infos
-	for (int numCleanedUp = 0; numCleanedUp < 10; numCleanedUp++) {
-		CBaseModelInfo* mi;
-		do {
-			mi = CModelInfo::GetModelInfo(modelIndex);
-			modelIndex++;
-			if (modelIndex >= MODELINFOSIZE)
-				modelIndex = 0;
-		} while (mi == nil);
+  // model infos
+  for (int numCleanedUp = 0; numCleanedUp < 10; numCleanedUp++) {
+    CBaseModelInfo *mi;
+    do {
+      mi = CModelInfo::GetModelInfo(modelIndex);
+      modelIndex++;
+      if (modelIndex >= MODELINFOSIZE)
+        modelIndex = 0;
+    } while (mi == nil);
 
-		if (TidyUpModelInfo(mi, true))
-			return;
-	}
+    if (TidyUpModelInfo(mi, true))
+      return;
+  }
 
-	// tex dicts
-	for (int numCleanedUp = 0; numCleanedUp < 3; numCleanedUp++) {
-		if (gNumMemMoved > 80)
-			break;
+  // tex dicts
+  for (int numCleanedUp = 0; numCleanedUp < 3; numCleanedUp++) {
+    if (gNumMemMoved > 80)
+      break;
 
-		do {
+    do {
 #ifdef FIX_BUGS
-			txd = nil;
+      txd = nil;
 #endif
-			if (CTxdStore::GetSlot(txdIndex))
-				txd = CTxdStore::GetSlot(txdIndex)->texDict;
-			txdIndex++;
-			if (txdIndex >= CTxdStore::GetNumSlots())
-				txdIndex = 0;
-		} while (txd == nil);
+      if (CTxdStore::GetSlot(txdIndex))
+        txd = CTxdStore::GetSlot(txdIndex)->texDict;
+      txdIndex++;
+      if (txdIndex >= CTxdStore::GetNumSlots())
+        txdIndex = 0;
+    } while (txd == nil);
 
-		RwTexDictionaryForAllTextures(txd, MoveTextureMemoryCB, &txdReturn);
-		if (txdReturn)
-			return;
-		}
+    RwTexDictionaryForAllTextures(txd, MoveTextureMemoryCB, &txdReturn);
+    if (txdReturn)
+      return;
+  }
 
-	// animations
-	CAnimBlendHierarchy* anim;
-	do {
-		anim = CAnimManager::GetAnimation(animIndex);
-		animIndex++;
-		if (animIndex >= NUMANIMATIONS)
-			animIndex = 0;
-	} while (anim == nil);	// always != nil
-	anim->MoveMemory(true);
+  // animations
+  CAnimBlendHierarchy *anim;
+  do {
+    anim = CAnimManager::GetAnimation(animIndex);
+    animIndex++;
+    if (animIndex >= NUMANIMATIONS)
+      animIndex = 0;
+  } while (anim == nil); // always != nil
+  anim->MoveMemory(true);
 #endif
 }
 
-void
-CGame::InitAfterFocusLoss()
-{
-	FrontEndMenuManager.m_nPrefsAudio3DProviderIndex = FrontEndMenuManager.m_lastWorking3DAudioProvider;
-	DMAudio.SetCurrent3DProvider(FrontEndMenuManager.m_lastWorking3DAudioProvider);
+void CGame::InitAfterFocusLoss() {
+  FrontEndMenuManager.m_nPrefsAudio3DProviderIndex =
+      FrontEndMenuManager.m_lastWorking3DAudioProvider;
+  DMAudio.SetCurrent3DProvider(
+      FrontEndMenuManager.m_lastWorking3DAudioProvider);
 
-	if (!FrontEndMenuManager.m_bGameNotLoaded && !FrontEndMenuManager.m_bMenuActive)
-		FrontEndMenuManager.m_bStartUpFrontEndRequested = true;
+  if (!FrontEndMenuManager.m_bGameNotLoaded &&
+      !FrontEndMenuManager.m_bMenuActive)
+    FrontEndMenuManager.m_bStartUpFrontEndRequested = true;
 }
 
-bool
-CGame::CanSeeWaterFromCurrArea(void)
-{
-	return currArea == AREA_MAIN_MAP || currArea == AREA_MANSION
-		|| currArea == AREA_HOTEL;
+bool CGame::CanSeeWaterFromCurrArea(void) {
+  return currArea == AREA_MAIN_MAP || currArea == AREA_MANSION ||
+         currArea == AREA_HOTEL;
 }
 
-bool
-CGame::CanSeeOutSideFromCurrArea(void)
-{
-	return currArea == AREA_MAIN_MAP || currArea == AREA_MALL ||
-		currArea == AREA_MANSION || currArea == AREA_HOTEL;
+bool CGame::CanSeeOutSideFromCurrArea(void) {
+  return currArea == AREA_MAIN_MAP || currArea == AREA_MALL ||
+         currArea == AREA_MANSION || currArea == AREA_HOTEL;
 }

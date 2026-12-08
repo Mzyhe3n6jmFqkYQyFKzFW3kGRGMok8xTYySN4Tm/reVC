@@ -12,10 +12,9 @@ void PopRendergroup(void);
 #define POP_RENDERGROUP()
 #endif
 
-struct GlobalScene
-{
-	RpWorld *world;
-	RwCamera *camera;
+struct GlobalScene {
+  RpWorld *world;
+  RwCamera *camera;
 };
 extern GlobalScene Scene;
 
@@ -34,12 +33,17 @@ extern bool gbShowTimebars;
 
 class CSprite2d;
 
-bool DoRWStuffStartOfFrame(int16 TopRed, int16 TopGreen, int16 TopBlue, int16 BottomRed, int16 BottomGreen, int16 BottomBlue, int16 Alpha);
-bool DoRWStuffStartOfFrame_Horizon(int16 TopRed, int16 TopGreen, int16 TopBlue, int16 BottomRed, int16 BottomGreen, int16 BottomBlue, int16 Alpha);
+bool DoRWStuffStartOfFrame(int16 TopRed, int16 TopGreen, int16 TopBlue,
+                           int16 BottomRed, int16 BottomGreen, int16 BottomBlue,
+                           int16 Alpha);
+bool DoRWStuffStartOfFrame_Horizon(int16 TopRed, int16 TopGreen, int16 TopBlue,
+                                   int16 BottomRed, int16 BottomGreen,
+                                   int16 BottomBlue, int16 Alpha);
 void DoRWStuffEndOfFrame(void);
 void PreAllocateRwObjects(void);
 void InitialiseGame(void);
-void LoadingScreen(const char *str1, const char *str2, const char *splashscreen);
+void LoadingScreen(const char *str1, const char *str2,
+                   const char *splashscreen);
 void LoadingIslandScreen(const char *levelName);
 CSprite2d *LoadSplash(const char *name);
 void DestroySplashScreen(void);

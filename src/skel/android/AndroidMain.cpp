@@ -12,159 +12,150 @@
 #include <SignalHandler.h>
 #include <patch/patch.h>
 
-JavaVM* javaVM = NULL;
-char* StorageRootBuffer = NULL;
+JavaVM *javaVM = NULL;
+char *StorageRootBuffer = NULL;
 uintptr_t g_libREVC = NULL;
 
 bool AndWrapper::AppInitialized = false;
 bool AndWrapper::AppStarted = false;
 
-JAVA_WRAPPER Java_org_libsdl_app_SDLActivity_nativeSetupJNI(JNIEnv* env, jobject initGame)
-{
-    if(!javaVM) {
-        env->GetJavaVM(&javaVM);
-    }
+JAVA_WRAPPER Java_org_libsdl_app_SDLActivity_nativeSetupJNI(JNIEnv *env,
+                                                            jobject initGame) {
+  if (!javaVM) {
+    env->GetJavaVM(&javaVM);
+  }
 
-    g_pJavaWrapper = new CJavaWrapper(env, initGame);
+  g_pJavaWrapper = new CJavaWrapper(env, initGame);
 }
 
-JAVA_WRAPPER Java_com_revc_game_core_REVC_setGamePath(JNIEnv *env, jobject obj, jstring value)
-{
-    const char* root = env->GetStringUTFChars(value, NULL);
-    setenv("STORAGE_ROOT", root, 1);
+JAVA_WRAPPER Java_com_revc_game_core_REVC_setGamePath(JNIEnv *env, jobject obj,
+                                                      jstring value) {
+  const char *root = env->GetStringUTFChars(value, NULL);
+  setenv("STORAGE_ROOT", root, 1);
 
-    StorageRootBuffer = getenv("STORAGE_ROOT");
-    debug("Storage Root: %s", StorageRootBuffer);
+  StorageRootBuffer = getenv("STORAGE_ROOT");
+  debug("Storage Root: %s", StorageRootBuffer);
 
-    env->ReleaseStringUTFChars(value, root);
+  env->ReleaseStringUTFChars(value, root);
 }
 
 bool AndWrapper::InitLibraries() {
-	g_libREVC = Patch::FindLib("libreVC.so");
+  g_libREVC = Patch::FindLib("libreVC.so");
 
-	if (!g_libREVC) {
-		Logger::Log("[ERROR]: Required libraries not found!");
-		return false;
-	}
+  if (!g_libREVC) {
+    Logger::Log("[ERROR]: Required libraries not found!");
+    return false;
+  }
 
-	Logger::Log("[INFO]: libreVC base: 0x%X", g_libREVC);
-	return true;
+  Logger::Log("[INFO]: libreVC base: 0x%X", g_libREVC);
+  return true;
 }
 
 void AndWrapper::TimeInitialize() {
-    struct timeval v0;
+  struct timeval v0;
 
-    gettimeofday(&v0, NULL);
-   // base_time = (double)v0.tv_usec / 1000000.0 + (double)v0.tv_sec;
+  gettimeofday(&v0, NULL);
+  // base_time = (double)v0.tv_usec / 1000000.0 + (double)v0.tv_sec;
 }
 
-void* AndWrapper::GetJNI() {
-    return CJavaWrapper::GetEnv();
+void *AndWrapper::GetJNI() { return CJavaWrapper::GetEnv(); }
+
+void *AndWrapper::GetJNIFunc() { return CJavaWrapper::GetEnv(); }
+
+void *AndWrapper::GetObj() {
+  // return s_event_globalThiz;
 }
 
-void* AndWrapper::GetJNIFunc() {
-    return CJavaWrapper::GetEnv();
+const char *AndWrapper::GetAppId() {
+  /*JNIEnv* CurrentJNIEnv; // x19
+  jobject v1; // x20
+  const char *v2; // x21
+  jboolean v4[4]; // [xsp+Ch] [xbp-14h] BYREF
+
+  if (!staticAppId[0]) {
+      CurrentJNIEnv = CJavaWrapper::GetEnv();
+
+      v1 = _JNIEnv::CallObjectMethod(CurrentJNIEnv, s_event_globalThiz,
+  s_GetAppId); v2 = CurrentJNIEnv->functions->GetStringUTFChars(CurrentJNIEnv,
+  (jstring)v1, v4); strcpy(staticAppId, v2);
+      CurrentJNIEnv->functions->ReleaseStringUTFChars(CurrentJNIEnv,
+  (jstring)v1, v2); CurrentJNIEnv->functions->DeleteLocalRef(CurrentJNIEnv, v1);
+  }
+  return staticAppId;*/
 }
 
-void* AndWrapper::GetObj() {
-    //return s_event_globalThiz;
+const char *AndWrapper::GetDeviceID() {
+  /*JNIEnv *CurrentJNIEnv; // x19
+  jobject v1; // x20
+  const char *v2; // x21
+  jboolean v4[4]; // [xsp+Ch] [xbp-24h] BYREF
+
+  CurrentJNIEnv = NVThreadGetCurrentJNIEnv();
+  v1 = JNIEnv::CallObjectMethod(CurrentJNIEnv, s_event_globalThiz,
+  s_GetDeviceID); v2 =
+  CurrentJNIEnv->functions->GetStringUTFChars(CurrentJNIEnv, (jstring)v1, v4);
+  strncpy(staticDeviceID, v2, 0x80uLL);
+  CurrentJNIEnv->functions->ReleaseStringUTFChars(CurrentJNIEnv, (jstring)v1,
+  v2); CurrentJNIEnv->functions->DeleteLocalRef(CurrentJNIEnv, v1); return
+  staticDeviceID;*/
 }
 
-const char* AndWrapper::GetAppId()
-{
-    /*JNIEnv* CurrentJNIEnv; // x19
-    jobject v1; // x20
-    const char *v2; // x21
-    jboolean v4[4]; // [xsp+Ch] [xbp-14h] BYREF
+int AndWrapper::GetDeviceInfo(int index) {
+  // JNIEnv *CurrentJNIEnv; // x0
 
-    if (!staticAppId[0]) {
-        CurrentJNIEnv = CJavaWrapper::GetEnv();
-
-        v1 = _JNIEnv::CallObjectMethod(CurrentJNIEnv, s_event_globalThiz, s_GetAppId);
-        v2 = CurrentJNIEnv->functions->GetStringUTFChars(CurrentJNIEnv, (jstring)v1, v4);
-        strcpy(staticAppId, v2);
-        CurrentJNIEnv->functions->ReleaseStringUTFChars(CurrentJNIEnv, (jstring)v1, v2);
-        CurrentJNIEnv->functions->DeleteLocalRef(CurrentJNIEnv, v1);
-    }
-    return staticAppId;*/
+  // CurrentJNIEnv = NVThreadGetCurrentJNIEnv();
+  // return _JNIEnv::CallIntMethod(CurrentJNIEnv, s_event_globalThiz,
+  // s_GetDeviceInfo, (unsigned int)index);
 }
 
-const char* AndWrapper::GetDeviceID()
-{
-    /*JNIEnv *CurrentJNIEnv; // x19
-    jobject v1; // x20
-    const char *v2; // x21
-    jboolean v4[4]; // [xsp+Ch] [xbp-24h] BYREF
+bool AndWrapper::IsAppInstalled(const char *app) {
+  /*_JNIEnv *CurrentJNIEnv; // x20
+  __int64 v3; // x19
+  bool v4; // w21
 
-    CurrentJNIEnv = NVThreadGetCurrentJNIEnv();
-    v1 = JNIEnv::CallObjectMethod(CurrentJNIEnv, s_event_globalThiz, s_GetDeviceID);
-    v2 = CurrentJNIEnv->functions->GetStringUTFChars(CurrentJNIEnv, (jstring)v1, v4);
-    strncpy(staticDeviceID, v2, 0x80uLL);
-    CurrentJNIEnv->functions->ReleaseStringUTFChars(CurrentJNIEnv, (jstring)v1, v2);
-    CurrentJNIEnv->functions->DeleteLocalRef(CurrentJNIEnv, v1);
-    return staticDeviceID;*/
+  CurrentJNIEnv = NVThreadGetCurrentJNIEnv();
+  v3 = (__int64)CurrentJNIEnv->functions->NewStringUTF(CurrentJNIEnv, app);
+  v4 = _JNIEnv::CallBooleanMethod(CurrentJNIEnv, s_event_globalThiz,
+  s_IsAppInstalled, v3) != 0;
+  CurrentJNIEnv->functions->DeleteLocalRef(CurrentJNIEnv, (jobject)v3);
+  return v4;*/
 }
 
-int AndWrapper::GetDeviceInfo(int index)
-{
-    //JNIEnv *CurrentJNIEnv; // x0
+void AndWrapper::OpenLink(const char *link) {
+  /*_JNIEnv *CurrentJNIEnv; // x20
+  __int64 v3; // x19
 
-    //CurrentJNIEnv = NVThreadGetCurrentJNIEnv();
-    //return _JNIEnv::CallIntMethod(CurrentJNIEnv, s_event_globalThiz, s_GetDeviceInfo, (unsigned int)index);
+  CurrentJNIEnv = NVThreadGetCurrentJNIEnv();
+  v3 = (__int64)CurrentJNIEnv->functions->NewStringUTF(CurrentJNIEnv, link);
+  _JNIEnv::CallVoidMethod(CurrentJNIEnv, s_event_globalThiz, s_OpenLink, v3);
+  CurrentJNIEnv->functions->DeleteLocalRef(CurrentJNIEnv, (jobject)v3);*/
 }
 
-bool AndWrapper::IsAppInstalled(const char* app)
-{
-    /*_JNIEnv *CurrentJNIEnv; // x20
-    __int64 v3; // x19
-    bool v4; // w21
+bool AndWrapper::DeviceIsTV() {
+  //_JNIEnv *CurrentJNIEnv; // x0
 
-    CurrentJNIEnv = NVThreadGetCurrentJNIEnv();
-    v3 = (__int64)CurrentJNIEnv->functions->NewStringUTF(CurrentJNIEnv, app);
-    v4 = _JNIEnv::CallBooleanMethod(CurrentJNIEnv, s_event_globalThiz, s_IsAppInstalled, v3) != 0;
-    CurrentJNIEnv->functions->DeleteLocalRef(CurrentJNIEnv, (jobject)v3);
-    return v4;*/
+  // CurrentJNIEnv = NVThreadGetCurrentJNIEnv();
+  // return _JNIEnv::CallBooleanMethod(CurrentJNIEnv, s_event_globalThiz,
+  // s_IsTV) != 0;
 }
 
-void AndWrapper::OpenLink(const char* link)
-{
-    /*_JNIEnv *CurrentJNIEnv; // x20
-    __int64 v3; // x19
+int AndWrapper::DeviceLocale() {
+  // _JNIEnv *CurrentJNIEnv; // x0
 
-    CurrentJNIEnv = NVThreadGetCurrentJNIEnv();
-    v3 = (__int64)CurrentJNIEnv->functions->NewStringUTF(CurrentJNIEnv, link);
-    _JNIEnv::CallVoidMethod(CurrentJNIEnv, s_event_globalThiz, s_OpenLink, v3);
-    CurrentJNIEnv->functions->DeleteLocalRef(CurrentJNIEnv, (jobject)v3);*/
+  //   CurrentJNIEnv = NVThreadGetCurrentJNIEnv();
+  //  return _JNIEnv::CallIntMethod(CurrentJNIEnv, s_event_globalThiz,
+  //  s_GetDeviceLocale);
 }
 
-bool AndWrapper::DeviceIsTV()
-{
-    //_JNIEnv *CurrentJNIEnv; // x0
+int AndWrapper::DeviceType() {
+  //_JNIEnv *CurrentJNIEnv; // x0
 
-    //CurrentJNIEnv = NVThreadGetCurrentJNIEnv();
-    //return _JNIEnv::CallBooleanMethod(CurrentJNIEnv, s_event_globalThiz, s_IsTV) != 0;
+  // CurrentJNIEnv = NVThreadGetCurrentJNIEnv();
+  // return _JNIEnv::CallIntMethod(CurrentJNIEnv, s_event_globalThiz,
+  // s_GetDeviceType);
 }
 
-int AndWrapper::DeviceLocale()
-{
-   // _JNIEnv *CurrentJNIEnv; // x0
-
- //   CurrentJNIEnv = NVThreadGetCurrentJNIEnv();
-  //  return _JNIEnv::CallIntMethod(CurrentJNIEnv, s_event_globalThiz, s_GetDeviceLocale);
-}
-
-int AndWrapper::DeviceType()
-{
-    //_JNIEnv *CurrentJNIEnv; // x0
-
-    //CurrentJNIEnv = NVThreadGetCurrentJNIEnv();
-    //return _JNIEnv::CallIntMethod(CurrentJNIEnv, s_event_globalThiz, s_GetDeviceType);
-}
-
-void AndWrapper::SystemInitialize()
-{
-
-}
+void AndWrapper::SystemInitialize() {}
 /*
 int32_t __fastcall NVEventAppMain(int32_t argc, char **argv)
 {
@@ -214,14 +205,9 @@ int32_t __fastcall NVEventAppMain(int32_t argc, char **argv)
     v6 = operator new(0x30uLL);
     pthread_mutexattr_init((pthread_mutexattr_t *)(v6 + 40));
     pthread_mutexattr_settype((pthread_mutexattr_t *)(v6 + 40), 1);
-    pthread_mutex_init((pthread_mutex_t *)v6, (const pthread_mutexattr_t *)(v6 + 40));
-    fileMutex = (OSMutex)v6;
-    if ( DoInitGraphics )
-        initGraphics();
-    v7 = 0;
-    if ( IsInitGraphics )
-        goto LABEL_8;
-    while ( IsAndroidPaused || !v7 )
+    pthread_mutex_init((pthread_mutex_t *)v6, (const pthread_mutexattr_t *)(v6 +
+40)); fileMutex = (OSMutex)v6; if ( DoInitGraphics ) initGraphics(); v7 = 0; if
+( IsInitGraphics ) goto LABEL_8; while ( IsAndroidPaused || !v7 )
     {
         while ( 1 )
         {
@@ -239,12 +225,14 @@ int32_t __fastcall NVEventAppMain(int32_t argc, char **argv)
     CurrentJNIEnv = NVThreadGetCurrentJNIEnv();
     if ( CurrentJNIEnv && s_event_globalThiz )
     {
-        if ( !_JNIEnv::CallBooleanMethod(CurrentJNIEnv, s_event_globalThiz, s_makeCurrent) )
+        if ( !_JNIEnv::CallBooleanMethod(CurrentJNIEnv, s_event_globalThiz,
+s_makeCurrent) )
             __android_log_print(3, "NVEvent", "Error: MakeCurrent failed");
     }
     else
     {
-        __android_log_print(3, "NVEvent", "Error: No valid JNI env in MakeCurrent");
+        __android_log_print(3, "NVEvent", "Error: No valid JNI env in
+MakeCurrent");
     }
     AND_WRAPPER::SystemInitialize();
     v9 = NVThreadGetCurrentJNIEnv();
@@ -253,29 +241,27 @@ int32_t __fastcall NVEventAppMain(int32_t argc, char **argv)
     v11 = operator new(0x30uLL);
     pthread_mutexattr_init((pthread_mutexattr_t *)(v11 + 40));
     pthread_mutexattr_settype((pthread_mutexattr_t *)(v11 + 40), 1);
-    pthread_mutex_init((pthread_mutex_t *)v11, (const pthread_mutexattr_t *)(v11 + 40));
-    billingMutex = (OSMutex)v11;
-    v12 = operator new(0x30uLL);
+    pthread_mutex_init((pthread_mutex_t *)v11, (const pthread_mutexattr_t *)(v11
++ 40)); billingMutex = (OSMutex)v11; v12 = operator new(0x30uLL);
     pthread_mutexattr_init((pthread_mutexattr_t *)(v12 + 40));
     pthread_mutexattr_settype((pthread_mutexattr_t *)(v12 + 40), 1);
-    pthread_mutex_init((pthread_mutex_t *)v12, (const pthread_mutexattr_t *)(v12 + 40));
-    gameServiceMutex = (OSMutex)v12;
-    s_conflictHandler = 0LL;
-    if ( OS_ApplicationInitialize(argc, (const char **)argv) )
+    pthread_mutex_init((pthread_mutex_t *)v12, (const pthread_mutexattr_t *)(v12
++ 40)); gameServiceMutex = (OSMutex)v12; s_conflictHandler = 0LL; if (
+OS_ApplicationInitialize(argc, (const char **)argv) )
     {
         data = 0;
         AND_AppInitialized = 1;
         v13 = NVThreadGetCurrentJNIEnv();
-        if ( _JNIEnv::CallBooleanMethod(v13, s_event_globalThiz, s_IsWifiAvailable) )
+        if ( _JNIEnv::CallBooleanMethod(v13, s_event_globalThiz,
+s_IsWifiAvailable) )
         {
             v14 = 2;
         }
         else
         {
             v15 = NVThreadGetCurrentJNIEnv();
-            if ( !_JNIEnv::CallBooleanMethod(v15, s_event_globalThiz, s_IsNetworkAvailable) )
-                goto LABEL_23;
-            v14 = 1;
+            if ( !_JNIEnv::CallBooleanMethod(v15, s_event_globalThiz,
+s_IsNetworkAvailable) ) goto LABEL_23; v14 = 1;
         }
         data = v14;
         LABEL_23:
@@ -283,15 +269,19 @@ int32_t __fastcall NVEventAppMain(int32_t argc, char **argv)
         v16 = NVThreadGetCurrentJNIEnv();
         if ( v16 && s_event_globalThiz )
         {
-            if ( !_JNIEnv::CallBooleanMethod(v16, s_event_globalThiz, s_unMakeCurrent) )
-                __android_log_print(3, "NVEvent", "Error: UnMakeCurrent failed");
+            if ( !_JNIEnv::CallBooleanMethod(v16, s_event_globalThiz,
+s_unMakeCurrent) )
+                __android_log_print(3, "NVEvent", "Error: UnMakeCurrent
+failed");
         }
         else
         {
-            __android_log_print(3, "NVEvent", "Error: No valid JNI env in UnMakeCurrent");
+            __android_log_print(3, "NVEvent", "Error: No valid JNI env in
+UnMakeCurrent");
         }
         pthread_mutex_unlock((pthread_mutex_t *)AndroidEGLContext);
-        if ( OS_ApplicationStartup(windowSize[0], windowSize[1], argc, (const char **)argv) )
+        if ( OS_ApplicationStartup(windowSize[0], windowSize[1], argc, (const
+char **)argv) )
         {
             AND_AppStarted = 1;
             gettimeofday(&v29, 0LL);
@@ -313,7 +303,8 @@ int32_t __fastcall NVEventAppMain(int32_t argc, char **argv)
                     gettimeofday(&v29, 0LL);
                     if ( v29.tv_usec > 1000000 || v29.tv_usec < 0 )
                         v19 = OS_TimeAccurate(void)::last_current_time
-                    - (double)(unsigned int)OS_TimeAccurate(void)::last_current_time
+                    - (double)(unsigned
+int)OS_TimeAccurate(void)::last_current_time
                                                                  + 0.00033;
                     else
                     v19 = (double)v29.tv_usec / 1000000.0;
@@ -395,16 +386,12 @@ void __fastcall OS_ApplicationEvent(OSEventType type, void *data)
                 if (FindPlayerPed())
                     bPendingPause = 1;
             }
-            CAEAudioHardware::PauseOpenAL((CAEAudioHardware *)&AEAudioHardware, 1);
-            break;
-        case OSET_Resume:
-            OS_ThreadUnmakeCurrent();
-            CTimer::Update();
-            if ( !gMobileMenu.screenStack.numEntries && !gMobileMenu.pendingScreen )
+            CAEAudioHardware::PauseOpenAL((CAEAudioHardware *)&AEAudioHardware,
+1); break; case OSET_Resume: OS_ThreadUnmakeCurrent(); CTimer::Update(); if (
+!gMobileMenu.screenStack.numEntries && !gMobileMenu.pendingScreen )
                 CTimer::EndUserPause();
-            CAEAudioHardware::PauseOpenAL((CAEAudioHardware *)&AEAudioHardware, 0);
-            break;
-        case OSET_LowMemory:
+            CAEAudioHardware::PauseOpenAL((CAEAudioHardware *)&AEAudioHardware,
+0); break; case OSET_LowMemory:
             //DoLowMemoryCleanup = 1;
             break;
         default:
@@ -413,20 +400,21 @@ void __fastcall OS_ApplicationEvent(OSEventType type, void *data)
 }*/
 
 JNI_WRAPPER int InitializeGame() {
-    debug("Initialize Game");
+  debug("Initialize Game");
 
-    if (!AndWrapper::InitLibraries()) return NULL;
+  if (!AndWrapper::InitLibraries())
+    return NULL;
 
-    int argc = 0;
-    char* argv[1] = { nullptr };
+  int argc = 0;
+  char *argv[1] = {nullptr};
 
-    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
-   // SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+  SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+  // SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
 
-    CrashHandler::SetupSignalHandlers();
+  CrashHandler::SetupSignalHandlers();
 
-    int result = SDL_main(argc, argv);
-    return result;
+  int result = SDL_main(argc, argv);
+  return result;
 }
 
 #endif

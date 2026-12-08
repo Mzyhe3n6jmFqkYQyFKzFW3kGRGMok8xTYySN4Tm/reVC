@@ -5,11 +5,10 @@
 
 class CObject;
 
-class CDummyObject : public CDummy
-{
+class CDummyObject : public CDummy {
 public:
-	CDummyObject(void) {}
-	CDummyObject(CObject *obj);
+  CDummyObject(void) {}
+  CDummyObject(CObject *obj);
 };
 
 #endif // __GTA_DUMMYOBJECT_H__

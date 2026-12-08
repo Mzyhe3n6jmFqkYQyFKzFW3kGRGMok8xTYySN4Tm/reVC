@@ -16,52 +16,50 @@
 // not have to be touched.
 // One vanilla model: the variable the code compares against, and the name the
 // data uses for it.
-struct VanillaModelName
-{
-	int16 *var;
-	const char *name;
+struct VanillaModelName {
+  int16 *var;
+  const char *name;
 };
 extern const VanillaModelName gVanillaModelNames[];
 extern const int32 gNumVanillaModelNames;
 
-class CModelRegistry
-{
+class CModelRegistry {
 public:
-	// The slot this definition has to be created in, or -1 when there is no
-	// room. `type` is a ModelInfoType; it is only kept for the dump.
-	static int32 Reserve(const char *name, int32 declared, int32 type);
-	// Which file the next definitions come from, for the dump.
-	static void SetSource(const char *path);
-	static int32 Find(const char *name);
-	// The slot the model that this mod declared as `declared` lives in, or -1.
-	// Data that names a model by its declared number instead of by name (2dfx
-	// lines, and IPL lines with no name at all) is resolved through this, so a
-	// model that had to move is still found by the number its own author used.
-	static int32 SlotFor(int32 declared);
-	// A model number that comes from a script. The scripts were written against
-	// the numbers the base game gave its models, so a vanilla model that the
-	// data moved would leave every script spawning the wrong model.
-	static int32 ForScript(int32 id);
-	static const char *NameOf(int32 slot);
-	// Which mod (or "base") a definition came from.
-	static const char *OwnerOfSlot(int32 slot);
-	static const char *Owner(void);
-	// Instances that end up on a model from another mod than their own file.
-	static int32 Foreign(void);
-	static const char *SourceOf(int32 slot);
-	static int32 Count(void);
-	// How many definitions had to be moved away from their declared id.
-	static int32 Moved(void);
-	// Checks that every vanilla id still holds the model the code thinks it
-	// does. A map that renumbers a vanilla model would make every `MI_*` label
-	// in the engine point at another model, so this has to be visible.
-	static int32 VerifyVanilla(void);
-	// Sets each vanilla id to the slot the data gave that model. Called once the
-	// definitions are in, so the engine compares against the number the model
-	// really has instead of the one its code was written with.
-	static void ResolveVanilla(void);
-	static void Dump(void);
-	static void Reset(void);
+  // The slot this definition has to be created in, or -1 when there is no
+  // room. `type` is a ModelInfoType; it is only kept for the dump.
+  static int32 Reserve(const char *name, int32 declared, int32 type);
+  // Which file the next definitions come from, for the dump.
+  static void SetSource(const char *path);
+  static int32 Find(const char *name);
+  // The slot the model that this mod declared as `declared` lives in, or -1.
+  // Data that names a model by its declared number instead of by name (2dfx
+  // lines, and IPL lines with no name at all) is resolved through this, so a
+  // model that had to move is still found by the number its own author used.
+  static int32 SlotFor(int32 declared);
+  // A model number that comes from a script. The scripts were written against
+  // the numbers the base game gave its models, so a vanilla model that the
+  // data moved would leave every script spawning the wrong model.
+  static int32 ForScript(int32 id);
+  static const char *NameOf(int32 slot);
+  // Which mod (or "base") a definition came from.
+  static const char *OwnerOfSlot(int32 slot);
+  static const char *Owner(void);
+  // Instances that end up on a model from another mod than their own file.
+  static int32 Foreign(void);
+  static const char *SourceOf(int32 slot);
+  static int32 Count(void);
+  // How many definitions had to be moved away from their declared id.
+  static int32 Moved(void);
+  // Checks that every vanilla id still holds the model the code thinks it
+  // does. A map that renumbers a vanilla model would make every `MI_*` label
+  // in the engine point at another model, so this has to be visible.
+  static int32 VerifyVanilla(void);
+  // Sets each vanilla id to the slot the data gave that model. Called once the
+  // definitions are in, so the engine compares against the number the model
+  // really has instead of the one its code was written with.
+  static void ResolveVanilla(void);
+  static void Dump(void);
+  static void Reset(void);
 };
 
 #endif

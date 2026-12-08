@@ -12,7 +12,8 @@ RpWorld *LightsCreate(RpWorld *world);
 void LightsDestroy(RpWorld *world);
 void WorldReplaceNormalLightsWithScorched(RpWorld *world, float l);
 void WorldReplaceScorchedLightsWithNormal(RpWorld *world);
-void AddAnExtraDirectionalLight(RpWorld *world, float dirx, float diry, float dirz, float red, float green, float blue);
+void AddAnExtraDirectionalLight(RpWorld *world, float dirx, float diry,
+                                float dirz, float red, float green, float blue);
 void RemoveExtraDirectionalLights(RpWorld *world);
 void SetAmbientAndDirectionalColours(float f);
 void SetFlashyColours(float f);

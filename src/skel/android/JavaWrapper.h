@@ -10,30 +10,29 @@
 #include <jni.h>
 #include <string>
 
-#define EXCEPTION_CHECK(env) \
-	if ((env)->ExceptionCheck()) \
-	{ \
-		(env)->ExceptionDescribe(); \
-		(env)->ExceptionClear(); \
-		return; \
-	}
+#define EXCEPTION_CHECK(env)                                                   \
+  if ((env)->ExceptionCheck()) {                                               \
+    (env)->ExceptionDescribe();                                                \
+    (env)->ExceptionClear();                                                   \
+    return;                                                                    \
+  }
 
-class CJavaWrapper
-{
-    jmethodID s_ExitGame;
+class CJavaWrapper {
+  jmethodID s_ExitGame;
+
 public:
-    jobject activity;
+  jobject activity;
 
-    CJavaWrapper(JNIEnv* env, jobject activity);
-    ~CJavaWrapper();
+  CJavaWrapper(JNIEnv *env, jobject activity);
+  ~CJavaWrapper();
 
-    void ExitGame();
+  void ExitGame();
 
-    // static methods
-    static JNIEnv* GetEnv();
+  // static methods
+  static JNIEnv *GetEnv();
 };
 
-extern CJavaWrapper* g_pJavaWrapper;
+extern CJavaWrapper *g_pJavaWrapper;
 #endif
 
-#endif //REVC_CJAVAWRAPPER_H
+#endif // REVC_CJAVAWRAPPER_H

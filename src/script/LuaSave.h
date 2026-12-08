@@ -2,11 +2,10 @@
 #define __GTA_LUASAVE_H__
 
 // A save file, for the menu: the header of one slot, without the Lua payload.
-struct LuaSaveInfo
-{
-	char mission[48];
-	int32 money;
-	uint16 year, month, day, hour, minute;
+struct LuaSaveInfo {
+  char mission[48];
+  int32 money;
+  uint16 year, month, day, hour, minute;
 };
 
 // The mission-replay quicksave is not one of the listed slots: it is slot 0,
