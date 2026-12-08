@@ -4,6 +4,30 @@ set(THREADS_PREFER_PTHREAD_FLAG ON)
 file(GLOB_RECURSE ${PROJECT}_SOURCES "*.cpp" "*.h" "*.rc")
 list(REMOVE_ITEM ${PROJECT}_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/extras/GitSHA1.cpp")
 
+# The script system is Lua, and the debug menu is ImGui: both ship in the vendor
+# tree and premake compiles the same files. Only the Lua library is built -
+# lua.c/luac.c are the standalone tools and ltests.c is Lua's own harness.
+file(GLOB ${PROJECT}_LUA_SOURCES "${PROJECT_SOURCE_DIR}/vendor/lua/*.c")
+list(REMOVE_ITEM ${PROJECT}_LUA_SOURCES
+        "${PROJECT_SOURCE_DIR}/vendor/lua/lua.c"
+        "${PROJECT_SOURCE_DIR}/vendor/lua/luac.c"
+        "${PROJECT_SOURCE_DIR}/vendor/lua/onelua.c"
+        "${PROJECT_SOURCE_DIR}/vendor/lua/ltests.c"
+)
+list(APPEND ${PROJECT}_SOURCES ${${PROJECT}_LUA_SOURCES})
+
+# ImGui lives with librw, which compiles its own backend but not the core
+# library, so the four core sources are part of the game.
+set(${PROJECT}_IMGUI_DIR "${PROJECT_SOURCE_DIR}/vendor/librw/skeleton/imgui")
+if (EXISTS "${${PROJECT}_IMGUI_DIR}/imgui.cpp")
+    list(APPEND ${PROJECT}_SOURCES
+            "${${PROJECT}_IMGUI_DIR}/imgui.cpp"
+            "${${PROJECT}_IMGUI_DIR}/imgui_draw.cpp"
+            "${${PROJECT}_IMGUI_DIR}/imgui_tables.cpp"
+            "${${PROJECT}_IMGUI_DIR}/imgui_widgets.cpp"
+    )
+endif ()
+
 function(header_directories RETURN_LIST)
     file(GLOB_RECURSE ALL_SRCS *.h *.cpp *.c)
     set(RELDIRS)
@@ -44,6 +68,8 @@ target_include_directories(${EXECUTABLE}
         PRIVATE
         $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}>
         $<BUILD_INTERFACE:${${PROJECT}_INCLUDES}>
+        $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/vendor/lua>
+        $<BUILD_INTERFACE:${${PROJECT}_IMGUI_DIR}>
 )
 
 target_compile_definitions(${EXECUTABLE}
@@ -53,11 +79,21 @@ target_compile_definitions(${EXECUTABLE}
         CMAKE_NO_AUTOLINK
 )
 
-if (LIBRW_PLATFORM_D3D9)
+if (LIBRW_PLATFORM_D3D9 OR LIBRW_PLATFORM STREQUAL "D3D9")
     target_compile_definitions(${EXECUTABLE}
             PUBLIC
             USE_D3D9
     )
+    # the platform the premake solution builds for links these itself
+    if (WIN32)
+        target_link_libraries(${EXECUTABLE} PRIVATE d3d9 dbghelp)
+    endif ()
+endif ()
+
+if (WIN32)
+    # the crash handler walks the stack with dbghelp, which the premake
+    # solution links for every platform; psapi is for the memory window
+    target_link_libraries(${EXECUTABLE} PRIVATE dbghelp psapi)
 endif ()
 
 if (ANDROID)
@@ -94,6 +130,27 @@ if (${PROJECT}_AUDIO STREQUAL "OAL")
             )
         endif ()
         if (NOT TARGET OpenAL::OpenAL)
+            # vendor/ carries the Windows build the premake solution links
+            # against; it is only used when nothing else was found
+            if (WIN32)
+                set(${PROJECT}_openal_vendor "${PROJECT_SOURCE_DIR}/vendor/openal-soft")
+                if (CMAKE_SIZEOF_VOID_P EQUAL 8)
+                    set(${PROJECT}_openal_arch Win64)
+                else ()
+                    set(${PROJECT}_openal_arch Win32)
+                endif ()
+                if (NOT OPENAL_INCLUDE_DIR AND EXISTS
+                        "${${PROJECT}_openal_vendor}/include/AL/al.h")
+                    set(OPENAL_INCLUDE_DIR "${${PROJECT}_openal_vendor}/include"
+                            CACHE PATH "OpenAL include directory" FORCE)
+                endif ()
+                if (NOT OPENAL_LIBRARY AND EXISTS
+                        "${${PROJECT}_openal_vendor}/libs/${${PROJECT}_openal_arch}/OpenAL32.lib")
+                    set(OPENAL_LIBRARY
+                            "${${PROJECT}_openal_vendor}/libs/${${PROJECT}_openal_arch}/OpenAL32.lib"
+                            CACHE FILEPATH "OpenAL library" FORCE)
+                endif ()
+            endif ()
             find_package(OpenAL REQUIRED)
         endif ()
     endif ()
@@ -200,6 +257,13 @@ elseif (CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
             PUBLIC
             /Zc:sizedDealloc-
     )
+    # The premake solution builds with /permissive: the game is not const-correct
+    # enough for the strict mode (a menu helper takes char* and is called with a
+    # literal, CVarConsole::Add the same), so the CMake build matches it.
+    target_compile_options(${EXECUTABLE}
+            PRIVATE
+            /permissive
+    )
 endif ()
 
 if (NINTENDO_SWITCH)
@@ -229,7 +293,7 @@ set_target_properties(${EXECUTABLE}
         C_STANDARD 11
         C_EXTENSIONS ${${PROJECT}_C_CXX_EXTENSIONS}
         C_STANDARD_REQUIRED ON
-        CXX_STANDARD 11
+        CXX_STANDARD 23
         CXX_EXTENSIONS ${${PROJECT}_C_CXX_EXTENSIONS}
         CXX_STANDARD_REQUIRED ON
 )

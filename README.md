@@ -32,6 +32,15 @@ two files the game creates are `logs\revc_<date>_<time>.log` and `revc.toml`.
 
 Output: `bin\win-amd64-librw_d3d9-oal\Release\reVC.exe`.
 
+CMake builds the same target from the same sources:
+
+    cmake -S . -B build-cmake -G "Visual Studio 18 2026" -A x64 -DLIBRW_PLATFORM=D3D9
+    cmake --build build-cmake --config Release
+
+It links the vendored OpenAL, mpg123, Lua and ImGui when a system copy is not
+found, so no extra setup is needed on Windows; `build-cmake\src\Release\reVC.exe`
+is the result.
+
 ## Running
 
 Run `revc.exe` from the game directory. Settings go to `revc.toml`, diagnostics

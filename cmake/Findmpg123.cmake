@@ -12,16 +12,31 @@ if(PKG_CONFIG_FOUND)
     pkg_search_module(PKG_MPG123 libmpg123)
 endif()
 
+# vendor/ carries the Windows builds the premake solution links against, and
+# they sit in a per-architecture directory. Only used when nothing else was
+# found, so a system libmpg123 still wins.
+set(mpg123_VENDOR_PREFIXES)
+set(mpg123_VENDOR_SUFFIXES lib)
+if(WIN32)
+    if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+        set(mpg123_VENDOR_ARCH Win64)
+    else()
+        set(mpg123_VENDOR_ARCH Win32)
+    endif()
+    list(APPEND mpg123_VENDOR_PREFIXES "${PROJECT_SOURCE_DIR}/vendor/mpg123")
+    list(APPEND mpg123_VENDOR_SUFFIXES "lib/${mpg123_VENDOR_ARCH}")
+endif()
+
 find_path(mpg123_INCLUDE_DIR mpg123.h
     HINTS ${PKG_MPG123_INCLUDE_DIRS}
-    PATHS "${mpg123_DIR}"
+    PATHS "${mpg123_DIR}" ${mpg123_VENDOR_PREFIXES}
     PATH_SUFFIXES include
 )
 
 find_library(mpg123_LIBRARIES NAMES mpg123 mpg123-0 libmpg123-0
     HINTS ${PKG_MPG123_LIBRARY_DIRS}
-    PATHS "${mpg123_DIR}"
-    PATH_SUFFIXES lib
+    PATHS "${mpg123_DIR}" ${mpg123_VENDOR_PREFIXES}
+    PATH_SUFFIXES ${mpg123_VENDOR_SUFFIXES}
 )
 
 set(mpg123_CFLAGS "${PKG_MPG123_CFLAGS_OTHER}" CACHE STRING "CFLAGS of mpg123")
