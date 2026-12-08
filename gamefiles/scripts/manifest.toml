@@ -25,10 +25,14 @@ path  = "story/vice"
 kind  = "story"
 order = 35
 
+# Free roam: main.scm's freeroam_miami.scm, the second campaign. It is one
+# script rather than a contact programme: the SCM's main block and its :INITIAL
+# body (the shops, the car generators, the collectables, the restarts) are the
+# world, and story/freeroam/main.lua writes them out in order and ends.
 [[script]]
 name  = "freeroam"
 title = "Free roam"
 path  = "story/freeroam"
-entry = "converted.lua"
+entry = "main.lua"
 kind  = "story"
 order = 40
