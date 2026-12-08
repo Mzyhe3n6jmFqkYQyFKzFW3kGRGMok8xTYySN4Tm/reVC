@@ -1,28 +1,5 @@
 ---
-AllowShortBlocksOnASingleLine: 'true'
-AllowShortCaseLabelsOnASingleLine: 'true'
-AllowShortIfStatementsOnASingleLine: 'true'
-AllowShortLoopsOnASingleLine: 'true'
-AlwaysBreakAfterReturnType: TopLevel
-AccessModifierOffset: -8
-BreakBeforeBraces: Linux
-ColumnLimit: 160
-IndentCaseLabels: 'false'
-IndentWidth: '8'
+# clang-format's own defaults, deliberately: this tree is its own project now.
+# The rules that used to be here came from the upstream re3 fork and describe
+# its style, not this one.
 Language: Cpp
-PointerAlignment: Right
-SpaceAfterCStyleCast: 'false'
-SpaceBeforeAssignmentOperators: 'true'
-SpaceBeforeCtorInitializerColon: 'true'
-SpaceBeforeInheritanceColon: 'true'
-SpaceBeforeParens: Never
-SpaceInEmptyParentheses: 'false'
-SpacesInAngles: 'false'
-SpacesInCStyleCastParentheses: 'false'
-SpacesInContainerLiterals: 'false'
-SpacesInParentheses: 'false'
-SpacesInSquareBrackets: 'false'
-TabWidth: '8'
-UseTab: ForIndentation
-
-...

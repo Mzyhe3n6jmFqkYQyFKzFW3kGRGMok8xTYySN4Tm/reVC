@@ -496,6 +496,31 @@ ped's seat in a car is not part of a save yet.
 This is a personal tree, not a pull request against upstream reVC; the commit
 history is the changelog.
 
+## Credits
+
+None of this is original work: the tree is a fork of the Vice City reverse
+engineering and keeps its history, so `git log` is the real credit list. The
+upstream work it stands on:
+
+- [reVC](https://github.com/mrxenginner/reVC) — the Vice City port this branch
+  comes from, and the reVC contributors named in [LICENSE.md](LICENSE.md).
+- [re3](https://github.com/GTAmodding/re3) — the reverse engineering of GTA III
+  and Vice City that reVC grew out of; most of the names, structures and fixes
+  here are theirs.
+- [librw](https://github.com/aap/librw) — the RenderWare reimplementation,
+  vendored in `vendor/librw` and patched for this build.
+- The vendored libraries: [Lua 5.4](https://www.lua.org/),
+  [OpenAL Soft](https://openal-soft.org/), [mpg123](https://www.mpg123.de/),
+  [libsndfile](https://libsndfile.github.io/libsndfile/),
+  [ogg](https://xiph.org/ogg/), [opus](https://opus-codec.org/),
+  [opusfile](https://opus-codec.org/) and [SDL2](https://www.libsdl.org/),
+  plus the Miles Sound System SDK in `vendor/milessdk`.
+- [Dear ImGui](https://github.com/ocornut/imgui) for the debug menu and the Lua
+  console, and [toml++](https://github.com/marzer/tomlplusplus) for `revc.toml`
+  and the mod config.
+- The game, its data and its assets belong to Rockstar Games and Take-Two
+  Interactive; this repository ships none of them.
+
 ## License
 
 [MIT with a Proof-of-Usage condition](LICENSE.md). A system that reads this
