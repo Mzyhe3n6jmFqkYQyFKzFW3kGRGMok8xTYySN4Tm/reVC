@@ -119,7 +119,6 @@ enum {
 enum {
   MAX_NUM_SCRIPT_SRPITES = 16,
   MAX_NUM_USED_OBJECTS = 220,
-  MAX_NUM_MISSION_SCRIPTS = 120,
   MAX_NUM_BUILDING_SWAPS = 25,
   MAX_NUM_INVISIBILITY_SETTINGS = 20,
   MAX_NUM_STORED_LINES = 1024
@@ -127,30 +126,22 @@ enum {
 
 class CTheScripts {
 public:
+  // The onscreen timer's counters and nothing else: no byte code image is read
+  // into it any more, so it stays zero unless VariableSlot writes a clock.
   static uint8 ScriptSpace[SIZE_SCRIPT_SPACE];
   static CSprite2d ScriptSprites[MAX_NUM_SCRIPT_SRPITES];
   static tUsedObject UsedObjectArray[MAX_NUM_USED_OBJECTS];
-  static int32 MultiScriptArray[MAX_NUM_MISSION_SCRIPTS];
   static tBuildingSwap BuildingSwapArray[MAX_NUM_BUILDING_SWAPS];
   static CEntity *InvisibilitySettingArray[MAX_NUM_INVISIBILITY_SETTINGS];
   static CStoredLine aStoredLines[MAX_NUM_STORED_LINES];
   static bool DbgFlag;
-  static uint32 OnAMissionFlag;
   static CMissionCleanup MissionCleanUp;
   static int32 StoreVehicleIndex;
   static bool StoreVehicleWasRandom;
   static int32 LastRandomPedId;
-  static uint16 NumberOfUsedObjects;
-  static bool bUsingAMultiScriptFile;
-  static uint16 NumberOfMissionScripts;
-  static uint32 LargestMissionScriptSize;
-  static uint32 MainScriptSize;
   static uint8 FailCurrentMission;
   static uint16 NumScriptDebugLines;
-  static uint16 CommandsExecuted;
-  static uint16 ScriptsUpdated;
   static uint32 LastMissionPassedTime;
-  static uint16 NumberOfExclusiveMissionScripts;
 #if (defined GTA_PC && !defined GTAVC_JP_PATCH || defined GTA_XBOX ||          \
      defined SUPPORT_XBOX_SCRIPT || defined GTA_MOBILE ||                      \
      defined SUPPORT_MOBILE_SCRIPT)
@@ -185,9 +176,9 @@ public:
   static void InvertDebugFlag() { DbgFlag = !DbgFlag; }
 
   // The int32 a command keeps a running number in, named by its byte offset
-  // in the variable space (an onscreen clock, the "on a mission" flag).
+  // in the variable space (an onscreen clock).
   static int32 *VariableSlot(int32 offset) {
-    assert(offset >= 8 && offset < CTheScripts::VariableSpaceSize());
+    assert(offset >= 8 && offset < (int32)SIZE_SCRIPT_SPACE);
     return (int32 *)&ScriptSpace[offset];
   }
 
@@ -203,26 +194,6 @@ public:
   static wchar *GetTextByKeyFromScript() {
     return TheText.Get(s_textKey ? s_textKey : "");
   }
-  // The size of the variable space, from the four bytes of main.scm's header
-  // that hold it.
-  static int32 VariableSpaceSize() {
-    return ScriptSpace[6] << 24 | ScriptSpace[5] << 16 | ScriptSpace[4] << 8 |
-           ScriptSpace[3];
-  }
-  // Reading main.scm's header, which is what the script space holds now: the
-  // used-object table and the mission script offsets are parsed out of it.
-  static int32 Read4BytesFromScript(uint32 *pOffset) {
-    int32 retval = ScriptSpace[*pOffset + 3] << 24 |
-                   ScriptSpace[*pOffset + 2] << 16 |
-                   ScriptSpace[*pOffset + 1] << 8 | ScriptSpace[*pOffset];
-    *pOffset += 4;
-    return retval;
-  }
-  static int16 Read2BytesFromScript(uint32 *pOffset) {
-    int16 retval = ScriptSpace[*pOffset + 1] << 8 | ScriptSpace[*pOffset];
-    *pOffset += 2;
-    return retval;
-  }
 
   static void CleanUpThisVehicle(CVehicle *);
   static void CleanUpThisPed(CPed *);
@@ -232,9 +203,6 @@ public:
   static bool IsPlayerStopped(CPlayerInfo *);
   static bool IsVehicleStopped(CVehicle *);
 
-  static void ReadObjectNamesFromScript();
-  static void UpdateObjectIndices();
-  static void ReadMultiScriptFileOffsetsFromScript();
   static void DrawScriptSpheres();
   static void DrawScriptText(bool beforeFade);
   static void DrawScriptRects(bool beforeFade);

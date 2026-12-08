@@ -520,18 +520,10 @@ void CText::GetNameOfLoadedMissionText(char *outName) {
 }
 
 void CText::ReadChunkHeader(ChunkHeader *buf, int32 file, size_t *offset) {
-#ifdef THIS_IS_STUPID
-  char *_buf = (char *)buf;
-  for (int i = 0; i < sizeof(ChunkHeader); i++) {
-    CFileMgr::Read(file, &_buf[i], 1);
-    (*offset)++;
-  }
-#else
   // original code loops 8 times to read 1 byte with CFileMgr::Read, that's
   // retarded
   CFileMgr::Read(file, (char *)buf, sizeof(ChunkHeader));
   *offset += sizeof(ChunkHeader);
-#endif
 }
 
 void CText::LoadMissionText(char *MissionTableName) {
@@ -640,15 +632,8 @@ void CKeyArray::Load(size_t length, int file, size_t *offset) {
   entries = new CKeyEntry[numEntries];
   rawbytes = (char *)entries;
 
-#ifdef THIS_IS_STUPID
-  for (uint32 i = 0; i < length; i++) {
-    CFileMgr::Read(file, &rawbytes[i], 1);
-    (*offset)++;
-  }
-#else
   CFileMgr::Read(file, rawbytes, length);
   *offset += length;
-#endif
 }
 
 void CKeyArray::Unload(void) {
@@ -728,15 +713,8 @@ void CData::Load(size_t length, int file, size_t *offset) {
   chars = new wchar[numChars];
   rawbytes = (char *)chars;
 
-#ifdef THIS_IS_STUPID
-  for (uint32 i = 0; i < length; i++) {
-    CFileMgr::Read(file, &rawbytes[i], 1);
-    (*offset)++;
-  }
-#else
   CFileMgr::Read(file, rawbytes, length);
   *offset += length;
-#endif
 }
 
 void CData::Unload(void) {
@@ -747,21 +725,6 @@ void CData::Unload(void) {
 
 void CMissionTextOffsets::Load(size_t table_size, int file, size_t *offset,
                                int) {
-#ifdef THIS_IS_STUPID
-  size_t num_of_entries = table_size / sizeof(CMissionTextOffsets::Entry);
-  for (size_t mi = 0; mi < num_of_entries; mi++) {
-    for (uint32 i = 0; i < sizeof(data[mi].szMissionName); i++) {
-      CFileMgr::Read(file, &data[i].szMissionName[i], 1);
-      (*offset)++;
-    }
-    char *_buf = (char *)&data[mi].offset;
-    for (uint32 i = 0; i < sizeof(data[mi].offset); i++) {
-      CFileMgr::Read(file, &_buf[i], 1);
-      (*offset)++;
-    }
-  }
-  size = (uint16)num_of_entries;
-#else
   // not exact VC code but smaller and better :P
 
   // You can make this size_t if you want to exceed 32-bit boundaries,
@@ -769,7 +732,6 @@ void CMissionTextOffsets::Load(size_t table_size, int file, size_t *offset,
   size = (uint16)(table_size / sizeof(CMissionTextOffsets::Entry));
   CFileMgr::Read(file, (char *)data, sizeof(CMissionTextOffsets::Entry) * size);
   *offset += sizeof(CMissionTextOffsets::Entry) * size;
-#endif
 }
 
 char *UnicodeToAscii(wchar *src) {

@@ -57,28 +57,18 @@
 uint8 CTheScripts::ScriptSpace[SIZE_SCRIPT_SPACE];
 CSprite2d CTheScripts::ScriptSprites[MAX_NUM_SCRIPT_SRPITES];
 tUsedObject CTheScripts::UsedObjectArray[MAX_NUM_USED_OBJECTS];
-int32 CTheScripts::MultiScriptArray[MAX_NUM_MISSION_SCRIPTS];
 tBuildingSwap CTheScripts::BuildingSwapArray[MAX_NUM_BUILDING_SWAPS];
 CEntity* CTheScripts::InvisibilitySettingArray[MAX_NUM_INVISIBILITY_SETTINGS];
 CStoredLine CTheScripts::aStoredLines[MAX_NUM_STORED_LINES];
 bool CTheScripts::DbgFlag;
-uint32 CTheScripts::OnAMissionFlag;
 int32 CTheScripts::StoreVehicleIndex;
 bool CTheScripts::StoreVehicleWasRandom;
 int32 CTheScripts::LastRandomPedId;
-uint16 CTheScripts::NumberOfUsedObjects;
-bool CTheScripts::bUsingAMultiScriptFile;
-uint16 CTheScripts::NumberOfMissionScripts;
-uint32 CTheScripts::LargestMissionScriptSize;
-uint32 CTheScripts::MainScriptSize;
 uint8 CTheScripts::FailCurrentMission;
 uint16 CTheScripts::NumScriptDebugLines;
 CMissionCleanup CTheScripts::MissionCleanUp;
-uint16 CTheScripts::CommandsExecuted;
-uint16 CTheScripts::ScriptsUpdated;
 uint8 CTheScripts::RiotIntensity;
 uint32 CTheScripts::LastMissionPassedTime;
-uint16 CTheScripts::NumberOfExclusiveMissionScripts;
 bool CTheScripts::bPlayerHasMetDebbieHarry;
 bool CTheScripts::bPlayerIsInTheStatium;
 #if (defined GTA_PC && !defined GTAVC_JP_PATCH || defined GTA_XBOX || defined SUPPORT_XBOX_SCRIPT || defined GTA_MOBILE || defined SUPPORT_MOBILE_SCRIPT)
@@ -471,37 +461,21 @@ const char *CTheScripts::s_textKey;
 
 void CTheScripts::Init()
 {
+	// no byte code image is read into the script space any more: the commands
+	// are methods on Lua modules (src/script/LuaCmdExports*.cpp). The buffer
+	// is only what an onscreen timer counts in (VariableSlot), so it starts
+	// empty.
 	for (int i = 0; i < SIZE_SCRIPT_SPACE; i++)
 		ScriptSpace[i] = 0;
 	MissionCleanUp.Init();
-	// The variable space and the used-object table live in main.scm's header,
-	// and the converted scripts still name an object by its slot (a negative
-	// id), so the header is read even though no byte code is executed any more.
-	CFileMgr::SetDir("data");
-	int mainf = CFileMgr::OpenFile("main.scm", "rb");
-	CFileMgr::Read(mainf, (char*)ScriptSpace, SIZE_MAIN_SCRIPT);
-	CFileMgr::CloseFile(mainf);
-	CFileMgr::SetDir("");
 	StoreVehicleIndex = -1;
 	StoreVehicleWasRandom = true;
-	OnAMissionFlag = 0;
 	LastMissionPassedTime = (uint32)-1;
 	LastRandomPedId = -1;
 	for (int i = 0; i < MAX_NUM_USED_OBJECTS; i++){
 		memset(&UsedObjectArray[i].name, 0, sizeof(UsedObjectArray[i].name));
 		UsedObjectArray[i].index = 0;
 	}
-	NumberOfUsedObjects = 0;
-	ReadObjectNamesFromScript();
-	UpdateObjectIndices();
-	bUsingAMultiScriptFile = true;
-	for (int i = 0; i < MAX_NUM_MISSION_SCRIPTS; i++)
-		MultiScriptArray[i] = 0;
-	NumberOfExclusiveMissionScripts = 0;
-	NumberOfMissionScripts = 0;
-	LargestMissionScriptSize = 0;
-	MainScriptSize = 0;
-	ReadMultiScriptFileOffsetsFromScript();
 	FailCurrentMission = 0;
 	DbgFlag = false;
 	NumScriptDebugLines = 0;
@@ -543,8 +517,6 @@ void CTheScripts::Process()
 {
 	if (CReplay::IsPlayingBack())
 		return;
-	CommandsExecuted = 0;
-	ScriptsUpdated = 0;
 	// the two stateful car checks are Lua's (scripts/core/vehiclechecks.lua):
 	// one step for both lists, with the clock and the tick length the C++
 	// checks read themselves
@@ -621,11 +593,8 @@ static bool s_luaOnMission;
 
 bool CTheScripts::IsPlayerOnAMission()
 {
-	// the Lua mission framework owns the flag (missions.setFlag); the variable
-	// space slot is still consulted for what a save carries
-	if(s_luaOnMission)
-		return true;
-	return OnAMissionFlag && *(int32*)&ScriptSpace[OnAMissionFlag] == 1;
+	// the Lua mission framework owns the flag (missions.setFlag)
+	return s_luaOnMission;
 }
 
 void CTheScripts::SetPlayerOnAMission(bool on)
@@ -658,10 +627,9 @@ void RetryMission(int type, int unk)
 
 #endif
 
-// What the script system still is in the engine: the debug lines, the
-// variable space a save carries, the entity helpers the modules call, and
-// main.scm's header reads. The command bodies and the thread that ran
-// them are gone; a command is a method on a module now
+// What the script system still is in the engine: the debug lines, the entity
+// helpers the modules call, and the onscreen timer's slots. The command bodies
+// and the thread that ran them are gone; a command is a method on a module now
 // (src/script/LuaCmdExports*.cpp) called by scripts/core/cmd/*.lua.
 
 uint32 DbgLineColour = 0x0000FFFF; // r = 0, g = 0, b = 255, a = 255
@@ -1018,64 +986,6 @@ void CTheScripts::CleanUpThisObject(CObject* pObject)
 	pObject->bUseVehicleColours = false;
 	++CObject::nNoTempObjects;
 }
-
-void CTheScripts::ReadObjectNamesFromScript()
-{
-	int32 varSpace = VariableSpaceSize();
-	uint32 offset = varSpace + 8;
-	NumberOfUsedObjects = Read2BytesFromScript(&offset);
-	offset += 2;
-	for (uint16 i = 0; i < NumberOfUsedObjects; i++) {
-		for (int j = 0; j < USED_OBJECT_NAME_LENGTH; j++)
-			UsedObjectArray[i].name[j] = ScriptSpace[offset++];
-		UsedObjectArray[i].index = 0;
-	}
-}
-
-void CTheScripts::UpdateObjectIndices()
-{
-	char name[USED_OBJECT_NAME_LENGTH];
-	char error[112];
-	for (int i = 1; i < NumberOfUsedObjects; i++) {
-		bool found = false;
-		for (int j = 0; j < MODELINFOSIZE && !found; j++) {
-			CBaseModelInfo* pModel = CModelInfo::GetModelInfo(j);
-			if (!pModel)
-				continue;
-			strcpy(name, pModel->GetModelName());
-#ifdef FIX_BUGS
-			for (int k = 0; k < USED_OBJECT_NAME_LENGTH && name[k]; k++)
-#else
-			for (int k = 0; k < USED_OBJECT_NAME_LENGTH; k++)
-#endif
-				name[k] = toupper(name[k]);
-			if (strcmp(name, UsedObjectArray[i].name) == 0) {
-				found = true;
-				UsedObjectArray[i].index = j;
-			}
-		}
-		if (!found) {
-			sprintf(error, "CTheScripts::UpdateObjectIndices - Couldn't find %s", UsedObjectArray[i].name);
-			debug("%s\n", error);
-		}
-	}
-}
-
-void CTheScripts::ReadMultiScriptFileOffsetsFromScript()
-{
-	int32 varSpace = VariableSpaceSize();
-	uint32 offset = varSpace + 3;
-	int32 objectSize = Read4BytesFromScript(&offset);
-	offset = objectSize + 8;
-	MainScriptSize = Read4BytesFromScript(&offset);
-	LargestMissionScriptSize = Read4BytesFromScript(&offset);
-	NumberOfMissionScripts = Read2BytesFromScript(&offset);
-	NumberOfExclusiveMissionScripts = Read2BytesFromScript(&offset);
-	for (int i = 0; i < NumberOfMissionScripts; i++) {
-		MultiScriptArray[i] = Read4BytesFromScript(&offset);
-	}
-}
-
 
 void CTheScripts::AddToBuildingSwapArray(CBuilding* pBuilding, int32 old_model, int32 new_model)
 {

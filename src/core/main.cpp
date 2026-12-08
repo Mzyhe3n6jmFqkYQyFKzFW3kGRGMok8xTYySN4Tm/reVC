@@ -353,19 +353,6 @@ DoRWStuffEndOfFrame(void)
 	RsCameraShowRaster(Scene.camera);
 #ifndef MASTER
 	char s[48];
-#ifdef THIS_IS_STUPID
-	if (CPad::GetPad(1)->GetLeftShockJustDown()) {
-		// try using both controllers for this thing... crazy bastards
-		if (CPad::GetPad(0)->GetRightStickY() > 0) {
-			sprintf(s, "screen%d%d.ras", CClock::ms_nGameClockHours, CClock::ms_nGameClockMinutes);
-			// TODO
-			//RtTileRender(Scene.camera, TILE_WIDTH * 2, TILE_HEIGHT * 2, TILE_WIDTH, TILE_HEIGHT, &NewTileRendererCB, nil, s);
-		} else {
-			sprintf(s, "screen%d%d.bmp", CClock::ms_nGameClockHours, CClock::ms_nGameClockMinutes);
-			RwGrabScreen(Scene.camera, s);
-		}
-	}
-#else
 #ifdef GTA_PC_CONTROLS
 	if (CPad::GetPad(1)->GetLeftShockJustDown() || CPad::GetPad(0)->GetFJustDown(11))
 #else
@@ -375,7 +362,6 @@ DoRWStuffEndOfFrame(void)
 		sprintf(s, "screen_%011lld.png", time(nil));
 		RwGrabScreen(Scene.camera, s);
 	}
-#endif
 #endif // !MASTER
 	TestBridgeEndOfFrame();
 }

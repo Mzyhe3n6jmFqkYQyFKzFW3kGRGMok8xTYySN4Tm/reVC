@@ -1738,12 +1738,7 @@ void cAudioManager::ProcessModelVehicle(cVehicleParams &params) {
         freq = Clamp2(freq, prevFreq, 800);
       }
       if (!vehSlowdown)
-#ifdef THIS_IS_STUPID
-        freq += 8000.0f * Abs(DotProduct(params.m_pVehicle->GetUp(),
-                                         CVector(0.0f, 1.0f, 0.0f)));
-#else
         freq += 8000.0f * Abs(params.m_pVehicle->GetUp().y);
-#endif
       if (params.m_pVehicle->bIsDrowning)
         Vol >>= 2;
       if (Vol > 0) {
@@ -3382,13 +3377,7 @@ void cAudioManager::ProcessVehicleOneShots(cVehicleParams &params) {
         break;
       }
       m_sQueueSample.m_nBankIndex = SFX_BANK_0;
-#ifdef THIS_IS_STUPID
-      m_sQueueSample.m_nCounter =
-          m_asAudioEntities[m_sQueueSample.m_nEntityIndex].m_awAudioEvent[i] +
-          10;
-#else
       m_sQueueSample.m_nCounter = event + 10;
-#endif
       if (params.m_pVehicle->GetVehicleAppearance() == VEHICLE_APPEARANCE_HELI)
         m_sQueueSample.m_nFrequency = 23459;
       else
@@ -3427,13 +3416,7 @@ void cAudioManager::ProcessVehicleOneShots(cVehicleParams &params) {
         break;
       }
       m_sQueueSample.m_nBankIndex = SFX_BANK_0;
-#ifdef THIS_IS_STUPID
-      m_sQueueSample.m_nCounter =
-          m_asAudioEntities[m_sQueueSample.m_nEntityIndex].m_awAudioEvent[i] +
-          22;
-#else
       m_sQueueSample.m_nCounter = event + 22;
-#endif
       if (params.m_pVehicle->GetVehicleAppearance() == VEHICLE_APPEARANCE_HELI)
         m_sQueueSample.m_nFrequency = 28062;
       else
@@ -3624,12 +3607,7 @@ void cAudioManager::ProcessVehicleOneShots(cVehicleParams &params) {
     case SOUND_CAR_JUMP_2: {
       static uint8 iWheelIndex = 82;
       maxDist = SQR(VEHICLE_ONE_SHOT_CAR_JUMP_MAX_DIST);
-#ifdef THIS_IS_STUPID
-      if (m_asAudioEntities[m_sQueueSample.m_nEntityIndex].m_awAudioEvent[i] ==
-          SOUND_CAR_JUMP_2) {
-#else
       if (event == SOUND_CAR_JUMP_2) {
-#endif
         m_sQueueSample.m_nSampleIndex = SFX_TYRE_BURST_B;
         Vol = Max(50, 2 * (60 * m_asAudioEntities[m_sQueueSample.m_nEntityIndex]
                                     .m_afVolume[i]));
@@ -12672,11 +12650,7 @@ const char *cAudioManager::GetMissionAudioLoadedLabel(uint8 slot) {
     }
   }
 
-#ifdef THIS_IS_STUPID
-  return MissionAudioNameSfxAssoc[0].m_pName; // yeah this is dumb
-#else
   return "";
-#endif
 }
 
 bool8 cAudioManager::MissionScriptAudioUsesPoliceChannel(uint32 soundMission) {

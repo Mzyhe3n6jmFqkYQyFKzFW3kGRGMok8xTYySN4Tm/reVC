@@ -197,7 +197,6 @@ workspace "reVC"
 	end
 
 	filter { "system:windows" }
-		configurations { "Vanilla" }
 		platforms {
 			"win-amd64-librw_d3d9-oal",
 			"win-amd64-librw_gl3_glfw-oal",
@@ -513,9 +512,6 @@ project "reVC"
 		includedirs { "vendor/opus/include" }
 		includedirs { "vendor/opusfile/include" }
 	end
-
-	filter "configurations:Vanilla"
-		defines { "VANILLA_DEFINES" }
 
 	filter "platforms:*mss"
 		defines { "AUDIO_MSS" }

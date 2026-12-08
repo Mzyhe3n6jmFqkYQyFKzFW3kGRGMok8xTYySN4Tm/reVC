@@ -5,11 +5,6 @@
 // is set in revc.toml.
 #define TESTBRIDGE
 
-// disables (most) stuff that wasn't in original gta-vc.exe
-#ifdef __MWERKS__
-#define VANILLA_DEFINES
-#endif
-
 // How much further than the timecycle value the camera draws, and where the fog
 // starts. The vanilla map does not need this; a map several times bigger does.
 #define FARCLIP_SCALE 4.0f
@@ -239,24 +234,10 @@ enum Config {
 #define FINAL
 #endif
 
-// these are placed here to work with VANILLA_DEFINES for compatibility
 #define NO_CDCHECK                // skip audio CD check
 #define DEFAULT_NATIVE_RESOLUTION // Set default video mode to your native
                                   // resolution (fixes Windows 10 launch)
 
-#ifdef VANILLA_DEFINES
-#if !defined(_WIN32) || defined(__LP64__) || defined(_WIN64)
-#error Vanilla can only be built for win-x86
-#endif
-
-#define FINAL
-#define MASTER
-#define THIS_IS_STUPID
-#define DONT_FIX_REPLAY_BUGS
-#define USE_TXD_CDIMAGE // generate and load textures from txd.img
-// #define USE_TEXTURE_POOL // not possible because R* used custom RW33
-#define AUDIO_REFLECTIONS
-#else
 // quality of life fixes that should also be in FINAL
 #define NASTY_GAME // nasty game for all languages
 
@@ -526,8 +507,6 @@ static_assert(
 #ifdef __SWITCH__
 #define USE_UNNAMED_SEM // named semaphores are unsupported on the switch
 #endif
-
-#endif // VANILLA_DEFINES
 
 #if defined(AUDIO_OAL) && !defined(EXTERNAL_3D_SOUND)
 #error AUDIO_OAL cannot work without EXTERNAL_3D_SOUND

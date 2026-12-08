@@ -13,9 +13,10 @@ extern "C" {
 // running, as Lua.
 //
 //   missions.running()        -- the mission thread's name, or nil
-//   missions.declareFlag(slot)-- the slot the byte code's "on a mission" flag
-//   is missions.onMission()      -- whether that flag is set, what the engine
-//   asks missions.endEngine()      -- the engine's half of the mission teardown
+//   missions.declareFlag(slot)-- ignored: the flag is setFlag's now
+//   missions.onMission()      -- whether that flag is set, what the engine
+//                                asks
+//   missions.endEngine()      -- the engine's half of the mission teardown
 //
 // The entity list is scripts/core/missions.lua, on top of this table: the
 // engine tells it what appeared and what was released through
@@ -23,8 +24,8 @@ extern "C" {
 // layer's.
 //
 // MISSION_HAS_FINISHED and DECLARE_MISSION_FLAG were opcodes; a converted
-// script still calls them through cmd, and the conversion no longer has to put
-// a variable slot in an argument list.
+// script still calls them through cmd, and the slot DECLARE_MISSION_FLAG named
+// is ignored now that the flag is this framework's.
 
 static int l_missions_running(lua_State *L) {
   if (!CScriptThreads::CurrentIsMission()) {
@@ -36,11 +37,9 @@ static int l_missions_running(lua_State *L) {
 }
 
 static int l_missions_declareflag(lua_State *L) {
-  int32 slot = (int32)luaL_checkinteger(L, 1);
-  if (slot < 0 || slot >= (int32)CTheScripts::VariableSpaceSize())
-    return luaL_error(L, "Missions.declareFlag: %d is not a variable slot",
-                      slot);
-  CTheScripts::OnAMissionFlag = (uint32)slot;
+  // the flag is this framework's (setFlag), which has no byte code slot to name
+  // any more, so the slot a converted script still passes is only consumed
+  (void)luaL_checkinteger(L, 1);
   return 0;
 }
 

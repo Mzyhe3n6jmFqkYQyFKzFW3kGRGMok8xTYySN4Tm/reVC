@@ -1294,13 +1294,13 @@ l_camera_getpositionalongspline(lua_State *L)
 	return 1;
 }
 
-// 384 DECLARE_MISSION_FLAG: the slot in the variable space that says a mission
-// is running. The Lua side keeps its own copy through Cmd, and this is the
-// engine field the byte code wrote.
+// 384 DECLARE_MISSION_FLAG: the "on a mission" flag is the Lua framework's now
+// (missions.setFlag), so the variable space slot a converted script still
+// passes is ignored.
 static int
 l_script_declaremissionflag(lua_State *L)
 {
-	CTheScripts::OnAMissionFlag = (uint16)luaL_checkinteger(L, 1);
+	(void)L;
 	return 0;
 }
 
