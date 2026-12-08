@@ -2638,6 +2638,17 @@ l_vehicles_issecondcolour(lua_State *L)
 	return 1;
 }
 
+// 799 IS_CHAR_IN_CHARS_GROUP: the ped follows this leader and is not waiting
+// for it to come closer.
+static int
+l_peds_isincharsgroup(lua_State *L)
+{
+	CPed *ped = PedAt(L, 1);
+	CPed *leader = PedAt(L, 2);
+	lua_pushboolean(L, ped->m_leader == leader && !ped->bWaitForLeaderToComeCloser);
+	return 1;
+}
+
 void
 OpenCmdExports2(lua_State *L)
 {
@@ -2859,4 +2870,9 @@ OpenCmdExports2(lua_State *L)
 	// Cmd.GET_CAR_SPEED calls by that name; the opcode's own generated name is
 	// vehicles.getSpeed, and it is the same body.
 	AddCmdExport(L, "vehicles", "getSpeed", l_vehicles_getspeedmps);
+
+	// 799 IS_CHAR_IN_CHARS_GROUP: the ped follows this leader and has not been
+	// told to keep its distance. (The case lived in the 700s switch but its id
+	// dispatched to the 800s, so it never ran there.)
+	AddCmdExport(L, "peds", "isInCharsGroup", l_peds_isincharsgroup);
 }

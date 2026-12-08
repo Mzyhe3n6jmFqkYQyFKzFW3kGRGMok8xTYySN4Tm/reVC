@@ -400,6 +400,15 @@ l_player_isdead(lua_State *L)
 	return 1;
 }
 
+// 278 IS_PLAYER_STILL_ALIVE: not wasted. An arrested player is still alive.
+static int
+l_player_isstillalive(lua_State *L)
+{
+	int32 index = (int32)luaL_checkinteger(L, 1);
+	lua_pushboolean(L, CWorld::Players[index].m_WBState != WBSTATE_WASTED);
+	return 1;
+}
+
 // 290 IS_PLAYER_PRESSING_HORN: driving, and the pad's horn. The pedal state is
 // the character's, the horn the pad's.
 static int
@@ -2125,4 +2134,8 @@ OpenCmdExports0(lua_State *L)
 	AddCmdExport(L, "peds", "isObjectivePassed", l_peds_isobjectivepassed);
 	AddCmdExport(L, "peds", "createInsideCar", l_peds_createinsidecar);
 	AddCmdExport(L, "player", "warpFromCarToCoord", l_player_warpfromcartocoord);
+
+	// 278 IS_PLAYER_STILL_ALIVE: alive means "not wasted"; an arrest leaves the
+	// state at BUSTED and the player is still there. (lcs had the only body.)
+	AddCmdExport(L, "player", "isStillAlive", l_player_isstillalive);
 }
