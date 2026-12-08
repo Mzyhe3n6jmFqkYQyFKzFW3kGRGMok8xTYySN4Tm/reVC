@@ -1809,6 +1809,9 @@ void TheGame(void)
 			CGame::InitialiseWhenRestarting();
 			DMAudio.ChangeMusicMode(MUSICMODE_GAME);
 			FrontEndMenuManager.m_bWantToRestart = false;
+			// the flag that broke the frame loop has done its job: left set,
+			// the next frames break out and restart again with no world
+			FrontEndMenuManager.m_bWantToLoad = false;
 			// A restart always comes back into the game, never into the menu:
 			// the menu is what pauses the clock, and a paused clock never gets
 			// past the loading screen.

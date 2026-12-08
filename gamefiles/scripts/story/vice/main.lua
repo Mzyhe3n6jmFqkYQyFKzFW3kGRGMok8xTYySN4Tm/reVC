@@ -76,4 +76,13 @@ vice:mission{
     },
 }
 
+-- main.scm's main block opens with the world itself: the player is put at the
+-- hotel before anything else. The engine does not make a player on its own, and
+-- a world without one crashes the hud and the water as soon as a frame is
+-- drawn, so a story has to do it before its first tick.
+cmd.REQUEST_COLLISION(209.5, -1288.9)        -- request_collision 209.5 -1288.9
+cmd.LOAD_SCENE(209.5, -1288.9, 12.4)         -- load_scene 209.5 -1288.9 12.4
+cmd.CREATE_PLAYER(0, 209.5, -1288.9, 12.4)   -- create_player 0 ...
+cmd.SET_CAMERA_BEHIND_PLAYER()               -- set_camera_behind_player
+
 vice:run()

@@ -230,7 +230,9 @@ void CHud::Draw()
 	if (CReplay::IsPlayingBack())
 		return;
 
-	if (m_Wants_To_Draw_Hud && !TheCamera.m_WideScreenOn) {
+	// a frame between a restart and the script that makes the player still
+	// draws the hud, and there is no player to read a weapon from
+	if (m_Wants_To_Draw_Hud && !TheCamera.m_WideScreenOn && FindPlayerPed() != nil) {
 		// unused statics in here
 		bool DrawCrossHair = false;
 		bool CrossHairHidesHud = false;

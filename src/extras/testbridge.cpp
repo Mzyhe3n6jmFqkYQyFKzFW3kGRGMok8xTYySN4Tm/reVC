@@ -34,6 +34,8 @@
 #include "PlayerPed.h"
 #include "Text.h"
 #include "Pad.h"
+#include "GenericGameStorage.h"
+#include "crossplatform.h"
 
 #include "testbridge.h"
 #include "../skel/win/crashdump.h"
@@ -41,6 +43,7 @@
 extern float FramesPerSecond;
 
 #include <stdio.h>
+#include <stdarg.h>
 
 bool RwGrabScreen(RwCamera *camera, RwChar *filename);
 
@@ -373,6 +376,57 @@ PrintPool(const char *name, P *pool)
 	      pool->GetCapacity(), pool->GetNumFreePages());
 }
 
+// Select a story and ask the game to restart into it: the same two steps the
+// frontend takes when a new game is started.
+static void
+StartStory(const char *name)
+{
+	// A story is a new game, and a new game re-initialises the whole level,
+	// which only the frontend state does (the skeleton calls InitialiseGame
+	// from there). From inside a running game the restart flag tears the world
+	// down but nothing builds it again, and the next rendered frame crashes in
+	// the water or the hud. Say so instead of crashing.
+	if(gGameState != GS_FRONTEND){
+		debug("testbridge: story %s: start a story from the main menu (or use the menu's New Game)\n", name);
+		return;
+	}
+	CScriptManager::SelectStory(name);
+	FrontEndMenuManager.m_bMenuActive = false;
+	CTimer::EndUserPause();
+	FrontEndMenuManager.m_bWantToRestart = true;
+	FrontEndMenuManager.m_bWantToRestart = true;
+	// in a running game the frame loop only breaks for want-to-load; at the
+	// frontend the restart flag is enough, and setting the load flag there
+	// cuts the load short
+	if(gGameState == GS_PLAYING_GAME)
+		FrontEndMenuManager.m_bWantToLoad = true;
+	debug("testbridge: story %s\n", name);
+}
+
+// One Lua chunk from the harness, as it is: the constant chunks (a loop that
+// formats its own output) have `%` in them, and passing one through a printf
+// format would read arguments that were never given.
+static void
+RunScript(const char *chunk)
+{
+	if(!CLuaVM::RunString(chunk, "bridge", "bridge"))
+		debug("testbridge: lua failed: %s\n", chunk);
+}
+
+// One Lua chunk from the harness with a printf format, for the things the
+// bridge does not name.
+static void
+RunLua(const char *format, ...)
+{
+	char chunk[512];
+	va_list args;
+	va_start(args, format);
+	vsnprintf(chunk, sizeof(chunk), format, args);
+	va_end(args);
+	if(!CLuaVM::RunString(chunk, "bridge", "bridge"))
+		debug("testbridge: lua failed: %s\n", chunk);
+}
+
 static void
 RunCommand(char *line)
 {
@@ -408,6 +462,8 @@ RunCommand(char *line)
 				FrontEndMenuManager.m_bMenuActive = false;
 				CTimer::EndUserPause();
 				FrontEndMenuManager.m_bWantToRestart = true;
+				if(gGameState == GS_PLAYING_GAME)
+					FrontEndMenuManager.m_bWantToLoad = true;
 			}
 		}
 	}else if(strncmp(line, "mod ", 4) == 0){
@@ -450,19 +506,15 @@ RunCommand(char *line)
 		if(line[4] == '\0'){
 			MenuDump();
 		}else if(strcmp(line + 5, "open") == 0){
-			FrontEndMenuManager.m_bMenuActive = true;
-			// The real open path loads the frontend textures and fades in from
-			// black. The bridge sets the flag directly, so without these two the
-			// menu has no background sprite and the screen is black.
-			FrontEndMenuManager.LoadAllTextures();
-			FrontEndMenuManager.m_firstStartCounter = 255;
-			FrontEndMenuManager.m_nMenuFadeAlpha = 255;
-			if(CPools::GetPtrNodePool())
-				CTimer::StartUserPause();
+			// The path the game itself takes when the pad asks for the menu:
+			// CMenuManager::Process fades in, loads the frontend textures and
+			// pauses the game. Forcing m_bMenuActive skipped all of it and drew
+			// a black screen with the rows on top.
+			FrontEndMenuManager.RequestFrontEndStartUp();
 			MenuDump();
 		}else if(strcmp(line + 5, "close") == 0){
-			FrontEndMenuManager.m_bMenuActive = false;
-			CTimer::EndUserPause();
+			FrontEndMenuManager.RequestFrontEndShutDown();
+			MenuDump();
 		}else if(strncmp(line + 5, "select ", 7) == 0){
 			int option = atoi(line + 12);
 			if(option >= 0 && option < NUM_MENUROWS)
@@ -508,17 +560,54 @@ RunCommand(char *line)
 			pp->SetWantedLevel(atoi(line + 7));
 	}else if(strcmp(line, "freemode") == 0){
 		// the R key on the start menu: the freeroam story
-		CScriptManager::SelectStory("freeroam");
-		FrontEndMenuManager.m_bMenuActive = false;
-		CTimer::EndUserPause();
-		FrontEndMenuManager.m_bWantToRestart = true;
+		StartStory("freeroam");
+	}else if(strcmp(line, "campaign") == 0){
+		// the hand-written Vice City story (scripts/story/vice)
+		StartStory("vice");
 	}else if(strcmp(line, "start") == 0){
-		// the same thing NEW GAME does: the main story, and the start menu
-		// asks the skeleton to shut down and start the game
-		CScriptManager::SelectStory("main");
-		FrontEndMenuManager.m_bMenuActive = false;
-		CTimer::EndUserPause();
-		FrontEndMenuManager.m_bWantToRestart = true;
+		// the same thing NEW GAME does: the main story
+		StartStory("main");
+	}else if(strncmp(line, "story ", 6) == 0){
+		char name[64];
+		if(sscanf(line + 6, "%63s", name) == 1)
+			StartStory(name);
+	}else if(strncmp(line, "save ", 5) == 0){
+		int slot = atoi(line + 5);
+		RunLua("print(\"testbridge: save %d \" .. tostring(save.write(%d)))", slot, slot);
+	}else if(strncmp(line, "load ", 5) == 0){
+		// load [story] <slot>: the story the save belongs to, then the restart
+		// and the deferred read a normal load does
+		char first[64] = {0};
+		int slot = -1;
+		if(sscanf(line + 5, "%63s %d", first, &slot) == 2){
+			CScriptManager::SelectStory(first);
+		}else if(sscanf(line + 5, "%d", &slot) == 1){
+			// just a slot
+		}
+		if(slot > 0 && gGameState != GS_FRONTEND){
+			// in a running game the pause menu's load is the path that keeps
+			// the world: menu open, page 1, Load game, the slot
+			debug("testbridge: load %d: use the menu's Load game from inside a game\n", slot);
+		}else if(slot > 0){
+			DeferNewFormatLoad(slot);
+			FrontEndMenuManager.m_bMenuActive = false;
+			CTimer::EndUserPause();
+			FrontEndMenuManager.m_bWantToRestart = true;
+			if(gGameState == GS_PLAYING_GAME)
+				FrontEndMenuManager.m_bWantToLoad = true;
+			debug("testbridge: load %s slot %d\n", CScriptManager::SelectedStory(), slot);
+		}else
+			debug("testbridge: load needs a slot (1..100)\n");
+	}else if(strcmp(line, "saves") == 0){
+		RunScript("for _,v in ipairs(save.slots()) do print(string.format(\"testbridge: slot %d %s %d\", v.slot, v.mission or \"\", v.money)) end");
+	}else if(strncmp(line, "give ", 5) == 0){
+		int weapon = 0, ammo = 1;
+		if(sscanf(line + 5, "%d %d", &weapon, &ammo) >= 1)
+			RunLua("cmd.GIVE_WEAPON_TO_PLAYER(0, %d, %d)", weapon, ammo);
+	}else if(strncmp(line, "health ", 7) == 0){
+		RunLua("game.player():setHealth(%d)", atoi(line + 7));
+	}else if(strncmp(line, "armour ", 7) == 0){
+		RunLua("game.player():setArmour(%d)", atoi(line + 7));
 	}else if(strncmp(line, "hold ", 5) == 0){
 		char what[16], state[8];
 		if(sscanf(line + 5, "%15s %7s", what, state) == 2){
@@ -599,7 +688,7 @@ RunCommand(char *line)
 		s_vehicleTrace = strcmp(line + 9, "on") == 0;
 		debug("testbridge: vehicle trace %s\n", s_vehicleTrace ? "on" : "off");
 	}else if(strcmp(line, "help") == 0){
-		debug("testbridge: state | shot | start | freemode | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | time <h> <m> | weather <n> | wanted <n> | hold forward|left|right on|off | wheel up|down [n] | pools | models | lua <file> | lua run <chunk> | scripts | scripts reload | opcodes | threads | console | console run <line> | report | menu [open|close|select n|page n|key k] | vehtrace on|off | quit\n");
+		debug("testbridge: state | shot | start | freemode | campaign | story <name> | save <slot> | load [story] <slot> | saves | give <weapon> [ammo] | health <n> | armour <n> | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | time <h> <m> | weather <n> | wanted <n> | hold forward|left|right on|off | wheel up|down [n] | pools | models | lua <file> | lua run <chunk> | scripts | scripts reload | opcodes | threads | console | console run <line> | report | menu [open|close|select n|page n|key k] | vehtrace on|off | quit\n");
 	}else{
 		debug("testbridge: unknown command\n");
 	}

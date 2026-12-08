@@ -658,6 +658,10 @@ FindPlayerCoors(void)
 		return TheCamera.GetPosition();
 #endif
 	CPlayerPed *ped = FindPlayerPed();
+	// frames between a restart and the script that makes the player still ask
+	// where he is (the water, the zones); there is no player to ask
+	if(ped == nil)
+		return TheCamera.GetPosition();
 	if(ped->InVehicle())
 		return ped->m_pMyVehicle->GetPosition();
 	else
@@ -672,7 +676,10 @@ FindPlayerSpeed(void)
 	if (CReplay::IsPlayingBack())
 		return vecTmpVector;
 #endif
+	static CVector vecNoPlayer(0.0f, 0.0f, 0.0f);
 	CPlayerPed *ped = FindPlayerPed();
+	if(ped == nil)
+		return vecNoPlayer;
 	if(ped->InVehicle())
 		return ped->m_pMyVehicle->m_vecMoveSpeed;
 	else
