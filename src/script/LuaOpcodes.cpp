@@ -3,6 +3,7 @@
 #include "Script.h"
 #include "ScriptCommands.h"
 #include "ScriptThreads.h"
+#include "LuaCmdExports.h"
 
 extern "C" {
 #include "lua.h"
@@ -300,6 +301,10 @@ OpenOpcodeAPI(lua_State *L)
 	lua_setfield(L, -2, "setFloatVar");
 	lua_pushcfunction(L, l_cmd_names);
 	lua_setfield(L, -2, "names");
+
+	// The commands that are already a named engine method: they come first, so
+	// the generated names below leave them alone.
+	OpenCmdExports(L);
 
 	// The engine API's own name for every opcode: peds.isDead(handle),
 	// vehicles.setCruiseSpeed(car, speed), and so on. Cmd is Lua

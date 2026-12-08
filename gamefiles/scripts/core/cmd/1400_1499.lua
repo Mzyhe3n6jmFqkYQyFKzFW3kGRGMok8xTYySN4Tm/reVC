@@ -37,10 +37,7 @@
 -- GET_BUS_FARES_COLLECTED_BY_PLAYER (m_nLastBusFareCollected, which the body
 -- also clears), 1408/1412/1414/1419 the ice cream van's four (m_objective,
 -- bHasAlreadyUsedAttractor, bBoughtIceCream and the ped attractor manager),
--- 1409 DISPLAY_RADAR (CHud::m_HideRadar, which radar has no method for:
--- radar.display is one blip's own display flags), 1413
--- IS_IN_CAR_FIRE_BUTTON_PRESSED (CPad::GetCarGunFired, which is not one of the
--- pad's button keys input reads), 1415/1416 SET_LOAD_COLLISION_FOR_CAR_FLAG and
+-- 1415/1416 SET_LOAD_COLLISION_FOR_CAR_FLAG and
 -- _CHAR_FLAG (bDontLoadCollision, bIsStaticWaitingForCollision, the world and
 -- the moving list), 1428 SET_VEHICLE_TO_FADE_IN
 -- (CVisibilityPlugins::SetClumpAlpha), 1431 IS_CHAR_DUCKING (the
@@ -100,17 +97,41 @@
 --
 -- Already written in core/cmd.lua, so not repeated here: 1400
 -- REGISTER_VIGILANTE_LEVEL, 1410 REGISTER_BEST_POSITION, 1420
--- GET_PROGRESS_PERCENTAGE, 1429 REGISTER_ODDJOB_MISSION_PASSED and 1433
--- REGISTER_FIRE_LEVEL. 1429 is only stats.missionPassed there, which folds the
--- kill tally into the checkpoint: the body also increments MissionsPassed,
--- stamps LastMissionPassedTime and drops the mission's shortcut drop-off.
+-- GET_PROGRESS_PERCENTAGE and 1433 REGISTER_FIRE_LEVEL.
+--
+-- 1409, 1413 and 1429 are written below because the generated name was not the
+-- one to call or the body core/cmd.lua has is shorter than the case.
 --
 -- Two cases to look at in the C++ rather than here: 1447's new speed adds
 -- vecAddition.z times vecCurrSpeed where the z term should be the third axis it
--- has just built, and its inner bIsStatic test sits inside "not static"; 1432
--- and 1435 dereference the handle they looked up with no script_assert, where
--- the cases around them assert it, so a dead handle is a crash and not a logged
--- skip.
+-- has just built, and its inner bIsStatic test sits inside "not static" (both
+-- kept as they are). A handle that has gone is a Lua error in every method of
+-- the block, which is the script_assert the case opened with.
+
+-- 1409 DISPLAY_RADAR: whether the HUD draws the radar at all. Its module
+-- method is radar.setVisible, because radar.display is one blip's own display
+-- flags (ChangeBlipDisplay) and the generated name would have called that.
+function cmd.DISPLAY_RADAR(on)
+    radar.setVisible(on)
+end
+cmd.ported.DISPLAY_RADAR = true
+
+-- 1413 IS_IN_CAR_FIRE_BUTTON_PRESSED: the pad's fire control while in a car,
+-- which is the drive-by trigger. It takes no vehicle, so it belongs to input
+-- and not to vehicles, and input.isCarGunFired is what it calls.
+function cmd.IS_IN_CAR_FIRE_BUTTON_PRESSED()
+    return input.isCarGunFired()
+end
+cmd.ported.IS_IN_CAR_FIRE_BUTTON_PRESSED = true
+
+-- 1429 REGISTER_ODDJOB_MISSION_PASSED: the whole case, which core/cmd.lua has
+-- as stats.missionPassed alone. It is the checkpoint a passed mission takes,
+-- without a name for the record: the count goes up, the time is stamped and
+-- the mission's shortcut drop-off is dropped.
+function cmd.REGISTER_ODDJOB_MISSION_PASSED()
+    script.registerOddjobMissionPassed()
+end
+cmd.ported.REGISTER_ODDJOB_MISSION_PASSED = true
 
 -- 1434 IS_AUSTRALIAN_GAME: the case sets the condition to false and has
 -- nothing else in it - the comment in it only asks whether there should be a

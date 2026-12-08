@@ -42,118 +42,9 @@
 #include "Bike.h"
 #include "Wanted.h"
 
-#ifdef FIX_BUGS
-static bool IsSlideObjectUsedWrongByScript(const CVector& posTarget, const CVector& slideBy)
-{
-	if (posTarget == CVector(-559.476f, 784.807f, 23.279f) && slideBy == CVector(0.0f, 10.0f, 0.0f))
-		return true; // G-Spotlight bottom elevator, east side
-	if (posTarget == CVector(-559.476f, 779.64f, 23.279f) && slideBy == CVector(0.0f, 10.0f, 0.0f))
-		return true; // G-Spotlight bottom elevator, west side
-	if (posTarget == CVector(-553.563f, 790.595f, 97.917f) && slideBy == CVector(0.0f, 10.0f, 0.0f))
-		return true; // G-Spotlight top elevator, east side
-	if (posTarget == CVector(-553.563f, 785.427f, 97.917f) && slideBy == CVector(0.0f, 10.0f, 0.0f))
-		return true; // G-Spotlight top elevator, west side
-	if (posTarget == CVector(-866.689f, -572.095f, 15.573f) && slideBy == CVector(0.0f, 0.0f, 4.5f))
-		return true; // Cherry Popper garage door
-	return false;
-}
-#endif
-
 int8 CRunningScript::ProcessCommands800To899(int32 command)
 {
-	CMatrix tmp_matrix;
 	switch (command) {
-	case COMMAND_IS_CHAR_IN_PLAYERS_GROUP:
-	{
-		CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
-		CPed* pLeader = CWorld::Players[ScriptParams[1]].m_pPed;
-		script_assert(pPed);
-		script_assert(pLeader);
-		UpdateCompareFlag(pPed->m_leader == pLeader && !pPed->bWaitForLeaderToComeCloser);
-		return 0;
-	}
-	case COMMAND_EXPLODE_CHAR_HEAD:
-	{
-		CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
-		script_assert(pPed);
-		pPed->InflictDamage(nil, WEAPONTYPE_SNIPERRIFLE, 1000.0f, PEDPIECE_HEAD, 0);
-		return 0;
-	}
-	case COMMAND_EXPLODE_PLAYER_HEAD:
-	{
-		CPed* pPed = CWorld::Players[ScriptParams[0]].m_pPed;
-		script_assert(pPed);
-		pPed->InflictDamage(nil, WEAPONTYPE_SNIPERRIFLE, 1000.0f, PEDPIECE_HEAD, 0);
-		return 0;
-	}
-	case COMMAND_ANCHOR_BOAT:
-	{
-		CBoat* pBoat = (CBoat*)CPools::GetVehiclePool()->GetAt(ScriptParams[0]);
-		script_assert(pBoat && pBoat->m_vehType == VEHICLE_TYPE_BOAT);
-		pBoat->m_bIsAnchored = (ScriptParams[1] != 0);
-		return 0;
-	}
-	case COMMAND_SET_ZONE_GROUP:
-	{
-		char zone[KEY_LENGTH_IN_SCRIPT];
-		CTheScripts::ReadTextLabelFromScript(zone);
-		int zone_id = CTheZones::FindZoneByLabelAndReturnIndex(zone, ZONE_INFO);
-		if (zone_id < 0) {
-			printf("Couldn't find zone - %s\n", zone);
-			return 0;
-		}
-		while (zone_id >= 0) {
-			CTheZones::SetPedGroup(zone_id, ScriptParams[0], ScriptParams[1]);
-			zone_id = CTheZones::FindNextZoneByLabelAndReturnIndex(zone, ZONE_INFO);
-		}
-		return 0;
-	}
-	case COMMAND_START_CAR_FIRE:
-	{
-		CVehicle* pVehicle = CPools::GetVehiclePool()->GetAt(ScriptParams[0]);
-		script_assert(pVehicle);
-		ScriptParams[0] = gFireManager.StartScriptFire(pVehicle->GetPosition(), pVehicle, 0.8f, 1);
-		return 0;
-	}
-	case COMMAND_START_CHAR_FIRE:
-	{
-		CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
-		script_assert(pPed);
-		ScriptParams[0] = gFireManager.StartScriptFire(pPed->GetPosition(), pPed, 0.8f, 1);
-		return 0;
-	}
-	case COMMAND_GET_RANDOM_CAR_OF_TYPE_IN_AREA:
-	{
-		int handle = -1;
-		uint32 i = CPools::GetVehiclePool()->GetSize();
-		float infX = *(float*)&ScriptParams[0];
-		float infY = *(float*)&ScriptParams[1];
-		float supX = *(float*)&ScriptParams[2];
-		float supY = *(float*)&ScriptParams[3];
-		while (i--) {
-			CVehicle* pVehicle = CPools::GetVehiclePool()->GetSlot(i);
-			if (!pVehicle)
-				continue;
-			if (pVehicle->GetVehicleAppearance() != VEHICLE_APPEARANCE_CAR && pVehicle->GetVehicleAppearance() != VEHICLE_APPEARANCE_BIKE)
-				continue;
-			if (!pVehicle->bUsesCollision)
-				continue;
-			if (ScriptParams[4] != pVehicle->GetModelIndex() && ScriptParams[4] >= 0)
-				continue;
-			if (pVehicle->VehicleCreatedBy != RANDOM_VEHICLE)
-				continue;
-			if (!pVehicle->IsWithinArea(infX, infY, supX, supY))
-				continue;
-			handle = CPools::GetVehiclePool()->GetIndex(pVehicle);
-			pVehicle->VehicleCreatedBy = MISSION_VEHICLE;
-			++CCarCtrl::NumMissionCars;
-			--CCarCtrl::NumRandomCars;
-			if (m_bIsMissionScript)
-				CTheScripts::MissionCleanUp.AddEntityToList(handle, CLEANUP_CAR);
-		}
-		ScriptParams[0] = handle;
-		return 0;
-	}
 	/*
 	case COMMAND_GET_RANDOM_CAR_OF_TYPE_IN_ZONE:
 	{
@@ -184,40 +75,6 @@ int8 CRunningScript::ProcessCommands800To899(int32 command)
 		return 0;
 	}
 	*/
-	case COMMAND_HAS_RESPRAY_HAPPENED:
-	{
-		UpdateCompareFlag(CGarages::HasResprayHappened(ScriptParams[0]));
-		return 0;
-	}
-	case COMMAND_SET_CAMERA_ZOOM:
-	{
-		if (TheCamera.Cams[TheCamera.ActiveCam].Mode == CCam::MODE_FOLLOWPED)
-			TheCamera.SetZoomValueFollowPedScript(ScriptParams[0]);
-		else if (TheCamera.Cams[TheCamera.ActiveCam].Mode == CCam::MODE_CAM_ON_A_STRING)
-			TheCamera.SetZoomValueCamStringScript(ScriptParams[0]);
-		return 0;
-	}
-	case COMMAND_CREATE_PICKUP_WITH_AMMO:
-	{
-		int16 model = ScriptParams[0];
-		if (model < 0)
-			model = CTheScripts::UsedObjectArray[-model].index;
-		CVector pos = *(CVector*)&ScriptParams[3];
-		if (pos.z <= MAP_Z_LOW_LIMIT)
-			pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y) + PICKUP_PLACEMENT_OFFSET;
-		CPickups::GetActualPickupIndex(TakeResultSlot());
-		ScriptParams[0] = CPickups::GenerateNewOne(pos, model, ScriptParams[1], ScriptParams[2]);
-		return 0;
-	}
-	case COMMAND_SET_CAR_RAM_CAR:
-	{
-		CVehicle* pVehicle = CPools::GetVehiclePool()->GetAt(ScriptParams[0]);
-		script_assert(pVehicle);
-		CVehicle* pTarget = CPools::GetVehiclePool()->GetAt(ScriptParams[1]);
-		script_assert(pTarget);
-		CCarAI::TellCarToRamOtherCar(pVehicle, pTarget);
-		return 0;
-	}
 	/*
 	case COMMAND_SET_CAR_BLOCK_CAR:
 	{
@@ -242,25 +99,6 @@ int8 CRunningScript::ProcessCommands800To899(int32 command)
 		CTheScripts::SetObjectiveForAllPedsInCollective(ScriptParams[0], OBJECTIVE_CATCH_TRAIN);
 		return 0;
 #endif
-	case COMMAND_SET_PLAYER_NEVER_GETS_TIRED:
-	{
-		CPlayerInfo* pPlayer = &CWorld::Players[ScriptParams[0]];
-		pPlayer->m_bInfiniteSprint = (ScriptParams[1] != 0);
-		return 0;
-	}
-	case COMMAND_SET_PLAYER_FAST_RELOAD:
-	{
-		CPlayerInfo* pPlayer = &CWorld::Players[ScriptParams[0]];
-		pPlayer->m_bFastReload = (ScriptParams[1] != 0);
-		return 0;
-	}
-	case COMMAND_SET_CHAR_BLEEDING:
-	{
-		CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
-		script_assert(pPed);
-		pPed->bPedIsBleeding = (ScriptParams[1] != 0);
-		return 0;
-	}
 	/*
 	case COMMAND_SET_CAR_FUNNY_SUSPENSION:
 	{
@@ -279,23 +117,6 @@ int8 CRunningScript::ProcessCommands800To899(int32 command)
 		return 0;
 	}
 	*/
-	case COMMAND_SET_FREE_RESPRAYS:
-		CGarages::SetFreeResprays(ScriptParams[0] != 0);
-		return 0;
-	case COMMAND_SET_PLAYER_VISIBLE:
-	{
-		CPed* pPed = CWorld::Players[ScriptParams[0]].m_pPed;
-		script_assert(pPed);
-		pPed->bIsVisible = (ScriptParams[1] != 0);
-		return 0;
-	}
-	case COMMAND_SET_CHAR_VISIBLE:
-	{
-		CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
-		script_assert(pPed);
-		pPed->bIsVisible = (ScriptParams[1] != 0);
-		return 0;
-	}
 	/*
 	case COMMAND_SET_CAR_VISIBLE:
 	{
@@ -305,32 +126,6 @@ int8 CRunningScript::ProcessCommands800To899(int32 command)
 		return 0;
 	}
 	*/
-	case COMMAND_IS_AREA_OCCUPIED:
-	{
-		float infX = *(float*)&ScriptParams[0];
-		float infY = *(float*)&ScriptParams[1];
-		float infZ = *(float*)&ScriptParams[2];
-		float supX = *(float*)&ScriptParams[3];
-		float supY = *(float*)&ScriptParams[4];
-		float supZ = *(float*)&ScriptParams[5];
-		if (infX > supX) {
-			infX = *(float*)&ScriptParams[3];
-			supX = *(float*)&ScriptParams[0];
-		}
-		if (infY > supY) {
-			infY = *(float*)&ScriptParams[4];
-			supY = *(float*)&ScriptParams[1];
-		}
-		if (infZ > supZ) {
-			infZ = *(float*)&ScriptParams[5];
-			supZ = *(float*)&ScriptParams[2];
-		}
-		int16 total;
-		CWorld::FindObjectsIntersectingCube(CVector(infX, infY, infZ), CVector(supX, supY, supZ), &total, 2, nil,
-			!!ScriptParams[6], !!ScriptParams[7], !!ScriptParams[8], !!ScriptParams[9], !!ScriptParams[10]);
-		UpdateCompareFlag(total > 0);
-		return 0;
-	}
 	/*
 	case COMMAND_START_DRUG_RUN:
 		CPlane::CreateIncomingCesna();
@@ -345,170 +140,11 @@ int8 CRunningScript::ProcessCommands800To899(int32 command)
 		gFireManager.ExtinguishPoint(CWorld::Players[ScriptParams[0]].GetPos(), 3.0f);
 		return 0;
 	*/
-	case COMMAND_ROTATE_OBJECT:
-	{
-		CObject* pObject = CPools::GetObjectPool()->GetAt(ScriptParams[0]);
-		script_assert(pObject);
-		float heading = LimitAngleOnCircle(
-			RADTODEG(Atan2(-pObject->GetForward().x, pObject->GetForward().y)));
-		float headingTarget = *(float*)&ScriptParams[1];
-#ifdef FIX_BUGS
-		float rotateBy = *(float*)&ScriptParams[2] * CTimer::GetTimeStepFix();
-#else
-		float rotateBy = *(float*)&ScriptParams[2];
-#endif
-		if (headingTarget == heading) { // using direct comparasion here is fine
-			UpdateCompareFlag(true);
-			return 0;
-		}
-		float angleClockwise = LimitAngleOnCircle(headingTarget - heading);
-		float angleCounterclockwise = LimitAngleOnCircle(heading - headingTarget);
-		float newHeading;
-		if (angleClockwise < angleCounterclockwise)
-			newHeading = rotateBy < angleClockwise ? heading + rotateBy : headingTarget;
-		else
-			newHeading = rotateBy < angleCounterclockwise ? heading - rotateBy : headingTarget;
-		bool obstacleInPath = false;
-		if (ScriptParams[3]) {
-			CVector pos = pObject->GetPosition();
-			tmp_matrix.SetRotateZ(DEGTORAD(newHeading));
-			tmp_matrix.GetPosition() += pos;
-			CColModel* pColModel = pObject->GetColModel();
-			CVector cp1 = tmp_matrix * pColModel->boundingBox.min;
-			CVector cp2 = tmp_matrix * CVector(pColModel->boundingBox.max.x, pColModel->boundingBox.min.y, pColModel->boundingBox.min.z);
-			CVector cp3 = tmp_matrix * CVector(pColModel->boundingBox.min.x, pColModel->boundingBox.max.y, pColModel->boundingBox.min.z);
-			CVector cp4 = tmp_matrix * CVector(pColModel->boundingBox.min.x, pColModel->boundingBox.min.y, pColModel->boundingBox.max.z);
-			int16 collisions;
-			CWorld::FindObjectsIntersectingAngledCollisionBox(pColModel->boundingBox, tmp_matrix, pos,
-				Min(cp1.x, Min(cp2.x, Min(cp3.x, cp4.x))),
-				Min(cp1.y, Min(cp2.y, Min(cp3.y, cp4.y))),
-				Max(cp1.x, Max(cp2.x, Max(cp3.x, cp4.x))),
-				Max(cp1.y, Max(cp2.y, Max(cp3.y, cp4.y))),
-				&collisions, 2, nil, false, true, true, false, false);
-			if (collisions > 0)
-				obstacleInPath = true;
-		}
-		if (obstacleInPath) {
-			UpdateCompareFlag(true);
-			return 0;
-		}
-		pObject->SetHeading(DEGTORAD(newHeading));
-		pObject->GetMatrix().UpdateRW();
-		pObject->UpdateRwFrame();
-		UpdateCompareFlag(newHeading == headingTarget); // using direct comparasion here is fine
-		return 0;
-	}
-	case COMMAND_SLIDE_OBJECT:
-	{
-		CObject* pObject = CPools::GetObjectPool()->GetAt(ScriptParams[0]);
-		script_assert(pObject);
-		CVector pos = pObject->GetPosition();
-		CVector posTarget = *(CVector*)&ScriptParams[1];
-		CVector slideBy = *(CVector*)&ScriptParams[4];
-#ifdef FIX_BUGS
-		// the check is a hack for original script, where some objects are moved
-		// via SLIDE_OBJECT instead of SET_OBJECT_POSITION
-		// assuming the slide will take exactly one frame, which is true
-		// only without accounting time step (which is a bug)
-		if (!IsSlideObjectUsedWrongByScript(posTarget, slideBy))
-			slideBy *= CTimer::GetTimeStepFix();
-#endif
-		if (posTarget == pos) { // using direct comparasion here is fine
-			UpdateCompareFlag(true);
-			return 0;
-		}
-		CVector posDiff = pos - posTarget;
-		CVector newPosition;
-		if (posDiff.x < 0)
-			newPosition.x = -posDiff.x < slideBy.x ? posTarget.x : pos.x + slideBy.x;
-		else
-			newPosition.x = posDiff.x < slideBy.x ? posTarget.x : pos.x - slideBy.x;
-		if (posDiff.y < 0)
-			newPosition.y = -posDiff.y < slideBy.y ? posTarget.y : pos.y + slideBy.y;
-		else
-			newPosition.y = posDiff.y < slideBy.y ? posTarget.y : pos.y - slideBy.y;
-		if (posDiff.z < 0)
-			newPosition.z = -posDiff.z < slideBy.z ? posTarget.z : pos.z + slideBy.z;
-		else
-			newPosition.z = posDiff.z < slideBy.z ? posTarget.z : pos.z - slideBy.z;
-		bool obstacleInPath = false;
-		if (ScriptParams[7]) {
-			tmp_matrix = pObject->GetMatrix();
-			tmp_matrix.GetPosition() = newPosition;
-			CColModel* pColModel = pObject->GetColModel();
-			CVector cp1 = tmp_matrix * pColModel->boundingBox.min;
-			CVector cp2 = tmp_matrix * CVector(pColModel->boundingBox.max.x, pColModel->boundingBox.min.y, pColModel->boundingBox.min.z);
-			CVector cp3 = tmp_matrix * CVector(pColModel->boundingBox.min.x, pColModel->boundingBox.max.y, pColModel->boundingBox.min.z);
-			CVector cp4 = tmp_matrix * CVector(pColModel->boundingBox.min.x, pColModel->boundingBox.min.y, pColModel->boundingBox.max.z);
-			int16 collisions;
-			CWorld::FindObjectsIntersectingAngledCollisionBox(pColModel->boundingBox, tmp_matrix, newPosition,
-				Min(cp1.x, Min(cp2.x, Min(cp3.x, cp4.x))),
-				Min(cp1.y, Min(cp2.y, Min(cp3.y, cp4.y))),
-				Max(cp1.x, Max(cp2.x, Max(cp3.x, cp4.x))),
-				Max(cp1.y, Max(cp2.y, Max(cp3.y, cp4.y))),
-				&collisions, 2, nil, false, true, true, false, false);
-			if (collisions > 0)
-				obstacleInPath = true;
-		}
-		if (obstacleInPath) {
-			UpdateCompareFlag(true);
-			return 0;
-		}
-		pObject->Teleport(newPosition);
-		UpdateCompareFlag(newPosition == posTarget); // using direct comparasion here is fine
-		return 0;
-	}
-	case COMMAND_REMOVE_CHAR_ELEGANTLY:
-	{
-		CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
-		if (pPed && pPed->CharCreatedBy == MISSION_CHAR){
-			CWorld::RemoveReferencesToDeletedObject(pPed);
-			if (pPed->bInVehicle && pPed->m_pMyVehicle)
-				CTheScripts::RemoveThisPed(pPed);
-			else{
-				pPed->CharCreatedBy = RANDOM_CHAR;
-				pPed->bRespondsToThreats = true;
-				pPed->bScriptObjectiveCompleted = false;
-				pPed->ClearLeader();
-				--CPopulation::ms_nTotalMissionPeds;
-				pPed->bFadeOut = true;
-				CWorld::RemoveReferencesToDeletedObject(pPed);
-			}
-		}
-		if (m_bIsMissionScript)
-			CTheScripts::MissionCleanUp.RemoveEntityFromList(ScriptParams[0], CLEANUP_CHAR);
-		return 0;
-	}
-	case COMMAND_SET_CHAR_STAY_IN_SAME_PLACE:
-	{
-		CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
-		script_assert(pPed);
-		pPed->bKindaStayInSamePlace = (ScriptParams[1] != 0);
-		return 0;
-	}
 	/*
 	case COMMAND_IS_NASTY_GAME:
 		UpdateCompareFlag(CGame::nastyGame);
 		return 0;
 	*/
-	case COMMAND_UNDRESS_CHAR:
-	{
-		CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
-		script_assert(pPed);
-		char name[KEY_LENGTH_IN_SCRIPT];
-		CTheScripts::ReadTextLabelFromScript(name);
-		for (int i = 0; i < KEY_LENGTH_IN_SCRIPT; i++)
-			name[i] = tolower(name[i]);
-		pPed->Undress(name);
-		return 0;
-	}
-	case COMMAND_DRESS_CHAR:
-	{
-		CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
-		script_assert(pPed);
-		pPed->Dress();
-		return 0;
-	}
 	/*
 	case COMMAND_START_CHASE_SCENE:
 		CTimer::Suspend();
@@ -574,150 +210,6 @@ int8 CRunningScript::ProcessCommands800To899(int32 command)
 		return 0;
 	}
 	*/
-	case COMMAND_PLACE_OBJECT_RELATIVE_TO_CAR:
-	{
-		CObject* pObject = CPools::GetObjectPool()->GetAt(ScriptParams[0]);
-		script_assert(pObject);
-		CVehicle* pVehicle = CPools::GetVehiclePool()->GetAt(ScriptParams[1]);
-		script_assert(pVehicle);
-		CVector offset = *(CVector*)&ScriptParams[2];
-		CPhysical::PlacePhysicalRelativeToOtherPhysical(pVehicle, pObject, offset);
-		return 0;
-	}
-	case COMMAND_MAKE_OBJECT_TARGETTABLE:
-	{
-		CObject* pObject = CPools::GetObjectPool()->GetAt(ScriptParams[0]);
-		script_assert(pObject);
-		CPlayerPed* pPlayerPed = CWorld::Players[CWorld::PlayerInFocus].m_pPed;
-		script_assert(pPlayerPed);
-		pPlayerPed->MakeObjectTargettable(ScriptParams[0]);
-		return 0;
-	}
-	case COMMAND_ADD_ARMOUR_TO_PLAYER:
-	{
-		CPlayerPed* pPlayerPed = CWorld::Players[ScriptParams[0]].m_pPed;
-		script_assert(pPlayerPed);
-		pPlayerPed->m_fArmour = Clamp(pPlayerPed->m_fArmour + ScriptParams[1], 0.0f, CWorld::Players[ScriptParams[0]].m_nMaxArmour);
-		return 0;
-	}
-	case COMMAND_ADD_ARMOUR_TO_CHAR:
-	{
-		CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
-		script_assert(pPed);
-		pPed->m_fArmour = Clamp(pPed->m_fArmour + ScriptParams[1], 0.0f, 100.0f);
-		return 0;
-	}
-	case COMMAND_OPEN_GARAGE:
-	{
-		CGarages::OpenGarage(ScriptParams[0]);
-		return 0;
-	}
-	case COMMAND_CLOSE_GARAGE:
-	{
-		CGarages::CloseGarage(ScriptParams[0]);
-		return 0;
-	}
-	case COMMAND_WARP_CHAR_FROM_CAR_TO_COORD:
-	{
-		CPed *pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
-		script_assert(pPed);
-		CVector pos = *(CVector*)&ScriptParams[1];
-		if (pos.z <= MAP_Z_LOW_LIMIT)
-			pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
-		if (pPed->bInVehicle){
-			if (pPed->m_pMyVehicle->bIsBus)
-				pPed->bRenderPedInCar = true;
-			if (pPed->m_pMyVehicle->pDriver == pPed){
-				pPed->m_pMyVehicle->RemoveDriver();
-				pPed->m_pMyVehicle->SetStatus(STATUS_ABANDONED);
-				pPed->m_pMyVehicle->bEngineOn = false;
-				pPed->m_pMyVehicle->AutoPilot.m_nCruiseSpeed = 0;
-				pPed->m_pMyVehicle->SetMoveSpeed(0.0f, 0.0f, -0.00001f);
-				pPed->m_pMyVehicle->SetTurnSpeed(0.0f, 0.0f, 0.0f);
-			}else{
-				pPed->m_pMyVehicle->RemovePassenger(pPed);
-			}
-			if (pPed->m_vehDoor) {
-				if (pPed->GetPedState() == PED_EXIT_CAR || pPed->GetPedState() == PED_DRAG_FROM_CAR) {
-					uint8 flags = 0;
-					if (pPed->m_pMyVehicle->IsBike()) {
-						if (pPed->m_vehDoor == CAR_DOOR_LF ||
-							pPed->m_vehDoor == CAR_DOOR_RF ||
-							pPed->m_vehDoor == CAR_WINDSCREEN)
-							flags = CAR_DOOR_FLAG_LF | CAR_DOOR_FLAG_RF;
-						else if (pPed->m_vehDoor == CAR_DOOR_LR ||
-							pPed->m_vehDoor == CAR_DOOR_RR)
-							flags = CAR_DOOR_FLAG_LR | CAR_DOOR_FLAG_RR;
-					}
-					else {
-						switch (pPed->m_vehDoor) {
-						case CAR_DOOR_LF:
-							flags = pPed->m_pMyVehicle->m_nNumMaxPassengers != 0 ? CAR_DOOR_FLAG_LF : CAR_DOOR_FLAG_LF | CAR_DOOR_FLAG_LR;
-							break;
-						case CAR_DOOR_LR:
-							flags = pPed->m_pMyVehicle->m_nNumMaxPassengers != 0 ? CAR_DOOR_FLAG_LR : CAR_DOOR_FLAG_LF | CAR_DOOR_FLAG_LR;
-							break;
-						case CAR_DOOR_RF:
-							flags = CAR_DOOR_FLAG_RF;
-							break;
-						case CAR_DOOR_RR:
-							flags = CAR_DOOR_FLAG_RR;
-							break;
-						}
-					}
-					pPed->m_pMyVehicle->m_nGettingOutFlags &= ~flags;
-					pPed->m_pMyVehicle->ProcessOpenDoor(pPed->m_vehDoor, ANIM_STD_NUM, 0.0f);
-				}
-			}
-		}
-		pPed->RemoveInCarAnims();
-		pPed->bInVehicle = false;
-		pPed->m_pMyVehicle = nil;
-		pPed->SetPedState(PED_IDLE);
-		pPed->m_nLastPedState = PED_NONE;
-		pPed->bUsesCollision = true;
-		pPed->SetMoveSpeed(0.0f, 0.0f, 0.0f);
-		pPed->ReplaceWeaponWhenExitingVehicle();
-		if (pPed->m_pVehicleAnim)
-			pPed->m_pVehicleAnim->blendDelta = -1000.0f;
-		pPed->m_pVehicleAnim = nil;
-		pPed->RestartNonPartialAnims();
-		pPed->SetMoveState(PEDMOVE_NONE);
-		CAnimManager::BlendAnimation(pPed->GetClump(), pPed->m_animGroup, ANIM_STD_IDLE, 1000.0f);
-		pos.z += pPed->GetDistanceFromCentreOfMassToBaseOfModel();
-		pPed->Teleport(pos);
-		CTheScripts::ClearSpaceForMissionEntity(pos, pPed);
-		return 0;
-	}
-	case COMMAND_SET_VISIBILITY_OF_CLOSEST_OBJECT_OF_TYPE:
-	{
-		CVector pos = *(CVector*)&ScriptParams[0];
-		if (pos.z <= MAP_Z_LOW_LIMIT)
-			pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
-		float range = *(float*)&ScriptParams[3];
-		int mi = ScriptParams[4] < 0 ? CTheScripts::UsedObjectArray[-ScriptParams[4]].index : ScriptParams[4];
-		int16 total;
-		CEntity* apEntities[16];
-		CWorld::FindObjectsOfTypeInRange(mi, pos, range, true, &total, 16, apEntities, true, false, false, true, true);
-		if (total == 0)
-			CWorld::FindObjectsOfTypeInRangeSectorList(mi, CWorld::GetBigBuildingList(LEVEL_GENERIC), pos, range, true, &total, 16, apEntities);
-		if (total == 0)
-			CWorld::FindObjectsOfTypeInRangeSectorList(mi, CWorld::GetBigBuildingList(CTheZones::GetLevelFromPosition(&pos)), pos, range, true, &total, 16, apEntities);
-		CEntity* pClosestEntity = nil;
-		float min_dist = 2.0f * range;
-		for (int i = 0; i < total; i++) {
-			float dist = (apEntities[i]->GetPosition() - pos).Magnitude();
-			if (dist < min_dist) {
-				min_dist = dist;
-				pClosestEntity = apEntities[i];
-			}
-		}
-		if (pClosestEntity) {
-			pClosestEntity->bIsVisible = (ScriptParams[5] != 0);
-			CTheScripts::AddToInvisibilitySwapArray(pClosestEntity, ScriptParams[5] != 0);
-		}
-		return 0;
-	}
 	/*
 	case COMMAND_HAS_CHAR_SPOTTED_CHAR:
 	{
@@ -729,21 +221,6 @@ int8 CRunningScript::ProcessCommands800To899(int32 command)
 		return 0;
 	}
 	*/
-	case COMMAND_SET_CHAR_OBJ_HAIL_TAXI:
-	{
-		CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
-		script_assert(pPed);
-		pPed->bScriptObjectiveCompleted = false;
-		pPed->SetObjective(OBJECTIVE_HAIL_TAXI);
-		return 0;
-	}
-	case COMMAND_HAS_OBJECT_BEEN_DAMAGED:
-	{
-		CObject* pObject = CPools::GetObjectPool()->GetAt(ScriptParams[0]);
-		script_assert(pObject);
-		UpdateCompareFlag(pObject->bRenderDamaged || !pObject->bIsVisible);
-		return 0;
-	}
 	/*
 	case COMMAND_START_KILL_FRENZY_HEADSHOT:
 	{
@@ -774,34 +251,8 @@ int8 CRunningScript::ProcessCommands800To899(int32 command)
 		return 0;
 	}
 	*/
-	case COMMAND_WARP_PLAYER_INTO_CAR:
-	{
-		CPed* pPed = CWorld::Players[ScriptParams[0]].m_pPed;
-		script_assert(pPed);
-		CVehicle* pVehicle = CPools::GetVehiclePool()->GetAt(ScriptParams[1]);
-		script_assert(pVehicle);
-		pPed->SetObjective(OBJECTIVE_ENTER_CAR_AS_DRIVER, pVehicle);
-		pPed->WarpPedIntoCar(pVehicle);
-		return 0;
-	}
-	case COMMAND_WARP_CHAR_INTO_CAR:
-	{
-		CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
-		script_assert(pPed);
-		CVehicle* pVehicle = CPools::GetVehiclePool()->GetAt(ScriptParams[1]);
-		script_assert(pVehicle);
-		pPed->SetObjective(OBJECTIVE_ENTER_CAR_AS_DRIVER, pVehicle);
-		pPed->WarpPedIntoCar(pVehicle);
-		return 0;
-	}
 	//case COMMAND_SWITCH_CAR_RADIO:
 	//case COMMAND_SET_AUDIO_STREAM:
-	case COMMAND_PRINT_WITH_2_NUMBERS_BIG:
-	{
-		wchar* text = CTheScripts::GetTextByKeyFromScript();
-		CMessages::AddBigMessageWithNumber(text, ScriptParams[2], ScriptParams[3] - 1, ScriptParams[0], ScriptParams[1], -1, -1, -1, -1);
-		return 0;
-	}
 	/*
 	case COMMAND_PRINT_WITH_3_NUMBERS_BIG:
 	{
@@ -828,16 +279,6 @@ int8 CRunningScript::ProcessCommands800To899(int32 command)
 		return 0;
 	}
 	*/
-	case COMMAND_SET_CHAR_WAIT_STATE:
-	{
-		CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
-		script_assert(pPed);
-		pPed->SetWaitState((eWaitState)ScriptParams[1], ScriptParams[2] >= 0 ? &ScriptParams[2] : nil);
-		return 0;
-	}
-	case COMMAND_SET_CAMERA_BEHIND_PLAYER:
-		TheCamera.SetCameraDirectlyBehindForFollowPed_CamOnAString();
-		return 0;
 	/*
 	case COMMAND_SET_MOTION_BLUR:
 		TheCamera.SetMotionBlur(0, 0, 0, 0, ScriptParams[0]);
@@ -850,53 +291,6 @@ int8 CRunningScript::ProcessCommands800To899(int32 command)
 		return 0;
 	}
 	*/
-	case COMMAND_CREATE_RANDOM_CHAR:
-	{
-		CZoneInfo zoneinfo;
-		CTheZones::GetZoneInfoForTimeOfDay(&CWorld::Players[CWorld::PlayerInFocus].GetPos(), &zoneinfo);
-		int mi;
-		ePedType pedtype = PEDTYPE_COP;
-		int attempt = 0;
-		while (pedtype != PEDTYPE_CIVMALE && pedtype != PEDTYPE_CIVFEMALE && attempt < 5) {
-			mi = CPopulation::ChooseCivilianOccupation(zoneinfo.pedGroup);
-			if (CModelInfo::GetModelInfo(mi)->GetRwObject())
-				pedtype = ((CPedModelInfo*)(CModelInfo::GetModelInfo(mi)))->m_pedType;
-			attempt++;
-		}
-		if (!CModelInfo::GetModelInfo(mi)->GetRwObject()) {
-			mi = MI_MALE01;
-			pedtype = ((CPedModelInfo*)(CModelInfo::GetModelInfo(mi)))->m_pedType;
-		}
-		CPed* ped = new CCivilianPed(pedtype, mi);
-		ped->CharCreatedBy = MISSION_CHAR;
-		ped->bRespondsToThreats = false;
-		ped->bAllowMedicsToReviveMe = false;
-		ped->bIsPlayerFriend = false;
-		CVector pos = *(CVector*)&ScriptParams[0];
-		if (pos.z <= MAP_Z_LOW_LIMIT)
-			pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
-		pos.z += 1.0f;
-		ped->SetPosition(pos);
-		ped->SetOrientation(0.0f, 0.0f, 0.0f);
-		CTheScripts::ClearSpaceForMissionEntity(pos, ped);
-		if (m_bIsMissionScript)
-			ped->bIsStaticWaitingForCollision = true;
-		CWorld::Add(ped);
-		ped->m_nZoneLevel = CTheZones::GetLevelFromPosition(&pos);
-		CPopulation::ms_nTotalMissionPeds++;
-		ScriptParams[0] = CPools::GetPedPool()->GetIndex(ped);
-		if (m_bIsMissionScript)
-			CTheScripts::MissionCleanUp.AddEntityToList(ScriptParams[0], CLEANUP_CHAR);
-		return 0;
-	}
-	case COMMAND_SET_CHAR_OBJ_STEAL_ANY_CAR:
-	{
-		CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
-		script_assert(pPed);
-		pPed->bScriptObjectiveCompleted = false;
-		pPed->SetObjective(OBJECTIVE_STEAL_ANY_CAR);
-		return 0;
-	}
 	/*
 	case COMMAND_SET_2_REPEATED_PHONE_MESSAGES:
 	{
@@ -947,29 +341,6 @@ int8 CRunningScript::ProcessCommands800To899(int32 command)
 		return 0;
 	}
 	*/
-	case COMMAND_IS_SNIPER_BULLET_IN_AREA:
-	{
-		float infX = *(float*)&ScriptParams[0];
-		float infY = *(float*)&ScriptParams[1];
-		float infZ = *(float*)&ScriptParams[2];
-		float supX = *(float*)&ScriptParams[3];
-		float supY = *(float*)&ScriptParams[4];
-		float supZ = *(float*)&ScriptParams[5];
-		if (infX > supX) {
-			infX = *(float*)&ScriptParams[3];
-			supX = *(float*)&ScriptParams[0];
-		}
-		if (infY > supY) {
-			infY = *(float*)&ScriptParams[4];
-			supY = *(float*)&ScriptParams[1];
-		}
-		if (infZ > supZ) {
-			infZ = *(float*)&ScriptParams[5];
-			supZ = *(float*)&ScriptParams[2];
-		}
-		UpdateCompareFlag(CBulletInfo::TestForSniperBullet(infX, supX, infY, supY, infZ, supZ));
-		return 0;
-	}
 	/*
 	case COMMAND_GIVE_PLAYER_DETONATOR:
 		CGarages::GivePlayerDetonator();
@@ -980,31 +351,6 @@ int8 CRunningScript::ProcessCommands800To899(int32 command)
 		CTheScripts::SetObjectiveForAllPedsInCollective(ScriptParams[0], OBJECTIVE_STEAL_ANY_CAR);
 		return 0;
 #endif
-	case COMMAND_SET_OBJECT_VELOCITY:
-	{
-		CObject* pObject = CPools::GetObjectPool()->GetAt(ScriptParams[0]);
-		script_assert(pObject);
-		pObject->SetMoveSpeed(*(CVector*)&ScriptParams[1] * METERS_PER_SECOND_TO_GAME_SPEED);
-		return 0;
-	}
-	case COMMAND_SET_OBJECT_COLLISION:
-	{
-		CObject* pObject = CPools::GetObjectPool()->GetAt(ScriptParams[0]);
-		script_assert(pObject);
-		pObject->bUsesCollision = (ScriptParams[1] != 0);
-		return 0;
-	}
-	case COMMAND_IS_ICECREAM_JINGLE_ON:
-	{
-		CVehicle* pVehicle = CPools::GetVehiclePool()->GetAt(ScriptParams[0]);
-		script_assert(pVehicle);
-		// Adding this check to correspond to command name.
-		// All original game scripts always assume that the vehicle is actually Mr. Whoopee,
-		// but maybe there are mods that use it as "is alarm activated"?
-		script_assert(pVehicle->GetModelIndex() == MI_MRWHOOP);
-		UpdateCompareFlag(pVehicle->m_bSirenOrAlarm);
-		return 0;
-	}
 	default:
 		script_assert(0);
 	}
@@ -1013,16 +359,7 @@ int8 CRunningScript::ProcessCommands800To899(int32 command)
 
 int8 CRunningScript::ProcessCommands900To999(int32 command)
 {
-	char str[52];
-	char onscreen_str[KEY_LENGTH_IN_SCRIPT];
 	switch (command) {
-	case COMMAND_PRINT_STRING_IN_STRING_NOW:
-	{
-		wchar* source = CTheScripts::GetTextByKeyFromScript();
-		wchar* pstr = CTheScripts::GetTextByKeyFromScript();
-		CMessages::AddMessageJumpQWithString(source, ScriptParams[0], ScriptParams[1], pstr);
-		return 0;
-	}
 	//case COMMAND_PRINT_STRING_IN_STRING_SOON:
 	/*
 	case COMMAND_SET_5_REPEATED_PHONE_MESSAGES:
@@ -1068,103 +405,6 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 		return 0;
 	}
 	*/
-	case COMMAND_IS_POINT_OBSCURED_BY_A_MISSION_ENTITY:
-	{
-		float infX = *(float*)&ScriptParams[0] - *(float*)&ScriptParams[3];
-		float supX = *(float*)&ScriptParams[0] + *(float*)&ScriptParams[3];
-		float infY = *(float*)&ScriptParams[1] - *(float*)&ScriptParams[4];
-		float supY = *(float*)&ScriptParams[1] + *(float*)&ScriptParams[4];
-		float infZ = *(float*)&ScriptParams[2] - *(float*)&ScriptParams[5];
-		float supZ = *(float*)&ScriptParams[2] + *(float*)&ScriptParams[5];
-		if (infX > supX) {
-			float tmp = infX;
-			infX = supX;
-			supX = tmp;
-		}
-		if (infY > supY) {
-			float tmp = infY;
-			infY = supY;
-			supY = tmp;
-		}
-		if (infZ > supZ) {
-			float tmp = infZ;
-			infZ = supZ;
-			supZ = tmp;
-		}
-		int16 total;
-		CWorld::FindMissionEntitiesIntersectingCube(CVector(infX, infY, infZ), CVector(supX, supY, supZ), &total, 2, nil, true, true, true);
-		UpdateCompareFlag(total > 0);
-		return 0;
-	}
-	case COMMAND_LOAD_ALL_MODELS_NOW:
-#ifdef FIX_BUGS
-		CTimer::Suspend();
-#else
-		CTimer::Stop();
-#endif
-		CStreaming::LoadAllRequestedModels(false);
-#ifdef FIX_BUGS
-		CTimer::Resume();
-#else
-		CTimer::Update();
-#endif
-		return 0;
-	case COMMAND_ADD_TO_OBJECT_VELOCITY:
-	{
-		CObject* pObject = CPools::GetObjectPool()->GetAt(ScriptParams[0]);
-		script_assert(pObject);
-		pObject->AddToMoveSpeed(*(CVector*)&ScriptParams[1] * METERS_PER_SECOND_TO_GAME_SPEED);
-		return 0;
-	}
-	case COMMAND_LOAD_SPRITE:
-	{
-		CTheScripts::ReadTextLabelFromScript(str);
-		for (int i = 0; i < KEY_LENGTH_IN_SCRIPT; i++)
-			str[i] = tolower(str[i]);
-		int slot = CTxdStore::FindTxdSlot("script");
-		CTxdStore::PushCurrentTxd();
-		CTxdStore::SetCurrentTxd(slot);
-		CTheScripts::ScriptSprites[ScriptParams[0] - 1].SetTexture(str);
-		CTxdStore::PopCurrentTxd();
-		return 0;
-	}
-	case COMMAND_LOAD_TEXTURE_DICTIONARY:
-	{
-		char name[KEY_LENGTH_IN_SCRIPT];
-		CTheScripts::ReadTextLabelFromScript(name);
-		strcpy(str, "models\\");
-		strncpy(str + sizeof("models\\"), name, KEY_LENGTH_IN_SCRIPT);
-		strcat(str, ".txd");
-		int slot = CTxdStore::FindTxdSlot("script");
-		if (slot == -1)
-			slot = CTxdStore::AddTxdSlot("script");
-		CTxdStore::LoadTxd(slot, str);
-		CTxdStore::AddRef(slot);
-		return 0;
-	}
-	case COMMAND_REMOVE_TEXTURE_DICTIONARY:
-	{
-		CTheScripts::RemoveScriptTextureDictionary();
-		return 0;
-	}
-	case COMMAND_SET_OBJECT_DYNAMIC:
-	{
-		CObject* pObject = CPools::GetObjectPool()->GetAt(ScriptParams[0]);
-		script_assert(pObject);
-		if (ScriptParams[1]) {
-			if (pObject->bIsStatic) {
-				pObject->SetIsStatic(false);
-				pObject->AddToMovingList();
-			}
-		}
-		else {
-			if (!pObject->bIsStatic) {
-				pObject->SetIsStatic(true);
-				pObject->RemoveFromMovingList();
-			}
-		}
-		return 0;
-	}
 	/*
 	case COMMAND_SET_CHAR_ANIM_SPEED:
 	{
@@ -1176,30 +416,6 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 		return 0;
 	}
 	*/
-	case COMMAND_PLAY_MISSION_PASSED_TUNE:
-	{
-		DMAudio.ChangeMusicMode(MUSICMODE_FRONTEND);
-		DMAudio.PlayFrontEndTrack(ScriptParams[0] + STREAMED_SOUND_MISSION_COMPLETED - 1, FALSE);
-		return 0;
-	}
-	case COMMAND_CLEAR_AREA:
-	{
-		CVector pos = *(CVector*)&ScriptParams[0];
-		if (pos.z <= MAP_Z_LOW_LIMIT)
-			pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
-		CWorld::ClearExcitingStuffFromArea(pos, *(float*)&ScriptParams[3], ScriptParams[4]);
-		return 0;
-	}
-	case COMMAND_FREEZE_ONSCREEN_TIMER:
-		CUserDisplay::OnscnTimer.m_bDisabled = ScriptParams[0] != 0;
-		return 0;
-	case COMMAND_SWITCH_CAR_SIREN:
-	{
-		CVehicle* pVehicle = CPools::GetVehiclePool()->GetAt(ScriptParams[0]);
-		script_assert(pVehicle);
-		pVehicle->m_bSirenOrAlarm = ScriptParams[1] != 0;
-		return 0;
-	}
 	/*
 	case COMMAND_SWITCH_PED_ROADS_ON_ANGLED:
 	{
@@ -1220,58 +436,6 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 			*(float*)&ScriptParams[3], *(float*)&ScriptParams[4], *(float*)&ScriptParams[5], *(float*)&ScriptParams[6], 1, 0);
 		return 0;
 	*/
-	case COMMAND_SET_CAR_WATERTIGHT:
-	{
-		CVehicle* pVehicle = CPools::GetVehiclePool()->GetAt(ScriptParams[0]);
-		script_assert(pVehicle);
-		if (pVehicle->IsBike()) {
-			CBike* pBike = (CBike*)pVehicle;
-			pBike->bWaterTight = ScriptParams[1] != 0;
-		}
-		else if (pVehicle->IsCar()) {
-			CAutomobile* pCar = (CAutomobile*)pVehicle;
-			pCar->bWaterTight = ScriptParams[1] != 0;
-		}
-		return 0;
-	}
-	case COMMAND_ADD_MOVING_PARTICLE_EFFECT:
-	{
-		CVector pos = *(CVector*)&ScriptParams[1];
-		if (pos.z <= MAP_Z_LOW_LIMIT)
-			pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
-		float size = Max(0.0f, *(float*)&ScriptParams[7]);
-		eParticleObjectType type = (eParticleObjectType)ScriptParams[0];
-		RwRGBA color;
-		if (type == POBJECT_SMOKE_TRAIL){
-			color.alpha = -1;
-			color.red = ScriptParams[8];
-			color.green = ScriptParams[9];
-			color.blue = ScriptParams[10];
-		}else{
-			color.alpha = color.red = color.blue = color.green = 0;
-		}
-		CVector target = *(CVector*)&ScriptParams[4];
-		CParticleObject::AddObject(type, pos, target, size, ScriptParams[11], color, 1);
-		return 0;
-	}
-	case COMMAND_SET_CHAR_CANT_BE_DRAGGED_OUT:
-	{
-		CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
-		script_assert(pPed);
-		pPed->bDontDragMeOutCar = ScriptParams[1] != 0;
-		return 0;
-	}
-	case COMMAND_TURN_CAR_TO_FACE_COORD:
-	{
-		CVehicle* pVehicle = CPools::GetVehiclePool()->GetAt(ScriptParams[0]);
-		script_assert(pVehicle);
-		const CVector& pos = pVehicle->GetPosition();
-		float heading = CGeneral::GetATanOfXY(pos.x - *(float*)&ScriptParams[1], pos.y - *(float*)&ScriptParams[2]) + HALFPI;
-		if (heading > TWOPI)
-			heading -= TWOPI;
-		pVehicle->SetHeading(heading);
-		return 0;
-	}
 	/*
 	case COMMAND_IS_CRANE_LIFTING_CAR:
 	{
@@ -1280,29 +444,6 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 		return 0;
 	}
 	*/
-	case COMMAND_SET_CAR_STATUS:
-	{
-		CVehicle* pVehicle = CPools::GetVehiclePool()->GetAt(ScriptParams[0]);
-		script_assert(pVehicle);
-		pVehicle->SetStatus(ScriptParams[1]);
-		return 0;
-	}
-	case COMMAND_IS_CHAR_MALE:
-	{
-		CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
-		script_assert(pPed);
-		UpdateCompareFlag(pPed->m_nPedType != PEDTYPE_CIVFEMALE && pPed->m_nPedType != PEDTYPE_PROSTITUTE);
-		return 0;
-	}
-	case COMMAND_SCRIPT_NAME:
-	{
-		CTheScripts::ReadTextLabelFromScript(str);
-		for (int i = 0; i < KEY_LENGTH_IN_SCRIPT && str[i]; i++)
-			str[i] = tolower(str[i]);
-		strncpy(m_abScriptName, str, KEY_LENGTH_IN_SCRIPT);
-		m_abScriptName[KEY_LENGTH_IN_SCRIPT - 1] = '\0';
-		return 0;
-	}
 	/*
 	case COMMAND_CHANGE_GARAGE_TYPE_WITH_CAR_MODEL:
 	{
@@ -1313,62 +454,6 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 		*(CVector*)&ScriptParams[0] = CPlane::FindDrugPlaneCoordinates();
 		return 0;
 	*/
-	case COMMAND_SAVE_INT_TO_DEBUG_FILE:
-		// TODO: implement something here
-		return 0;
-	case COMMAND_SAVE_FLOAT_TO_DEBUG_FILE:
-		return 0;
-	case COMMAND_SAVE_NEWLINE_TO_DEBUG_FILE:
-		return 0;
-	case COMMAND_POLICE_RADIO_MESSAGE:
-		DMAudio.PlaySuspectLastSeen(*(float*)&ScriptParams[0], *(float*)&ScriptParams[1], *(float*)&ScriptParams[2]);
-		return 0;
-	case COMMAND_SET_CAR_STRONG:
-	{
-		CVehicle* pVehicle = CPools::GetVehiclePool()->GetAt(ScriptParams[0]);
-		script_assert(pVehicle);
-		pVehicle->bTakeLessDamage = ScriptParams[1] != 0;
-		return 0;
-	}
-	case COMMAND_REMOVE_ROUTE:
-		CRouteNode::RemoveRoute(ScriptParams[0]);
-		return 0;
-	case COMMAND_SWITCH_RUBBISH:
-		CRubbish::SetVisibility(ScriptParams[0] != 0);
-		return 0;
-	case COMMAND_REMOVE_PARTICLE_EFFECTS_IN_AREA:
-	{
-		float x1 = *(float*)&ScriptParams[0];
-		float y1 = *(float*)&ScriptParams[1];
-		float z1 = *(float*)&ScriptParams[2];
-		float x2 = *(float*)&ScriptParams[3];
-		float y2 = *(float*)&ScriptParams[4];
-		float z2 = *(float*)&ScriptParams[5];
-		CParticleObject* tmp = CParticleObject::pCloseListHead;
-		while (tmp) {
-			CParticleObject* next = tmp->m_pNext;
-			if (tmp->IsWithinArea(x1, y1, z1, x2, y2, z2))
-				tmp->RemoveObject();
-			tmp = next;
-		}
-		tmp = CParticleObject::pFarListHead;
-		while (tmp) {
-			CParticleObject* next = tmp->m_pNext;
-			if (tmp->IsWithinArea(x1, y1, z1, x2, y2, z2))
-				tmp->RemoveObject();
-			tmp = next;
-		}
-		return 0;
-	}
-	case COMMAND_SWITCH_STREAMING:
-		CStreaming::ms_disableStreaming = ScriptParams[0] == 0;
-		return 0;
-	case COMMAND_IS_GARAGE_OPEN:
-		UpdateCompareFlag(CGarages::IsGarageOpen(ScriptParams[0]));
-		return 0;
-	case COMMAND_IS_GARAGE_CLOSED:
-		UpdateCompareFlag(CGarages::IsGarageClosed(ScriptParams[0]));
-		return 0;
 	/*
 	case COMMAND_START_CATALINA_HELI:
 		CHeli::StartCatalinaFlyBy();
@@ -1383,49 +468,6 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 		UpdateCompareFlag(CHeli::HasCatalinaBeenShotDown());
 		return 0;
 	*/
-	case COMMAND_SWAP_NEAREST_BUILDING_MODEL:
-	{
-		CVector pos = *(CVector*)&ScriptParams[0];
-		if (pos.z <= MAP_Z_LOW_LIMIT)
-			pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
-		float radius = *(float*)&ScriptParams[3];
-		int mi1 = ScriptParams[4] >= 0 ? ScriptParams[4] : CTheScripts::UsedObjectArray[-ScriptParams[4]].index;
-		int mi2 = ScriptParams[5] >= 0 ? ScriptParams[5] : CTheScripts::UsedObjectArray[-ScriptParams[5]].index;
-		int16 total;
-		CEntity* apEntities[16];
-		CWorld::FindObjectsOfTypeInRange(mi1, pos, radius, true, &total, 16, apEntities, true, false, false, false, false);
-		if (total == 0)
-			CWorld::FindObjectsOfTypeInRangeSectorList(mi1, CWorld::GetBigBuildingList(LEVEL_GENERIC), pos, radius, true, &total, 16, apEntities);
-		if (total == 0)
-			CWorld::FindObjectsOfTypeInRangeSectorList(mi1, CWorld::GetBigBuildingList(CTheZones::GetLevelFromPosition(&pos)), pos, radius, true, &total, 16, apEntities);
-		CEntity* pClosestEntity = nil;
-		float min_dist = 2.0f * radius;
-		for (int i = 0; i < total; i++) {
-			float dist = (apEntities[i]->GetPosition() - pos).Magnitude();
-			if (dist < min_dist) {
-				min_dist = dist;
-				pClosestEntity = apEntities[i];
-			}
-		}
-		if (!pClosestEntity) {
-			printf("Failed to find building\n");
-			return 0;
-		}
-		CBuilding* pReplacedBuilding = ((CBuilding*)pClosestEntity);
-		pReplacedBuilding->ReplaceWithNewModel(mi2);
-		CTheScripts::AddToBuildingSwapArray(pReplacedBuilding, mi1, mi2);
-		return 0;
-	}
-	case COMMAND_SWITCH_WORLD_PROCESSING:
-		CWorld::bProcessCutsceneOnly = ScriptParams[0] == 0;
-		return 0;
-	case COMMAND_REMOVE_ALL_PLAYER_WEAPONS:
-	{
-		CPed* pPed = CWorld::Players[ScriptParams[0]].m_pPed;
-		script_assert(pPed);
-		pPed->ClearWeapons();
-		return 0;
-	}
 	/*
 	case COMMAND_GRAB_CATALINA_HELI:
 	{
@@ -1434,187 +476,21 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 		return 0;
 	}
 	*/
-	case COMMAND_CLEAR_AREA_OF_CARS:
-	{
-		float infX = *(float*)&ScriptParams[0];
-		float infY = *(float*)&ScriptParams[1];
-		float infZ = *(float*)&ScriptParams[2];
-		float supX = *(float*)&ScriptParams[3];
-		float supY = *(float*)&ScriptParams[4];
-		float supZ = *(float*)&ScriptParams[5];
-		if (infX > supX) {
-			infX = *(float*)&ScriptParams[3];
-			supX = *(float*)&ScriptParams[0];
-		}
-		if (infY > supY) {
-			infY = *(float*)&ScriptParams[4];
-			supY = *(float*)&ScriptParams[1];
-		}
-		if (infZ > supZ) {
-			infZ = *(float*)&ScriptParams[5];
-			supZ = *(float*)&ScriptParams[2];
-		}
-		CWorld::ClearCarsFromArea(infX, infY, infZ, supX, supY, supZ);
-		return 0;
-	}
-	case COMMAND_SET_ROTATING_GARAGE_DOOR:
-		CGarages::SetGarageDoorToRotate(ScriptParams[0]);
-		return 0;
 	/*
 	case COMMAND_CATALINA_HELI_FLY_AWAY:
 		CHeli::MakeCatalinaHeliFlyAway();
 		return 0;
 	*/
-	case COMMAND_SET_EVERYONE_IGNORE_PLAYER:
-	{
-		CPlayerPed* pPed = CWorld::Players[ScriptParams[0]].m_pPed;
-		script_assert(pPed);
-		if (ScriptParams[1]) {
-			pPed->m_pWanted->m_bIgnoredByEveryone = true;
-			CWorld::StopAllLawEnforcersInTheirTracks();
-		}
-		else {
-			pPed->m_pWanted->m_bIgnoredByEveryone = false;
-		}
-		return 0;
-	}
-	case COMMAND_STORE_CAR_CHAR_IS_IN_NO_SAVE:
-	{
-		CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
-		script_assert(pPed);
-		CVehicle* pVehicle = pPed->bInVehicle ? pPed->m_pMyVehicle : nil;
-		ScriptParams[0] = CPools::GetVehiclePool()->GetIndex(pVehicle);
-		return 0;
-	}
-	case COMMAND_STORE_CAR_PLAYER_IS_IN_NO_SAVE:
-	{
-		CPed* pPed = CWorld::Players[ScriptParams[0]].m_pPed;
-		script_assert(pPed);
-		CVehicle* pVehicle = pPed->bInVehicle ? pPed->m_pMyVehicle : nil;
-		ScriptParams[0] = CPools::GetVehiclePool()->GetIndex(pVehicle);
-		return 0;
-	}
 	/*
 	case COMMAND_IS_PHONE_DISPLAYING_MESSAGE:
 		UpdateCompareFlag(gPhoneInfo.IsMessageBeingDisplayed(ScriptParams[0]));
 		return 0;
 	*/
-	case COMMAND_DISPLAY_ONSCREEN_TIMER_WITH_STRING:
-	{
-		uint16 var = (uint16)ScriptParams[0];
-		int32 flag;
-		if(CRunningScript::s_directCommand){
-			flag = ScriptParams[1];
-		}else{
-			flag = ScriptParams[0];
-		}
-		CTheScripts::ReadTextLabelFromScript(onscreen_str);
-		CUserDisplay::OnscnTimer.AddClock(var, onscreen_str, flag != 0);
-		return 0;
-	}
-	case COMMAND_DISPLAY_ONSCREEN_COUNTER_WITH_STRING:
-	{
-		uint16 var = (uint16)ScriptParams[0];
-		int32 flag;
-		if(CRunningScript::s_directCommand){
-			flag = ScriptParams[1];
-		}else{
-			flag = ScriptParams[0];
-		}
-		CTheScripts::ReadTextLabelFromScript(onscreen_str);
-		CUserDisplay::OnscnTimer.AddCounter(var, flag, onscreen_str, 0);
-		return 0;
-	}
-	case COMMAND_CREATE_RANDOM_CAR_FOR_CAR_PARK:
-	{
-		if (CCarCtrl::NumRandomCars >= 30)
-			return 0;
-		int attempts;
-		int model = -1;
-		int index = CGeneral::GetRandomNumberInRange(0, MAXVEHICLESLOADED);
-		for (attempts = 0; attempts < MAXVEHICLESLOADED; attempts++) {
-			if (model != -1)
-				break;
-			model = CStreaming::ms_vehiclesLoaded[index];
-			if (model == -1)
-				continue;
-			if (CModelInfo::IsCarModel(model) || CModelInfo::IsBikeModel(model)) {
-				int32 _mi = model;
-				if (_mi == MI_LANDSTAL || _mi == MI_LINERUN || _mi == MI_RIO || _mi == MI_FIRETRUCK || _mi == MI_TRASH || _mi == MI_STRETCH ||
-					_mi == MI_VOODOO || _mi == MI_MULE || _mi == MI_AMBULAN || _mi == MI_FBICAR || _mi == MI_MRWHOOP || _mi == MI_BFINJECT ||
-					_mi == MI_HUNTER || _mi == MI_POLICE || _mi == MI_ENFORCER || _mi == MI_SECURICA || _mi == MI_PREDATOR || _mi == MI_BUS ||
-					_mi == MI_RHINO || _mi == MI_BARRACKS || _mi == MI_CUBAN || _mi == MI_CHOPPER || _mi == MI_ANGEL || _mi == MI_COACH ||
-					_mi == MI_RCBANDIT || _mi == MI_ROMERO || _mi == MI_PACKER || _mi == MI_SENTXS || _mi == MI_SQUALO || _mi == MI_SEASPAR ||
-					_mi == MI_PIZZABOY || _mi == MI_GANGBUR || _mi == MI_AIRTRAIN || _mi == MI_DEADDODO || _mi == MI_SPEEDER || _mi == MI_REEFER ||
-					_mi == MI_TROPIC || _mi == MI_FLATBED || _mi == MI_YANKEE || _mi == MI_CADDY || _mi == MI_ZEBRA || _mi == MI_TOPFUN ||
-					_mi == MI_SKIMMER || _mi == MI_RCBARON || _mi == MI_RCRAIDER || _mi == MI_SPARROW || _mi == MI_PATRIOT || _mi == MI_LOVEFIST ||
-					_mi == MI_COASTG || _mi == MI_DINGHY || _mi == MI_HERMES || _mi == MI_SABRETUR || _mi == MI_PHEONIX || _mi == MI_WALTON ||
-					_mi == MI_COMET || _mi == MI_DELUXO || _mi == MI_BURRITO || _mi == MI_SPAND || _mi == MI_MARQUIS || _mi == MI_BAGGAGE ||
-					_mi == MI_KAUFMAN || _mi == MI_MAVERICK || _mi == MI_VCNMAV || _mi == MI_RANCHER || _mi == MI_FBIRANCH || _mi == MI_JETMAX ||
-					_mi == MI_HOTRING || _mi == MI_SANDKING || _mi == MI_BLISTAC || _mi == MI_POLMAV || _mi == MI_BOXVILLE || _mi == MI_BENSON ||
-					_mi == MI_MESA || _mi == MI_RCGOBLIN || _mi == MI_HOTRINA || _mi == MI_HOTRINB || _mi == MI_BLOODRA || _mi == MI_BLOODRB ||
-					_mi == MI_VICECHEE)
-				{
-					model = -1;
-				}
-				else if (_mi == MI_IDAHO || _mi == MI_STINGER || _mi == MI_PEREN || _mi == MI_SENTINEL || _mi == MI_MANANA || _mi == MI_INFERNUS ||
-					_mi == MI_PONY || _mi == MI_CHEETAH || _mi == MI_MOONBEAM || _mi == MI_ESPERANT || _mi == MI_TAXI || _mi == MI_WASHING ||
-					_mi == MI_BOBCAT || _mi == MI_BANSHEE || _mi == MI_CABBIE || _mi == MI_STALLION || _mi == MI_RUMPO || _mi == MI_ADMIRAL ||
-					_mi == MI_PCJ600 || _mi == MI_FAGGIO || _mi == MI_FREEWAY || _mi == MI_GLENDALE || _mi == MI_OCEANIC || _mi == MI_SANCHEZ ||
-					_mi == MI_SABRE || _mi == MI_REGINA || _mi == MI_VIRGO || _mi == MI_GREENWOO)
-				{
-					// Valid car park model, nothing to do.
-				}
-				else
-				{
-					printf("CREATE_RANDOM_CAR_FOR_CAR_PARK - Unknown car model %d\n", CStreaming::ms_vehiclesLoaded[index]);
-					model = -1;
-				}
-			}
-			else
-				model = -1;
-			if (++index >= 50)
-				index = 0;
-		}
-		if (model == -1)
-			return 0;
-		CVehicle* car;
-		if (CModelInfo::IsBikeModel(model)) {
-			car = new CBike(model, RANDOM_VEHICLE);
-			((CBike*)(car))->bIsStanding = true;
-		}
-		else
-			car = new CAutomobile(model, RANDOM_VEHICLE);
-		CVector pos = *(CVector*)&ScriptParams[0];
-		pos.z += car->GetDistanceFromCentreOfMassToBaseOfModel();
-		car->SetPosition(pos);
-		car->SetHeading(DEGTORAD(*(float*)&ScriptParams[3]));
-		CTheScripts::ClearSpaceForMissionEntity(pos, car);
-		car->SetStatus(STATUS_ABANDONED);
-		car->bIsLocked = false;
-		car->bIsCarParkVehicle = true;
-		CCarCtrl::JoinCarWithRoadSystem(car);
-		car->AutoPilot.m_nCarMission = MISSION_NONE;
-		car->AutoPilot.m_nTempAction = TEMPACT_NONE;
-		car->AutoPilot.m_nDrivingStyle = DRIVINGSTYLE_STOP_FOR_CARS;
-		car->AutoPilot.m_nCruiseSpeed = car->AutoPilot.m_fMaxTrafficSpeed = 9.0f;
-		car->AutoPilot.m_nCurrentLane = car->AutoPilot.m_nNextLane = 0;
-		car->bEngineOn = false;
-		car->m_nZoneLevel = CTheZones::GetLevelFromPosition(&pos);
-		CWorld::Add(car);
-		return 0;
-	}
 	/*
 	case COMMAND_IS_COLLISION_IN_MEMORY:
 		UpdateCompareFlag(CCollision::ms_collisionInMemory == ScriptParams[0]);
 		return 0;
 	*/
-	case COMMAND_SET_WANTED_MULTIPLIER:
-		FindPlayerPed()->m_pWanted->m_fCrimeSensitivity = *(float*)&ScriptParams[0];
-		return 0;
-	case COMMAND_SET_CAMERA_IN_FRONT_OF_PLAYER:
-		TheCamera.SetCameraDirectlyInFrontForFollowPed_CamOnAString();
-		return 0;
 	/*
 	case COMMAND_IS_CAR_VISIBLY_DAMAGED:
 	{
@@ -1624,96 +500,6 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 		return 0;
 	}
 	*/
-	case COMMAND_DOES_OBJECT_EXIST:
-		UpdateCompareFlag(CPools::GetObjectPool()->GetAt(ScriptParams[0]));
-		return 0;
-	case COMMAND_LOAD_SCENE:
-	{
-		CVector pos = *(CVector*)&ScriptParams[0];
-		debug("script: load_scene %.1f %.1f %.1f\n", pos.x, pos.y, pos.z);
-#ifdef FIX_BUGS
-		CTimer::Suspend();
-#else
-		CTimer::Stop();
-#endif
-		CStreaming::LoadScene(pos);
-#ifdef FIX_BUGS
-		CTimer::Resume();
-#else
-		CTimer::Update();
-#endif
-		return 0;
-	}
-	case COMMAND_LOAD_MISSION_AUDIO:
-	{
-		CTheScripts::ReadTextLabelFromScript(str);
-		for (int i = 0; i < KEY_LENGTH_IN_SCRIPT && str[i]; i++)
-			str[i] = tolower(str[i]);
-		DMAudio.PreloadMissionAudio(ScriptParams[0] - 1, str);
-		return 0;
-	}
-	case COMMAND_HAS_MISSION_AUDIO_LOADED:
-	{
-		UpdateCompareFlag(DMAudio.GetMissionAudioLoadingStatus(ScriptParams[0] - 1) == 1);
-		return 0;
-	}
-	case COMMAND_PLAY_MISSION_AUDIO:
-		DMAudio.PlayLoadedMissionAudio(ScriptParams[0] - 1);
-		return 0;
-	case COMMAND_HAS_MISSION_AUDIO_FINISHED:
-	{
-		UpdateCompareFlag(DMAudio.IsMissionAudioSampleFinished(ScriptParams[0] - 1));
-		return 0;
-	}
-	case COMMAND_GET_CLOSEST_CAR_NODE_WITH_HEADING:
-	{
-		CVector pos = *(CVector*)&ScriptParams[0];
-		if (pos.z <= MAP_Z_LOW_LIMIT)
-			pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
-		int node = ThePaths.FindNodeClosestToCoors(pos, 0, 999999.9f, true, true);
-		*(CVector*)&ScriptParams[0] = ThePaths.FindNodeCoorsForScript(node);
-		*(float*)&ScriptParams[3] = ThePaths.FindNodeOrientationForCarPlacement(node);
-		return 0;
-	}
-	case COMMAND_HAS_IMPORT_GARAGE_SLOT_BEEN_FILLED:
-	{
-		UpdateCompareFlag(CGarages::HasImportExportGarageCollectedThisCar(ScriptParams[0], ScriptParams[1] - 1));
-		return 0;
-	}
-	case COMMAND_CLEAR_THIS_PRINT:
-	{
-		wchar* text = CTheScripts::GetTextByKeyFromScript();
-		CMessages::ClearThisPrint(text);
-		return 0;
-	}
-	case COMMAND_CLEAR_THIS_BIG_PRINT:
-	{
-		wchar* text = CTheScripts::GetTextByKeyFromScript();
-		CMessages::ClearThisBigPrint(text);
-		return 0;
-	}
-	case COMMAND_SET_MISSION_AUDIO_POSITION:
-	{
-		CVector pos = *(CVector*)&ScriptParams[1];
-		DMAudio.SetMissionAudioLocation(ScriptParams[0] - 1, pos.x, pos.y, pos.z);
-		return 0;
-	}
-	case COMMAND_ACTIVATE_SAVE_MENU:
-	{
-		CStats::SafeHouseVisits++;
-		// a script asks a hook before the screen comes up, so a mod can react
-		EmitHook("savePoint");
-		FrontEndMenuManager.m_bActivateSaveMenu = true;
-		FindPlayerPed()->SetMoveSpeed(0.0f, 0.0f, 0.0f);
-		FindPlayerPed()->SetTurnSpeed(0.0f, 0.0f, 0.0f);
-		return 0;
-	}
-	case COMMAND_HAS_SAVE_GAME_FINISHED:
-		UpdateCompareFlag(!FrontEndMenuManager.m_bMenuActive && !FrontEndMenuManager.m_bActivateSaveMenu);
-		return 0;
-	case COMMAND_NO_SPECIAL_CAMERA_FOR_THIS_GARAGE:
-		CGarages::SetLeaveCameraForThisGarage(ScriptParams[0]);
-		return 0;
 	/*
 	case COMMAND_ADD_BLIP_FOR_PICKUP_OLD:
 	{
@@ -1723,15 +509,6 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 		return 0;
 	}
 	*/
-	case COMMAND_ADD_BLIP_FOR_PICKUP:
-	{
-		CObject* pObject = CPickups::aPickUps[CPickups::GetActualPickupIndex(ScriptParams[0])].m_pObject;
-		CRadar::GetActualBlipArrayIndex(TakeResultSlot());
-		int handle = CRadar::SetEntityBlip(BLIP_OBJECT, CPools::GetObjectPool()->GetIndex(pObject), 6, BLIP_DISPLAY_BOTH);
-		CRadar::ChangeBlipScale(handle, 3);
-		ScriptParams[0] = handle;
-		return 0;
-	}
 	/*
 	case COMMAND_ADD_SPRITE_BLIP_FOR_PICKUP:
 	{
@@ -1743,49 +520,11 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 		return 0;
 	}
 	*/
-	case COMMAND_SET_PED_DENSITY_MULTIPLIER:
-		CPopulation::PedDensityMultiplier = *(float*)&ScriptParams[0];
-		return 0;
-	case COMMAND_FORCE_RANDOM_PED_TYPE:
-		CPopulation::m_AllRandomPedsThisType = ScriptParams[0];
-		return 0;
 	/*
 	case COMMAND_SET_TEXT_DRAW_BEFORE_FADE:
 		CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].m_bTextBeforeFade = ScriptParams[0] != 0;
 		return 0;
 	*/
-	case COMMAND_GET_COLLECTABLE1S_COLLECTED:
-		ScriptParams[0] = CWorld::Players[CWorld::PlayerInFocus].m_nCollectedPackages;
-		return 0;
-	case COMMAND_SET_CHAR_OBJ_LEAVE_ANY_CAR:
-	{
-		CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
-		script_assert(pPed);
-		pPed->bScriptObjectiveCompleted = false;
-		pPed->SetObjective(OBJECTIVE_LEAVE_CAR, pPed->m_pMyVehicle);
-		return 0;
-	}
-	case COMMAND_PRINT_HELP:
-	{
-		char key[KEY_LENGTH_IN_SCRIPT];
-		CTheScripts::ReadTextLabelFromScript(key);
-		if (CCamera::m_bUseMouse3rdPerson && (
-			strcmp(key, "HELP15") == 0 ||
-			strcmp(key, "GUN_2A") == 0 ||
-			strcmp(key, "GUN_2C") == 0 ||
-			strcmp(key, "GUN_2D") == 0)) {
-			return 0;
-		}
-		wchar* text = CTheScripts::GetTextByKeyFromScript();
-		CHud::SetHelpMessage(text, false);
-		return 0;
-	}
-	case COMMAND_CLEAR_HELP:
-		CHud::SetHelpMessage(nil, false);
-		return 0;
-	case COMMAND_FLASH_HUD_OBJECT:
-		CHud::m_ItemToFlash = ScriptParams[0];
-		return 0;
 	default:
 		script_assert(0);
 	}

@@ -5,19 +5,11 @@
 -- The generated file calls the module method, this file says what the
 -- command is: a few lines of arithmetic, or a shorter call.
 --
--- What is still a module call in this block, and why:
---
---   * The engine owns the state: the on-screen timer and counter (335..338),
---     the zone tables (339, 341, 349), the car generators (332, 333), the
---     restarts (365..367), the time scale (350), the player's ammo (379), the
---     one-off and looping sounds (397..399). No module method reaches it yet.
---   * The camera that follows a ped or a car (344..346) and the plain
---     TheCamera.Restore (347, which is not playback's restoreJumpcut). The
---     camera's own entry points are not in playback.
---   * 369 GET_PLAYER_HEADING, 370 SET_PLAYER_HEADING and 388
---     IS_PLAYER_HEALTH_GREATER name a player by index, and the only way to a
---     player's ped from Lua is game.player(), which is the player in focus and
---     not player N.
+-- What this file still writes by hand: the commands whose body is a few lines
+-- of arithmetic or one shorter call. Every other command in the block is the
+-- generated wrapper over the module method the port put there
+-- (vehicles.createGenerator, peds.setObjWaitOnFoot, the on-screen timer and
+-- counter, the zone tables, the restarts, the sounds, ...).
 --
 -- The rest of the block does nothing at all in the engine: its body in
 -- ProcessCommands300To399 is commented out (the ped and car flags, KILL_CHAR,

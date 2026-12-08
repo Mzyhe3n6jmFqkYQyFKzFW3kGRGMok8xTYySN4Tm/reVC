@@ -87,6 +87,15 @@ function cmd.RESTORE_CAMERA_JUMPCUT()
 end
 cmd.ported.RESTORE_CAMERA_JUMPCUT = true
 
+-- 740 GET_CAR_SPEED: CPhysical::GetSpeed plus the move friction, in metres per
+-- second. The generated name for it is vehicles.getSpeed, which is already the
+-- car's velocity vector, so the command is getSpeedMps on the module and the
+-- name is pointed at it here.
+function cmd.GET_CAR_SPEED(handle)
+    return vehicles.getSpeedMps(handle)
+end
+cmd.ported.GET_CAR_SPEED = true
+
 -- 759 SIN / 760 COS: the opcode is Sin(DEGTORAD(x)) and Cos(DEGTORAD(x)), and
 -- Sin/Cos are sinf/cosf (src/math/maths.h), so the answer here is a double
 -- rather than a float - the one difference, the same one SQRT has in the
