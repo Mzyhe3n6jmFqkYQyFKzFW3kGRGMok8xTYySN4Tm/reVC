@@ -18,6 +18,9 @@
 local campaign = require("core.campaign")
 local an_old_friend = require("story.vice.missions.an_old_friend")
 local the_party = require("story.vice.missions.the_party")
+local back_alley_brawl = require("story.vice.missions.back_alley_brawl")
+local jury_fury = require("story.vice.missions.jury_fury")
+local riot = require("story.vice.missions.riot")
 
 local vice = campaign.new("vice")
 
@@ -79,6 +82,61 @@ vice:mission{
         icon = 9,                            -- $417
     },
     start = the_party.start,
+}
+
+-- Back Alley Brawl, mission 4. The Party's pass opens it:
+--
+--   $passed_LAW1_The_Party = 1
+--   ...
+--   start_new_script @LAW2
+--
+-- and the 'LAW2' watcher then watches the lawyer's box with the blip the
+-- hotel's pass put up ($223, icon $417), printing 'LAW_2' before it launches
+-- mission 4. story/vice/missions/back_alley_brawl.lua is the :LAWYER2 block.
+vice:mission{
+    id = "LAWYER2",                          -- script_name 'LAWYER2'
+    requires = "LAWYER1",                    -- start_new_script @LAW2
+    watch = "LAW2",                          -- script_name 'LAW2'
+    intro = "LAW_2",                         -- print_big 'LAW_2' 15000 ms 2
+    contact = {
+        x = 119.2, y = -826.9, z = 9.7,      -- $456 $457 $458
+        radius = { 1.2, 1.2, 2.0 },          -- radius 1.2 1.2 2.0
+        icon = 9,                            -- $417
+    },
+    start = back_alley_brawl.start,
+}
+
+-- Jury Fury, mission 5, opened by Back Alley Brawl's pass (start_new_script
+-- @LAW3). Same box, same blip, and the watcher prints 'LAW_3' before mission 5.
+-- story/vice/missions/jury_fury.lua is the :LAWYER3 block.
+vice:mission{
+    id = "LAWYER3",                          -- script_name 'LAWYER3'
+    requires = "LAWYER2",                    -- start_new_script @LAW3
+    watch = "LAW3",                          -- script_name 'LAW3'
+    intro = "LAW_3",                         -- print_big 'LAW_3' 15000 ms 2
+    contact = {
+        x = 119.2, y = -826.9, z = 9.7,      -- $456 $457 $458
+        radius = { 1.2, 1.2, 2.0 },          -- radius 1.2 1.2 2.0
+        icon = 9,                            -- $417
+    },
+    start = jury_fury.start,
+}
+
+-- Riot, mission 6, the last of the lawyer's: Jury Fury's pass sets $867 and
+-- starts @LAW4, whose watcher prints 'LAW_4' before mission 6. The blip is
+-- still $223; that mission's own pass is what takes it down and puts the next
+-- contact's up. story/vice/missions/riot.lua is the :LAWYER4 block.
+vice:mission{
+    id = "LAWYER4",                          -- script_name 'LAWYER4'
+    requires = "LAWYER3",                    -- $867 = 1, start_new_script @LAW4
+    watch = "LAW4",                          -- script_name 'LAW4'
+    intro = "LAW_4",                         -- print_big 'LAW_4' 15000 ms 2
+    contact = {
+        x = 119.2, y = -826.9, z = 9.7,      -- $456 $457 $458
+        radius = { 1.2, 1.2, 2.0 },          -- radius 1.2 1.2 2.0
+        icon = 9,                            -- $417
+    },
+    start = riot.start,
 }
 
 -- main.scm's main block opens with the world itself: the player is put at the
