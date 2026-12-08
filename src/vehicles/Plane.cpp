@@ -1081,7 +1081,3 @@ bool CPlane::HasCesnaBeenDestroyed(void) {
 bool CPlane::HasDropOffCesnaBeenShotDown(void) {
   return DropOffCesnaMissionStatus == CESNA_STATUS_DESTROYED;
 }
-
-void CPlane::Load(void) { RemoveTemporaryPlanes(); }
-
-void CPlane::Save(void) { RemoveTemporaryPlanes(); }

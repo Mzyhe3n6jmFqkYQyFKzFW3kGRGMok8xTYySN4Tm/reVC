@@ -41,7 +41,6 @@
 #include "IniFile.h"
 #include "Lights.h"
 #include "MBlur.h"
-#include "MemoryCard.h"
 #include "MemoryHeap.h"
 #include "Messages.h"
 #include "ModLoader.h"

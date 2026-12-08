@@ -123,10 +123,6 @@ public:
 
   void ModifySpeed(float);
   void RemoveOnePathNode();
-#ifdef COMPATIBLE_SAVES
-  void Save(uint8 *&buf);
-  void Load(uint8 *&buf);
-#endif
 
   float GetCruiseSpeed(void) {
     return m_nCruiseSpeed * m_fCruiseSpeedMultiplier;

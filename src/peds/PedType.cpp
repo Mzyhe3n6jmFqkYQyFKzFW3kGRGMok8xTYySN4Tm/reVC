@@ -4,7 +4,6 @@
 #include "General.h"
 #include "ModLoader.h"
 #include "PedType.h"
-#include "SaveBuf.h"
 #include <string>
 
 CPedType *CPedType::ms_apPedType[NUM_PEDTYPES];
@@ -257,25 +256,6 @@ uint32 CPedType::FindPedFlag(char *type) {
   if (strcmp(type, "DEADPEDS") == 0)
     return PED_FLAG_DEADPEDS;
   return 0;
-}
-
-void CPedType::Save(uint8 *buf, uint32 *size) {
-  *size = sizeof(CPedType) * NUM_PEDTYPES + SAVE_HEADER_SIZE;
-  INITSAVEBUF
-  WriteSaveHeader(buf, 'P', 'T', 'P', '\0', *size - SAVE_HEADER_SIZE);
-  for (int i = 0; i < NUM_PEDTYPES; i++)
-    WriteSaveBuf(buf, *ms_apPedType[i]);
-  VALIDATESAVEBUF(*size)
-}
-
-void CPedType::Load(uint8 *buf, uint32 size) {
-  INITSAVEBUF
-  // original: SkipSaveBuf(buf, SAVE_HEADER_SIZE);
-  CheckSaveHeader(buf, 'P', 'T', 'P', '\0', size - SAVE_HEADER_SIZE);
-
-  for (int i = 0; i < NUM_PEDTYPES; i++)
-    ReadSaveBuf(ms_apPedType[i], buf);
-  VALIDATESAVEBUF(size)
 }
 
 void CPedStats::Initialise(void) {

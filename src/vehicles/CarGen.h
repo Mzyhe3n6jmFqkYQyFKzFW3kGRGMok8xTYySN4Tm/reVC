@@ -49,8 +49,6 @@ public:
                                   uint8 force, uint8 alarm, uint8 lock,
                                   uint16 min_delay, uint16 max_delay);
   static void Init();
-  static void SaveAllCarGenerators(uint8 *, uint32 *);
-  static void LoadAllCarGenerators(uint8 *, uint32);
 };
 
 #endif // __GTA_CARGEN_H__

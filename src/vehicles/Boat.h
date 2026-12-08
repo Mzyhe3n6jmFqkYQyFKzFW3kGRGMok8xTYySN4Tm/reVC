@@ -75,12 +75,6 @@ public:
                                      CBoat **apBoats);
   static float IsVertexAffectedByWake(CVector vecVertex, CBoat *pBoat);
   static void FillBoatList(void);
-
-#ifdef COMPATIBLE_SAVES
-  virtual void Save(uint8 *&buf);
-  virtual void Load(uint8 *&buf);
-#endif
-  static const uint32 nSaveStructSize;
 };
 
 #endif // __GTA_BOAT_H__

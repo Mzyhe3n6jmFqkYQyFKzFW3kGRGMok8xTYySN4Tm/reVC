@@ -322,8 +322,6 @@ public:
                     int16 maxNumNodes, CVehicle *vehicle, float *dist,
                     float distLimit, int32 forcedTargetNode);
   bool TestCoorsCloseness(CVector target, uint8 type, CVector start);
-  void Save(uint8 *buf, uint32 *size);
-  void Load(uint8 *buf, uint32 size);
 
   static CVector TakeWidthIntoAccountForWandering(CPathNode *, uint16);
   static void TakeWidthIntoAccountForCoors(CPathNode *, CPathNode *, uint16,

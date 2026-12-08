@@ -9,7 +9,6 @@
 #include "Particle.h"
 #include "ParticleObject.h"
 #include "Replay.h"
-#include "SaveBuf.h"
 #include "Shadows.h"
 #include "Sprite.h"
 #include "Stats.h"

@@ -262,8 +262,6 @@ public:
   static bool IsPointWithinHideOutGarage(Const CVector &);
   static bool IsPointWithinAnyGarage(Const CVector &);
   static void SetAllDoorsBackToOriginalHeight(void);
-  static void Save(uint8 *buf, uint32 *size);
-  static void Load(uint8 *buf, uint32 size);
   static bool IsModelIndexADoor(uint32 id);
   static void SetFreeBombs(bool bValue) { BombsAreFree = bValue; }
   static void SetFreeResprays(bool bValue) { RespraysAreFree = bValue; }
@@ -274,7 +272,6 @@ public:
 
   static bool IsCarSprayable(CVehicle *);
   static float FindDoorHeightForMI(int32);
-  static void CloseHideOutGaragesBeforeSave(void);
   static int32 CountCarsInHideoutGarage(uint8);
   static int32 GetBombTypeForGarageType(uint8 type) {
     return type - GARAGE_BOMBSHOP1 + 1;

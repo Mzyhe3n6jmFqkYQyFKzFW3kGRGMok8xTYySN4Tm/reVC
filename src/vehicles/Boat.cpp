@@ -19,7 +19,6 @@
 #include "Record.h"
 #include "RpAnimBlend.h"
 #include "RwHelper.h"
-#include "SaveBuf.h"
 #include "Shadows.h"
 #include "Stats.h"
 #include "Timecycle.h"
@@ -42,13 +41,6 @@ float fRangeMult = 0.6f;
 float fTimeMult = 1.2f / CBoat::WAKE_LIFETIME;
 
 CBoat *CBoat::apFrameWakeGeneratingBoats[4];
-
-const uint32 CBoat::nSaveStructSize =
-#ifdef COMPATIBLE_SAVES
-    1216;
-#else
-    sizeof(CBoat);
-#endif
 
 CBoat::CBoat(int mi, uint8 owner) : CVehicle(owner) {
   CVehicleModelInfo *minfo = (CVehicleModelInfo *)CModelInfo::GetModelInfo(mi);
@@ -1563,15 +1555,3 @@ void CBoat::DoDriveByShootings(void) {
       anim->blendDelta = -1000.0f;
   }
 }
-
-#ifdef COMPATIBLE_SAVES
-void CBoat::Save(uint8 *&buf) {
-  CVehicle::Save(buf);
-  ZeroSaveBuf(buf, 1216 - 672);
-}
-
-void CBoat::Load(uint8 *&buf) {
-  CVehicle::Load(buf);
-  SkipSaveBuf(buf, 1216 - 672);
-}
-#endif

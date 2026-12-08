@@ -110,7 +110,6 @@ static psGlobalType PsGlobal;
 #include "luaconsole.h"
 
 #ifdef PS2_MENU
-#include "MemoryCard.h"
 #include "Font.h"
 #endif
 

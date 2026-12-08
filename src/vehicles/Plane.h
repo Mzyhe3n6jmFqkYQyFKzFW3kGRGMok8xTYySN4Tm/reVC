@@ -70,8 +70,6 @@ public:
   static bool HasCesnaLanded(void);
   static bool HasCesnaBeenDestroyed(void);
   static bool HasDropOffCesnaBeenShotDown(void);
-  static void Load(void);
-  static void Save(void);
 };
 
 extern float LandingPoint;

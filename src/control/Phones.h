@@ -26,7 +26,7 @@ public:
   CVector m_vecPos;
   wchar *m_apMessages[6];
   uint32 m_repeatedMessagePickupStart;
-  CEntity *m_pEntity; // stored as building pool index in save files
+  CEntity *m_pEntity;
   PhoneState m_nState;
   bool m_visibleToCam;
 
@@ -55,8 +55,6 @@ public:
   bool PhoneAtThisPosition(CVector);
   bool HasMessageBeenDisplayed(int);
   bool IsMessageBeingDisplayed(int);
-  void Load(uint8 *buf, uint32 size);
-  void Save(uint8 *buf, uint32 *size);
   void SetPhoneMessage_JustOnce(int phoneId, wchar *msg1, wchar *msg2,
                                 wchar *msg3, wchar *msg4, wchar *msg5,
                                 wchar *msg6);

@@ -119,14 +119,6 @@ public:
     return bIsStatic || bIsStaticWaitingForCollision;
   }
   void SetIsStatic(bool state) { bIsStatic = state; }
-#ifdef COMPATIBLE_SAVES
-  void SaveEntityFlags(uint8 *&buf);
-  void LoadEntityFlags(uint8 *&buf);
-#else
-  uint32 *GetAddressOfEntityProperties() { /* AWFUL */
-    return (uint32 *)((char *)&m_rwObject + sizeof(m_rwObject));
-  }
-#endif
 
   CEntity(void);
   virtual ~CEntity(void);

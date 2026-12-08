@@ -11,7 +11,6 @@
 #include "General.h"
 #include "Occlusion.h"
 #include "Pools.h"
-#include "SaveBuf.h"
 #include "Streaming.h"
 #include "Timer.h"
 #include "Vehicle.h"
@@ -271,54 +270,4 @@ void CTheCarGenerators::Init() {
   NumOfCarGenerators = 0;
   ProcessCounter = 0;
   CurrentActiveCount = 0;
-}
-
-void CTheCarGenerators::SaveAllCarGenerators(uint8 *buffer, uint32 *size) {
-  const uint32 nGeneralDataSize =
-      sizeof(NumOfCarGenerators) + sizeof(CurrentActiveCount) +
-      sizeof(ProcessCounter) + sizeof(GenerateEvenIfPlayerIsCloseCounter) +
-      sizeof(int16);
-  *size = sizeof(int) + nGeneralDataSize + sizeof(uint32) +
-          sizeof(CarGeneratorArray) + SAVE_HEADER_SIZE;
-  INITSAVEBUF
-  WriteSaveHeader(buffer, 'C', 'G', 'N', '\0', *size - SAVE_HEADER_SIZE);
-
-  WriteSaveBuf(buffer, nGeneralDataSize);
-  WriteSaveBuf(buffer, NumOfCarGenerators);
-  WriteSaveBuf(buffer, CurrentActiveCount);
-  WriteSaveBuf(buffer, ProcessCounter);
-  WriteSaveBuf(buffer, GenerateEvenIfPlayerIsCloseCounter);
-  WriteSaveBuf(buffer, (int16)0); // alignment
-  WriteSaveBuf(buffer, (uint32)sizeof(CarGeneratorArray));
-  for (int i = 0; i < NUM_CARGENS; i++)
-    WriteSaveBuf(buffer, CarGeneratorArray[i]);
-  VALIDATESAVEBUF(*size)
-}
-
-void CTheCarGenerators::LoadAllCarGenerators(uint8 *buffer, uint32 size) {
-  NumOfCarGenerators = 0;
-  GenerateEvenIfPlayerIsCloseCounter = 0;
-  CurrentActiveCount = 0;
-  ProcessCounter = 0;
-
-  const int32 nGeneralDataSize =
-      sizeof(NumOfCarGenerators) + sizeof(CurrentActiveCount) +
-      sizeof(ProcessCounter) + sizeof(GenerateEvenIfPlayerIsCloseCounter) +
-      sizeof(int16);
-  Init();
-  INITSAVEBUF
-  CheckSaveHeader(buffer, 'C', 'G', 'N', '\0', size - SAVE_HEADER_SIZE);
-  uint32 tmp;
-  ReadSaveBuf(&tmp, buffer);
-  assert(tmp == nGeneralDataSize);
-  ReadSaveBuf(&NumOfCarGenerators, buffer);
-  ReadSaveBuf(&CurrentActiveCount, buffer);
-  ReadSaveBuf(&ProcessCounter, buffer);
-  ReadSaveBuf(&GenerateEvenIfPlayerIsCloseCounter, buffer);
-  SkipSaveBuf(buffer, 2);
-  ReadSaveBuf(&tmp, buffer);
-  assert(tmp == sizeof(CarGeneratorArray));
-  for (int i = 0; i < NUM_CARGENS; i++)
-    ReadSaveBuf(&CarGeneratorArray[i], buffer);
-  VALIDATESAVEBUF(size)
 }

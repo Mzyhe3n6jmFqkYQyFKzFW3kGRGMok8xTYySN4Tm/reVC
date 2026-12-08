@@ -328,10 +328,6 @@ public:
   virtual bool IsClearToDriveAway(void);
   virtual float GetHeightAboveRoad(void);
   virtual void PlayCarHorn(void) {}
-#ifdef COMPATIBLE_SAVES
-  virtual void Save(uint8 *&buf);
-  virtual void Load(uint8 *&buf);
-#endif
 
   eVehicleAppearance GetVehicleAppearance(void);
   bool IsCar(void) { return m_vehType == VEHICLE_TYPE_CAR; }

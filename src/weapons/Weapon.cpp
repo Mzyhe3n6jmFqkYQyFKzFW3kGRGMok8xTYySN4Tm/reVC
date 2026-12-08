@@ -23,7 +23,6 @@
 #include "Pools.h"
 #include "ProjectileInfo.h"
 #include "RpAnimBlend.h"
-#include "SaveBuf.h"
 #include "ShotInfo.h"
 #include "SpecialFX.h"
 #include "Sprite.h"
@@ -3401,34 +3400,3 @@ void CWeapon::CheckForShootingVehicleOccupant(CEntity **victim,
     *point = origPoint;
   }
 }
-
-#ifdef COMPATIBLE_SAVES
-#define CopyFromBuf(buf, data)                                                 \
-  memcpy(&data, buf, sizeof(data));                                            \
-  SkipSaveBuf(buf, sizeof(data));
-#define CopyToBuf(buf, data)                                                   \
-  memcpy(buf, &data, sizeof(data));                                            \
-  SkipSaveBuf(buf, sizeof(data));
-void CWeapon::Save(uint8 *&buf) {
-  CopyToBuf(buf, m_eWeaponType);
-  CopyToBuf(buf, m_eWeaponState);
-  CopyToBuf(buf, m_nAmmoInClip);
-  CopyToBuf(buf, m_nAmmoTotal);
-  CopyToBuf(buf, m_nTimer);
-  CopyToBuf(buf, m_bAddRotOffset);
-  ZeroSaveBuf(buf, 3);
-}
-
-void CWeapon::Load(uint8 *&buf) {
-  CopyFromBuf(buf, m_eWeaponType);
-  CopyFromBuf(buf, m_eWeaponState);
-  CopyFromBuf(buf, m_nAmmoInClip);
-  CopyFromBuf(buf, m_nAmmoTotal);
-  CopyFromBuf(buf, m_nTimer);
-  CopyFromBuf(buf, m_bAddRotOffset);
-  SkipSaveBuf(buf, 3);
-}
-
-#undef CopyFromBuf
-#undef CopyToBuf
-#endif

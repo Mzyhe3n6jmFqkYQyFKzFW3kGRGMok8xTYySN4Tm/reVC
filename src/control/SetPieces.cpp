@@ -5,7 +5,6 @@
 #include "CopPed.h"
 #include "GenericGameStorage.h"
 #include "PlayerPed.h"
-#include "SaveBuf.h"
 #include "SetPieces.h"
 #include "Timer.h"
 #include "VarConsole.h"
@@ -53,23 +52,6 @@ void CSetPieces::Update(void) {
 #ifndef MASTER
   // TODO: debug code from mobile
 #endif // !MASTER
-}
-
-void CSetPieces::Save(uint8 *buf, uint32 *size) {
-  INITSAVEBUF
-  WriteSaveBuf(buf, NumSetPieces);
-  for (int i = 0; i < NUM_SETPIECES; i++)
-    WriteSaveBuf(buf, aSetPieces[i]);
-  *size = sizeof(NumSetPieces) + NUM_SETPIECES * sizeof(CSetPiece);
-  VALIDATESAVEBUF(*size)
-}
-
-void CSetPieces::Load(uint8 *buf, uint32 size) {
-  INITSAVEBUF
-  ReadSaveBuf(&NumSetPieces, buf);
-  for (int i = 0; i < NUM_SETPIECES; i++)
-    ReadSaveBuf(&aSetPieces[i], buf);
-  VALIDATESAVEBUF(size)
 }
 
 void CSetPiece::Update(void) {

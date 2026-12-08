@@ -11,17 +11,10 @@
 #include "Phones.h"
 #include "Pools.h"
 #include "RpAnimBlend.h"
-#include "SaveBuf.h"
 #include "World.h"
 #include "soundlist.h"
 #ifdef FIX_BUGS
 #include "Replay.h"
-#endif
-
-#ifdef COMPATIBLE_SAVES
-#define PHONEINFO_SAVE_SIZE 0xA30
-#else
-#define PHONEINFO_SAVE_SIZE sizeof(CPhoneInfo)
 #endif
 
 CPhoneInfo gPhoneInfo;
@@ -218,35 +211,6 @@ bool CPhoneInfo::IsMessageBeingDisplayed(int phoneId) {
   return pPhoneDisplayingMessages == &m_aPhones[phoneId];
 }
 
-void CPhoneInfo::Load(uint8 *buf, uint32 size) {
-  INITSAVEBUF
-  ReadSaveBuf(&m_nMax, buf);
-  ReadSaveBuf(&m_nScriptPhonesMax, buf);
-  for (int i = 0; i < NUMPHONES; i++) {
-#ifdef COMPATIBLE_SAVES
-    ReadSaveBuf(&m_aPhones[i].m_vecPos, buf);
-    SkipSaveBuf(buf, 6 * 4);
-    ReadSaveBuf(&m_aPhones[i].m_repeatedMessagePickupStart, buf);
-    int32 tmp;
-    ReadSaveBuf(&tmp, buf);
-    // It's saved as building pool index in save file, convert it to true entity
-    m_aPhones[i].m_pEntity =
-        tmp != 0 ? CPools::GetBuildingPool()->GetSlot(tmp - 1) : nil;
-    ReadSaveBuf(&m_aPhones[i].m_nState, buf);
-    ReadSaveBuf(&m_aPhones[i].m_visibleToCam, buf);
-    SkipSaveBuf(buf, 3);
-#else
-    ReadSaveBuf(&m_aPhones[i], buf);
-    // It's saved as building pool index in save file, convert it to true entity
-    if (m_aPhones[i].m_pEntity) {
-      m_aPhones[i].m_pEntity = CPools::GetBuildingPool()->GetSlot(
-          (uintptr)m_aPhones[i].m_pEntity - 1);
-    }
-#endif
-  }
-  VALIDATESAVEBUF(size)
-}
-
 void CPhoneInfo::SetPhoneMessage_JustOnce(int phoneId, wchar *msg1, wchar *msg2,
                                           wchar *msg3, wchar *msg4, wchar *msg5,
                                           wchar *msg6) {
@@ -330,41 +294,6 @@ void CPhoneInfo::Initialise(void) {
       }
     }
   }
-}
-
-void CPhoneInfo::Save(uint8 *buf, uint32 *size) {
-  *size = PHONEINFO_SAVE_SIZE;
-  INITSAVEBUF
-  WriteSaveBuf(buf, m_nMax);
-  WriteSaveBuf(buf, m_nScriptPhonesMax);
-  for (int phoneId = 0; phoneId < NUMPHONES; phoneId++) {
-#ifdef COMPATIBLE_SAVES
-    WriteSaveBuf(buf, m_aPhones[phoneId].m_vecPos);
-    ZeroSaveBuf(buf, 6 * 4);
-    WriteSaveBuf(buf, m_aPhones[phoneId].m_repeatedMessagePickupStart);
-    // Convert entity pointer to building pool index while saving
-    int32 tmp = m_aPhones[phoneId].m_pEntity
-                    ? CPools::GetBuildingPool()->GetJustIndex_NoFreeAssert(
-                          (CBuilding *)m_aPhones[phoneId].m_pEntity) +
-                          1
-                    : 0;
-    WriteSaveBuf(buf, tmp);
-    WriteSaveBuf(buf, m_aPhones[phoneId].m_nState);
-    WriteSaveBuf(buf, m_aPhones[phoneId].m_visibleToCam);
-    ZeroSaveBuf(buf, 3);
-#else
-    CPhone *phone = WriteSaveBuf(buf, m_aPhones[phoneId]);
-
-    // Convert entity pointer to building pool index while saving
-    if (phone->m_pEntity) {
-      phone->m_pEntity =
-          (CEntity *)(CPools::GetBuildingPool()->GetJustIndex_NoFreeAssert(
-                          (CBuilding *)phone->m_pEntity) +
-                      1);
-    }
-#endif
-  }
-  VALIDATESAVEBUF(*size)
 }
 
 void CPhoneInfo::Shutdown(void) {

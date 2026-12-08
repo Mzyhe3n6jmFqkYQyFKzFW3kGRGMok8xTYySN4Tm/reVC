@@ -106,8 +106,6 @@ public:
   static void StartUserPause(void);
   static void EndUserPause(void);
 
-  friend class CMemoryCard;
-
 #ifdef FIX_BUGS
   static float GetDefaultTimeStep(void) { return 50.0f / 30.0f; }
   static float GetTimeStepFix(void) {

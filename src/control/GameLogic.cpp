@@ -23,7 +23,6 @@
 #include "Radar.h"
 #include "References.h"
 #include "Restart.h"
-#include "SaveBuf.h"
 #include "Script.h"
 #include "Stats.h"
 #include "Streaming.h"
@@ -601,33 +600,4 @@ void CGameLogic::AfterDeathArrestSetUpShortCutTaxi() {
                   ShortCutDropOffForMission,
                   ShortCutDropOffOrientationForMission);
   MissionDropOffReadyToBeUsed = false;
-}
-
-void CGameLogic::Save(uint8 *buf, uint32 *size) {
-  INITSAVEBUF
-  WriteSaveBuf(buf, NumAfterDeathStartPoints);
-  *size += sizeof(NumAfterDeathStartPoints);
-  for (int i = 0; i < NUM_SHORTCUT_START_POINTS; i++) {
-    WriteSaveBuf(buf, AfterDeathStartPoints[i].x);
-    *size += sizeof(AfterDeathStartPoints[i].x);
-    WriteSaveBuf(buf, AfterDeathStartPoints[i].y);
-    *size += sizeof(AfterDeathStartPoints[i].y);
-    WriteSaveBuf(buf, AfterDeathStartPoints[i].z);
-    *size += sizeof(AfterDeathStartPoints[i].z);
-    WriteSaveBuf(buf, AfterDeathStartPointOrientation[i]);
-    *size += sizeof(AfterDeathStartPointOrientation[i]);
-  }
-  VALIDATESAVEBUF(*size)
-}
-
-void CGameLogic::Load(uint8 *buf, uint32 size) {
-  INITSAVEBUF
-  ReadSaveBuf(&NumAfterDeathStartPoints, buf);
-  for (int i = 0; i < NUM_SHORTCUT_START_POINTS; i++) {
-    ReadSaveBuf(&AfterDeathStartPoints[i].x, buf);
-    ReadSaveBuf(&AfterDeathStartPoints[i].y, buf);
-    ReadSaveBuf(&AfterDeathStartPoints[i].z, buf);
-    ReadSaveBuf(&AfterDeathStartPointOrientation[i], buf);
-  }
-  VALIDATESAVEBUF(size)
 }

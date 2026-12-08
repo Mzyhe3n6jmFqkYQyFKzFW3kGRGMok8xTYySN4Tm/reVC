@@ -43,7 +43,6 @@ long _dwOperatingSystemVersion;
 #include "Font.h"
 #include "Frontend.h"
 #include "Game.h"
-#include "MemoryCard.h"
 #include "MemoryMgr.h"
 #include "PCSave.h"
 #include "Pad.h"

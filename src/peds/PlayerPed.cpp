@@ -17,7 +17,6 @@
 #include "Replay.h"
 #include "RpAnimBlend.h"
 #include "RwHelper.h"
-#include "SaveBuf.h"
 #include "Script.h"
 #include "Streaming.h"
 #include "VarConsole.h"
@@ -30,13 +29,6 @@
 bool CPlayerPed::bDontAllowWeaponChange;
 #ifndef MASTER
 bool CPlayerPed::bDebugPlayerInfo;
-#endif
-
-const uint32 CPlayerPed::nSaveStructSize =
-#ifdef COMPATIBLE_SAVES
-    1752;
-#else
-    sizeof(CPlayerPed);
 #endif
 
 int32 idleAnimBlockIndex;
@@ -2428,37 +2420,3 @@ int32 CPlayerPed::FindMeleeAttackPoint(CPed *victim, CVector &dist,
   }
   return dirToAttack;
 }
-
-#ifdef COMPATIBLE_SAVES
-#define CopyFromBuf(buf, data)                                                 \
-  memcpy(&data, buf, sizeof(data));                                            \
-  SkipSaveBuf(buf, sizeof(data));
-#define CopyToBuf(buf, data)                                                   \
-  memcpy(buf, &data, sizeof(data));                                            \
-  SkipSaveBuf(buf, sizeof(data));
-void CPlayerPed::Save(uint8 *&buf) {
-  CPed::Save(buf);
-  ZeroSaveBuf(buf, 16);
-  CopyToBuf(buf, m_fMaxStamina);
-  ZeroSaveBuf(buf, 28);
-  CopyToBuf(buf, m_nTargettableObjects[0]);
-  CopyToBuf(buf, m_nTargettableObjects[1]);
-  CopyToBuf(buf, m_nTargettableObjects[2]);
-  CopyToBuf(buf, m_nTargettableObjects[3]);
-  ZeroSaveBuf(buf, 164);
-}
-
-void CPlayerPed::Load(uint8 *&buf) {
-  CPed::Load(buf);
-  SkipSaveBuf(buf, 16);
-  CopyFromBuf(buf, m_fMaxStamina);
-  SkipSaveBuf(buf, 28);
-  CopyFromBuf(buf, m_nTargettableObjects[0]);
-  CopyFromBuf(buf, m_nTargettableObjects[1]);
-  CopyFromBuf(buf, m_nTargettableObjects[2]);
-  CopyFromBuf(buf, m_nTargettableObjects[3]);
-  SkipSaveBuf(buf, 164);
-}
-#undef CopyFromBuf
-#undef CopyToBuf
-#endif
