@@ -23,12 +23,43 @@ end
 local threads = {}
 local current = nil
 
+-- The deatharrest flag a script can ask about: the byte code set it on a
+-- thread when the player died or was arrested, and the mission's loop then
+-- cleaned up and failed. The kill is an event now, so the counter is kept here
+-- and each thread notes the count it has seen.
+local deaths = 0
+game.on("wasted", function() deaths = deaths + 1 end)
+game.on("busted", function() deaths = deaths + 1 end)
+
+local function newThread(fn, name, mission, at)
+    return {
+        co = coroutine.create(fn),
+        name = name,
+        mission = mission and true or false,
+        wake = 0,
+        dead = false,
+        timer = { 0, 0 },
+        timerAt = at,
+        deathEnabled = true,
+        deathSeen = deaths,
+        deathExecuted = false,
+    }
+end
+
 local function now()
     return cmd.GET_GAME_TIMER()
 end
 
 -- Resumes one thread and records when it wants to run again.
 local function resume(thread, at)
+    -- The death happened while some script was waiting: that script has not
+    -- seen it yet, and this is the first time it runs since.
+    if thread.deathEnabled and deaths ~= thread.deathSeen then
+        thread.deathExecuted = true
+        thread.deathSeen = deaths
+        thread.deathEnabled = false
+    end
+
     local previous = current
     current = thread
 
@@ -61,15 +92,7 @@ end
 ---@return boolean started
 function scheduler.start(fn, name, mission, immediate)
     local at = now()
-    local thread = {
-        co = coroutine.create(fn),
-        name = name,
-        mission = mission and true or false,
-        wake = 0,
-        dead = false,
-        timer = { 0, 0 },
-        timerAt = at,
-    }
+    local thread = newThread(fn, name, mission, at)
     threads[#threads + 1] = thread
     if immediate then
         resume(thread, at)
@@ -84,17 +107,9 @@ end
 ---@param argument string|nil
 function scheduler.startFunction(fn, name, argument)
     local at = now()
-    threads[#threads + 1] = {
-        co = coroutine.create(function()
-            return fn(argument)
-        end),
-        name = name,
-        mission = false,
-        wake = 0,
-        dead = false,
-        timer = { 0, 0 },
-        timerAt = at,
-    }
+    threads[#threads + 1] = newThread(function()
+        return fn(argument)
+    end, name, false, at)
 end
 
 --- One tick: resume the threads whose wait is over.
@@ -123,6 +138,27 @@ function scheduler.step()
         end
     end
     threads = kept
+end
+
+--- The byte code's SET_DEATHARREST_STATE: arm or disarm the death/arrest
+--- report of the thread running now. Arming starts a fresh count, so a death
+--- from before it is not reported.
+---@param on boolean
+function scheduler.setDeatharrest(on)
+    if current == nil then
+        return
+    end
+    current.deathEnabled = on and true or false
+    if current.deathEnabled then
+        current.deathExecuted = false
+        current.deathSeen = deaths
+    end
+end
+
+--- The byte code's HAS_DEATHARREST_BEEN_EXECUTED, for the thread running now.
+---@return boolean
+function scheduler.deatharrestExecuted()
+    return current ~= nil and current.deathExecuted == true
 end
 
 --- Stops a thread by name, or every thread when the name is nil.

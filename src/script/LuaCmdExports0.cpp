@@ -163,6 +163,26 @@ l_script_debugoff(lua_State *L)
 	return 0;
 }
 
+// 197 RETURN_TRUE, 198 RETURN_FALSE: the answer the byte code left for the IF
+// that follows. The cases were one UpdateCompareFlag call each and are
+// commented out; a converted script writes `true`/`false` for them, and the
+// value the command gives back is that answer.
+static int
+l_script_returntrue(lua_State *L)
+{
+	(void)L;
+	lua_pushboolean(L, true);
+	return 1;
+}
+
+static int
+l_script_returnfalse(lua_State *L)
+{
+	(void)L;
+	lua_pushboolean(L, false);
+	return 1;
+}
+
 // 216 MISSION_HAS_FINISHED: the mission's cleanup, and only a mission script
 // has one. The answer is nothing either way.
 static int
@@ -355,6 +375,19 @@ l_player_giveremotecontrolledcar(lua_State *L)
 	if(pos.z <= MAP_Z_LOW_LIMIT)
 		pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
 	CRemote::GivePlayerRemoteControlledCar(pos.x, pos.y, pos.z, DEGTORAD(heading), MI_RCBANDIT);
+	return 0;
+}
+
+// 275 ADD_AMMO_TO_PLAYER: the rounds for that weapon, the same body as
+// ADD_AMMO_TO_CHAR on the player's own ped. The case was commented out in the
+// switch; this is what it held.
+static int
+l_player_addammo(lua_State *L)
+{
+	CPlayerPed *ped = CWorld::Players[(int32)luaL_checkinteger(L, 1)].m_pPed;
+	int32 weapon = (int32)luaL_checkinteger(L, 2);
+	int32 ammo = (int32)luaL_checkinteger(L, 3);
+	ped->GrantAmmo((eWeaponType)weapon, ammo);
 	return 0;
 }
 
@@ -587,6 +620,18 @@ l_peds_setidle(lua_State *L)
 	ped->bScriptObjectiveCompleted = false;
 	ped->SetObjective(OBJECTIVE_WAIT_ON_FOOT);
 	return 0;
+}
+
+// 162 IS_CHAR_STILL_ALIVE: the ped state, not the health. The case was
+// commented out in the switch; what it held is this test. A handle that no
+// longer names a character is not alive, which is also what it answered.
+static int
+l_peds_isstillalive(lua_State *L)
+{
+	int32 handle = (int32)luaL_checkinteger(L, 1);
+	CPed *ped = handle >= 0 ? CPools::GetPedPool()->GetAt(handle) : nil;
+	lua_pushboolean(L, ped && ped->GetPedState() != PED_DEAD && ped->GetPedState() != PED_DIE);
+	return 1;
 }
 
 // 163 IS_CHAR_IN_AREA_2D: the box on the character, or on the car it is in.
@@ -978,6 +1023,18 @@ l_vehicles_setcoordinates(lua_State *L)
 	return 0;
 }
 
+// 172 IS_CAR_STILL_ALIVE: not wrecked, and not a car sitting in water. The
+// case was commented out in the switch; this is what it held. A gone handle is
+// not alive.
+static int
+l_vehicles_isstillalive(lua_State *L)
+{
+	int32 handle = (int32)luaL_checkinteger(L, 1);
+	CVehicle *car = handle >= 0 ? CPools::GetVehiclePool()->GetAt(handle) : nil;
+	lua_pushboolean(L, car && car->GetStatus() != STATUS_WRECKED && (car->IsBoat() || !car->bIsInWater));
+	return 1;
+}
+
 // 173 SET_CAR_CRUISE_SPEED: the speed is capped by the handling's own maximum,
 // sixty times it, and the assignment truncates to the field's integer.
 static int
@@ -1154,6 +1211,35 @@ l_player_isinanycar(lua_State *L)
 	return 1;
 }
 
+// ------------------------------------------------------------ 285, 286 orders
+
+// 285 ORDER_DRIVER_OUT_OF_CAR: the leave-car objective on whoever is driving
+// the car. The body had no case at all; the objective is the one the byte code's
+// SET_CHAR_OBJ_LEAVE_CAR sets, applied to the driver instead of a named ped. A
+// car nobody is driving has nobody to order.
+static int
+l_vehicles_orderdriverout(lua_State *L)
+{
+	CVehicle *car = VehicleAt(L, 1);
+	if(car->pDriver){
+		car->pDriver->bScriptObjectiveCompleted = false;
+		car->pDriver->SetObjective(OBJECTIVE_LEAVE_CAR, car);
+	}
+	return 0;
+}
+
+// 286 ORDER_CHAR_TO_DRIVE_CAR: the enter-as-driver objective for that car, the
+// same one SET_CHAR_OBJ_ENTER_CAR_AS_DRIVER sets.
+static int
+l_peds_ordertodrivecar(lua_State *L)
+{
+	CPed *ped = PedAt(L, 1);
+	CVehicle *car = VehicleAt(L, 2);
+	ped->bScriptObjectiveCompleted = false;
+	ped->SetObjective(OBJECTIVE_ENTER_CAR_AS_DRIVER, car);
+	return 0;
+}
+
 // --------------------------------------------------------------- objects 264
 
 // 264 DELETE_OBJECT: the object removed and, when the script is a mission, the
@@ -1206,7 +1292,33 @@ l_stats_storescore(lua_State *L)
 	return 1;
 }
 
-// ----------------------------------------------------------------- game 269..272
+// ------------------------------------------------------- game 152, 153, 269..272
+
+// 152 GENERATE_RANDOM_FLOAT: the game's own float draw - three numbers thrown
+// away and a fourth scaled to 0..1 - so a script reads the same stream the byte
+// code did. The engine's game.randomFloat is the same draw under the API's name.
+static int
+l_game_generaterandomfloat(lua_State *L)
+{
+	CGeneral::GetRandomNumber();
+	CGeneral::GetRandomNumber();
+	CGeneral::GetRandomNumber();	// to make it EXTRA random
+	lua_pushnumber(L, CGeneral::GetRandomNumberInRange(0.0f, 1.0f));
+	return 1;
+}
+
+// 153 GENERATE_RANDOM_INT: a whole number from the same stream. The fixed body
+// draws 0..65535 through the range form; the older one was the bare number.
+static int
+l_game_generaterandomint(lua_State *L)
+{
+#ifdef FIX_BUGS
+	lua_pushinteger(L, CGeneral::GetRandomNumberInRange(0, 65535));
+#else
+	lua_pushinteger(L, CGeneral::GetRandomNumber());
+#endif
+	return 1;
+}
 
 // 269 ALTER_WANTED_LEVEL, 270 ALTER_WANTED_LEVEL_NO_DROP: the wanted level set,
 // dropping (or not) the stars the player already lost.
@@ -1875,7 +1987,7 @@ OpenCmdExports0(lua_State *L)
 	AddCmdExport(L, "player", "isInArea2d", l_player_isinarea2d);
 	AddCmdExport(L, "player", "isInArea3d", l_player_isinarea3d);
 
-	// 154, 155, 160, 161, 156, 158, 159, 163, 164
+	// 154, 155, 160, 161, 156, 158, 159, 162, 163, 164
 	AddCmdExport(L, "peds", "createChar", l_peds_createchar);
 	AddCmdExport(L, "peds", "delete", l_peds_delete);
 	AddCmdExport(L, "peds", "getCoordinates", l_peds_getcoordinates);
@@ -1883,16 +1995,18 @@ OpenCmdExports0(lua_State *L)
 	AddCmdExport(L, "peds", "wanderDir", l_peds_wanderdir);
 	AddCmdExport(L, "peds", "followPath", l_peds_followpath);
 	AddCmdExport(L, "peds", "setIdle", l_peds_setidle);
+	AddCmdExport(L, "peds", "isStillAlive", l_peds_isstillalive);
 	AddCmdExport(L, "peds", "isInArea2d", l_peds_isinarea2d);
 	AddCmdExport(L, "peds", "isInArea3d", l_peds_isinarea3d);
 
-	// 166, 167, 168, 169, 170, 171, 173, 174, 175, 176, 177
+	// 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177
 	AddCmdExport(L, "vehicles", "delete", l_vehicles_delete);
 	AddCmdExport(L, "vehicles", "gotoCoordinates", l_vehicles_gotocoordinates);
 	AddCmdExport(L, "vehicles", "wanderRandomly", l_vehicles_wanderrandomly);
 	AddCmdExport(L, "vehicles", "setIdle", l_vehicles_setidle);
 	AddCmdExport(L, "vehicles", "getCoordinates", l_vehicles_getcoordinates);
 	AddCmdExport(L, "vehicles", "setCoordinates", l_vehicles_setcoordinates);
+	AddCmdExport(L, "vehicles", "isStillAlive", l_vehicles_isstillalive);
 	AddCmdExport(L, "vehicles", "setCruiseSpeed", l_vehicles_setcruisespeed);
 	AddCmdExport(L, "vehicles", "setDrivingStyle", l_vehicles_setdrivingstyle);
 	AddCmdExport(L, "vehicles", "setMission", l_vehicles_setmission);
@@ -1908,10 +2022,12 @@ OpenCmdExports0(lua_State *L)
 	AddCmdExport(L, "clock", "setTimeOfDay", l_clock_settimeofday);
 	AddCmdExport(L, "clock", "getMinutesToTimeOfDay", l_clock_getminutestotimeofday);
 
-	// 194, 195, 196
+	// 194, 195, 196, 197, 198
 	AddCmdExport(L, "script", "isPointOnScreen", l_script_ispointonscreen);
 	AddCmdExport(L, "script", "debug", l_script_debug);
 	AddCmdExport(L, "script", "debugOff", l_script_debugoff);
+	AddCmdExport(L, "script", "returnTrue", l_script_returntrue);
+	AddCmdExport(L, "script", "returnFalse", l_script_returnfalse);
 
 	// 216, 217, 218
 	AddCmdExport(L, "script", "missionHasFinished", l_script_missionhasfinished);
@@ -1985,18 +2101,23 @@ OpenCmdExports0(lua_State *L)
 	AddCmdExport(L, "stats", "isScoreGreater", l_stats_isscoregreater);
 	AddCmdExport(L, "stats", "storeScore", l_stats_storescore);
 
-	// 269, 270, 271, 272
+	// 152, 153, 269, 270, 271, 272
+	AddCmdExport(L, "game", "generateRandomFloat", l_game_generaterandomfloat);
+	AddCmdExport(L, "game", "generateRandomInt", l_game_generaterandomint);
 	AddCmdExport(L, "game", "alterWantedLevel", l_game_alterwantedlevel);
 	AddCmdExport(L, "game", "alterWantedLevelNoDrop", l_game_alterwantedlevelnodrop);
 	AddCmdExport(L, "game", "isWantedLevelGreater", l_game_iswantedlevelgreater);
 	AddCmdExport(L, "game", "clearWantedLevel", l_game_clearwantedlevel);
 
-	// 268, 276, 279, 282, 284, 289, 290, 291, 292, 294, 297, 298
+	// 268, 275, 276, 279, 282, 284, 285, 286, 289, 290, 291, 292, 294, 297, 298
 	AddCmdExport(L, "player", "giveRemoteControlledCar", l_player_giveremotecontrolledcar);
+	AddCmdExport(L, "player", "addAmmo", l_player_addammo);
 	AddCmdExport(L, "peds", "addAmmo", l_peds_addammo);
 	AddCmdExport(L, "player", "isDead", l_player_isdead);
 	AddCmdExport(L, "peds", "setThreatSearch", l_peds_setthreatsearch);
 	AddCmdExport(L, "peds", "setObjNoObj", l_peds_setobjnoobj);
+	AddCmdExport(L, "vehicles", "orderDriverOut", l_vehicles_orderdriverout);
+	AddCmdExport(L, "peds", "orderToDriveCar", l_peds_ordertodrivecar);
 	AddCmdExport(L, "player", "isInZone", l_player_isinzone);
 	AddCmdExport(L, "player", "isPressingHorn", l_player_ispressinghorn);
 	AddCmdExport(L, "player", "hasCharSpotted", l_player_hascharspotted);

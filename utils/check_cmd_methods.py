@@ -26,6 +26,7 @@ import collections
 import os
 import re
 import subprocess
+import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "src")
@@ -123,6 +124,34 @@ def main():
         print("every removed case has a method")
     print()
     print("opcodes with no case and no method (dead in the engine, %d)" % len(dead))
+
+    # Which of those the scripts actually call, so the dead list can be worked
+    # from the top: --used <directory> scans the generated .lua files for
+    # cmd.NAME( and intersects.
+    used = set()
+    args = sys.argv[1:]
+    while "--used" in args:
+        at = args.index("--used")
+        if at + 1 >= len(args):
+            break
+        root = args[at + 1]
+        del args[at:at + 2]
+        for dirpath, _, files in os.walk(root):
+            # the cmd definitions themselves (core/cmd, types) are not callers
+            parts = dirpath.lower().replace("\\", "/").split("/")
+            if "cmd" in parts or "types" in parts:
+                continue
+            for f in files:
+                if f.endswith(".lua"):
+                    text = open(os.path.join(dirpath, f), encoding="utf-8", errors="replace").read()
+                    used.update(re.findall(r'cmd\.([A-Z0-9_]+)\s*\(', text))
+    if used:
+        hot = [n for n in dead if n in used]
+        print()
+        print("of those, the scripts call %d:" % len(hot))
+        for n in sorted(hot):
+            print("   %-40s %s.%s" % (n, named[n][0], named[n][1]))
+
     if stray:
         print()
         print("methods no opcode names (%d):" % len(stray))

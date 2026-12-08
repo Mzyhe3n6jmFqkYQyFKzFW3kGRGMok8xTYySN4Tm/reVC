@@ -6,6 +6,7 @@
 #include "LuaCmdExports.h"
 
 #include "AnimManager.h"
+#include "AudioManager.h"
 #include "Automobile.h"
 #include "CarCtrl.h"
 #include "ColStore.h"
@@ -19,6 +20,8 @@
 #include "Glass.h"
 #include "Hud.h"
 #include "MBlur.h"
+#include "main.h"
+#include "Messages.h"
 #include "ModelIndices.h"
 #include "ModelInfo.h"
 #include "Object.h"
@@ -42,6 +45,7 @@
 #include "User.h"
 #include "Vehicle.h"
 #include "VehicleModelInfo.h"
+#include "Wanted.h"
 #include "Weapon.h"
 #include "World.h"
 #include "Zones.h"
@@ -1932,6 +1936,617 @@ l_vehicles_freezepositionanddontloadcollision(lua_State *L)
 	return 0;
 }
 
+// 1219 IS_PICKUP_IN_ZONE: whether the pickup stands in the zone the label
+// names. A handle that no longer names a pickup, or a label the zone table does
+// not know, answers no instead of reading the pickup pool or the zone array at
+// an index that is not there.
+static int
+l_pickups_isinzone(lua_State *L)
+{
+	int32 slot = CPickups::GetActualPickupIndex((int32)luaL_checkinteger(L, 1));
+	char label[KEY_LENGTH_IN_SCRIPT];
+	TextKey(L, 2, label);
+	bool result = false;
+
+	if(slot >= 0){
+		int16 zone = CTheZones::FindZoneByLabelAndReturnIndex(label, ZONE_DEFAULT);
+		if(zone >= 0)
+			result = CTheZones::PointLiesWithinZone(&CPickups::aPickUps[slot].m_vecPos,
+				CTheZones::GetNavigationZone(zone));
+	}
+	lua_pushboolean(L, result);
+	return 1;
+}
+
+// 1224 IS_CHAR_IN_FLYING_VEHICLE: in a car at all, and that car is drawn as a
+// helicopter or a plane. The character version asks the character, not the
+// player in focus.
+static int
+l_peds_isinflyingvehicle(lua_State *L)
+{
+	CPed *ped = PedAt(L, 1);
+	lua_pushboolean(L, ped->bInVehicle && ped->m_pMyVehicle &&
+		(ped->m_pMyVehicle->GetVehicleAppearance() == VEHICLE_APPEARANCE_HELI ||
+		 ped->m_pMyVehicle->GetVehicleAppearance() == VEHICLE_APPEARANCE_PLANE));
+	return 1;
+}
+
+// 1226 HAS_SONY_CD_BEEN_READ: one entry of the Sony CD table, which this build
+// only ever zeroes. The table has one slot, so the script's index has to be
+// that one.
+static int
+l_script_hassonycdbeenread(lua_State *L)
+{
+	int32 cd = (int32)luaL_checkinteger(L, 1);
+	if(cd < 0 || cd >= (int32)ARRAY_SIZE(CStats::abSonyCDs))
+		return luaL_error(L, "script: %d is not a Sony CD slot", cd);
+	lua_pushboolean(L, CStats::abSonyCDs[cd]);
+	return 1;
+}
+
+// 1227 GET_NUMBER_OF_SONY_CDS_READ: the entries of that table that are set,
+// which is none of them in this build.
+static int
+l_script_getnumberofsonycdsread(lua_State *L)
+{
+	int32 count = 0;
+	for(int i = 0; i < (int)ARRAY_SIZE(CStats::abSonyCDs); i++)
+		if(CStats::abSonyCDs[i])
+			count++;
+	lua_pushinteger(L, count);
+	return 1;
+}
+
+// 1228 ADD_SHORT_RANGE_BLIP_FOR_COORD_OLD: a short range coordinate blip, with
+// the script's own colour and display flags. The colour is ignored by the
+// radar, which keeps the coordinate blip purple.
+static int
+l_radar_addshortrangeblipforcoordold(lua_State *L)
+{
+	CVector pos((float)luaL_checknumber(L, 1), (float)luaL_checknumber(L, 2),
+	            (float)luaL_checknumber(L, 3));
+	if(pos.z <= MAP_Z_LOW_LIMIT)
+		pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
+	int32 id = CRadar::SetShortRangeCoordBlip(BLIP_COORD, pos,
+		(uint32)luaL_checkinteger(L, 4), (eBlipDisplay)luaL_checkinteger(L, 5));
+	lua_pushinteger(L, id);
+	return 1;
+}
+
+// 1229 ADD_SHORT_RANGE_BLIP_FOR_COORD: the same blip without the script's
+// flags, in the body's own colour and shown both as a blip and as a marker, at
+// the scale the body gave it.
+static int
+l_radar_addshortrangeblipforcoord(lua_State *L)
+{
+	CVector pos((float)luaL_checknumber(L, 1), (float)luaL_checknumber(L, 2),
+	            (float)luaL_checknumber(L, 3));
+	if(pos.z <= MAP_Z_LOW_LIMIT)
+		pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
+	int32 id = CRadar::SetShortRangeCoordBlip(BLIP_COORD, pos, 5, BLIP_DISPLAY_BOTH);
+	CRadar::ChangeBlipScale(id, 3);
+	lua_pushinteger(L, id);
+	return 1;
+}
+
+// 1236 GET_NTH_CLOSEST_CHAR_NODE: the nth character path node near a point, in
+// the script's own numbering (the first is one). It is the car node command
+// with the character path asked instead; a point with no node nearby answers
+// three zeroes rather than reading the node array at -1.
+static int
+l_peds_getnthclosestnode(lua_State *L)
+{
+	CVector pos((float)luaL_checknumber(L, 1), (float)luaL_checknumber(L, 2),
+	            (float)luaL_checknumber(L, 3));
+	int32 nth = (int32)luaL_checkinteger(L, 4);
+
+	if(pos.z <= MAP_Z_LOW_LIMIT)
+		pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
+	int32 node = ThePaths.FindNthNodeClosestToCoors(pos, PATH_PED, 999999.9f,
+		true, true, nth - 1);
+	if(node < 0){
+		for(int i = 0; i < 3; i++)
+			lua_pushnumber(L, 0.0f);
+		return 3;
+	}
+	CVector coors = ThePaths.FindNodeCoorsForScript(node);
+	lua_pushnumber(L, coors.x);
+	lua_pushnumber(L, coors.y);
+	lua_pushnumber(L, coors.z);
+	return 3;
+}
+
+// 1244 HAS_PHOTOGRAPH_BEEN_TAKEN: answers whether the camera has been fired
+// since the last time the script asked, and forgets it, so the question is true
+// once per photograph.
+static int
+l_script_hasphotographbeentaken(lua_State *L)
+{
+	bool taken = CWeapon::bPhotographHasBeenTaken;
+	CWeapon::bPhotographHasBeenTaken = false;
+	lua_pushboolean(L, taken);
+	return 1;
+}
+
+// 1246 SET_CHAR_ARMOUR: the armour the character wears, as the whole number the
+// opcode's argument held.
+static int
+l_peds_setarmour(lua_State *L)
+{
+	PedAt(L, 1)->m_fArmour = (float)luaL_checkinteger(L, 2);
+	return 0;
+}
+
+// 1256 SET_CHAR_OBJ_STEAL_ANY_CAR_EVEN_MISSION_CAR: he goes after any car, the
+// mission's own included, which is the looser of the two steal objectives.
+static int
+l_peds_setobjstealanycarevenmissioncar(lua_State *L)
+{
+	CPed *ped = PedAt(L, 1);
+	ped->bScriptObjectiveCompleted = false;
+	ped->SetObjective(OBJECTIVE_STEAL_ANY_MISSION_CAR);
+	return 0;
+}
+
+// 1270 DISPLAY_NTH_ONSCREEN_COUNTER: one of the counters in the corner of the
+// screen, with no label of its own. The number is the first argument and the
+// position on screen the third, from one.
+static int
+l_script_displaynthonscreencounter(lua_State *L)
+{
+	uint16 var = (uint16)luaL_checkinteger(L, 1);
+	int32 counter = (int32)luaL_checkinteger(L, 2);
+	int32 order = (int32)luaL_checkinteger(L, 3);
+	CUserDisplay::OnscnTimer.AddCounter(var, counter, nil, order - 1);
+	return 0;
+}
+
+// 1275 CLOSE_CAR_BOOT: shuts the trunk lid again, which is the boot door at
+// zero open ratio, the call CloseAllDoors uses for the other doors. A missing
+// lid is left alone.
+static int
+l_vehicles_closeboot(lua_State *L)
+{
+	CAutomobile *car = (CAutomobile*)VehicleAt(L, 1);
+	if(!car->IsCar())
+		return luaL_error(L, "vehicles: handle %d is not a car", (int)luaL_checkinteger(L, 1));
+	if(car->Damage.GetDoorStatus(DOOR_BOOT) != DOOR_STATUS_MISSING && car->m_aCarNodes[CAR_BOOT])
+		car->OpenDoor(CAR_BOOT, DOOR_BOOT, 0.0f);
+	return 0;
+}
+
+// 1285 GET_NEAREST_TYRE_TO_POINT: which of the car's tyres is nearest to the
+// point on the ground, in the car's own numbering.
+static int
+l_vehicles_getnearesttopoint(lua_State *L)
+{
+	CVehicle *vehicle = VehicleAt(L, 1);
+	lua_pushinteger(L, vehicle->FindTyreNearestPoint((float)luaL_checknumber(L, 2),
+		(float)luaL_checknumber(L, 3)));
+	return 1;
+}
+
+// 1295 GET_MAX_WANTED_LEVEL: the wanted level ceiling the game holds, which is
+// the number SET_MAX_WANTED_LEVEL set and not the player's current level.
+static int
+l_game_getmaxwantedlevel(lua_State *L)
+{
+	lua_pushinteger(L, CWanted::MaximumWantedLevel);
+	return 1;
+}
+
+// 1297 PRINT_HELP_WITH_NUMBER: the help line the key names, with the number
+// put into its placeholder.
+static int
+l_messages_printhelpwithnumber(lua_State *L)
+{
+	char key[KEY_LENGTH_IN_SCRIPT];
+	TextKey(L, 1, key);
+	CMessages::InsertNumberInString(TheText.Get(key), (int32)luaL_checkinteger(L, 2),
+		-1, -1, -1, -1, -1, gUString);
+	CHud::SetHelpMessage(gUString, false, false);
+	return 0;
+}
+
+// 1299 PRINT_HELP_FOREVER_WITH_NUMBER: the same line, staying until something
+// takes it away.
+static int
+l_messages_printhelpforeverwithnumber(lua_State *L)
+{
+	char key[KEY_LENGTH_IN_SCRIPT];
+	TextKey(L, 1, key);
+	CMessages::InsertNumberInString(TheText.Get(key), (int32)luaL_checkinteger(L, 2),
+		-1, -1, -1, -1, -1, gUString);
+	CHud::SetHelpMessage(gUString, false, true);
+	return 0;
+}
+
+// The mission audio slots are one-based in the opcode and zero-based in the
+// engine, and there are two of them.
+static uint8
+AudioSlot(lua_State *L, int index)
+{
+	int32 slot = (int32)luaL_checkinteger(L, index);
+	if(slot < 1 || slot > MISSION_AUDIO_SLOTS)
+		luaL_error(L, "audio: %d is not a mission audio slot",
+			(int)luaL_checkinteger(L, index));
+	return (uint8)(slot - 1);
+}
+
+// 1302 IS_MISSION_AUDIO_PLAYING: whether the line in that slot is playing now.
+static int
+l_audio_ismissionplaying(lua_State *L)
+{
+	lua_pushboolean(L, DMAudio.IsMissionAudioSamplePlaying(AudioSlot(L, 1)) != 0);
+	return 1;
+}
+
+// 1307 HAS_CHAR_BEEN_DAMAGED_BY_CAR: whether the last thing that damaged him
+// was the car.
+static int
+l_peds_hasbeendamagedbycar(lua_State *L)
+{
+	CPed *ped = PedAt(L, 1);
+	CVehicle *vehicle = VehicleAt(L, 2);
+	lua_pushboolean(L, ped->m_lastDamEntity == vehicle);
+	return 1;
+}
+
+// 1308 HAS_CAR_BEEN_DAMAGED_BY_CHAR: whether the last thing that damaged the
+// car was the character.
+static int
+l_peds_hascarbeendamaged(lua_State *L)
+{
+	CVehicle *vehicle = VehicleAt(L, 1);
+	CPed *ped = PedAt(L, 2);
+	lua_pushboolean(L, vehicle->m_pLastDamageEntity == ped);
+	return 1;
+}
+
+// 1309 HAS_CAR_BEEN_DAMAGED_BY_CAR: the same question with another car as the
+// other party.
+static int
+l_vehicles_hasbeendamaged(lua_State *L)
+{
+	CVehicle *vehicle = VehicleAt(L, 1);
+	CVehicle *other = VehicleAt(L, 2);
+	lua_pushboolean(L, vehicle->m_pLastDamageEntity == other);
+	return 1;
+}
+
+// 1310 GET_RADIO_CHANNEL: the station the player's radio is on, which is the
+// car's own station while he is in one and the last one played while he is not.
+static int
+l_audio_getradiochannel(lua_State *L)
+{
+	(void)L;
+	lua_pushinteger(L, DMAudio.GetRadioInCar());
+	return 1;
+}
+
+// 1312 IS_CAR_DROWNING_IN_WATER: whether water is killing its occupants now.
+static int
+l_vehicles_isdrowninginwater(lua_State *L)
+{
+	lua_pushboolean(L, VehicleAt(L, 1)->bIsDrowning);
+	return 1;
+}
+
+// 1319 IS_MISSION_AUDIO_LOADING: whether the line in that slot has finished
+// loading, which is the status the audio thread gives a ready slot.
+static int
+l_audio_ismissionloading(lua_State *L)
+{
+	lua_pushboolean(L, DMAudio.GetMissionAudioLoadingStatus(AudioSlot(L, 1)) == 1);
+	return 1;
+}
+
+// 1322 ADD_MONEY_SPENT_ON_AUTO_PAINTING: the statistic, not the money.
+static int
+l_stats_addmoneyspentonautopainting(lua_State *L)
+{
+	CStats::MoneySpentOnAutoPainting((int32)luaL_checkinteger(L, 1));
+	return 0;
+}
+
+// 1325 GET_PLAYER_DRUNKENNESS: how far the screen swims for the player.
+static int
+l_player_getdrunkenness(lua_State *L)
+{
+	lua_pushinteger(L, PlayerPedAt(L, 1)->m_nDrunkenness);
+	return 1;
+}
+
+// 1328 ADD_LOAN_SHARK_VISITS: the statistic.
+static int
+l_script_addloansharkvisits(lua_State *L)
+{
+	CStats::NumOfVisitsFromLoanSharks((int32)luaL_checkinteger(L, 1));
+	return 0;
+}
+
+// 1330 ADD_MOVIE_STUNTS: the statistic.
+static int
+l_script_addmoviestunts(lua_State *L)
+{
+	CStats::NumOfMovieStunts((int32)luaL_checkinteger(L, 1));
+	return 0;
+}
+
+// 1333 ADD_GARBAGE_PICKUPS: the statistic.
+static int
+l_pickups_addgarbagepickups(lua_State *L)
+{
+	CStats::NumOfGarbagePickups((int32)luaL_checkinteger(L, 1));
+	return 0;
+}
+
+// 1335 SET_TOP_SHOOTING_RANGE_SCORE: the score keeps the better of what it has
+// and the argument, as the body had it.
+static int
+l_weapons_settopshootingrangescore(lua_State *L)
+{
+	float score = (float)luaL_checkinteger(L, 1);
+	if(score > CStats::TopShootingRangeScore)
+		CStats::TopShootingRangeScore = score;
+	return 0;
+}
+
+// 1336 ADD_SHOOTING_RANGE_RANK: the statistic.
+static int
+l_weapons_addshootingrangerank(lua_State *L)
+{
+	CStats::ShootingRank += (float)luaL_checkinteger(L, 1);
+	return 0;
+}
+
+// 1351 IS_CHAR_TOUCHING_VEHICLE: whether the character has run into the car,
+// or the car he is sitting in has.
+static int
+l_peds_istouchingvehicle(lua_State *L)
+{
+	CPed *ped = PedAt(L, 1);
+	CVehicle *vehicle = VehicleAt(L, 2);
+	CPhysical *tested = ped;
+	if(ped->bInVehicle && ped->m_pMyVehicle)
+		tested = ped->m_pMyVehicle;
+	lua_pushboolean(L, tested->GetHasCollidedWith(vehicle));
+	return 1;
+}
+
+// 1359 CLEAR_CAR_LAST_DAMAGE_ENTITY: forgets what hit the car last, so the next
+// HAS_CAR_BEEN_DAMAGED_BY_* starts over.
+static int
+l_vehicles_clearlastdamageentity(lua_State *L)
+{
+	VehicleAt(L, 1)->m_pLastDamageEntity = nil;
+	return 0;
+}
+
+// The angled area the two car commands ask about: one side is the line between
+// the first two points, the other is that line turned a quarter turn and
+// `length` long. The arithmetic is CRunningScript::IsPlayerInAngledBox's, which
+// is how the engine checks this shape. The turned corners come back for the
+// debug marker the script may have asked for.
+static bool
+AngledAreaContains(CVector pos, float infX, float infY, float supX, float supY,
+	float length, bool b3D, float infZ, float supZ,
+	float *rotatedSupX, float *rotatedSupY, float *rotatedInfX, float *rotatedInfY)
+{
+	float initAngle = CGeneral::GetRadianAngleBetweenPoints(infX, infY, supX, supY) + HALFPI;
+	while(initAngle < 0.0f)
+		initAngle += TWOPI;
+	while(initAngle > TWOPI)
+		initAngle -= TWOPI;
+
+	*rotatedSupX = supX + length * Sin(initAngle);
+	*rotatedSupY = supY - length * Cos(initAngle);
+	*rotatedInfX = infX + length * Sin(initAngle);
+	*rotatedInfY = infY - length * Cos(initAngle);
+
+	float side1X = supX - infX;
+	float side1Y = supY - infY;
+	float side1Length = CVector2D(side1X, side1Y).Magnitude();
+	float side2X = *rotatedInfX - infX;
+	float side2Y = *rotatedInfY - infY;
+	float side2Length = CVector2D(side2X, side2Y).Magnitude();
+
+	float X = pos.x - infX;
+	float Y = pos.y - infY;
+	float positionAlongSide1 = X * side1X / side1Length + Y * side1Y / side1Length;
+	if(positionAlongSide1 < 0.0f || positionAlongSide1 > side1Length)
+		return false;
+	float positionAlongSide2 = X * side2X / side2Length + Y * side2Y / side2Length;
+	if(positionAlongSide2 < 0.0f || positionAlongSide2 > side2Length)
+		return false;
+	return !b3D || pos.z >= infZ && pos.z <= supZ;
+}
+
+// 1363 IS_CAR_IN_ANGLED_AREA_2D: whether the car is inside that area, ignoring
+// the height.
+static int
+l_vehicles_isinangledarea2d(lua_State *L)
+{
+	CVector pos = VehicleAt(L, 1)->GetPosition();
+	float infX = (float)luaL_checknumber(L, 2);
+	float infY = (float)luaL_checknumber(L, 3);
+	float supX = (float)luaL_checknumber(L, 4);
+	float supY = (float)luaL_checknumber(L, 5);
+	float length = (float)luaL_checknumber(L, 6);
+	bool debugArea = luaL_checkinteger(L, 7) != 0;
+	float rotatedSupX, rotatedSupY, rotatedInfX, rotatedInfY;
+
+	bool result = AngledAreaContains(pos, infX, infY, supX, supY, length, false,
+		0.0f, 0.0f, &rotatedSupX, &rotatedSupY, &rotatedInfX, &rotatedInfY);
+	lua_pushboolean(L, result);
+	if(debugArea)
+		CTheScripts::HighlightImportantAngledArea(CmdOwner(), infX, infY, supX, supY,
+			rotatedSupX, rotatedSupY, rotatedInfX, rotatedInfY, MAP_Z_LOW_LIMIT);
+	if(CTheScripts::DbgFlag)
+		CTheScripts::DrawDebugAngledSquare(infX, infY, supX, supY,
+			rotatedSupX, rotatedSupY, rotatedInfX, rotatedInfY);
+	return 1;
+}
+
+// 1364 IS_CAR_IN_ANGLED_AREA_3D: the same area with its two heights, which are
+// given in either order.
+static int
+l_vehicles_isinangledarea3d(lua_State *L)
+{
+	CVector pos = VehicleAt(L, 1)->GetPosition();
+	float infX = (float)luaL_checknumber(L, 2);
+	float infY = (float)luaL_checknumber(L, 3);
+	float infZ = (float)luaL_checknumber(L, 4);
+	float supX = (float)luaL_checknumber(L, 5);
+	float supY = (float)luaL_checknumber(L, 6);
+	float supZ = (float)luaL_checknumber(L, 7);
+	float length = (float)luaL_checknumber(L, 8);
+	bool debugArea = luaL_checkinteger(L, 9) != 0;
+	float rotatedSupX, rotatedSupY, rotatedInfX, rotatedInfY;
+
+	if(infZ > supZ){ float tmp = infZ; infZ = supZ; supZ = tmp; }
+	bool result = AngledAreaContains(pos, infX, infY, supX, supY, length, true,
+		infZ, supZ, &rotatedSupX, &rotatedSupY, &rotatedInfX, &rotatedInfY);
+	lua_pushboolean(L, result);
+	if(debugArea)
+		CTheScripts::HighlightImportantAngledArea(CmdOwner(), infX, infY, supX, supY,
+			rotatedSupX, rotatedSupY, rotatedInfX, rotatedInfY, (infZ + supZ) / 2);
+	if(CTheScripts::DbgFlag)
+		CTheScripts::DrawDebugAngledCube(infX, infY, infZ, supX, supY, supZ,
+			rotatedSupX, rotatedSupY, rotatedInfX, rotatedInfY);
+	return 1;
+}
+
+// 1365 REMOVE_WEAPON_FROM_CHAR: takes the named weapon out of its slot,
+// including the model he is holding when it is the one in his hand, and leaves
+// the other slots alone.
+static int
+l_peds_removeweapon(lua_State *L)
+{
+	CPed *ped = PedAt(L, 1);
+	eWeaponType type = (eWeaponType)luaL_checkinteger(L, 2);
+
+	if(type < 0 || type >= WEAPONTYPE_TOTALWEAPONS)
+		return luaL_error(L, "peds: %d is not a weapon", (int)luaL_checkinteger(L, 2));
+	int32 slot = CWeaponInfo::GetWeaponInfo(type)->m_nWeaponSlot;
+	if(slot >= 0 && ped->GetWeapon(slot).m_eWeaponType == type){
+		if(ped->m_currentWeapon == slot)
+			ped->SetCurrentWeapon(WEAPONTYPE_UNARMED);
+		ped->GetWeapon(slot).Shutdown();
+	}
+	return 0;
+}
+
+// 1369 GET_CLOSEST_WATER_NODE: the nearest node of the water paths, which are
+// the car nodes the boats use. A point with no water node near it answers three
+// zeroes rather than reading the node array at -1.
+static int
+l_script_getclosestwaternode(lua_State *L)
+{
+	CVector pos((float)luaL_checknumber(L, 1), (float)luaL_checknumber(L, 2),
+	            (float)luaL_checknumber(L, 3));
+
+	int32 node = ThePaths.FindNodeClosestToCoors(pos, PATH_CAR, 999999.9f,
+		true, true, false, true);
+	if(node < 0){
+		for(int i = 0; i < 3; i++)
+			lua_pushnumber(L, 0.0f);
+		return 3;
+	}
+	CVector coors = ThePaths.FindNodeCoorsForScript(node);
+	lua_pushnumber(L, coors.x);
+	lua_pushnumber(L, coors.y);
+	lua_pushnumber(L, coors.z);
+	return 3;
+}
+
+// 1383 WAS_VEHICLE_EVER_POLICE: whether the car was made as a police vehicle,
+// whatever it is now.
+static int
+l_vehicles_waseverpolice(lua_State *L)
+{
+	lua_pushboolean(L, VehicleAt(L, 1)->bCreatedAsPoliceVehicle);
+	return 1;
+}
+
+// 1390 DOES_VEHICLE_EXIST: whether the handle still names a car. A handle that
+// names nothing, or no index at all, answers no.
+static int
+l_vehicles_doesexist(lua_State *L)
+{
+	int32 handle = (int32)luaL_checkinteger(L, 1);
+	lua_pushboolean(L, handle >= 0 && CPools::GetVehiclePool()->GetAt(handle) != nil);
+	return 1;
+}
+
+// 1391 ADD_SHORT_RANGE_BLIP_FOR_CONTACT_POINT: the blip a phone call puts on
+// the map. It is the contact point type, shown both as a blip and as a marker,
+// at the scale the body gave it.
+static int
+l_radar_addshortrangeblipforcontactpoint(lua_State *L)
+{
+	CVector pos((float)luaL_checknumber(L, 1), (float)luaL_checknumber(L, 2),
+	            (float)luaL_checknumber(L, 3));
+	if(pos.z <= MAP_Z_LOW_LIMIT)
+		pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
+	int32 id = CRadar::SetShortRangeCoordBlip(BLIP_CONTACT_POINT, pos, 2, BLIP_DISPLAY_BOTH);
+	CRadar::ChangeBlipScale(id, 3);
+	lua_pushinteger(L, id);
+	return 1;
+}
+
+// 1397 FREEZE_CHAR_POSITION_AND_DONT_LOAD_COLLISION: holds him where he is and,
+// while a mission is running, takes him out of the world so no collision is
+// loaded for where he stands. It is the car command's body with a character.
+static int
+l_peds_freezepositionanddontloadcollision(lua_State *L)
+{
+	CPed *ped = PedAt(L, 1);
+	if(luaL_checkinteger(L, 2)){
+		ped->bIsFrozen = true;
+		ped->bInfiniteMass = true;
+		if(CScriptThreads::CurrentIsMission()){
+			CWorld::Remove(ped);
+			ped->bIsStaticWaitingForCollision = true;
+			CWorld::Add(ped);
+		}
+	}else{
+		ped->bIsFrozen = false;
+		ped->bInfiniteMass = false;
+	}
+	return 0;
+}
+
+// 1398 FREEZE_OBJECT_POSITION_AND_DONT_LOAD_COLLISION: the same for an object.
+static int
+l_objects_freezepositionanddontloadcollision(lua_State *L)
+{
+	CObject *object = ObjectAt(L, 1);
+	if(luaL_checkinteger(L, 2)){
+		object->bIsFrozen = true;
+		object->bInfiniteMass = true;
+		if(CScriptThreads::CurrentIsMission()){
+			CWorld::Remove(object);
+			object->bIsStaticWaitingForCollision = true;
+			CWorld::Add(object);
+		}
+	}else{
+		object->bIsFrozen = false;
+		object->bInfiniteMass = false;
+	}
+	return 0;
+}
+
+// 1399 SET_FADE_AND_JUMPCUT_AFTER_RC_EXPLOSION: whether the camera fades out
+// and jumps back to the player when the remote control car is destroyed. It is
+// the flag the player's remote mode reads when the car is gone.
+static int
+l_fx_setfadeandjumpcutafterrcexplosion(lua_State *L)
+{
+	CWorld::Players[CWorld::PlayerInFocus].field_D6 = luaL_checkinteger(L, 1) != 0;
+	return 0;
+}
+
 void
 OpenCmdExports5(lua_State *L)
 {
@@ -2074,4 +2689,49 @@ OpenCmdExports5(lua_State *L)
 	AddCmdExport(L, "script", "setAllTaxisHaveNitro", l_script_setalltaxishavenitro);
 	AddCmdExport(L, "peds", "setStopShootDontSeekEntity", l_peds_setstopshootdontseekentity);
 	AddCmdExport(L, "vehicles", "freezePositionAndDontLoadCollision", l_vehicles_freezepositionanddontloadcollision);
+
+	// The commands that had no case in this build, in id order. Their bodies
+	// were commented out of Script7.cpp, so nothing here had a method yet.
+	AddCmdExport(L, "pickups", "isInZone", l_pickups_isinzone);
+	AddCmdExport(L, "peds", "isInFlyingVehicle", l_peds_isinflyingvehicle);
+	AddCmdExport(L, "script", "hasSonyCdBeenRead", l_script_hassonycdbeenread);
+	AddCmdExport(L, "script", "getNumberOfSonyCdsRead", l_script_getnumberofsonycdsread);
+	AddCmdExport(L, "radar", "addShortRangeForCoordOld", l_radar_addshortrangeblipforcoordold);
+	AddCmdExport(L, "radar", "addShortRangeForCoord", l_radar_addshortrangeblipforcoord);
+	AddCmdExport(L, "peds", "getNthClosestNode", l_peds_getnthclosestnode);
+	AddCmdExport(L, "script", "hasPhotographBeenTaken", l_script_hasphotographbeentaken);
+	AddCmdExport(L, "peds", "setArmour", l_peds_setarmour);
+	AddCmdExport(L, "peds", "setObjStealAnyCarEvenMissionCar", l_peds_setobjstealanycarevenmissioncar);
+	AddCmdExport(L, "script", "displayNthOnscreenCounter", l_script_displaynthonscreencounter);
+	AddCmdExport(L, "vehicles", "closeBoot", l_vehicles_closeboot);
+	AddCmdExport(L, "vehicles", "getNearestToPoint", l_vehicles_getnearesttopoint);
+	AddCmdExport(L, "game", "getMaxWantedLevel", l_game_getmaxwantedlevel);
+	AddCmdExport(L, "messages", "printHelpWithNumber", l_messages_printhelpwithnumber);
+	AddCmdExport(L, "messages", "printHelpForeverWithNumber", l_messages_printhelpforeverwithnumber);
+	AddCmdExport(L, "audio", "isMissionPlaying", l_audio_ismissionplaying);
+	AddCmdExport(L, "peds", "hasBeenDamagedByCar", l_peds_hasbeendamagedbycar);
+	AddCmdExport(L, "peds", "hasCarBeenDamaged", l_peds_hascarbeendamaged);
+	AddCmdExport(L, "vehicles", "hasBeenDamaged", l_vehicles_hasbeendamaged);
+	AddCmdExport(L, "audio", "getRadioChannel", l_audio_getradiochannel);
+	AddCmdExport(L, "vehicles", "isDrowningInWater", l_vehicles_isdrowninginwater);
+	AddCmdExport(L, "audio", "isMissionLoading", l_audio_ismissionloading);
+	AddCmdExport(L, "stats", "addMoneySpentOnAutoPainting", l_stats_addmoneyspentonautopainting);
+	AddCmdExport(L, "player", "getDrunkenness", l_player_getdrunkenness);
+	AddCmdExport(L, "script", "addLoanSharkVisits", l_script_addloansharkvisits);
+	AddCmdExport(L, "script", "addMovieStunts", l_script_addmoviestunts);
+	AddCmdExport(L, "pickups", "addGarbagePickups", l_pickups_addgarbagepickups);
+	AddCmdExport(L, "weapons", "setTopShootingRangeScore", l_weapons_settopshootingrangescore);
+	AddCmdExport(L, "weapons", "addShootingRangeRank", l_weapons_addshootingrangerank);
+	AddCmdExport(L, "peds", "isTouchingVehicle", l_peds_istouchingvehicle);
+	AddCmdExport(L, "vehicles", "clearLastDamageEntity", l_vehicles_clearlastdamageentity);
+	AddCmdExport(L, "vehicles", "isInAngledArea2d", l_vehicles_isinangledarea2d);
+	AddCmdExport(L, "vehicles", "isInAngledArea3d", l_vehicles_isinangledarea3d);
+	AddCmdExport(L, "peds", "removeWeapon", l_peds_removeweapon);
+	AddCmdExport(L, "script", "getClosestWaterNode", l_script_getclosestwaternode);
+	AddCmdExport(L, "vehicles", "wasEverPolice", l_vehicles_waseverpolice);
+	AddCmdExport(L, "vehicles", "doesExist", l_vehicles_doesexist);
+	AddCmdExport(L, "radar", "addShortRangeForContactPoint", l_radar_addshortrangeblipforcontactpoint);
+	AddCmdExport(L, "peds", "freezePositionAndDontLoadCollision", l_peds_freezepositionanddontloadcollision);
+	AddCmdExport(L, "objects", "freezePositionAndDontLoadCollision", l_objects_freezepositionanddontloadcollision);
+	AddCmdExport(L, "fx", "setFadeAndJumpcutAfterRcExplosion", l_fx_setfadeandjumpcutafterrcexplosion);
 }

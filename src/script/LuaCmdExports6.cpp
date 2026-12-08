@@ -70,10 +70,13 @@ extern "C" {
 //     takes no vehicle at all.
 //
 // Every other command of the block is already Lua: see core/cmd/1400_1499.lua
-// and core/cmd.lua. The two cases the engine never had (SET_LOAD_COLLISION_FOR_
-// OBJECT_FLAG and GET_RANDOM_ICE_CREAM_CUSTOMER_IN_ZONE are commented out) are
-// not here either, and neither is SET_ONSCREEN_COUNTER_FLASH_WHEN_FIRST_
-// DISPLAYED, whose case only exists in the PS2 builds and has no opcode name.
+// and core/cmd.lua. The two cases the engine never had are here now, written
+// from the car and character versions they sit between: SET_LOAD_COLLISION_FOR_
+// OBJECT_FLAG is the same wait on an object, and GET_RANDOM_ICE_CREAM_CUSTOMER_
+// IN_ZONE is the area search with the zone's own test instead of a box.
+// SET_ONSCREEN_COUNTER_FLASH_WHEN_FIRST_DISPLAYED is not here: it is the
+// branch of the case block this build does not take (it has the Japanese
+// patch), it has no opcode name in this build, and it did nothing anyway.
 
 // The character a handle names, or a Lua error. Every body below asserted its
 // pointer, and the assert is the error.
@@ -340,6 +343,31 @@ l_peds_setloadcollisionforflag(lua_State *L)
 	return 0;
 }
 
+// SET_LOAD_COLLISION_FOR_OBJECT_FLAG: the object version of the two above, the
+// same wait for collision, but on a map object instead of a car or a character.
+static int
+l_objects_setloadcollisionforflag(lua_State *L)
+{
+	CObject *object = ObjectAt(L, 1);
+	if(luaL_checkinteger(L, 2)){
+		object->bDontLoadCollision = false;
+		if(CScriptThreads::CurrentIsMission()){
+			CWorld::Remove(object);
+			object->bIsStaticWaitingForCollision = true;
+			CWorld::Add(object);
+		}
+	}
+	else {
+		object->bDontLoadCollision = true;
+		if(object->bIsStaticWaitingForCollision){
+			object->bIsStaticWaitingForCollision = false;
+			if(!object->GetIsStatic())
+				object->AddToMovingList();
+		}
+	}
+	return 0;
+}
+
 // ADD_BIG_GUN_FLASH: the muzzle flash of a big gun, from a start to an end
 // point in the world.
 static int
@@ -428,6 +456,74 @@ l_world_getrandomicecreamcustomerinarea(lua_State *L)
 		if(ped->bIsLeader || ped->m_leader)
 			continue;
 		if(!ped->IsWithinArea(x1, y1, x2, y2))
+			continue;
+		if(pos.z - PED_FIND_Z_OFFSET > ped->GetPosition().z)
+			continue;
+		if(pos.z + PED_FIND_Z_OFFSET < ped->GetPosition().z)
+			continue;
+		pedHandle = CPools::GetPedPool()->GetIndex(ped);
+		CTheScripts::LastRandomPedId = pedHandle;
+		ped->CharCreatedBy = MISSION_CHAR;
+		ped->bRespondsToThreats = false;
+		++CPopulation::ms_nTotalMissionPeds;
+		if(CScriptThreads::CurrentIsMission())
+			CTheScripts::MissionCleanUp.AddEntityToList(pedHandle, CLEANUP_CHAR);
+	}
+	lua_pushinteger(L, pedHandle);
+	return 1;
+}
+
+// GET_RANDOM_ICE_CREAM_CUSTOMER_IN_ZONE: the customer search above, but the
+// character has to stand in the zone the key names instead of inside a box. The
+// zone is found the way every other keyed zone command finds one, and the
+// checks after it are the area version's own.
+static int
+l_world_getrandomicecreamcustomerinzone(lua_State *L)
+{
+	char key[KEY_LENGTH_IN_SCRIPT];
+	memset(key, 0, KEY_LENGTH_IN_SCRIPT);
+	strncpy(key, luaL_checkstring(L, 1), KEY_LENGTH_IN_SCRIPT);
+	key[KEY_LENGTH_IN_SCRIPT - 1] = '\0';
+	// A key that names no zone has no customer in it, the same answer the
+	// search gives for a zone that has nobody: the navigation zone array is
+	// read by index, and -1 is not one.
+	int16 zoneId = CTheZones::FindZoneByLabelAndReturnIndex(key, ZONE_DEFAULT);
+	if(zoneId < 0){
+		lua_pushinteger(L, -1);
+		return 1;
+	}
+	int32 pedHandle = -1;
+	CVector pos = FindPlayerCoors();
+	CZone *zone = CTheZones::GetNavigationZone((uint16)zoneId);
+	int32 civ = (int32)luaL_checkinteger(L, 2);
+	int32 gang = (int32)luaL_checkinteger(L, 3);
+	int32 criminal = (int32)luaL_checkinteger(L, 4);
+	int32 i = CPools::GetPedPool()->GetSize();
+	while(--i && pedHandle == -1){
+		CPed *ped = CPools::GetPedPool()->GetSlot(i);
+		if(!ped)
+			continue;
+		if(CTheScripts::LastRandomPedId == CPools::GetPedPool()->GetIndex(ped))
+			continue;
+		if(ped->CharCreatedBy != RANDOM_CHAR)
+			continue;
+		if(!ped->IsPedInControl())
+			continue;
+		if(ped->bRemoveFromWorld)
+			continue;
+		if(ped->bFadeOut)
+			continue;
+		if(ped->m_nWaitState != WAITSTATE_FALSE)
+			continue;
+		if(ped->bHasAlreadyUsedAttractor)
+			continue;
+		if(ped->m_attractor)
+			continue;
+		if(!s_command.ThisIsAValidRandomPed(ped->m_nPedType, civ, gang, criminal))
+			continue;
+		if(ped->bIsLeader || ped->m_leader)
+			continue;
+		if(!CTheZones::PointLiesWithinZone(&ped->GetPosition(), zone))
 			continue;
 		if(pos.z - PED_FIND_Z_OFFSET > ped->GetPosition().z)
 			continue;
@@ -829,6 +925,19 @@ l_script_isretry(lua_State *L)
 }
 #endif
 
+#if (defined GTA_XBOX || defined SUPPORT_XBOX_SCRIPT || defined GTA_MOBILE || defined SUPPORT_MOBILE_SCRIPT)
+// MARK_CUTSCENE_START, MARK_CUTSCENE_END and CUTSCENE_SCROLL: the three cases
+// the mobile and Xbox builds add to this block, under the comment that says it
+// is unknown what they do. Each of them is a bare return, so the three share the
+// one body that says so.
+static int
+l_cutscene_nothing(lua_State *L)
+{
+	(void)L;
+	return 0;
+}
+#endif
+
 // The commands below were Lua before the switch was emptied (core/cmd.lua and
 // core/cmd/1400_1499.lua own the cmd.NAME that runs, so it never comes here).
 // The generated wrapper still names a module method for each of them, and a
@@ -943,11 +1052,13 @@ OpenCmdExports6(lua_State *L)
 	AddCmdExport(L, "peds", "hasAttemptedAttractor", l_peds_hasattemptedattractor);
 	AddCmdExport(L, "vehicles", "setLoadCollisionForFlag", l_vehicles_setloadcollisionforflag);
 	AddCmdExport(L, "peds", "setLoadCollisionForFlag", l_peds_setloadcollisionforflag);
+	AddCmdExport(L, "objects", "setLoadCollisionForFlag", l_objects_setloadcollisionforflag);
 	AddCmdExport(L, "script", "addBigGunFlash", l_script_addbiggunflash);
 	AddCmdExport(L, "peds", "hasBoughtIceCream", l_peds_hasboughticecream);
 	AddCmdExport(L, "pickups", "setShortcutPoint", l_pickups_setshortcutpoint);
 	AddCmdExport(L, "script", "setShortcutDropoffPointForMission", l_script_setshortcutdropoffpointformission);
 	AddCmdExport(L, "world", "getRandomIceCreamCustomerInArea", l_world_getrandomicecreamcustomerinarea);
+	AddCmdExport(L, "world", "getRandomIceCreamCustomerInZone", l_world_getrandomicecreamcustomerinzone);
 	AddCmdExport(L, "vehicles", "unlockAllDoorsInArea", l_vehicles_unlockalldoorsinarea);
 	AddCmdExport(L, "player", "setGangAttackWithCops", l_player_setgangattackwithcops);
 	AddCmdExport(L, "peds", "setFrightenedInJackedCar", l_peds_setfrightenedinjackedcar);
@@ -979,6 +1090,11 @@ OpenCmdExports6(lua_State *L)
 	AddCmdExport(L, "game", "doSaveGame", l_game_dosavegame);
 	AddCmdExport(L, "script", "isRetry", l_script_isretry);
 	AddCmdExport(L, "objects", "dummy", l_objects_dummy);
+#endif
+#if (defined GTA_XBOX || defined SUPPORT_XBOX_SCRIPT || defined GTA_MOBILE || defined SUPPORT_MOBILE_SCRIPT)
+	AddCmdExport(L, "cutscene", "markStart", l_cutscene_nothing);
+	AddCmdExport(L, "cutscene", "markEnd", l_cutscene_nothing);
+	AddCmdExport(L, "cutscene", "scroll", l_cutscene_nothing);
 #endif
 
 	// The commands whose cmd.NAME is Lua: the module method the generated

@@ -24,6 +24,7 @@
 #include "Phones.h"
 #include "Pickups.h"
 #include "PointLights.h"
+#include "PowerPoints.h"
 #include "Population.h"
 #include "Pools.h"
 #include "ProjectileInfo.h"
@@ -1777,6 +1778,866 @@ l_vehicles_hasbeendamagedbyweapon(lua_State *L)
 	return 1;
 }
 
+// ADD_PAGER_MESSAGE_WITH_NUMBER: a pager message with one number, at the speed
+// and priority the command gives. The five numbers after the first are -1, the
+// ones this command has none for.
+static int
+l_messages_addpagerwithnumber(lua_State *L)
+{
+	CRunningScript::s_directText = luaL_checkstring(L, 1);
+	wchar *text = CTheScripts::GetTextByKeyFromScript();
+	CUserDisplay::Pager.AddMessageWithNumber(text, IntArg(L, 2), -1, -1, -1, -1, -1,
+		IntArg(L, 3), IntArg(L, 4), IntArg(L, 5));
+	CRunningScript::s_directText = nil;
+	return 0;
+}
+
+// PRINT_WITH_NUMBER_BIG_Q: the big message that replaces the one showing, with
+// one number in it. The body hands the style one lower, as PRINT_BIG_Q does.
+static int
+l_messages_printwithnumberbigq(lua_State *L)
+{
+	CRunningScript::s_directText = luaL_checkstring(L, 1);
+	wchar *text = CTheScripts::GetTextByKeyFromScript();
+	CMessages::AddBigMessageWithNumberQ(text, IntArg(L, 3), IntArg(L, 4) - 1,
+		IntArg(L, 2), -1, -1, -1, -1, -1);
+	CRunningScript::s_directText = nil;
+	return 0;
+}
+
+// SET_GARAGE_WITH_CAR_MODEL: SET_GARAGE with the car the garage waits for, and
+// the index it was given.
+static int
+l_vehicles_setgaragewithmodel(lua_State *L)
+{
+	float infX = FloatArg(L, 1);
+	float infY = FloatArg(L, 2);
+	float infZ = FloatArg(L, 3);
+	float X2 = FloatArg(L, 4);
+	float Y2 = FloatArg(L, 5);
+	float supX = FloatArg(L, 6);
+	float supY = FloatArg(L, 7);
+	float supZ = FloatArg(L, 8);
+	lua_pushinteger(L, CGarages::AddOne(infX, infY, infZ, X2, Y2, supX, supY, supZ,
+		IntArg(L, 9), IntArg(L, 10)));
+	return 1;
+}
+
+// SET_FREE_BOMBS: whether the car bombs cost the player anything.
+static int
+l_script_setfreebombs(lua_State *L)
+{
+	CGarages::SetFreeBombs(IntArg(L, 1) != 0);
+	return 0;
+}
+
+// SET_POWERPOINT: a health or hideout pickup in the box the six floats give,
+// the corners ordered before the generator sees them.
+static int
+l_script_setpowerpoint(lua_State *L)
+{
+	float f1 = FloatArg(L, 1);
+	float f2 = FloatArg(L, 2);
+	float f3 = FloatArg(L, 3);
+	float f4 = FloatArg(L, 4);
+	float f5 = FloatArg(L, 5);
+	float f6 = FloatArg(L, 6);
+	float temp;
+
+	if(f1 > f4){
+		temp = f1;
+		f1 = f4;
+		f4 = temp;
+	}
+
+	if(f2 > f5){
+		temp = f2;
+		f2 = f5;
+		f5 = temp;
+	}
+
+	if(f3 > f6){
+		temp = f3;
+		f3 = f6;
+		f6 = temp;
+	}
+
+	CPowerPoints::GenerateNewOne(f1, f2, f3, f4, f5, f6, (uint8)IntArg(L, 7));
+	return 0;
+}
+
+// SET_ALL_TAXI_LIGHTS: every taxi sign in the game on or off.
+static int
+l_fx_setalltaxilights(lua_State *L)
+{
+	CAutomobile::SetAllTaxiLights(IntArg(L, 1) != 0);
+	return 0;
+}
+
+// IS_CAR_ARMED_WITH_ANY_BOMB: the car has any kind of bomb in it.
+static int
+l_vehicles_isarmedwithanybomb(lua_State *L)
+{
+	CVehicle *pVehicle = VehicleAt(L, 1);
+	script_assert(pVehicle->m_vehType == VEHICLE_TYPE_CAR);
+	lua_pushboolean(L, ((CAutomobile*)pVehicle)->m_bombType != 0);
+	return 1;
+}
+
+// IS_CAR_ARMED_WITH_BOMB: the car carries that kind of bomb.
+static int
+l_vehicles_isarmedwithbomb(lua_State *L)
+{
+	CVehicle *pVehicle = VehicleAt(L, 1);
+	script_assert(pVehicle->m_vehType == VEHICLE_TYPE_CAR);
+	lua_pushboolean(L, ((CAutomobile*)pVehicle)->m_bombType == IntArg(L, 2));
+	return 1;
+}
+
+// SWITCH_HELICOPTER: the script's own helicopter on or off.
+static int
+l_script_switchhelicopter(lua_State *L)
+{
+	CHeli::ActivateHeli(IntArg(L, 1) != 0);
+	return 0;
+}
+
+// The centre of the box the four floats give, at the ground under it: what the
+// area objectives are set to. The bodies also worked out a radius from the box,
+// but CPed::SetObjective takes the destination only for these objectives - the
+// radius is GTA III's, and this engine keeps none for them (it is the same for
+// SET_CHAR_OBJ_GOTO_COORD_ON_FOOT and SET_CHAR_OBJ_RUN_TO_COORD).
+static CVector
+AreaCentre(lua_State *L, int first)
+{
+	float infX = FloatArg(L, first);
+	float infY = FloatArg(L, first + 1);
+	float supX = FloatArg(L, first + 2);
+	float supY = FloatArg(L, first + 3);
+	if(infX > supX){
+		infX = FloatArg(L, first + 2);
+		supX = FloatArg(L, first);
+	}
+	if(infY > supY){
+		infY = FloatArg(L, first + 3);
+		supY = FloatArg(L, first + 1);
+	}
+	CVector pos;
+	pos.x = (infX + supX) / 2;
+	pos.y = (infY + supY) / 2;
+	pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
+	return pos;
+}
+
+// SET_CHAR_OBJ_RUN_TO_AREA: run to the middle of the box.
+static int
+l_peds_setobjruntoarea(lua_State *L)
+{
+	CPed *pPed = PedAt(L, 1);
+	CVector pos = AreaCentre(L, 2);
+	pPed->bScriptObjectiveCompleted = false;
+	pPed->SetObjective(OBJECTIVE_RUN_TO_AREA, pos);
+	return 0;
+}
+
+// SET_CHAR_OBJ_GOTO_AREA_ANY_MEANS: the same box, by any means.
+static int
+l_peds_setobjgotoareaanymeans(lua_State *L)
+{
+	CPed *pPed = PedAt(L, 1);
+	CVector pos = AreaCentre(L, 2);
+	pPed->bScriptObjectiveCompleted = false;
+	pPed->SetObjective(OBJECTIVE_GOTO_AREA_ANY_MEANS, pos);
+	return 0;
+}
+
+// IS_PLAYER_TOUCHING_OBJECT_ON_FOOT: the player's ped is on foot and has
+// collided with the object.
+static int
+l_objects_isplayertouchingonfoot(lua_State *L)
+{
+	CPed *pPed = PlayerPedAt(L, 1);
+	CObject *pObject = ObjectAt(L, 2);
+	bool isTouching = false;
+	if(pPed->bInVehicle)
+		isTouching = false;
+	else if(pPed->GetHasCollidedWith(pObject))
+		isTouching = true;
+	lua_pushboolean(L, isTouching);
+	return 1;
+}
+
+// IS_CHAR_TOUCHING_OBJECT_ON_FOOT: the same for a character.
+static int
+l_objects_ischartouchingonfoot(lua_State *L)
+{
+	CPed *pPed = PedAt(L, 1);
+	CObject *pObject = ObjectAt(L, 2);
+	bool isTouching = false;
+	if(pPed->bInVehicle)
+		isTouching = false;
+	else if(pPed->GetHasCollidedWith(pObject))
+		isTouching = true;
+	lua_pushboolean(L, isTouching);
+	return 1;
+}
+
+// FLASH_CAR: the car's blip on or off. It is CEntity::bHasBlip, not the radar
+// blip the ADD_BLIP commands make.
+static int
+l_vehicles_flash(lua_State *L)
+{
+	VehicleAt(L, 1)->bHasBlip = (IntArg(L, 2) != 0);
+	return 0;
+}
+
+// FLASH_CHAR: the same for a character.
+static int
+l_peds_flash(lua_State *L)
+{
+	PedAt(L, 1)->bHasBlip = (IntArg(L, 2) != 0);
+	return 0;
+}
+
+// FLASH_OBJECT: the same for an object.
+static int
+l_objects_flash(lua_State *L)
+{
+	ObjectAt(L, 1)->bHasBlip = (IntArg(L, 2) != 0);
+	return 0;
+}
+
+// ARM_CAR_WITH_BOMB: the bomb type, and the player as the one who set it.
+static int
+l_vehicles_armwithbomb(lua_State *L)
+{
+	CVehicle *pVehicle = VehicleAt(L, 1);
+	script_assert(pVehicle->m_vehType == VEHICLE_TYPE_CAR);
+	((CAutomobile*)pVehicle)->m_bombType = IntArg(L, 2);
+	((CAutomobile*)pVehicle)->m_pBombRigger = FindPlayerPed();
+	return 0;
+}
+
+// SET_ANIM_GROUP_FOR_PLAYER: the animation group player N's ped moves in.
+static int
+l_player_setanimgroup(lua_State *L)
+{
+	CPed *pPed = PlayerPedAt(L, 1);
+	pPed->m_animGroup = (AssocGroupId)IntArg(L, 2);
+	return 0;
+}
+
+// SET_REPEATED_PHONE_MESSAGE: the message the phone repeats when it is picked
+// up, by the phone's own index.
+static int
+l_messages_setrepeatedphone(lua_State *L)
+{
+	int32 phone = IntArg(L, 1);
+	CRunningScript::s_directText = luaL_checkstring(L, 2);
+	wchar *text = CTheScripts::GetTextByKeyFromScript();
+	gPhoneInfo.SetPhoneMessage_Repeatedly(phone, text, nil, nil, nil, nil, nil);
+	CRunningScript::s_directText = nil;
+	return 0;
+}
+
+// SET_PHONE_MESSAGE: the message it shows once.
+static int
+l_messages_setphone(lua_State *L)
+{
+	int32 phone = IntArg(L, 1);
+	CRunningScript::s_directText = luaL_checkstring(L, 2);
+	wchar *text = CTheScripts::GetTextByKeyFromScript();
+	gPhoneInfo.SetPhoneMessage_JustOnce(phone, text, nil, nil, nil, nil, nil);
+	CRunningScript::s_directText = nil;
+	return 0;
+}
+
+// HAS_PHONE_DISPLAYED_MESSAGE: that phone's message has been read.
+static int
+l_messages_hasphonedisplayed(lua_State *L)
+{
+	lua_pushboolean(L, gPhoneInfo.HasMessageBeenDisplayed(IntArg(L, 1)));
+	return 1;
+}
+
+// RESTART_CRITICAL_MISSION: where the mission restarts, and a failed attempt
+// recorded against the player.
+static int
+l_script_restartcriticalmission(lua_State *L)
+{
+	CVector pos = GroundVectorArg(L, 1);
+	CRestart::OverrideNextRestart(pos, FloatArg(L, 4));
+	if(CWorld::Players[CWorld::PlayerInFocus].m_WBState != WBSTATE_PLAYING)
+		printf("RESTART_CRITICAL_MISSION - Player state is not PLAYING\n");
+	CWorld::Players[CWorld::PlayerInFocus].PlayerFailedCriticalMission();
+	return 0;
+}
+
+// IS_TAXI: the car's model is one of the taxis.
+static int
+l_script_istaxi(lua_State *L)
+{
+	CVehicle *pVehicle = VehicleAt(L, 1);
+	lua_pushboolean(L, pVehicle->IsTaxi());
+	return 1;
+}
+
+// ACTIVATE_GARAGE: the garage works again.
+static int
+l_world_activategarage(lua_State *L)
+{
+	CGarages::ActivateGarage(IntArg(L, 1));
+	return 0;
+}
+
+// SWITCH_TAXI_TIMER: the taxi's clock starts, or stops. It is the player's own
+// fields, the two the game keeps for it.
+static int
+l_game_switchtaxitimer(lua_State *L)
+{
+	if(IntArg(L, 1) != 0){
+		CWorld::Players[CWorld::PlayerInFocus].m_nUnusedTaxiTimer = CTimer::GetTimeInMilliseconds();
+		CWorld::Players[CWorld::PlayerInFocus].m_bUnusedTaxiThing = true;
+	}else
+		CWorld::Players[CWorld::PlayerInFocus].m_bUnusedTaxiThing = false;
+	return 0;
+}
+
+// IS_BOAT: the vehicle is a boat.
+static int
+l_vehicles_is(lua_State *L)
+{
+	CVehicle *pVehicle = VehicleAt(L, 1);
+	lua_pushboolean(L, pVehicle->m_vehType == VEHICLE_TYPE_BOAT);
+	return 1;
+}
+
+// IS_CHAR_STOPPED is peds.isStopped in LuaPeds.cpp already, with this body:
+// the opcode's method is that one, so there is nothing to add for it here.
+
+// MESSAGE_WAIT: the script gives the frame up for that many milliseconds. The
+// byte code set the thread's wake time and returned "wait"; the Lua thread list
+// is driven by the yield the scheduler reads (scripts/core/scheduler.lua), so
+// the wait is that same yield. The "skip the wake time" flag the body also set
+// has no counterpart: nothing in the Lua thread list reads it.
+static int
+l_messages_wait(lua_State *L)
+{
+	lua_pushinteger(L, IntArg(L, 1));
+	return lua_yield(L, 1);
+}
+
+// ADD_PARTICLE_EFFECT: a particle effect of that type at the coordinate, at the
+// ground if the z says so.
+static int
+l_fx_addparticleeffect(lua_State *L)
+{
+	CVector pos = GroundVectorArg(L, 2);
+	CParticleObject::AddObject(IntArg(L, 1), pos, IntArg(L, 5) != 0);
+	return 0;
+}
+
+// ADD_SPRITE_BLIP_FOR_CAR: a radar blip on the car, with the sprite the command
+// names, and the blip's handle.
+static int
+l_radar_addspriteforcar(lua_State *L)
+{
+	CVehicle *pVehicle = VehicleAt(L, 1);
+	int handle = CRadar::SetEntityBlip(BLIP_CAR, CPools::GetVehiclePool()->GetIndex(pVehicle), 0,
+		BLIP_DISPLAY_BOTH);
+	CRadar::SetBlipSprite(handle, IntArg(L, 2));
+	lua_pushinteger(L, handle);
+	return 1;
+}
+
+// ADD_SPRITE_BLIP_FOR_CHAR: the same on a character.
+static int
+l_radar_addspriteforchar(lua_State *L)
+{
+	CPed *pPed = PedAt(L, 1);
+	int handle = CRadar::SetEntityBlip(BLIP_CHAR, CPools::GetPedPool()->GetIndex(pPed), 1,
+		BLIP_DISPLAY_BOTH);
+	CRadar::SetBlipSprite(handle, IntArg(L, 2));
+	lua_pushinteger(L, handle);
+	return 1;
+}
+
+// ADD_SPRITE_BLIP_FOR_OBJECT: the same on an object.
+static int
+l_radar_addspriteforobject(lua_State *L)
+{
+	CObject *pObject = ObjectAt(L, 1);
+	int handle = CRadar::SetEntityBlip(BLIP_OBJECT, CPools::GetObjectPool()->GetIndex(pObject), 6,
+		BLIP_DISPLAY_BOTH);
+	CRadar::SetBlipSprite(handle, IntArg(L, 2));
+	lua_pushinteger(L, handle);
+	return 1;
+}
+
+// DEACTIVATE_GARAGE: the garage stops working.
+static int
+l_world_deactivategarage(lua_State *L)
+{
+	CGarages::DeActivateGarage(IntArg(L, 1));
+	return 0;
+}
+
+// GET_NUMBER_OF_CARS_COLLECTED_BY_GARAGE: the garage's own tally.
+static int
+l_pickups_getnumberofcarscollectedbygarage(lua_State *L)
+{
+	lua_pushinteger(L, CGarages::QueryCarsCollected(IntArg(L, 1)));
+	return 1;
+}
+
+// HAS_CAR_BEEN_TAKEN_TO_GARAGE: the garage has that car. The command counts the
+// garages from one, the engine from zero.
+static int
+l_vehicles_hasbeentakentogarage(lua_State *L)
+{
+	lua_pushboolean(L, CGarages::HasThisCarBeenCollected(IntArg(L, 1), IntArg(L, 2) - 1));
+	return 1;
+}
+
+// SET_SWAT_REQUIRED: the law sends SWAT rather than the ordinary patrol.
+static int
+l_script_setswatrequired(lua_State *L)
+{
+	FindPlayerPed()->m_pWanted->m_bSwatRequired = (IntArg(L, 1) != 0);
+	return 0;
+}
+
+// SET_FBI_REQUIRED: the same for the FBI.
+static int
+l_script_setfbirequired(lua_State *L)
+{
+	FindPlayerPed()->m_pWanted->m_bFbiRequired = (IntArg(L, 1) != 0);
+	return 0;
+}
+
+// SET_ARMY_REQUIRED: the same for the army.
+static int
+l_script_setarmyrequired(lua_State *L)
+{
+	FindPlayerPed()->m_pWanted->m_bArmyRequired = (IntArg(L, 1) != 0);
+	return 0;
+}
+
+// START_PACMAN_RACE: the power pill race, over that many pills.
+static int
+l_script_startpacmanrace(lua_State *L)
+{
+	CPacManPickups::StartPacManRace(IntArg(L, 1));
+	return 0;
+}
+
+// START_PACMAN_RECORD: the race against the best time.
+static int
+l_script_startpacmanrecord(lua_State *L)
+{
+	(void)L;
+	CPacManPickups::StartPacManRecord();
+	return 0;
+}
+
+// GET_NUMBER_OF_POWER_PILLS_EATEN: how many the player has eaten in the race.
+static int
+l_script_getnumberofpowerpillseaten(lua_State *L)
+{
+	(void)L;
+	lua_pushinteger(L, CPacManPickups::QueryPowerPillsEatenInRace());
+	return 1;
+}
+
+// CLEAR_PACMAN: the pills and everything the race made go away.
+static int
+l_script_clearpacman(lua_State *L)
+{
+	(void)L;
+	CPacManPickups::CleanUpPacManStuff();
+	return 0;
+}
+
+// START_PACMAN_SCRAMBLE: a scramble in the area around the coordinate, at the
+// ground if the z says so.
+static int
+l_script_startpacmanscramble(lua_State *L)
+{
+	CVector pos = GroundVectorArg(L, 1);
+	CPacManPickups::StartPacManScramble(pos, FloatArg(L, 4), IntArg(L, 5));
+	return 0;
+}
+
+// GET_NUMBER_OF_POWER_PILLS_CARRIED: how many the player is carrying.
+static int
+l_script_getnumberofpowerpillscarried(lua_State *L)
+{
+	(void)L;
+	lua_pushinteger(L, CPacManPickups::QueryPowerPillsCarriedByPlayer());
+	return 1;
+}
+
+// CLEAR_NUMBER_OF_POWER_PILLS_CARRIED: the carried tally goes back to zero.
+static int
+l_script_clearnumberofpowerpillscarried(lua_State *L)
+{
+	(void)L;
+	CPacManPickups::ResetPowerPillsCarriedByPlayer();
+	return 0;
+}
+
+// SET_COMEDY_CONTROLS: the car is hard to control, the way the comedy handling
+// makes it.
+static int
+l_script_setcomedycontrols(lua_State *L)
+{
+	CVehicle *pVehicle = VehicleAt(L, 1);
+	pVehicle->bComedyControls = (IntArg(L, 2) != 0);
+	return 0;
+}
+
+// CLEAR_NUMBER_OF_POWER_PILLS_EATEN: the eaten tally goes back to zero.
+static int
+l_script_clearnumberofpowerpillseaten(lua_State *L)
+{
+	(void)L;
+	CPacManPickups::ResetPowerPillsEatenInRace();
+	return 0;
+}
+
+// ADD_POWER_PILL: one pill at the coordinate, at the ground if the z says so.
+static int
+l_script_addpowerpill(lua_State *L)
+{
+	CPacManPickups::GenerateOnePMPickUp(GroundVectorArg(L, 1));
+	return 0;
+}
+
+// GET_RANDOM_CHAR_IN_AREA: a random character of the kinds the three filters
+// allow, inside the box and at the player's height, which the opcode takes over
+// for the mission. -1 when there is none.
+static int
+l_peds_getrandominarea(lua_State *L)
+{
+	float x1 = FloatArg(L, 1);
+	float y1 = FloatArg(L, 2);
+	float x2 = FloatArg(L, 3);
+	float y2 = FloatArg(L, 4);
+	int32 populationType = IntArg(L, 5);
+	int32 gang = IntArg(L, 6);
+	int32 pedType = IntArg(L, 7);
+
+	int ped_handle = -1;
+	CVector pos = FindPlayerCoors();
+	int i = CPools::GetPedPool()->GetSize();
+	while(--i && ped_handle == -1){
+		CPed *pPed = CPools::GetPedPool()->GetSlot(i);
+		if(!pPed)
+			continue;
+		if(CTheScripts::LastRandomPedId == CPools::GetPedPool()->GetIndex(pPed))
+			continue;
+		if(pPed->CharCreatedBy != RANDOM_CHAR)
+			continue;
+		if(!pPed->IsPedInControl())
+			continue;
+		if(pPed->bRemoveFromWorld)
+			continue;
+		if(pPed->bFadeOut)
+			continue;
+		if(!ValidRandomPedType(pPed->m_nPedType, populationType, gang, pedType))
+			continue;
+		if(pPed->bIsLeader || pPed->m_leader)
+			continue;
+		if(!pPed->IsWithinArea(x1, y1, x2, y2))
+			continue;
+		if(pos.z - PED_FIND_Z_OFFSET > pPed->GetPosition().z)
+			continue;
+		if(pos.z + PED_FIND_Z_OFFSET < pPed->GetPosition().z)
+			continue;
+		ped_handle = CPools::GetPedPool()->GetIndex(pPed);
+		CTheScripts::LastRandomPedId = ped_handle;
+		pPed->CharCreatedBy = MISSION_CHAR;
+		pPed->bRespondsToThreats = false;
+		++CPopulation::ms_nTotalMissionPeds;
+		if(CScriptThreads::CurrentIsMission())
+			CTheScripts::MissionCleanUp.AddEntityToList(ped_handle, CLEANUP_CHAR);
+	}
+	lua_pushinteger(L, ped_handle);
+	return 1;
+}
+
+// IS_PROJECTILE_IN_AREA: a grenade, rocket or similar is in the box the two
+// corners give.
+static int
+l_world_isprojectileinarea(lua_State *L)
+{
+	float infX = FloatArg(L, 1);
+	float infY = FloatArg(L, 2);
+	float infZ = FloatArg(L, 3);
+	float supX = FloatArg(L, 4);
+	float supY = FloatArg(L, 5);
+	float supZ = FloatArg(L, 6);
+	if(infX > supX){
+		infX = FloatArg(L, 4);
+		supX = FloatArg(L, 1);
+	}
+	if(infY > supY){
+		infY = FloatArg(L, 5);
+		supY = FloatArg(L, 2);
+	}
+	if(infZ > supZ){
+		infZ = FloatArg(L, 6);
+		supZ = FloatArg(L, 3);
+	}
+	lua_pushboolean(L, CProjectileInfo::IsProjectileInRange(infX, supX, infY, supY, infZ, supZ, false));
+	if(CTheScripts::DbgFlag)
+		CTheScripts::DrawDebugCube(infX, infY, infZ, supX, supY, supZ);
+	return 1;
+}
+
+// DESTROY_PROJECTILES_IN_AREA: the same box, and the projectiles in it are
+// gone.
+static int
+l_world_destroyprojectilesinarea(lua_State *L)
+{
+	float infX = FloatArg(L, 1);
+	float infY = FloatArg(L, 2);
+	float infZ = FloatArg(L, 3);
+	float supX = FloatArg(L, 4);
+	float supY = FloatArg(L, 5);
+	float supZ = FloatArg(L, 6);
+	if(infX > supX){
+		infX = FloatArg(L, 4);
+		supX = FloatArg(L, 1);
+	}
+	if(infY > supY){
+		infY = FloatArg(L, 5);
+		supY = FloatArg(L, 2);
+	}
+	if(infZ > supZ){
+		infZ = FloatArg(L, 6);
+		supZ = FloatArg(L, 3);
+	}
+	CProjectileInfo::IsProjectileInRange(infX, supX, infY, supY, infZ, supZ, true);
+	if(CTheScripts::DbgFlag)
+		CTheScripts::DrawDebugCube(infX, infY, infZ, supX, supY, supZ);
+	return 0;
+}
+
+// DROP_MINE: an inactive car bomb mine at the coordinate, at the ground plus
+// the pickup offset if the z says so.
+static int
+l_script_dropmine(lua_State *L)
+{
+	CVector pos = VectorArg(L, 1);
+	if(pos.z <= MAP_Z_LOW_LIMIT)
+		pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y) + PICKUP_PLACEMENT_OFFSET;
+	CPickups::GenerateNewOne(pos, MI_CARMINE, PICKUP_MINE_INACTIVE, 0);
+	return 0;
+}
+
+// DROP_NAUTICAL_MINE: the same in the water.
+static int
+l_script_dropnauticalmine(lua_State *L)
+{
+	CVector pos = VectorArg(L, 1);
+	if(pos.z <= MAP_Z_LOW_LIMIT)
+		pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y) + PICKUP_PLACEMENT_OFFSET;
+	CPickups::GenerateNewOne(pos, MI_NAUTICALMINE, PICKUP_MINE_INACTIVE, 0);
+	return 0;
+}
+
+// ACTIVATE_CRUSHER_CRANE: the crusher's crane, over the box the four middle
+// floats give, with its drop-off point and heading. The two floats before the
+// box are the crane's own position.
+static int
+l_script_activatecrushercrane(lua_State *L)
+{
+	float infX = FloatArg(L, 3);
+	float infY = FloatArg(L, 4);
+	float supX = FloatArg(L, 5);
+	float supY = FloatArg(L, 6);
+	if(infX > supX){
+		infX = FloatArg(L, 5);
+		supX = FloatArg(L, 3);
+	}
+	if(infY > supY){
+		infY = FloatArg(L, 6);
+		supY = FloatArg(L, 4);
+	}
+	CCranes::ActivateCrane(infX, supX, infY, supY,
+		FloatArg(L, 7), FloatArg(L, 8), FloatArg(L, 9),
+		DEGTORAD(FloatArg(L, 10)), true, false,
+		FloatArg(L, 1), FloatArg(L, 2));
+	return 0;
+}
+
+// PRINT_WITH_2_NUMBERS: a message with two numbers in it. The numbers come
+// first in the arguments, the time and the position after them, which is the
+// other way round from what CMessages wants.
+static int
+l_messages_printwith2numbers(lua_State *L)
+{
+	CRunningScript::s_directText = luaL_checkstring(L, 1);
+	wchar *text = CTheScripts::GetTextByKeyFromScript();
+	CMessages::AddMessageWithNumber(text, IntArg(L, 4), IntArg(L, 5),
+		IntArg(L, 2), IntArg(L, 3), -1, -1, -1, -1);
+	CRunningScript::s_directText = nil;
+	return 0;
+}
+
+// PRINT_WITH_2_NUMBERS_SOON: the same, queued for after the message showing.
+static int
+l_messages_printwith2numberssoon(lua_State *L)
+{
+	CRunningScript::s_directText = luaL_checkstring(L, 1);
+	wchar *text = CTheScripts::GetTextByKeyFromScript();
+	CMessages::AddMessageSoonWithNumber(text, IntArg(L, 4), IntArg(L, 5),
+		IntArg(L, 2), IntArg(L, 3), -1, -1, -1, -1);
+	CRunningScript::s_directText = nil;
+	return 0;
+}
+
+// PRINT_WITH_3_NUMBERS_NOW: three numbers, and the message replaces the one
+// showing.
+static int
+l_messages_printwith3numbersnow(lua_State *L)
+{
+	CRunningScript::s_directText = luaL_checkstring(L, 1);
+	wchar *text = CTheScripts::GetTextByKeyFromScript();
+	CMessages::AddMessageJumpQWithNumber(text, IntArg(L, 5), IntArg(L, 6),
+		IntArg(L, 2), IntArg(L, 3), IntArg(L, 4), -1, -1, -1);
+	CRunningScript::s_directText = nil;
+	return 0;
+}
+
+// PRINT_WITH_3_NUMBERS_SOON: the same, queued.
+static int
+l_messages_printwith3numberssoon(lua_State *L)
+{
+	CRunningScript::s_directText = luaL_checkstring(L, 1);
+	wchar *text = CTheScripts::GetTextByKeyFromScript();
+	CMessages::AddMessageSoonWithNumber(text, IntArg(L, 5), IntArg(L, 6),
+		IntArg(L, 2), IntArg(L, 3), IntArg(L, 4), -1, -1, -1);
+	CRunningScript::s_directText = nil;
+	return 0;
+}
+
+// PRINT_WITH_4_NUMBERS_NOW: four numbers, replacing the message showing.
+static int
+l_messages_printwith4numbersnow(lua_State *L)
+{
+	CRunningScript::s_directText = luaL_checkstring(L, 1);
+	wchar *text = CTheScripts::GetTextByKeyFromScript();
+	CMessages::AddMessageJumpQWithNumber(text, IntArg(L, 6), IntArg(L, 7),
+		IntArg(L, 2), IntArg(L, 3), IntArg(L, 4), IntArg(L, 5), -1, -1);
+	CRunningScript::s_directText = nil;
+	return 0;
+}
+
+// PRINT_WITH_4_NUMBERS_SOON: the same, queued.
+static int
+l_messages_printwith4numberssoon(lua_State *L)
+{
+	CRunningScript::s_directText = luaL_checkstring(L, 1);
+	wchar *text = CTheScripts::GetTextByKeyFromScript();
+	CMessages::AddMessageSoonWithNumber(text, IntArg(L, 6), IntArg(L, 7),
+		IntArg(L, 2), IntArg(L, 3), IntArg(L, 4), IntArg(L, 5), -1, -1);
+	CRunningScript::s_directText = nil;
+	return 0;
+}
+
+// PRINT_WITH_5_NUMBERS: five numbers.
+static int
+l_messages_printwith5numbers(lua_State *L)
+{
+	CRunningScript::s_directText = luaL_checkstring(L, 1);
+	wchar *text = CTheScripts::GetTextByKeyFromScript();
+	CMessages::AddMessageWithNumber(text, IntArg(L, 7), IntArg(L, 8),
+		IntArg(L, 2), IntArg(L, 3), IntArg(L, 4), IntArg(L, 5), IntArg(L, 6), -1);
+	CRunningScript::s_directText = nil;
+	return 0;
+}
+
+// PRINT_WITH_5_NUMBERS_NOW: the same, replacing the message showing.
+static int
+l_messages_printwith5numbersnow(lua_State *L)
+{
+	CRunningScript::s_directText = luaL_checkstring(L, 1);
+	wchar *text = CTheScripts::GetTextByKeyFromScript();
+	CMessages::AddMessageJumpQWithNumber(text, IntArg(L, 7), IntArg(L, 8),
+		IntArg(L, 2), IntArg(L, 3), IntArg(L, 4), IntArg(L, 5), IntArg(L, 6), -1);
+	CRunningScript::s_directText = nil;
+	return 0;
+}
+
+// PRINT_WITH_5_NUMBERS_SOON: the same, queued.
+static int
+l_messages_printwith5numberssoon(lua_State *L)
+{
+	CRunningScript::s_directText = luaL_checkstring(L, 1);
+	wchar *text = CTheScripts::GetTextByKeyFromScript();
+	CMessages::AddMessageSoonWithNumber(text, IntArg(L, 7), IntArg(L, 8),
+		IntArg(L, 2), IntArg(L, 3), IntArg(L, 4), IntArg(L, 5), IntArg(L, 6), -1);
+	CRunningScript::s_directText = nil;
+	return 0;
+}
+
+// PRINT_WITH_6_NUMBERS_NOW: all six numbers, replacing the message showing.
+static int
+l_messages_printwith6numbersnow(lua_State *L)
+{
+	CRunningScript::s_directText = luaL_checkstring(L, 1);
+	wchar *text = CTheScripts::GetTextByKeyFromScript();
+	CMessages::AddMessageJumpQWithNumber(text, IntArg(L, 8), IntArg(L, 9),
+		IntArg(L, 2), IntArg(L, 3), IntArg(L, 4), IntArg(L, 5), IntArg(L, 6), IntArg(L, 7));
+	CRunningScript::s_directText = nil;
+	return 0;
+}
+
+// PRINT_WITH_6_NUMBERS_SOON: the same, queued.
+static int
+l_messages_printwith6numberssoon(lua_State *L)
+{
+	CRunningScript::s_directText = luaL_checkstring(L, 1);
+	wchar *text = CTheScripts::GetTextByKeyFromScript();
+	CMessages::AddMessageSoonWithNumber(text, IntArg(L, 8), IntArg(L, 9),
+		IntArg(L, 2), IntArg(L, 3), IntArg(L, 4), IntArg(L, 5), IntArg(L, 6), IntArg(L, 7));
+	CRunningScript::s_directText = nil;
+	return 0;
+}
+
+// SET_CHAR_OBJ_FOLLOW_CHAR_IN_FORMATION: the character follows the other one,
+// in the formation the command names.
+static int
+l_peds_setobjfollowinformation(lua_State *L)
+{
+	CPed *pPed = PedAt(L, 1);
+	CPed *pTargetPed = PedAt(L, 2);
+	pPed->bScriptObjectiveCompleted = false;
+	pPed->SetObjective(OBJECTIVE_FOLLOW_CHAR_IN_FORMATION, pTargetPed);
+	pPed->SetFormation((eFormation)IntArg(L, 3));
+	return 0;
+}
+
+// IS_FIRST_CAR_COLOUR: the car's first colour is that one.
+static int
+l_vehicles_isfirstcolour(lua_State *L)
+{
+	CVehicle *pVehicle = VehicleAt(L, 1);
+	lua_pushboolean(L, pVehicle->m_currentColour1 == IntArg(L, 2));
+	return 1;
+}
+
+// IS_SECOND_CAR_COLOUR: the same for the second colour.
+static int
+l_vehicles_issecondcolour(lua_State *L)
+{
+	CVehicle *pVehicle = VehicleAt(L, 1);
+	lua_pushboolean(L, pVehicle->m_currentColour2 == IntArg(L, 2));
+	return 1;
+}
+
 void
 OpenCmdExports2(lua_State *L)
 {
@@ -1922,4 +2783,80 @@ OpenCmdExports2(lua_State *L)
 	AddCmdExport(L, "fx", "removeAllScriptFires", l_fx_removeallscriptfires);
 	AddCmdExport(L, "peds", "hasBeenDamagedByWeapon", l_peds_hasbeendamagedbyweapon);
 	AddCmdExport(L, "vehicles", "hasBeenDamagedByWeapon", l_vehicles_hasbeendamagedbyweapon);
+
+	AddCmdExport(L, "messages", "addPagerWithNumber", l_messages_addpagerwithnumber);
+	AddCmdExport(L, "messages", "printWithNumberBigQ", l_messages_printwithnumberbigq);
+	AddCmdExport(L, "vehicles", "setGarageWithModel", l_vehicles_setgaragewithmodel);
+	AddCmdExport(L, "script", "setFreeBombs", l_script_setfreebombs);
+	AddCmdExport(L, "script", "setPowerpoint", l_script_setpowerpoint);
+	AddCmdExport(L, "fx", "setAllTaxiLights", l_fx_setalltaxilights);
+	AddCmdExport(L, "vehicles", "isArmedWithAnyBomb", l_vehicles_isarmedwithanybomb);
+	AddCmdExport(L, "vehicles", "isArmedWithBomb", l_vehicles_isarmedwithbomb);
+	AddCmdExport(L, "script", "switchHelicopter", l_script_switchhelicopter);
+
+	AddCmdExport(L, "peds", "setObjRunToArea", l_peds_setobjruntoarea);
+	AddCmdExport(L, "objects", "isPlayerTouchingOnFoot", l_objects_isplayertouchingonfoot);
+	AddCmdExport(L, "objects", "isCharTouchingOnFoot", l_objects_ischartouchingonfoot);
+	AddCmdExport(L, "vehicles", "flash", l_vehicles_flash);
+	AddCmdExport(L, "peds", "flash", l_peds_flash);
+	AddCmdExport(L, "objects", "flash", l_objects_flash);
+	AddCmdExport(L, "vehicles", "armWithBomb", l_vehicles_armwithbomb);
+	AddCmdExport(L, "player", "setAnimGroup", l_player_setanimgroup);
+	AddCmdExport(L, "messages", "setRepeatedPhone", l_messages_setrepeatedphone);
+	AddCmdExport(L, "messages", "setPhone", l_messages_setphone);
+	AddCmdExport(L, "messages", "hasPhoneDisplayed", l_messages_hasphonedisplayed);
+	AddCmdExport(L, "script", "restartCriticalMission", l_script_restartcriticalmission);
+
+	AddCmdExport(L, "script", "isTaxi", l_script_istaxi);
+	AddCmdExport(L, "world", "activateGarage", l_world_activategarage);
+	AddCmdExport(L, "game", "switchTaxiTimer", l_game_switchtaxitimer);
+	AddCmdExport(L, "vehicles", "is", l_vehicles_is);
+	AddCmdExport(L, "peds", "setObjGotoAreaAnyMeans", l_peds_setobjgotoareaanymeans);
+	AddCmdExport(L, "messages", "wait", l_messages_wait);
+	AddCmdExport(L, "fx", "addParticleEffect", l_fx_addparticleeffect);
+	AddCmdExport(L, "radar", "addSpriteForCar", l_radar_addspriteforcar);
+	AddCmdExport(L, "radar", "addSpriteForChar", l_radar_addspriteforchar);
+	AddCmdExport(L, "radar", "addSpriteForObject", l_radar_addspriteforobject);
+	AddCmdExport(L, "world", "deactivateGarage", l_world_deactivategarage);
+	AddCmdExport(L, "pickups", "getNumberOfCarsCollectedByGarage", l_pickups_getnumberofcarscollectedbygarage);
+	AddCmdExport(L, "vehicles", "hasBeenTakenToGarage", l_vehicles_hasbeentakentogarage);
+	AddCmdExport(L, "script", "setSwatRequired", l_script_setswatrequired);
+	AddCmdExport(L, "script", "setFbiRequired", l_script_setfbirequired);
+	AddCmdExport(L, "script", "setArmyRequired", l_script_setarmyrequired);
+	AddCmdExport(L, "script", "startPacmanRace", l_script_startpacmanrace);
+	AddCmdExport(L, "script", "startPacmanRecord", l_script_startpacmanrecord);
+	AddCmdExport(L, "script", "getNumberOfPowerPillsEaten", l_script_getnumberofpowerpillseaten);
+	AddCmdExport(L, "script", "clearPacman", l_script_clearpacman);
+	AddCmdExport(L, "script", "startPacmanScramble", l_script_startpacmanscramble);
+	AddCmdExport(L, "script", "getNumberOfPowerPillsCarried", l_script_getnumberofpowerpillscarried);
+	AddCmdExport(L, "script", "clearNumberOfPowerPillsCarried", l_script_clearnumberofpowerpillscarried);
+	AddCmdExport(L, "script", "setComedyControls", l_script_setcomedycontrols);
+	AddCmdExport(L, "script", "clearNumberOfPowerPillsEaten", l_script_clearnumberofpowerpillseaten);
+	AddCmdExport(L, "script", "addPowerPill", l_script_addpowerpill);
+	AddCmdExport(L, "peds", "getRandomInArea", l_peds_getrandominarea);
+
+	AddCmdExport(L, "world", "isProjectileInArea", l_world_isprojectileinarea);
+	AddCmdExport(L, "world", "destroyProjectilesInArea", l_world_destroyprojectilesinarea);
+	AddCmdExport(L, "script", "dropMine", l_script_dropmine);
+	AddCmdExport(L, "script", "dropNauticalMine", l_script_dropnauticalmine);
+	AddCmdExport(L, "script", "activateCrusherCrane", l_script_activatecrushercrane);
+	AddCmdExport(L, "messages", "printWith2Numbers", l_messages_printwith2numbers);
+	AddCmdExport(L, "messages", "printWith2NumbersSoon", l_messages_printwith2numberssoon);
+	AddCmdExport(L, "messages", "printWith3NumbersNow", l_messages_printwith3numbersnow);
+	AddCmdExport(L, "messages", "printWith3NumbersSoon", l_messages_printwith3numberssoon);
+	AddCmdExport(L, "messages", "printWith4NumbersNow", l_messages_printwith4numbersnow);
+	AddCmdExport(L, "messages", "printWith4NumbersSoon", l_messages_printwith4numberssoon);
+	AddCmdExport(L, "messages", "printWith5Numbers", l_messages_printwith5numbers);
+	AddCmdExport(L, "messages", "printWith5NumbersNow", l_messages_printwith5numbersnow);
+	AddCmdExport(L, "messages", "printWith5NumbersSoon", l_messages_printwith5numberssoon);
+	AddCmdExport(L, "messages", "printWith6NumbersNow", l_messages_printwith6numbersnow);
+	AddCmdExport(L, "messages", "printWith6NumbersSoon", l_messages_printwith6numberssoon);
+	AddCmdExport(L, "peds", "setObjFollowInFormation", l_peds_setobjfollowinformation);
+	AddCmdExport(L, "vehicles", "isFirstColour", l_vehicles_isfirstcolour);
+	AddCmdExport(L, "vehicles", "isSecondColour", l_vehicles_issecondcolour);
+
+	// GET_CAR_SPEED is the getSpeedMps above, which the block's hand-written
+	// Cmd.GET_CAR_SPEED calls by that name; the opcode's own generated name is
+	// vehicles.getSpeed, and it is the same body.
+	AddCmdExport(L, "vehicles", "getSpeed", l_vehicles_getspeedmps);
 }

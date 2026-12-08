@@ -30,6 +30,7 @@ LimitAngleOnCircle(float angle)
 #include "Frontend.h"
 #include "Garages.h"
 #include "General.h"
+#include "Heli.h"
 #include "Hud.h"
 #include "Messages.h"
 #include "ModelIndices.h"
@@ -49,6 +50,8 @@ LimitAngleOnCircle(float angle)
 #include "Pools.h"
 #include "Population.h"
 #include "Radar.h"
+#include "Record.h"
+#include "RpAnimBlend.h"
 #include "Rubbish.h"
 #include "SpecialFX.h"
 #include "Stats.h"
@@ -80,13 +83,26 @@ extern "C" {
 // crash now says so. The bodies that treated a missing pointer as an answer
 // keep doing that.
 //
-// What is not here is what has no body to move: the cases Script4.cpp had
-// commented out (the drug run and drop off, the Catalina heli, the phone
-// messages, PRINT_WITH_3..6_NUMBERS_BIG, the angled road switches, the crane and
-// garage-type commands) keep the generated wrapper, which reaches the default
-// of the switch and does nothing, exactly as a release build did. The two cases
-// behind GTA_SCRIPT_COLLECTIVE stay in Script4.cpp because the define is off in
-// this build.
+// The cases Script4.cpp had commented out are here too, ported from that same
+// comment: the drug run and the drop off, the chase scene recording, the
+// Catalina heli, the kill frenzy, the military crane, the phone messages, the
+// angled road switches, the crane and garage-type commands, the car visibility
+// and wheel flags. A text key those bodies read from the command is an
+// argument, the way the rest of the file takes one.
+//
+// Three things are still not here, and each is a different reason. The names
+// whose state Lua owns now - the text lines and their styles, the rectangles
+// and sprites, the trigger spheres, the stuck car checks - are bodies in
+// core/cmd.lua, core/text.lua, core/rects.lua, core/spheres.lua and
+// core/vehiclechecks.lua: the C++ they wrote to (CTheScripts::IntroTextLines,
+// the sprite and rect lists, the sphere list, the script's own check timers)
+// does not exist any more, so a method here would be a second copy of state
+// nobody reads. CREATE_FLOATING_PACKAGE names the model MI_FLOATPACKAGE1, which
+// this tree never defined (the body never compiled), and SWITCH_CAR_RADIO and
+// SET_AUDIO_STREAM have no body in any version of this switch.
+//
+// The two cases behind GTA_SCRIPT_COLLECTIVE stay in Script4.cpp because the
+// define is off in this build.
 
 // The character a handle names, or a Lua error: every body below asserted the
 // pointer, and the assert is the error. A negative handle is not an index and
@@ -508,6 +524,67 @@ l_peds_forcerandomtype(lua_State *L)
 	return 0;
 }
 
+// SET_CHAR_OBJ_CATCH_TRAIN: the objective the train chase gives a character.
+static int
+l_peds_setobjcatchtrain(lua_State *L)
+{
+	CPed *ped = PedAt(L, 1);
+	ped->bScriptObjectiveCompleted = false;
+	ped->SetObjective(OBJECTIVE_CATCH_TRAIN);
+	return 0;
+}
+
+// HAS_CHAR_SPOTTED_CHAR: whether the first character's line of sight reaches the
+// second one, which is the engine's own test.
+static int
+l_peds_hasspotted(lua_State *L)
+{
+	CPed *ped = PedAt(L, 1);
+	CPed *target = PedAt(L, 2);
+	lua_pushboolean(L, ped->OurPedCanSeeThisOne(target));
+	return 1;
+}
+
+// SET_CHAR_ANIM_SPEED: the playback speed of the animation the character is
+// playing, which is the first association on its clump.
+static int
+l_peds_setanimspeed(lua_State *L)
+{
+	CPed *ped = PedAt(L, 1);
+	float speed = (float)luaL_checknumber(L, 2);
+	CAnimBlendAssociation *assoc = RpAnimBlendClumpGetFirstAssociation(ped->GetClump());
+	if (assoc)
+		assoc->speed = speed;
+	return 0;
+}
+
+// SWITCH_PED_ROADS_*_ANGLED and SWITCH_ROADS_*_ANGLED: the path nodes in the
+// rectangle between the two corners, out to the width, switched on or off. The
+// last two arguments are the path finder's own: 0 turns the ped nodes over and
+// 1 the car nodes, and the mode is on or off.
+static void
+SwitchAngledRoads(lua_State *L, uint8 type, uint8 on)
+{
+	ThePaths.SwitchRoadsInAngledArea(
+		(float)luaL_checknumber(L, 1), (float)luaL_checknumber(L, 2), (float)luaL_checknumber(L, 3),
+		(float)luaL_checknumber(L, 4), (float)luaL_checknumber(L, 5), (float)luaL_checknumber(L, 6),
+		(float)luaL_checknumber(L, 7), type, on);
+}
+
+static int
+l_peds_switchroadsonangled(lua_State *L)
+{
+	SwitchAngledRoads(L, 0, 1);
+	return 0;
+}
+
+static int
+l_peds_switchroadsoffangled(lua_State *L)
+{
+	SwitchAngledRoads(L, 0, 0);
+	return 0;
+}
+
 // -------------------------------------------------------------------- player
 
 static int
@@ -604,6 +681,25 @@ l_player_setcamerainfront(lua_State *L)
 {
 	(void)L;
 	TheCamera.SetCameraDirectlyInFrontForFollowPed_CamOnAString();
+	return 0;
+}
+
+// SAVE_PLAYER_FROM_FIRES: the fire around the player is put out, out to three
+// metres.
+static int
+l_player_savefromfires(lua_State *L)
+{
+	int32 slot = PlayerSlot(L, 1);
+	gFireManager.ExtinguishPoint(CWorld::Players[slot].GetPos(), 3.0f);
+	return 0;
+}
+
+// GIVE_PLAYER_DETONATOR: the detonator the garage bombs are set off with.
+static int
+l_player_givedetonator(lua_State *L)
+{
+	(void)L;
+	CGarages::GivePlayerDetonator();
 	return 0;
 }
 
@@ -841,6 +937,210 @@ l_vehicles_getclosestnodewithheading(lua_State *L)
 	return 4;
 }
 
+// GET_RANDOM_CAR_OF_TYPE_IN_ZONE: a random car or bike of a model (any model
+// with a negative one) inside a named navigation zone, made a mission car, and
+// its handle; -1 when the sweep found none. A label the zone table does not
+// know is no zone, and the sweep has nothing to answer for it.
+static int
+l_vehicles_getrandomoftypeinzone(lua_State *L)
+{
+	char zone[KEY_LENGTH_IN_SCRIPT];
+	TextKey(L, 1, zone);
+	int32 model = (int32)luaL_checkinteger(L, 2);
+	int zone_id = CTheZones::FindZoneByLabelAndReturnIndex(zone, ZONE_DEFAULT);
+	if (zone_id < 0) {
+		printf("Couldn't find zone - %s\n", zone);
+		lua_pushinteger(L, -1);
+		return 1;
+	}
+	CZone *pZone = CTheZones::GetNavigationZone(zone_id);
+	int32 handle = -1;
+	uint32 i = CPools::GetVehiclePool()->GetSize();
+	while (i--) {
+		CVehicle *pVehicle = CPools::GetVehiclePool()->GetSlot(i);
+		if (!pVehicle)
+			continue;
+		if (model != pVehicle->GetModelIndex() && model >= 0)
+			continue;
+		if (pVehicle->VehicleCreatedBy != RANDOM_VEHICLE)
+			continue;
+		if (!CTheZones::PointLiesWithinZone(&pVehicle->GetPosition(), pZone))
+			continue;
+		handle = CPools::GetVehiclePool()->GetIndex(pVehicle);
+		pVehicle->VehicleCreatedBy = MISSION_VEHICLE;
+		++CCarCtrl::NumMissionCars;
+		--CCarCtrl::NumRandomCars;
+		if (CScriptThreads::CurrentIsMission())
+			CTheScripts::MissionCleanUp.AddEntityToList(handle, CLEANUP_CAR);
+	}
+	lua_pushinteger(L, handle);
+	return 1;
+}
+
+// SET_CAR_BLOCK_CAR: the car AI that keeps a car across the way of another one.
+static int
+l_vehicles_setblock(lua_State *L)
+{
+	CVehicle *vehicle = VehicleAt(L, 1);
+	CVehicle *target = VehicleAt(L, 2);
+	CCarAI::TellCarToBlockOtherCar(vehicle, target);
+	return 0;
+}
+
+// SET_CAR_FUNNY_SUSPENSION: the body said "no action" after the handle check, so
+// what is left of it is that check, and the module already does it.
+static int
+l_vehicles_setfunnysuspension(lua_State *L)
+{
+	VehicleAt(L, 1);
+	return 0;
+}
+
+// SET_CAR_BIG_WHEELS: the flag on an automobile, which is the only kind that has
+// it; the body said so with an assert.
+static int
+l_vehicles_setbigwheels(lua_State *L)
+{
+	int32 handle = (int32)luaL_checkinteger(L, 1);
+	CVehicle *vehicle = VehicleAt(L, 1);
+	if (vehicle->m_vehType != VEHICLE_TYPE_CAR)
+		return luaL_error(L, "vehicles.setBigWheels: vehicle %d is not a car", handle);
+	((CAutomobile*)vehicle)->bBigWheels = Flag(L, 2) != 0;
+	return 0;
+}
+
+static int
+l_vehicles_setvisible(lua_State *L)
+{
+	VehicleAt(L, 1)->bIsVisible = Flag(L, 2) != 0;
+	return 0;
+}
+
+// HAS_DRUG_PLANE_BEEN_SHOT_DOWN: the incoming plane of the drug run.
+static int
+l_vehicles_hasdrugbeenshotdown(lua_State *L)
+{
+	(void)L;
+	lua_pushboolean(L, CPlane::HasCesnaBeenDestroyed());
+	return 1;
+}
+
+// HAS_DROP_OFF_PLANE_BEEN_SHOT_DOWN: the plane the drop off waits for.
+static int
+l_vehicles_hasdropoffbeenshotdown(lua_State *L)
+{
+	(void)L;
+	lua_pushboolean(L, CPlane::HasDropOffCesnaBeenShotDown());
+	return 1;
+}
+
+// FIND_DROP_OFF_PLANE_COORDINATES / FIND_DRUG_PLANE_COORDINATES: where the plane
+// the script is waiting for is.
+static int
+l_vehicles_finddropoffcoordinates(lua_State *L)
+{
+	(void)L;
+	CVector pos = CPlane::FindDropOffCesnaCoordinates();
+	lua_pushnumber(L, pos.x);
+	lua_pushnumber(L, pos.y);
+	lua_pushnumber(L, pos.z);
+	return 3;
+}
+
+static int
+l_vehicles_finddrugcoordinates(lua_State *L)
+{
+	(void)L;
+	CVector pos = CPlane::FindDrugPlaneCoordinates();
+	lua_pushnumber(L, pos.x);
+	lua_pushnumber(L, pos.y);
+	lua_pushnumber(L, pos.z);
+	return 3;
+}
+
+// IS_CRANE_LIFTING_CAR: whether the crane near the point has this car on the
+// hook. A handle that names nothing is on no hook, which is what the body's
+// plain pool read answered.
+static int
+l_vehicles_iscranelifting(lua_State *L)
+{
+	float x = (float)luaL_checknumber(L, 1);
+	float y = (float)luaL_checknumber(L, 2);
+	int32 handle = (int32)luaL_checkinteger(L, 3);
+	CVehicle *vehicle = handle >= 0 ? CPools::GetVehiclePool()->GetAt(handle) : nil;
+	lua_pushboolean(L, CCranes::IsThisCarPickedUp(x, y, vehicle));
+	return 1;
+}
+
+// CHANGE_GARAGE_TYPE_WITH_CAR_MODEL: what kind of garage this one is, and the car
+// model it is for.
+static int
+l_vehicles_changegaragetypewithmodel(lua_State *L)
+{
+	CGarages::ChangeGarageType((int16)luaL_checkinteger(L, 1), (uint8)luaL_checkinteger(L, 2),
+		(int32)luaL_checkinteger(L, 3));
+	return 0;
+}
+
+static int
+l_vehicles_isvisiblydamaged(lua_State *L)
+{
+	lua_pushboolean(L, VehicleAt(L, 1)->bIsDamaged);
+	return 1;
+}
+
+// The Catalina helicopter of the mission that opens the second island: the
+// fly-by that brings it in, the take off, the removal, the question, the grab
+// that answers its handle and the flight away.
+static int
+l_vehicles_startcatalina(lua_State *L)
+{
+	(void)L;
+	CHeli::StartCatalinaFlyBy();
+	return 0;
+}
+
+static int
+l_vehicles_catalinatakeoff(lua_State *L)
+{
+	(void)L;
+	CHeli::CatalinaTakeOff();
+	return 0;
+}
+
+static int
+l_vehicles_removecatalina(lua_State *L)
+{
+	(void)L;
+	CHeli::RemoveCatalinaHeli();
+	return 0;
+}
+
+static int
+l_vehicles_hascatalinabeenshotdown(lua_State *L)
+{
+	(void)L;
+	lua_pushboolean(L, CHeli::HasCatalinaBeenShotDown());
+	return 1;
+}
+
+static int
+l_vehicles_grabcatalina(lua_State *L)
+{
+	(void)L;
+	CHeli *heli = CHeli::FindPointerToCatalinasHeli();
+	lua_pushinteger(L, heli ? CPools::GetVehiclePool()->GetIndex(heli) : -1);
+	return 1;
+}
+
+static int
+l_vehicles_catalinaway(lua_State *L)
+{
+	(void)L;
+	CHeli::MakeCatalinaHeliFlyAway();
+	return 0;
+}
+
 // --------------------------------------------------------------------- world
 
 // SET_ZONE_GROUP: the ped group the zone and every zone sharing the label
@@ -999,6 +1299,15 @@ l_world_hasimportgarageslotbeenfilled(lua_State *L)
 {
 	lua_pushboolean(L, CGarages::HasImportExportGarageCollectedThisCar(
 		(int16)luaL_checkinteger(L, 1), (int8)(luaL_checkinteger(L, 2) - 1)));
+	return 1;
+}
+
+// IS_COLLISION_IN_MEMORY: whether the level the opcode names is the one whose
+// collision is loaded.
+static int
+l_world_iscollisioninmemory(lua_State *L)
+{
+	lua_pushboolean(L, CCollision::ms_collisionInMemory == (eLevelName)luaL_checkinteger(L, 1));
 	return 1;
 }
 
@@ -1199,6 +1508,136 @@ l_script_activatesavemenu(lua_State *L)
 	FrontEndMenuManager.m_bActivateSaveMenu = true;
 	FindPlayerPed()->SetMoveSpeed(0.0f, 0.0f, 0.0f);
 	FindPlayerPed()->SetTurnSpeed(0.0f, 0.0f, 0.0f);
+	return 0;
+}
+
+// START_DRUG_RUN / START_DRUG_DROP_OFF: the plane the two halves of the drug
+// mission wait for, brought in.
+static int
+l_script_startdrugrun(lua_State *L)
+{
+	(void)L;
+	CPlane::CreateIncomingCesna();
+	return 0;
+}
+
+static int
+l_script_startdrugdropoff(lua_State *L)
+{
+	(void)L;
+	CPlane::CreateDropOffCesna();
+	return 0;
+}
+
+static int
+l_script_hasdrugrunbeencompleted(lua_State *L)
+{
+	(void)L;
+	lua_pushboolean(L, CPlane::HasCesnaLanded());
+	return 1;
+}
+
+// INDUSTRIAL_PASSED / COMMERCIAL_PASSED / SUBURBAN_PASSED: the three district
+// flags. The bridge opens on the commercial one and the audio starts asking
+// about it there, so the flag is a yes and not a count: nothing reads a number.
+static int
+l_script_industrialpassed(lua_State *L)
+{
+	(void)L;
+	CStats::IndustrialPassed = 1;
+	return 0;
+}
+
+static int
+l_script_commercialpassed(lua_State *L)
+{
+	(void)L;
+	CStats::CommercialPassed = 1;
+	return 0;
+}
+
+static int
+l_script_suburbanpassed(lua_State *L)
+{
+	(void)L;
+	CStats::SuburbanPassed = 1;
+	return 0;
+}
+
+// START_KILL_FRENZY_HEADSHOT: a frenzy that only counts head shots. The key
+// names its line; the eight numbers are the weapon, the time, the kills, three
+// models and the sound flag.
+static int
+l_script_startkillfrenzyheadshot(lua_State *L)
+{
+	char key[KEY_LENGTH_IN_SCRIPT];
+	TextKey(L, 1, key);
+	int32 weapon = (int32)luaL_checkinteger(L, 2);
+	int32 time = (int32)luaL_checkinteger(L, 3);
+	int32 kills = (int32)luaL_checkinteger(L, 4);
+	int32 model0 = (int32)luaL_checkinteger(L, 5);
+	int32 model1 = (int32)luaL_checkinteger(L, 6);
+	int32 model2 = (int32)luaL_checkinteger(L, 7);
+	int32 model3 = (int32)luaL_checkinteger(L, 8);
+	bool sound = Flag(L, 9) != 0;
+	CDarkel::StartFrenzy((eWeaponType)weapon, time, (uint16)kills, model0, TheText.Get(key),
+		model1, model2, model3, sound, true);
+	return 0;
+}
+
+// ACTIVATE_MILITARY_CRANE: the crane that lifts cars out of the area, which is
+// the two corners, the drop off point, the heading in degrees, the two
+// positions and the two flags the body fixed: not a crusher, and military.
+static int
+l_script_activatemilitarycrane(lua_State *L)
+{
+	float posX = (float)luaL_checknumber(L, 1);
+	float posY = (float)luaL_checknumber(L, 2);
+	float infX = (float)luaL_checknumber(L, 3);
+	float infY = (float)luaL_checknumber(L, 4);
+	float supX = (float)luaL_checknumber(L, 5);
+	float supY = (float)luaL_checknumber(L, 6);
+	float dropX = (float)luaL_checknumber(L, 7);
+	float dropY = (float)luaL_checknumber(L, 8);
+	float dropZ = (float)luaL_checknumber(L, 9);
+	float heading = (float)luaL_checknumber(L, 10);
+	if (infX > supX) {
+		float tmp = infX;
+		infX = supX;
+		supX = tmp;
+	}
+	if (infY > supY) {
+		float tmp = infY;
+		infY = supY;
+		supY = tmp;
+	}
+	CCranes::ActivateCrane(infX, supX, infY, supY, dropX, dropY, dropZ,
+		DEGTORAD(heading), false, true, posX, posY);
+	return 0;
+}
+
+// SET_MOTION_BLUR: the amount, and the four zeroes the body passed for the
+// colour.
+static int
+l_script_setmotionblur(lua_State *L)
+{
+	TheCamera.SetMotionBlur(0, 0, 0, 0, (int32)luaL_checkinteger(L, 1));
+	return 0;
+}
+
+// SWITCH_ROADS_ON_ANGLED / OFF: the same path switch as the ped one, over the
+// car nodes.
+static int
+l_script_switchroadsonangled(lua_State *L)
+{
+	SwitchAngledRoads(L, 1, 1);
+	return 0;
+}
+
+static int
+l_script_switchroadsoffangled(lua_State *L)
+{
+	SwitchAngledRoads(L, 1, 0);
 	return 0;
 }
 
@@ -1556,7 +1995,81 @@ l_fx_removeparticleeffectsinarea(lua_State *L)
 	return 0;
 }
 
+// IS_EXPLOSION_IN_AREA: an explosion of the type inside the box, whose two
+// corners are sorted first because the test wants a minimum and a maximum.
+static int
+l_fx_isexplosioninarea(lua_State *L)
+{
+	eExplosionType type = (eExplosionType)luaL_checkinteger(L, 1);
+	float infX = (float)luaL_checknumber(L, 2);
+	float infY = (float)luaL_checknumber(L, 3);
+	float infZ = (float)luaL_checknumber(L, 4);
+	float supX = (float)luaL_checknumber(L, 5);
+	float supY = (float)luaL_checknumber(L, 6);
+	float supZ = (float)luaL_checknumber(L, 7);
+	if (infX > supX) {
+		float tmp = infX;
+		infX = supX;
+		supX = tmp;
+	}
+	if (infY > supY) {
+		float tmp = infY;
+		infY = supY;
+		supY = tmp;
+	}
+	if (infZ > supZ) {
+		float tmp = infZ;
+		infZ = supZ;
+		supZ = tmp;
+	}
+	lua_pushboolean(L, CExplosion::TestForExplosionInArea(type, infX, supX, infY, supY, infZ, supZ));
+	return 1;
+}
+
+// IS_EXPLOSION_IN_ZONE: the same question over the whole of a named navigation
+// zone. A label the zone table does not know is no zone, so there is nothing in
+// it.
+static int
+l_fx_isexplosioninzone(lua_State *L)
+{
+	eExplosionType type = (eExplosionType)luaL_checkinteger(L, 1);
+	char zone[KEY_LENGTH_IN_SCRIPT];
+	TextKey(L, 2, zone);
+	int zone_id = CTheZones::FindZoneByLabelAndReturnIndex(zone, ZONE_DEFAULT);
+	if (zone_id < 0) {
+		printf("Couldn't find zone - %s\n", zone);
+		lua_pushboolean(L, false);
+		return 1;
+	}
+	CZone *pZone = CTheZones::GetNavigationZone(zone_id);
+	lua_pushboolean(L, CExplosion::TestForExplosionInArea(type,
+		pZone->minx, pZone->maxx, pZone->miny, pZone->maxy, pZone->minz, pZone->maxz));
+	return 1;
+}
+
 // ---------------------------------------------------------------- streaming
+
+// START_CHASE_SCENE / STOP_CHASE_SCENE: the recorded chase a mission plays back.
+// Setting one up frees the world's models and stops the clock while it does,
+// which is what the opcode wrapped the recording in.
+static int
+l_streaming_startchasescene(lua_State *L)
+{
+	float length = (float)luaL_checknumber(L, 1);
+	CTimer::Suspend();
+	CStreaming::DeleteAllRwObjects();
+	CRecordDataForChase::StartChaseScene(length);
+	CTimer::Resume();
+	return 0;
+}
+
+static int
+l_streaming_stopchasescene(lua_State *L)
+{
+	(void)L;
+	CRecordDataForChase::CleanUpChaseScene();
+	return 0;
+}
 
 static int
 l_streaming_loadallmodelsnow(lua_State *L)
@@ -1764,6 +2277,173 @@ l_messages_clearhelp(lua_State *L)
 	return 0;
 }
 
+// PRINT_WITH_3..6_NUMBERS_BIG: a big message with three to six numbers in it.
+// The numbers come first, then the time and the style, which the opcode hands
+// over one lower. The placeholders a form does not use are the -1s the body
+// passed.
+static void
+PrintBigWithNumbers(lua_State *L, int numbers)
+{
+	char key[KEY_LENGTH_IN_SCRIPT];
+	TextKey(L, 1, key);
+	int32 number[6];
+	for (int i = 0; i < 6; i++)
+		number[i] = i < numbers ? (int32)luaL_checkinteger(L, i + 2) : -1;
+	int32 time = (int32)luaL_checkinteger(L, numbers + 2);
+	int32 style = (int32)luaL_checkinteger(L, numbers + 3) - 1;
+	CMessages::AddBigMessageWithNumber(TheText.Get(key), time, style,
+		number[0], number[1], number[2], number[3], number[4], number[5]);
+}
+
+static int
+l_messages_printwith3numbersbig(lua_State *L)
+{
+	PrintBigWithNumbers(L, 3);
+	return 0;
+}
+
+static int
+l_messages_printwith4numbersbig(lua_State *L)
+{
+	PrintBigWithNumbers(L, 4);
+	return 0;
+}
+
+static int
+l_messages_printwith5numbersbig(lua_State *L)
+{
+	PrintBigWithNumbers(L, 5);
+	return 0;
+}
+
+static int
+l_messages_printwith6numbersbig(lua_State *L)
+{
+	PrintBigWithNumbers(L, 6);
+	return 0;
+}
+
+// PRINT_STRING_IN_STRING / _SOON: a text line with another line put into it,
+// waiting its turn in the message queue. The engine's queued form is the only
+// one there is: the bodies of both opcodes called the same call.
+static int
+l_messages_printstringinstring(lua_State *L)
+{
+	char sourceKey[KEY_LENGTH_IN_SCRIPT];
+	char stringKey[KEY_LENGTH_IN_SCRIPT];
+	TextKey(L, 1, sourceKey);
+	TextKey(L, 2, stringKey);
+	int32 time = (int32)luaL_checkinteger(L, 3);
+	int32 flag = (int32)luaL_checkinteger(L, 4);
+	CMessages::AddMessageWithString(TheText.Get(sourceKey), time, flag, TheText.Get(stringKey));
+	return 0;
+}
+
+static int
+l_messages_printstringinstringsoon(lua_State *L)
+{
+	return l_messages_printstringinstring(L);
+}
+
+// The phone messages: a phone id and then the keys of the lines, which the
+// engine shows in order. A family that has fewer lines passes the rest as nil,
+// the way the bodies did.
+static void
+PhoneMessages(lua_State *L, bool repeated, int lines)
+{
+	int32 phone = (int32)luaL_checkinteger(L, 1);
+	wchar *text[6];
+	for (int i = 0; i < 6; i++)
+		text[i] = nil;
+	for (int i = 0; i < lines; i++) {
+		char key[KEY_LENGTH_IN_SCRIPT];
+		TextKey(L, i + 2, key);
+		text[i] = TheText.Get(key);
+	}
+	if (repeated)
+		gPhoneInfo.SetPhoneMessage_Repeatedly(phone, text[0], text[1], text[2], text[3], text[4], text[5]);
+	else
+		gPhoneInfo.SetPhoneMessage_JustOnce(phone, text[0], text[1], text[2], text[3], text[4], text[5]);
+}
+
+static int
+l_messages_set2repeatedphonemessages(lua_State *L)
+{
+	PhoneMessages(L, true, 2);
+	return 0;
+}
+
+static int
+l_messages_set2phonemessages(lua_State *L)
+{
+	PhoneMessages(L, false, 2);
+	return 0;
+}
+
+static int
+l_messages_set3repeatedphonemessages(lua_State *L)
+{
+	PhoneMessages(L, true, 3);
+	return 0;
+}
+
+static int
+l_messages_set3phonemessages(lua_State *L)
+{
+	PhoneMessages(L, false, 3);
+	return 0;
+}
+
+static int
+l_messages_set4repeatedphonemessages(lua_State *L)
+{
+	PhoneMessages(L, true, 4);
+	return 0;
+}
+
+static int
+l_messages_set4phonemessages(lua_State *L)
+{
+	PhoneMessages(L, false, 4);
+	return 0;
+}
+
+static int
+l_messages_set5repeatedphonemessages(lua_State *L)
+{
+	PhoneMessages(L, true, 5);
+	return 0;
+}
+
+static int
+l_messages_set5phonemessages(lua_State *L)
+{
+	PhoneMessages(L, false, 5);
+	return 0;
+}
+
+static int
+l_messages_set6repeatedphonemessages(lua_State *L)
+{
+	PhoneMessages(L, true, 6);
+	return 0;
+}
+
+static int
+l_messages_set6phonemessages(lua_State *L)
+{
+	PhoneMessages(L, false, 6);
+	return 0;
+}
+
+// IS_PHONE_DISPLAYING_MESSAGE: whether that phone is on screen with a message.
+static int
+l_messages_isphonedisplaying(lua_State *L)
+{
+	lua_pushboolean(L, gPhoneInfo.IsMessageBeingDisplayed((int32)luaL_checkinteger(L, 1)));
+	return 1;
+}
+
 // ---------------------------------------------------------------------- game
 
 static int
@@ -1791,6 +2471,15 @@ l_game_hassavegamefinished(lua_State *L)
 {
 	(void)L;
 	lua_pushboolean(L, !FrontEndMenuManager.m_bMenuActive && !FrontEndMenuManager.m_bActivateSaveMenu);
+	return 1;
+}
+
+// IS_NASTY_GAME: the content setting the game was started with.
+static int
+l_game_isnastygame(lua_State *L)
+{
+	(void)L;
+	lua_pushboolean(L, CGame::nastyGame);
 	return 1;
 }
 
@@ -1864,6 +2553,29 @@ l_radar_addforpickup(lua_State *L)
 	return 1;
 }
 
+// ADD_BLIP_FOR_PICKUP_OLD / ADD_SPRITE_BLIP_FOR_PICKUP: the two older forms of
+// the pickup blip. The first takes the colour and the display mode, the second
+// the sprite; both answer the blip handle.
+static int
+l_radar_addforpickupold(lua_State *L)
+{
+	CObject* pObject = CPickups::aPickUps[CPickups::GetActualPickupIndex((int32)luaL_checkinteger(L, 1))].m_pObject;
+	int handle = CRadar::SetEntityBlip(BLIP_OBJECT, CPools::GetObjectPool()->GetIndex(pObject),
+		(int32)luaL_checkinteger(L, 2), (eBlipDisplay)luaL_checkinteger(L, 3));
+	lua_pushinteger(L, handle);
+	return 1;
+}
+
+static int
+l_radar_addspriteforpickup(lua_State *L)
+{
+	CObject* pObject = CPickups::aPickUps[CPickups::GetActualPickupIndex((int32)luaL_checkinteger(L, 1))].m_pObject;
+	int handle = CRadar::SetEntityBlip(BLIP_OBJECT, CPools::GetObjectPool()->GetIndex(pObject), 6, BLIP_DISPLAY_BOTH);
+	CRadar::SetBlipSprite(handle, (int32)luaL_checkinteger(L, 2));
+	lua_pushinteger(L, handle);
+	return 1;
+}
+
 void
 OpenCmdExports3(lua_State *L)
 {
@@ -1889,6 +2601,11 @@ OpenCmdExports3(lua_State *L)
 	AddCmdExport(L, "peds", "createRandom", l_peds_createrandom);
 	AddCmdExport(L, "peds", "setDensityMultiplier", l_peds_setdensitymultiplier);
 	AddCmdExport(L, "peds", "forceRandomType", l_peds_forcerandomtype);
+	AddCmdExport(L, "peds", "setObjCatchTrain", l_peds_setobjcatchtrain);
+	AddCmdExport(L, "peds", "hasSpotted", l_peds_hasspotted);
+	AddCmdExport(L, "peds", "setAnimSpeed", l_peds_setanimspeed);
+	AddCmdExport(L, "peds", "switchRoadsOnAngled", l_peds_switchroadsonangled);
+	AddCmdExport(L, "peds", "switchRoadsOffAngled", l_peds_switchroadsoffangled);
 
 	AddCmdExport(L, "player", "explodeHead", l_player_explodehead);
 	AddCmdExport(L, "player", "setNeverGetsTired", l_player_setnevergetstired);
@@ -1901,6 +2618,8 @@ OpenCmdExports3(lua_State *L)
 	AddCmdExport(L, "player", "storeCarIsInNoSave", l_player_storecarisin);
 	AddCmdExport(L, "player", "setCameraBehind", l_player_setcamerabehind);
 	AddCmdExport(L, "player", "setCameraInFront", l_player_setcamerainfront);
+	AddCmdExport(L, "player", "saveFromFires", l_player_savefromfires);
+	AddCmdExport(L, "player", "giveDetonator", l_player_givedetonator);
 
 	AddCmdExport(L, "vehicles", "anchor", l_vehicles_anchor);
 	AddCmdExport(L, "vehicles", "startFire", l_vehicles_startfire);
@@ -1913,6 +2632,24 @@ OpenCmdExports3(lua_State *L)
 	AddCmdExport(L, "vehicles", "setStrong", l_vehicles_setstrong);
 	AddCmdExport(L, "vehicles", "createRandomForPark", l_vehicles_createrandomforpark);
 	AddCmdExport(L, "vehicles", "getClosestNodeWithHeading", l_vehicles_getclosestnodewithheading);
+	AddCmdExport(L, "vehicles", "getRandomOfTypeInZone", l_vehicles_getrandomoftypeinzone);
+	AddCmdExport(L, "vehicles", "setBlock", l_vehicles_setblock);
+	AddCmdExport(L, "vehicles", "setFunnySuspension", l_vehicles_setfunnysuspension);
+	AddCmdExport(L, "vehicles", "setBigWheels", l_vehicles_setbigwheels);
+	AddCmdExport(L, "vehicles", "setVisible", l_vehicles_setvisible);
+	AddCmdExport(L, "vehicles", "hasDrugBeenShotDown", l_vehicles_hasdrugbeenshotdown);
+	AddCmdExport(L, "vehicles", "hasDropOffBeenShotDown", l_vehicles_hasdropoffbeenshotdown);
+	AddCmdExport(L, "vehicles", "findDropOffCoordinates", l_vehicles_finddropoffcoordinates);
+	AddCmdExport(L, "vehicles", "findDrugCoordinates", l_vehicles_finddrugcoordinates);
+	AddCmdExport(L, "vehicles", "isCraneLifting", l_vehicles_iscranelifting);
+	AddCmdExport(L, "vehicles", "changeGarageTypeWithModel", l_vehicles_changegaragetypewithmodel);
+	AddCmdExport(L, "vehicles", "isVisiblyDamaged", l_vehicles_isvisiblydamaged);
+	AddCmdExport(L, "vehicles", "startCatalina", l_vehicles_startcatalina);
+	AddCmdExport(L, "vehicles", "catalinaTakeOff", l_vehicles_catalinatakeoff);
+	AddCmdExport(L, "vehicles", "removeCatalina", l_vehicles_removecatalina);
+	AddCmdExport(L, "vehicles", "hasCatalinaBeenShotDown", l_vehicles_hascatalinabeenshotdown);
+	AddCmdExport(L, "vehicles", "grabCatalina", l_vehicles_grabcatalina);
+	AddCmdExport(L, "vehicles", "catalinaFlyAway", l_vehicles_catalinaway);
 
 	AddCmdExport(L, "world", "setZoneGroup", l_world_setzonegroup);
 	AddCmdExport(L, "world", "isAreaOccupied", l_world_isareaoccupied);
@@ -1925,6 +2662,7 @@ OpenCmdExports3(lua_State *L)
 	AddCmdExport(L, "world", "clearAreaOfCars", l_world_clearareaofcars);
 	AddCmdExport(L, "world", "setRotatingGarageDoor", l_world_setrotatinggaragedoor);
 	AddCmdExport(L, "world", "hasImportGarageSlotBeenFilled", l_world_hasimportgarageslotbeenfilled);
+	AddCmdExport(L, "world", "isCollisionInMemory", l_world_iscollisioninmemory);
 
 	AddCmdExport(L, "camera", "setZoom", l_camera_setzoom);
 	AddCmdExport(L, "camera", "noSpecialForThisGarage", l_camera_nospecialforthisgarage);
@@ -1945,6 +2683,17 @@ OpenCmdExports3(lua_State *L)
 	AddCmdExport(L, "script", "isIcecreamJingle", l_script_isicecreamjingle);
 	AddCmdExport(L, "script", "displayOnscreenCounterWithString", l_script_displayonscreencounterwithstring);
 	AddCmdExport(L, "script", "activateSaveMenu", l_script_activatesavemenu);
+	AddCmdExport(L, "script", "startDrugRun", l_script_startdrugrun);
+	AddCmdExport(L, "script", "startDrugDropOff", l_script_startdrugdropoff);
+	AddCmdExport(L, "script", "hasDrugRunBeenCompleted", l_script_hasdrugrunbeencompleted);
+	AddCmdExport(L, "script", "industrialPassed", l_script_industrialpassed);
+	AddCmdExport(L, "script", "commercialPassed", l_script_commercialpassed);
+	AddCmdExport(L, "script", "suburbanPassed", l_script_suburbanpassed);
+	AddCmdExport(L, "script", "startKillFrenzyHeadshot", l_script_startkillfrenzyheadshot);
+	AddCmdExport(L, "script", "activateMilitaryCrane", l_script_activatemilitarycrane);
+	AddCmdExport(L, "script", "setMotionBlur", l_script_setmotionblur);
+	AddCmdExport(L, "script", "switchRoadsOnAngled", l_script_switchroadsonangled);
+	AddCmdExport(L, "script", "switchRoadsOffAngled", l_script_switchroadsoffangled);
 
 	AddCmdExport(L, "objects", "rotate", l_objects_rotate);
 	AddCmdExport(L, "objects", "slide", l_objects_slide);
@@ -1961,12 +2710,16 @@ OpenCmdExports3(lua_State *L)
 
 	AddCmdExport(L, "fx", "addMovingParticleEffect", l_fx_addmovingparticleeffect);
 	AddCmdExport(L, "fx", "removeParticleEffectsInArea", l_fx_removeparticleeffectsinarea);
+	AddCmdExport(L, "fx", "isExplosionInArea", l_fx_isexplosioninarea);
+	AddCmdExport(L, "fx", "isExplosionInZone", l_fx_isexplosioninzone);
 
 	AddCmdExport(L, "streaming", "loadAllModelsNow", l_streaming_loadallmodelsnow);
 	AddCmdExport(L, "streaming", "loadSprite", l_streaming_loadsprite);
 	AddCmdExport(L, "streaming", "switchStreaming", l_streaming_switchstreaming);
 	AddCmdExport(L, "streaming", "swapNearestBuilding", l_streaming_swapnearestbuilding);
 	AddCmdExport(L, "streaming", "setWantedMultiplier", l_streaming_setwantedmultiplier);
+	AddCmdExport(L, "streaming", "startChaseScene", l_streaming_startchasescene);
+	AddCmdExport(L, "streaming", "stopChaseScene", l_streaming_stopchasescene);
 
 	AddCmdExport(L, "messages", "printWith2NumbersBig", l_messages_printwith2numbersbig);
 	AddCmdExport(L, "messages", "printStringInStringNow", l_messages_printstringinstringnow);
@@ -1977,10 +2730,28 @@ OpenCmdExports3(lua_State *L)
 	AddCmdExport(L, "messages", "policeRadio", l_messages_policeradio);
 	AddCmdExport(L, "messages", "printHelp", l_messages_printhelp);
 	AddCmdExport(L, "messages", "clearHelp", l_messages_clearhelp);
+	AddCmdExport(L, "messages", "printWith3NumbersBig", l_messages_printwith3numbersbig);
+	AddCmdExport(L, "messages", "printWith4NumbersBig", l_messages_printwith4numbersbig);
+	AddCmdExport(L, "messages", "printWith5NumbersBig", l_messages_printwith5numbersbig);
+	AddCmdExport(L, "messages", "printWith6NumbersBig", l_messages_printwith6numbersbig);
+	AddCmdExport(L, "messages", "printStringInString", l_messages_printstringinstring);
+	AddCmdExport(L, "messages", "printStringInStringSoon", l_messages_printstringinstringsoon);
+	AddCmdExport(L, "messages", "set2RepeatedPhoneMessages", l_messages_set2repeatedphonemessages);
+	AddCmdExport(L, "messages", "set2PhoneMessages", l_messages_set2phonemessages);
+	AddCmdExport(L, "messages", "set3RepeatedPhoneMessages", l_messages_set3repeatedphonemessages);
+	AddCmdExport(L, "messages", "set3PhoneMessages", l_messages_set3phonemessages);
+	AddCmdExport(L, "messages", "set4RepeatedPhoneMessages", l_messages_set4repeatedphonemessages);
+	AddCmdExport(L, "messages", "set4PhoneMessages", l_messages_set4phonemessages);
+	AddCmdExport(L, "messages", "set5RepeatedPhoneMessages", l_messages_set5repeatedphonemessages);
+	AddCmdExport(L, "messages", "set5PhoneMessages", l_messages_set5phonemessages);
+	AddCmdExport(L, "messages", "set6RepeatedPhoneMessages", l_messages_set6repeatedphonemessages);
+	AddCmdExport(L, "messages", "set6PhoneMessages", l_messages_set6phonemessages);
+	AddCmdExport(L, "messages", "isPhoneDisplaying", l_messages_isphonedisplaying);
 
 	AddCmdExport(L, "game", "freezeOnscreenTimer", l_game_freezeonscreentimer);
 	AddCmdExport(L, "game", "displayOnscreenTimerWithString", l_game_displayonscreentimerwithstring);
 	AddCmdExport(L, "game", "hasSaveGameFinished", l_game_hassavegamefinished);
+	AddCmdExport(L, "game", "isNastyGame", l_game_isnastygame);
 
 	AddCmdExport(L, "audio", "loadMission", l_audio_loadmission);
 	AddCmdExport(L, "audio", "hasMissionLoaded", l_audio_hasmissionloaded);
@@ -1991,4 +2762,6 @@ OpenCmdExports3(lua_State *L)
 	AddCmdExport(L, "pickups", "getCollectable1sCollected", l_pickups_getcollectable1scollected);
 
 	AddCmdExport(L, "radar", "addForPickup", l_radar_addforpickup);
+	AddCmdExport(L, "radar", "addForPickupOld", l_radar_addforpickupold);
+	AddCmdExport(L, "radar", "addSpriteForPickup", l_radar_addspriteforpickup);
 }

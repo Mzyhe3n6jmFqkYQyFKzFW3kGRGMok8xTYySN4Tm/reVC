@@ -730,10 +730,6 @@ int8 CRunningScript::ExecuteCommand(int32 command)
 int8 CRunningScript::ProcessCommands0To99(int32 command)
 {
 	switch (command) {
-	case COMMAND_WAIT:
-		m_nWakeTime = CTimer::GetTimeInMilliseconds() + ScriptParams[0];
-		m_bSkipWakeTime = false;
-		return 1;
 	default:
 		script_assert(0);
 		break;
@@ -797,20 +793,6 @@ int8 CRunningScript::ProcessCommands100To199(int32 command)
 int8 CRunningScript::ProcessCommands200To299(int32 command)
 {
 	switch (command) {
-	case COMMAND_ANDOR:
-		m_nAndOrState = ScriptParams[0];
-		if (m_nAndOrState == ANDOR_NONE){
-			m_bCondResult = false; // pointless
-		}else if (m_nAndOrState >= ANDS_1 && m_nAndOrState <= ANDS_8){
-			m_bCondResult = true;
-			m_nAndOrState++;
-		}else if (m_nAndOrState >= ORS_1 && m_nAndOrState <= ORS_8){
-			m_bCondResult = false;
-			m_nAndOrState++;
-		}else{
-			script_assert(0 && "COMMAND_ANDOR: invalid ANDOR state");
-		}
-		return 0;
 	/*
 	case COMMAND_GET_PAD_STATE:
 	{
@@ -818,12 +800,6 @@ int8 CRunningScript::ProcessCommands200To299(int32 command)
 		return 0;
 	}
 	*/
-	case COMMAND_SET_DEATHARREST_STATE:
-		m_bDeatharrestEnabled = (ScriptParams[0] == 1);
-		return 0;
-	case COMMAND_HAS_DEATHARREST_BEEN_EXECUTED:
-		UpdateCompareFlag(m_bDeatharrestExecuted);
-		return 0;
 	/*
 	case COMMAND_ADD_AMMO_TO_PLAYER:
 	{

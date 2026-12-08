@@ -71,4 +71,29 @@ function cmd.LINE()
 end
 cmd.ported.LINE = true
 
+-- WAIT is the scheduler's yield: the byte code only wrote a wake time, and the
+-- Lua thread waiting is the same command.
+function cmd.WAIT(ms)
+    wait(ms or 0)
+end
+cmd.ported.WAIT = true
+
+-- ANDOR is a marker the byte-code runner read to join conditions; the converter
+-- writes `and`/`or`, so a call has nothing to join.
+function cmd.ANDOR()
+end
+cmd.ported.ANDOR = true
+
+-- The death and arrest report a mission can arm: core/scheduler.lua keeps the
+-- flag per thread, and the wasted/busted events feed it.
+function cmd.SET_DEATHARREST_STATE(on)
+    scheduler.setDeatharrest(on == 1)
+end
+cmd.ported.SET_DEATHARREST_STATE = true
+
+function cmd.HAS_DEATHARREST_BEEN_EXECUTED()
+    return scheduler.deatharrestExecuted()
+end
+cmd.ported.HAS_DEATHARREST_BEEN_EXECUTED = true
+
 return true
