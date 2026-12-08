@@ -101,6 +101,7 @@ public:
 	int16 m_nRotateRate;
 	uint32 m_nStartTime;
 	uint32 m_nRotationTime;
+	uint32 m_nLastPlacedFrame;	// scripts place markers once per logical frame, this keeps them drawn in between
 	float m_fPulseFraction;
 	float m_fStdSize;
 	float m_fSize;

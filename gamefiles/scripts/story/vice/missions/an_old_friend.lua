@@ -257,7 +257,10 @@ local function body(m)
     playDialogue()
     tidyOffice()
     leaveTheOffice(m)
-    m:passed()
+    -- the original block ends here and the story moves on: no pass screen, no
+    -- tune, no money, only the completed HOTEL in the save that offers the
+    -- lawyer's mission
+    m:finished()
 end
 
 local an_old_friend = {}

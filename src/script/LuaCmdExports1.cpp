@@ -153,14 +153,12 @@ KeyText(lua_State *L, int index)
 	return TheText.Get(luaL_checkstring(L, index));
 }
 
-// The id an area test draws its ground indicator under. The byte code used the
-// address of the one script object that ran the command; a call from Lua has the
-// same single owner.
-static char s_cmdOwner;
+// The id an area test draws its ground indicator under: the command itself, so
+// two area tests of one thread get two markers.
 static uintptr
-CmdOwner(void)
+CmdOwner(lua_State *L)
 {
-	return (uintptr)&s_cmdOwner;
+	return ScriptCommandId(L);
 }
 
 // A point on the ground when its z says "the ground here": MAP_Z_LOW_LIMIT is
@@ -265,7 +263,7 @@ AreaBox(lua_State *L, int first, bool b3D, CPlaceable *place, bool wantStopped,
 		inside = b3D ? place->IsWithinArea(x1, y1, z1, x2, y2, z2)
 		             : place->IsWithinArea(x1, y1, x2, y2);
 	if(debug)
-		CTheScripts::HighlightImportantArea((uint32)CmdOwner(), x1, y1, x2, y2,
+		CTheScripts::HighlightImportantArea((uint32)CmdOwner(L), x1, y1, x2, y2,
 		                                    b3D ? (z1 + z2) / 2 : MAP_Z_LOW_LIMIT);
 	if(CTheScripts::DbgFlag){
 		if(b3D)
@@ -305,10 +303,10 @@ ReadAroundBox(lua_State *L, int first, bool b3D, CVector *centre,
 }
 
 static void
-AroundBoxDraw(CVector centre, float dX, float dY, float dZ, bool b3D, bool debug)
+AroundBoxDraw(lua_State *L, CVector centre, float dX, float dY, float dZ, bool b3D, bool debug)
 {
 	if(debug)
-		CTheScripts::HighlightImportantArea((uint32)CmdOwner(),
+		CTheScripts::HighlightImportantArea((uint32)CmdOwner(L),
 			centre.x - dX, centre.y - dY, centre.x + dX, centre.y + dY,
 			b3D ? centre.z : MAP_Z_LOW_LIMIT);
 	if(CTheScripts::DbgFlag){
@@ -493,7 +491,7 @@ l_vehicles_isdeadinarea2d(lua_State *L)
 	bool dead = vehicle->GetStatus() == STATUS_WRECKED &&
 	            vehicle->IsWithinArea(x1, y1, x2, y2);
 	if(debug)
-		CTheScripts::HighlightImportantArea((uint32)CmdOwner(), x1, y1, x2, y2, MAP_Z_LOW_LIMIT);
+		CTheScripts::HighlightImportantArea((uint32)CmdOwner(L), x1, y1, x2, y2, MAP_Z_LOW_LIMIT);
 	if(CTheScripts::DbgFlag)
 		CTheScripts::DrawDebugSquare(x1, y1, x2, y2);
 	lua_pushboolean(L, dead);
@@ -516,7 +514,7 @@ l_vehicles_isdeadinarea3d(lua_State *L)
 	bool dead = vehicle->GetStatus() == STATUS_WRECKED &&
 	            vehicle->IsWithinArea(x1, y1, z1, x2, y2, z2);
 	if(debug)
-		CTheScripts::HighlightImportantArea((uint32)CmdOwner(), x1, y1, x2, y2, (z1 + z2) / 2);
+		CTheScripts::HighlightImportantArea((uint32)CmdOwner(L), x1, y1, x2, y2, (z1 + z2) / 2);
 	if(CTheScripts::DbgFlag)
 		CTheScripts::DrawDebugCube(x1, y1, z1, x2, y2, z2);
 	lua_pushboolean(L, dead);
@@ -1827,7 +1825,7 @@ l_vehicles_locatebox(lua_State *L, bool b3D, bool wantStopped)
 		centre.x - dX <= pos.x && centre.x + dX >= pos.x &&
 		centre.y - dY <= pos.y && centre.y + dY >= pos.y &&
 		(!b3D || (centre.z - dZ <= pos.z && centre.z + dZ >= pos.z));
-	AroundBoxDraw(centre, dX, dY, dZ, b3D, debug);
+	AroundBoxDraw(L, centre, dX, dY, dZ, b3D, debug);
 	lua_pushboolean(L, inside);
 	return 1;
 }
@@ -1890,6 +1888,10 @@ static int
 l_player_setcontrol(lua_State *L)
 {
 	CPlayerInfo *player = PlayerAt(L, 1);
+	// No ped (the frontend, or a mission run from the console there): there is
+	// nobody to make safe, and MakePlayerSafe would dereference nil.
+	if(player->m_pPed == nil)
+		return 0;
 	if(luaL_checkinteger(L, 2)){
 		player->MakePlayerSafe(false);
 		if(player->m_pPed && strcmp(CScriptThreads::Current(), "serg1") == 0)

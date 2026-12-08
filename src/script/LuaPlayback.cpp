@@ -31,7 +31,11 @@ static int
 l_playback_fade(lua_State *L)
 {
 	float ms = (float)luaL_optnumber(L, 1, 0.0);
-	bool fadeIn = lua_toboolean(L, 2) != 0;
+	// A script passes 0 or 1 and Lua code passes a boolean; lua_toboolean(0) is
+	// true, so the number has to be read as a number or every fade would be a
+	// fade in.
+	bool fadeIn = lua_isboolean(L, 2) ? lua_toboolean(L, 2) != 0
+	                                  : luaL_optinteger(L, 2, 0) != 0;
 	TheCamera.Fade(ms / 1000.0f, fadeIn);
 	return 0;
 }

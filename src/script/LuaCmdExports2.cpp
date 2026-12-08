@@ -86,14 +86,12 @@ GroundVectorArg(lua_State *L, int first)
 	return v;
 }
 
-// The id the bodies that highlight a debug area or own a corona hand over. They
-// used the address of the one script object the direct command runner kept; a
-// call from Lua has the same single owner.
-static char s_cmdOwner;
+// The id an area test draws its ground indicator under: the command itself, so
+// two area tests of one thread get two markers.
 static uintptr
-CmdOwner(void)
+CmdOwner(lua_State *L)
 {
-	return (uintptr)&s_cmdOwner;
+	return ScriptCommandId(L);
 }
 
 // The entity a handle names, or a Lua error: the bodies asserted the pointer,
@@ -357,7 +355,7 @@ PlayerAroundCar(lua_State *L, eLocateMeans means, bool b3D)
 
 	bool result = inArea && LocateMeansHolds(pPlayerInfo->m_pPed, means);
 	if(debug)
-		CTheScripts::HighlightImportantArea(CmdOwner(), X - dX, Y - dY, X + dX, Y + dY,
+		CTheScripts::HighlightImportantArea(CmdOwner(L), X - dX, Y - dY, X + dX, Y + dY,
 			b3D ? Z : MAP_Z_LOW_LIMIT);
 	if(CTheScripts::DbgFlag){
 		if(b3D)
@@ -414,10 +412,10 @@ CharAroundCar(lua_State *L, eLocateMeans means, bool b3D)
 	bool result = inArea && LocateMeansHolds(pPed, means);
 	if(debug)
 #ifdef FIX_BUGS
-		CTheScripts::HighlightImportantArea(CmdOwner(), X - dX, Y - dY, X + dX, Y + dY,
+		CTheScripts::HighlightImportantArea(CmdOwner(L), X - dX, Y - dY, X + dX, Y + dY,
 			b3D ? Z : MAP_Z_LOW_LIMIT);
 #else
-		CTheScripts::HighlightImportantArea(CmdOwner(), X - dX, Y - dY, X + dX, Y + dX,
+		CTheScripts::HighlightImportantArea(CmdOwner(L), X - dX, Y - dY, X + dX, Y + dX,
 			b3D ? Z : MAP_Z_LOW_LIMIT);
 #endif
 	if(CTheScripts::DbgFlag){
@@ -826,7 +824,7 @@ static int
 l_fx_drawcorona(lua_State *L)
 {
 	CVector pos = GroundVectorArg(L, 1);
-	CCoronas::RegisterCorona(CmdOwner(), IntArg(L, 7), IntArg(L, 8), IntArg(L, 9),
+	CCoronas::RegisterCorona(CmdOwner(L), IntArg(L, 7), IntArg(L, 8), IntArg(L, 9),
 		255, pos, FloatArg(L, 4), 450.0f, IntArg(L, 5), IntArg(L, 6), 1, 0, 0, 0.0f);
 	return 0;
 }
@@ -1069,7 +1067,7 @@ PlayerInAngledBox(lua_State *L, eLocateMeans means, bool stopped, bool b3D)
 	}
 
 	if(debug)
-		CTheScripts::HighlightImportantAngledArea(CmdOwner(), infX, infY, supX, supY,
+		CTheScripts::HighlightImportantAngledArea(CmdOwner(L), infX, infY, supX, supY,
 			rotatedSupX, rotatedSupY, rotatedInfX, rotatedInfY, b3D ? (infZ + supZ) / 2 : MAP_Z_LOW_LIMIT);
 	if(CTheScripts::DbgFlag){
 		if(b3D)
@@ -1256,7 +1254,7 @@ l_player_isshootinginarea(lua_State *L)
 	float y2 = FloatArg(L, 5);
 	lua_pushboolean(L, pPed->bIsShooting && pPed->IsWithinArea(x1, y1, x2, y2));
 	if(IntArg(L, 6))
-		CTheScripts::HighlightImportantArea(CmdOwner(), x1, y1, x2, y2, MAP_Z_LOW_LIMIT);
+		CTheScripts::HighlightImportantArea(CmdOwner(L), x1, y1, x2, y2, MAP_Z_LOW_LIMIT);
 	if(CTheScripts::DbgFlag)
 		CTheScripts::DrawDebugSquare(x1, y1, x2, y2);
 	return 1;
@@ -1273,7 +1271,7 @@ l_peds_isshootinginarea(lua_State *L)
 	float y2 = FloatArg(L, 5);
 	lua_pushboolean(L, pPed->bIsShooting && pPed->IsWithinArea(x1, y1, x2, y2));
 	if(IntArg(L, 6))
-		CTheScripts::HighlightImportantArea(CmdOwner(), x1, y1, x2, y2, MAP_Z_LOW_LIMIT);
+		CTheScripts::HighlightImportantArea(CmdOwner(L), x1, y1, x2, y2, MAP_Z_LOW_LIMIT);
 	if(CTheScripts::DbgFlag)
 		CTheScripts::DrawDebugSquare(x1, y1, x2, y2);
 	return 1;

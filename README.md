@@ -225,6 +225,13 @@ one file per engine module in `scripts/core/cmd/`: `peds.lua`, `vehicles.lua`,
 by `cmd/builtin.lua` (generated), and `core/cmd.lua` turns each into a
 `cmd.NAME` call.
 
+The story missions are rewritten by hand the same way, one file per mission
+under `scripts/story/<story>/missions/`: `an_old_friend.lua` is the hotel
+block, `the_party.lua` the lawyer's first mission, each read top to bottom with
+the SCM lines it came from next to it. The converted `scm` story is kept for
+comparison and `utils/scm2lua.py` is what produces it; the goto form is not
+where a new mission is written.
+
 The manifests add up: the game's `scripts/manifest.toml` is read first, then
 each enabled mod's, in the order the mod loader applies files. A mod writes only
 the entries it adds; it does not replace the game's list.
@@ -272,14 +279,16 @@ is for the whole game. A mod's exports are dropped when the mod is reloaded.
 `require` is scoped to the source's own files: a mod only finds the files it
 brought. The game's modules are reached explicitly:
 
-    local util = mod.require("game", "core.util")
-    local lib  = mod.require("othermod", "lib")
+    local mission = mod.require("game", "mission")
+    local lib     = mod.require("othermod", "lib")
 
-`namespace` is the name other sources ask for; `directory` is the folder it
-reaches, so a mod can publish one folder and keep the rest to itself. Without a
-namespace a mod is private altogether. The game's namespace is `game` and it
-publishes the whole `scripts/` folder. A module is loaded once per file, so the
-same module reached by its own path and through a namespace is one table.
+`namespace` is the name other sources ask for; `directory` is the folder (or a
+comma separated list of folders) that name reaches, so a mod can publish one
+folder and keep the rest to itself. Without a namespace a mod is private
+altogether. The game's namespace is `game` and it publishes `core` and `story`
+only, so `test` and `types` are not reachable from a mod. A module is loaded
+once per file, so the same module reached by its own path and through a
+namespace is one table.
 
 A name is a path under `scripts/`, so an editor's Lua language server resolves
 it when its library root is `scripts/` (the game's scripts) or

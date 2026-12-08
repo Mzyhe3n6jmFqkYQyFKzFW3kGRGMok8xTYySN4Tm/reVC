@@ -24,6 +24,22 @@ AddCmdExport(lua_State *L, const char *module, const char *name, CmdExportFuncti
 	lua_pop(L, 1);
 }
 
+// The id a command's ground indicator is drawn under: the C function that
+// runs the command, one per opcode. The byte code keyed the marker by the
+// address of the command in the script, so two area tests of one script got
+// two markers instead of fighting over one.
+uint32
+ScriptCommandId(lua_State *L)
+{
+	lua_Debug ar;
+	if(L != nil && lua_getstack(L, 0, &ar) && lua_getinfo(L, "f", &ar)){
+		uint32 id = (uint32)(uintptr)lua_topointer(L, -1);
+		lua_pop(L, 1);
+		return id;
+	}
+	return 0;
+}
+
 void
 OpenCmdExports(lua_State *L)
 {

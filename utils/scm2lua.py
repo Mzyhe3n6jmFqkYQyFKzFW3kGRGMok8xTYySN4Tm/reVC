@@ -420,7 +420,7 @@ MAX_GOSUB_COPIES = 20000  # a pathological file can still be read, just not copi
 
 
 def emit_block(commands, index_of, start, end, out, name,
-               suffix="", ret_label=None, depth=0, stack=()):
+               suffix="", ret_label=None, depth=0, stack=(), section_end=None):
     """Emit commands[start:end] with the whole translation.
 
     The main body and a copied subroutine differ only in their labels (a copy
@@ -433,6 +433,9 @@ def emit_block(commands, index_of, start, end, out, name,
     made a converted script spin: the body that held the WAIT was gone, and
     the loop around it had nothing left to yield.
     """
+    if section_end is None:
+        section_end = end
+
     targets = set()
     for i in range(start, end):
         command = commands[i]
@@ -563,18 +566,45 @@ def emit_block(commands, index_of, start, end, out, name,
             if emit_block.calls >= MAX_GOSUB_COPIES:
                 out.append("-- GOSUB %d: too many copies, not copied here" % target)
                 continue
+            # A subroutine does not end at its first RETURN: the pass and fail
+            # blocks after it are reached by jumps from inside it, and a RETURN
+            # there has to come back to this call. Start at the first RETURN,
+            # then take every jump target inside the section that the copy can
+            # reach, and the block that target starts (up to its own RETURN), so
+            # the whole body is copied and every exit returns here.
             sub_end = None
-            for j in range(sub_start, len(commands)):
+            for j in range(sub_start, section_end):
                 if commands[j]["info"] and commands[j]["info"].name == "RETURN":
                     sub_end = j
                     break
             if sub_end is None:
                 out.append("-- GOSUB %d: no RETURN" % target)
                 continue
+
+            def block_end(after):
+                for j in range(after, section_end):
+                    if commands[j]["info"] and commands[j]["info"].name == "RETURN":
+                        return j
+                return section_end - 1
+
+            expanded = True
+            while expanded:
+                expanded = False
+                for j in range(sub_start, min(sub_end + 1, section_end)):
+                    entry = commands[j]
+                    if entry["info"] is None or not entry["args"]:
+                        continue
+                    if entry["opcode"] not in (GOTO, GOTO_IF_FALSE) \
+                            and entry["info"].name != "GOSUB":
+                        continue
+                    jump = index_of.get(entry["args"][0][1])
+                    if jump is not None and sub_end < jump < section_end:
+                        sub_end = max(sub_end, block_end(jump))
+                        expanded = True
             number = emit_block.calls = getattr(emit_block, "calls", 0) + 1
             out.append("goto sub_%d" % number)
             out.append("::ret_%d::" % number)
-            deferred.append((number, sub_start, sub_end, stack + (target,)))
+            deferred.append((number, sub_start, sub_end, stack + (target,), section_end))
             continue
 
         if info.name in ("TERMINATE_THIS_SCRIPT", "END_THREAD"):
@@ -691,14 +721,14 @@ def emit(commands, index_of, start, end, name, sections=None, missions=None):
     # the subroutines they call appended as they are written
     seen = set()
     while deferred:
-        number, start, finish, stack = deferred.pop(0)
+        number, start, finish, stack, section_end = deferred.pop(0)
         if number in seen:
             continue
         seen.add(number)
         out.append("")
         out.append("::sub_%d::" % number)
         emit_block(commands, index_of, start, finish + 1, out, name,
-                   "_c%d" % number, "ret_%d" % number, 1, stack)
+                   "_c%d" % number, "ret_%d" % number, 1, stack, section_end)
 
     return "\n".join(out) + "\n"
 

@@ -17,10 +17,11 @@ function cmd.SET_SPRITES_DRAW_BEFORE_FADE(on)
     rects.beforeFade(on)
 end
 
--- 363 DO_FADE: the milliseconds are playback's too, which divides by a
--- thousand the way the command did.
+-- 363 DO_FADE: the milliseconds first, then the direction, which is the order
+-- the byte code stores them in (the decompiler prints them the other way
+-- round). playback.fade takes the same two.
 function cmd.DO_FADE(ms, inOut)
-    playback.fade(ms, inOut)
+    playback.fade(ms, inOut ~= 0)
 end
 
 -- 676 SWITCH_WIDESCREEN: the two bars on or off, which is playback's own call.

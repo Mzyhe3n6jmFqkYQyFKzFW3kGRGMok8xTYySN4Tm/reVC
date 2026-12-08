@@ -70,13 +70,13 @@ VehicleAt(lua_State *L, int index)
 	return car;
 }
 
-// The id an area's ground indicator is drawn under. The byte code used the
-// address of the running script; the name of the running script is the same
-// identity here, one pointer per script while it runs.
+// The id an area's ground indicator is drawn under: the command that asked for
+// it, so two area tests of one script get two markers the way the byte code's
+// per-command address did.
 static uint32
-ScriptAreaId(void)
+ScriptAreaId(lua_State *L)
 {
-	return (uint32)(uintptr)CScriptThreads::Current();
+	return ScriptCommandId(L);
 }
 
 // GetPadState, which the opcode layer kept on the script object: the pad's new
@@ -316,7 +316,7 @@ l_player_isinarea2d(lua_State *L)
 	else
 		inside = ped->m_pMyVehicle->IsWithinArea(x1, y1, x2, y2);
 	if(debug)
-		CTheScripts::HighlightImportantArea(ScriptAreaId(), x1, y1, x2, y2, MAP_Z_LOW_LIMIT);
+		CTheScripts::HighlightImportantArea(ScriptAreaId(L), x1, y1, x2, y2, MAP_Z_LOW_LIMIT);
 	if(CTheScripts::DbgFlag)
 		CTheScripts::DrawDebugSquare(x1, y1, x2, y2);
 	lua_pushboolean(L, inside);
@@ -343,7 +343,7 @@ l_player_isinarea3d(lua_State *L)
 	else
 		inside = ped->IsWithinArea(x1, y1, z1, x2, y2, z2);
 	if(debug)
-		CTheScripts::HighlightImportantArea(ScriptAreaId(), x1, y1, x2, y2, (z1 + z2) / 2);
+		CTheScripts::HighlightImportantArea(ScriptAreaId(L), x1, y1, x2, y2, (z1 + z2) / 2);
 	if(CTheScripts::DbgFlag)
 		CTheScripts::DrawDebugCube(x1, y1, z1, x2, y2, z2);
 	lua_pushboolean(L, inside);
@@ -661,7 +661,7 @@ l_peds_isinarea2d(lua_State *L)
 	else
 		inside = ped->IsWithinArea(x1, y1, x2, y2);
 	if(debug)
-		CTheScripts::HighlightImportantArea(ScriptAreaId(), x1, y1, x2, y2, MAP_Z_LOW_LIMIT);
+		CTheScripts::HighlightImportantArea(ScriptAreaId(L), x1, y1, x2, y2, MAP_Z_LOW_LIMIT);
 	if(CTheScripts::DbgFlag)
 		CTheScripts::DrawDebugSquare(x1, y1, x2, y2);
 	lua_pushboolean(L, inside);
@@ -688,7 +688,7 @@ l_peds_isinarea3d(lua_State *L)
 	else
 		inside = ped->IsWithinArea(x1, y1, z1, x2, y2, z2);
 	if(debug)
-		CTheScripts::HighlightImportantArea(ScriptAreaId(), x1, y1, x2, y2, (z1 + z2) / 2);
+		CTheScripts::HighlightImportantArea(ScriptAreaId(L), x1, y1, x2, y2, (z1 + z2) / 2);
 	if(CTheScripts::DbgFlag)
 		CTheScripts::DrawDebugCube(x1, y1, z1, x2, y2, z2);
 	lua_pushboolean(L, inside);
@@ -1088,7 +1088,7 @@ l_vehicles_isinarea2d(lua_State *L)
 
 	bool inside = vehicle->IsWithinArea(x1, y1, x2, y2);
 	if(debug)
-		CTheScripts::HighlightImportantArea(ScriptAreaId(), x1, y1, x2, y2, MAP_Z_LOW_LIMIT);
+		CTheScripts::HighlightImportantArea(ScriptAreaId(L), x1, y1, x2, y2, MAP_Z_LOW_LIMIT);
 	if(CTheScripts::DbgFlag)
 		CTheScripts::DrawDebugSquare(x1, y1, x2, y2);
 	lua_pushboolean(L, inside);
@@ -1110,7 +1110,7 @@ l_vehicles_isinarea3d(lua_State *L)
 
 	bool inside = vehicle->IsWithinArea(x1, y1, z1, x2, y2, z2);
 	if(debug)
-		CTheScripts::HighlightImportantArea(ScriptAreaId(), x1, y1, x2, y2, (z1 + z2) / 2);
+		CTheScripts::HighlightImportantArea(ScriptAreaId(L), x1, y1, x2, y2, (z1 + z2) / 2);
 	if(CTheScripts::DbgFlag)
 		CTheScripts::DrawDebugCube(x1, y1, z1, x2, y2, z2);
 	lua_pushboolean(L, inside);
@@ -1474,10 +1474,10 @@ LocateAnswer(int kind, bool inCar, bool inside)
 // caller asked for it) and the debugger's own square or cube. The body drew the
 // indicator under the script's address; ScriptAreaId is that identity here.
 static void
-LocateDraw(CVector centre, float dX, float dY, float dZ, bool b3D, bool debug)
+LocateDraw(lua_State *L, CVector centre, float dX, float dY, float dZ, bool b3D, bool debug)
 {
 	if(debug)
-		CTheScripts::HighlightImportantArea(ScriptAreaId(),
+		CTheScripts::HighlightImportantArea(ScriptAreaId(L),
 			centre.x - dX, centre.y - dY, centre.x + dX, centre.y + dY,
 			b3D ? centre.z : MAP_Z_LOW_LIMIT);
 	if(CTheScripts::DbgFlag){
@@ -1491,7 +1491,7 @@ LocateDraw(CVector centre, float dX, float dY, float dZ, bool b3D, bool debug)
 }
 
 static bool
-LocateAround(bool b3D, int kind, bool wantStopped, bool subjectStopped,
+LocateAround(lua_State *L, bool b3D, int kind, bool wantStopped, bool subjectStopped,
              CVector pos, bool inCar, CVector centre, float dX, float dY, float dZ,
              bool debug)
 {
@@ -1501,7 +1501,7 @@ LocateAround(bool b3D, int kind, bool wantStopped, bool subjectStopped,
 		         centre.y - dY <= pos.y && centre.y + dY >= pos.y;
 	if(inside && b3D)
 		inside = centre.z - dZ <= pos.z && centre.z + dZ >= pos.z;
-	LocateDraw(centre, dX, dY, dZ, b3D, debug);
+	LocateDraw(L, centre, dX, dY, dZ, b3D, debug);
 	return LocateAnswer(kind, inCar, inside);
 }
 
@@ -1512,7 +1512,7 @@ l_player_locateanymeans2d(lua_State *L)
 	CPlayerInfo *info = &CWorld::Players[(int32)luaL_checkinteger(L, 1)];
 	CVector centre; float dX, dY, dZ; bool debug;
 	ReadBox(L, 2, false, &centre, &dX, &dY, &dZ, &debug);
-	lua_pushboolean(L, LocateAround(false, LOCATE_ANY, false, true, info->GetPos(),
+	lua_pushboolean(L, LocateAround(L, false, LOCATE_ANY, false, true, info->GetPos(),
 	                                info->m_pPed->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }
@@ -1524,7 +1524,7 @@ l_player_locateonfoot2d(lua_State *L)
 	CPlayerInfo *info = &CWorld::Players[(int32)luaL_checkinteger(L, 1)];
 	CVector centre; float dX, dY, dZ; bool debug;
 	ReadBox(L, 2, false, &centre, &dX, &dY, &dZ, &debug);
-	lua_pushboolean(L, LocateAround(false, LOCATE_ON_FOOT, false, true, info->GetPos(),
+	lua_pushboolean(L, LocateAround(L, false, LOCATE_ON_FOOT, false, true, info->GetPos(),
 	                                info->m_pPed->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }
@@ -1536,7 +1536,7 @@ l_player_locateincar2d(lua_State *L)
 	CPlayerInfo *info = &CWorld::Players[(int32)luaL_checkinteger(L, 1)];
 	CVector centre; float dX, dY, dZ; bool debug;
 	ReadBox(L, 2, false, &centre, &dX, &dY, &dZ, &debug);
-	lua_pushboolean(L, LocateAround(false, LOCATE_IN_CAR, false, true, info->GetPos(),
+	lua_pushboolean(L, LocateAround(L, false, LOCATE_IN_CAR, false, true, info->GetPos(),
 	                                info->m_pPed->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }
@@ -1548,7 +1548,7 @@ l_player_locatestoppedanymeans2d(lua_State *L)
 	CPlayerInfo *info = &CWorld::Players[(int32)luaL_checkinteger(L, 1)];
 	CVector centre; float dX, dY, dZ; bool debug;
 	ReadBox(L, 2, false, &centre, &dX, &dY, &dZ, &debug);
-	lua_pushboolean(L, LocateAround(false, LOCATE_ANY, true, CTheScripts::IsPlayerStopped(info),
+	lua_pushboolean(L, LocateAround(L, false, LOCATE_ANY, true, CTheScripts::IsPlayerStopped(info),
 	                                info->GetPos(), info->m_pPed->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }
@@ -1560,7 +1560,7 @@ l_player_locatestoppedonfoot2d(lua_State *L)
 	CPlayerInfo *info = &CWorld::Players[(int32)luaL_checkinteger(L, 1)];
 	CVector centre; float dX, dY, dZ; bool debug;
 	ReadBox(L, 2, false, &centre, &dX, &dY, &dZ, &debug);
-	lua_pushboolean(L, LocateAround(false, LOCATE_ON_FOOT, true, CTheScripts::IsPlayerStopped(info),
+	lua_pushboolean(L, LocateAround(L, false, LOCATE_ON_FOOT, true, CTheScripts::IsPlayerStopped(info),
 	                                info->GetPos(), info->m_pPed->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }
@@ -1572,7 +1572,7 @@ l_player_locatestoppedincar2d(lua_State *L)
 	CPlayerInfo *info = &CWorld::Players[(int32)luaL_checkinteger(L, 1)];
 	CVector centre; float dX, dY, dZ; bool debug;
 	ReadBox(L, 2, false, &centre, &dX, &dY, &dZ, &debug);
-	lua_pushboolean(L, LocateAround(false, LOCATE_IN_CAR, true, CTheScripts::IsPlayerStopped(info),
+	lua_pushboolean(L, LocateAround(L, false, LOCATE_IN_CAR, true, CTheScripts::IsPlayerStopped(info),
 	                                info->GetPos(), info->m_pPed->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }
@@ -1587,7 +1587,7 @@ l_player_locateanymeanschar2d(lua_State *L)
 	CVector centre = target->bInVehicle ? target->m_pMyVehicle->GetPosition() : target->GetPosition();
 	float dX, dY, dZ; bool debug;
 	ReadExtents(L, 3, false, &dX, &dY, &dZ, &debug);
-	lua_pushboolean(L, LocateAround(false, LOCATE_ANY, false, true, info->GetPos(),
+	lua_pushboolean(L, LocateAround(L, false, LOCATE_ANY, false, true, info->GetPos(),
 	                                info->m_pPed->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }
@@ -1601,7 +1601,7 @@ l_player_locateonfootchar2d(lua_State *L)
 	CVector centre = target->bInVehicle ? target->m_pMyVehicle->GetPosition() : target->GetPosition();
 	float dX, dY, dZ; bool debug;
 	ReadExtents(L, 3, false, &dX, &dY, &dZ, &debug);
-	lua_pushboolean(L, LocateAround(false, LOCATE_ON_FOOT, false, true, info->GetPos(),
+	lua_pushboolean(L, LocateAround(L, false, LOCATE_ON_FOOT, false, true, info->GetPos(),
 	                                info->m_pPed->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }
@@ -1615,7 +1615,7 @@ l_player_locateincarchar2d(lua_State *L)
 	CVector centre = target->bInVehicle ? target->m_pMyVehicle->GetPosition() : target->GetPosition();
 	float dX, dY, dZ; bool debug;
 	ReadExtents(L, 3, false, &dX, &dY, &dZ, &debug);
-	lua_pushboolean(L, LocateAround(false, LOCATE_IN_CAR, false, true, info->GetPos(),
+	lua_pushboolean(L, LocateAround(L, false, LOCATE_IN_CAR, false, true, info->GetPos(),
 	                                info->m_pPed->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }
@@ -1628,7 +1628,7 @@ l_peds_locateanymeans2d(lua_State *L)
 	CVector centre; float dX, dY, dZ; bool debug;
 	ReadBox(L, 2, false, &centre, &dX, &dY, &dZ, &debug);
 	CVector pos = ped->InVehicle() ? ped->m_pMyVehicle->GetPosition() : ped->GetPosition();
-	lua_pushboolean(L, LocateAround(false, LOCATE_ANY, false, true, pos,
+	lua_pushboolean(L, LocateAround(L, false, LOCATE_ANY, false, true, pos,
 	                                ped->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }
@@ -1641,7 +1641,7 @@ l_peds_locateonfoot2d(lua_State *L)
 	CVector centre; float dX, dY, dZ; bool debug;
 	ReadBox(L, 2, false, &centre, &dX, &dY, &dZ, &debug);
 	CVector pos = ped->InVehicle() ? ped->m_pMyVehicle->GetPosition() : ped->GetPosition();
-	lua_pushboolean(L, LocateAround(false, LOCATE_ON_FOOT, false, true, pos,
+	lua_pushboolean(L, LocateAround(L, false, LOCATE_ON_FOOT, false, true, pos,
 	                                ped->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }
@@ -1654,7 +1654,7 @@ l_peds_locateincar2d(lua_State *L)
 	CVector centre; float dX, dY, dZ; bool debug;
 	ReadBox(L, 2, false, &centre, &dX, &dY, &dZ, &debug);
 	CVector pos = ped->InVehicle() ? ped->m_pMyVehicle->GetPosition() : ped->GetPosition();
-	lua_pushboolean(L, LocateAround(false, LOCATE_IN_CAR, false, true, pos,
+	lua_pushboolean(L, LocateAround(L, false, LOCATE_IN_CAR, false, true, pos,
 	                                ped->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }
@@ -1667,7 +1667,7 @@ l_peds_locatestoppedanymeans2d(lua_State *L)
 	CVector centre; float dX, dY, dZ; bool debug;
 	ReadBox(L, 2, false, &centre, &dX, &dY, &dZ, &debug);
 	CVector pos = ped->InVehicle() ? ped->m_pMyVehicle->GetPosition() : ped->GetPosition();
-	lua_pushboolean(L, LocateAround(false, LOCATE_ANY, true, CTheScripts::IsPedStopped(ped), pos,
+	lua_pushboolean(L, LocateAround(L, false, LOCATE_ANY, true, CTheScripts::IsPedStopped(ped), pos,
 	                                ped->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }
@@ -1680,7 +1680,7 @@ l_peds_locatestoppedonfoot2d(lua_State *L)
 	CVector centre; float dX, dY, dZ; bool debug;
 	ReadBox(L, 2, false, &centre, &dX, &dY, &dZ, &debug);
 	CVector pos = ped->InVehicle() ? ped->m_pMyVehicle->GetPosition() : ped->GetPosition();
-	lua_pushboolean(L, LocateAround(false, LOCATE_ON_FOOT, true, CTheScripts::IsPedStopped(ped), pos,
+	lua_pushboolean(L, LocateAround(L, false, LOCATE_ON_FOOT, true, CTheScripts::IsPedStopped(ped), pos,
 	                                ped->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }
@@ -1693,7 +1693,7 @@ l_peds_locatestoppedincar2d(lua_State *L)
 	CVector centre; float dX, dY, dZ; bool debug;
 	ReadBox(L, 2, false, &centre, &dX, &dY, &dZ, &debug);
 	CVector pos = ped->InVehicle() ? ped->m_pMyVehicle->GetPosition() : ped->GetPosition();
-	lua_pushboolean(L, LocateAround(false, LOCATE_IN_CAR, true, CTheScripts::IsPedStopped(ped), pos,
+	lua_pushboolean(L, LocateAround(L, false, LOCATE_IN_CAR, true, CTheScripts::IsPedStopped(ped), pos,
 	                                ped->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }
@@ -1708,7 +1708,7 @@ l_peds_locatecharanymeanschar2d(lua_State *L)
 	float dX, dY, dZ; bool debug;
 	ReadExtents(L, 3, false, &dX, &dY, &dZ, &debug);
 	CVector pos = ped->bInVehicle ? ped->m_pMyVehicle->GetPosition() : ped->GetPosition();
-	lua_pushboolean(L, LocateAround(false, LOCATE_ANY, false, true, pos,
+	lua_pushboolean(L, LocateAround(L, false, LOCATE_ANY, false, true, pos,
 	                                ped->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }
@@ -1723,7 +1723,7 @@ l_peds_locatecharonfootchar2d(lua_State *L)
 	float dX, dY, dZ; bool debug;
 	ReadExtents(L, 3, false, &dX, &dY, &dZ, &debug);
 	CVector pos = ped->bInVehicle ? ped->m_pMyVehicle->GetPosition() : ped->GetPosition();
-	lua_pushboolean(L, LocateAround(false, LOCATE_ON_FOOT, false, true, pos,
+	lua_pushboolean(L, LocateAround(L, false, LOCATE_ON_FOOT, false, true, pos,
 	                                ped->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }
@@ -1738,7 +1738,7 @@ l_peds_locatecharincarchar2d(lua_State *L)
 	float dX, dY, dZ; bool debug;
 	ReadExtents(L, 3, false, &dX, &dY, &dZ, &debug);
 	CVector pos = ped->bInVehicle ? ped->m_pMyVehicle->GetPosition() : ped->GetPosition();
-	lua_pushboolean(L, LocateAround(false, LOCATE_IN_CAR, false, true, pos,
+	lua_pushboolean(L, LocateAround(L, false, LOCATE_IN_CAR, false, true, pos,
 	                                ped->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }
@@ -1750,7 +1750,7 @@ l_player_locateanymeans3d(lua_State *L)
 	CPlayerInfo *info = &CWorld::Players[(int32)luaL_checkinteger(L, 1)];
 	CVector centre; float dX, dY, dZ; bool debug;
 	ReadBox(L, 2, true, &centre, &dX, &dY, &dZ, &debug);
-	lua_pushboolean(L, LocateAround(true, LOCATE_ANY, false, true, info->GetPos(),
+	lua_pushboolean(L, LocateAround(L, true, LOCATE_ANY, false, true, info->GetPos(),
 	                                info->m_pPed->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }
@@ -1762,7 +1762,7 @@ l_player_locateonfoot3d(lua_State *L)
 	CPlayerInfo *info = &CWorld::Players[(int32)luaL_checkinteger(L, 1)];
 	CVector centre; float dX, dY, dZ; bool debug;
 	ReadBox(L, 2, true, &centre, &dX, &dY, &dZ, &debug);
-	lua_pushboolean(L, LocateAround(true, LOCATE_ON_FOOT, false, true, info->GetPos(),
+	lua_pushboolean(L, LocateAround(L, true, LOCATE_ON_FOOT, false, true, info->GetPos(),
 	                                info->m_pPed->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }
@@ -1774,7 +1774,7 @@ l_player_locateincar3d(lua_State *L)
 	CPlayerInfo *info = &CWorld::Players[(int32)luaL_checkinteger(L, 1)];
 	CVector centre; float dX, dY, dZ; bool debug;
 	ReadBox(L, 2, true, &centre, &dX, &dY, &dZ, &debug);
-	lua_pushboolean(L, LocateAround(true, LOCATE_IN_CAR, false, true, info->GetPos(),
+	lua_pushboolean(L, LocateAround(L, true, LOCATE_IN_CAR, false, true, info->GetPos(),
 	                                info->m_pPed->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }
@@ -1786,7 +1786,7 @@ l_player_locatestoppedanymeans3d(lua_State *L)
 	CPlayerInfo *info = &CWorld::Players[(int32)luaL_checkinteger(L, 1)];
 	CVector centre; float dX, dY, dZ; bool debug;
 	ReadBox(L, 2, true, &centre, &dX, &dY, &dZ, &debug);
-	lua_pushboolean(L, LocateAround(true, LOCATE_ANY, true, CTheScripts::IsPlayerStopped(info),
+	lua_pushboolean(L, LocateAround(L, true, LOCATE_ANY, true, CTheScripts::IsPlayerStopped(info),
 	                                info->GetPos(), info->m_pPed->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }
@@ -1798,7 +1798,7 @@ l_player_locatestoppedonfoot3d(lua_State *L)
 	CPlayerInfo *info = &CWorld::Players[(int32)luaL_checkinteger(L, 1)];
 	CVector centre; float dX, dY, dZ; bool debug;
 	ReadBox(L, 2, true, &centre, &dX, &dY, &dZ, &debug);
-	lua_pushboolean(L, LocateAround(true, LOCATE_ON_FOOT, true, CTheScripts::IsPlayerStopped(info),
+	lua_pushboolean(L, LocateAround(L, true, LOCATE_ON_FOOT, true, CTheScripts::IsPlayerStopped(info),
 	                                info->GetPos(), info->m_pPed->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }
@@ -1810,7 +1810,7 @@ l_player_locatestoppedincar3d(lua_State *L)
 	CPlayerInfo *info = &CWorld::Players[(int32)luaL_checkinteger(L, 1)];
 	CVector centre; float dX, dY, dZ; bool debug;
 	ReadBox(L, 2, true, &centre, &dX, &dY, &dZ, &debug);
-	lua_pushboolean(L, LocateAround(true, LOCATE_IN_CAR, true, CTheScripts::IsPlayerStopped(info),
+	lua_pushboolean(L, LocateAround(L, true, LOCATE_IN_CAR, true, CTheScripts::IsPlayerStopped(info),
 	                                info->GetPos(), info->m_pPed->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }
@@ -1824,7 +1824,7 @@ l_player_locateanymeanschar3d(lua_State *L)
 	CVector centre = target->bInVehicle ? target->m_pMyVehicle->GetPosition() : target->GetPosition();
 	float dX, dY, dZ; bool debug;
 	ReadExtents(L, 3, true, &dX, &dY, &dZ, &debug);
-	lua_pushboolean(L, LocateAround(true, LOCATE_ANY, false, true, info->GetPos(),
+	lua_pushboolean(L, LocateAround(L, true, LOCATE_ANY, false, true, info->GetPos(),
 	                                info->m_pPed->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }
@@ -1838,7 +1838,7 @@ l_player_locateonfootchar3d(lua_State *L)
 	CVector centre = target->bInVehicle ? target->m_pMyVehicle->GetPosition() : target->GetPosition();
 	float dX, dY, dZ; bool debug;
 	ReadExtents(L, 3, true, &dX, &dY, &dZ, &debug);
-	lua_pushboolean(L, LocateAround(true, LOCATE_ON_FOOT, false, true, info->GetPos(),
+	lua_pushboolean(L, LocateAround(L, true, LOCATE_ON_FOOT, false, true, info->GetPos(),
 	                                info->m_pPed->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }
@@ -1852,7 +1852,7 @@ l_player_locateincarchar3d(lua_State *L)
 	CVector centre = target->bInVehicle ? target->m_pMyVehicle->GetPosition() : target->GetPosition();
 	float dX, dY, dZ; bool debug;
 	ReadExtents(L, 3, true, &dX, &dY, &dZ, &debug);
-	lua_pushboolean(L, LocateAround(true, LOCATE_IN_CAR, false, true, info->GetPos(),
+	lua_pushboolean(L, LocateAround(L, true, LOCATE_IN_CAR, false, true, info->GetPos(),
 	                                info->m_pPed->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }
@@ -1865,7 +1865,7 @@ l_peds_locateanymeans3d(lua_State *L)
 	CVector centre; float dX, dY, dZ; bool debug;
 	ReadBox(L, 2, true, &centre, &dX, &dY, &dZ, &debug);
 	CVector pos = ped->InVehicle() ? ped->m_pMyVehicle->GetPosition() : ped->GetPosition();
-	lua_pushboolean(L, LocateAround(true, LOCATE_ANY, false, true, pos,
+	lua_pushboolean(L, LocateAround(L, true, LOCATE_ANY, false, true, pos,
 	                                ped->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }
@@ -1878,7 +1878,7 @@ l_peds_locateonfoot3d(lua_State *L)
 	CVector centre; float dX, dY, dZ; bool debug;
 	ReadBox(L, 2, true, &centre, &dX, &dY, &dZ, &debug);
 	CVector pos = ped->InVehicle() ? ped->m_pMyVehicle->GetPosition() : ped->GetPosition();
-	lua_pushboolean(L, LocateAround(true, LOCATE_ON_FOOT, false, true, pos,
+	lua_pushboolean(L, LocateAround(L, true, LOCATE_ON_FOOT, false, true, pos,
 	                                ped->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }
@@ -1891,7 +1891,7 @@ l_peds_locateincar3d(lua_State *L)
 	CVector centre; float dX, dY, dZ; bool debug;
 	ReadBox(L, 2, true, &centre, &dX, &dY, &dZ, &debug);
 	CVector pos = ped->InVehicle() ? ped->m_pMyVehicle->GetPosition() : ped->GetPosition();
-	lua_pushboolean(L, LocateAround(true, LOCATE_IN_CAR, false, true, pos,
+	lua_pushboolean(L, LocateAround(L, true, LOCATE_IN_CAR, false, true, pos,
 	                                ped->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }
@@ -1904,7 +1904,7 @@ l_peds_locatestoppedanymeans3d(lua_State *L)
 	CVector centre; float dX, dY, dZ; bool debug;
 	ReadBox(L, 2, true, &centre, &dX, &dY, &dZ, &debug);
 	CVector pos = ped->InVehicle() ? ped->m_pMyVehicle->GetPosition() : ped->GetPosition();
-	lua_pushboolean(L, LocateAround(true, LOCATE_ANY, true, CTheScripts::IsPedStopped(ped), pos,
+	lua_pushboolean(L, LocateAround(L, true, LOCATE_ANY, true, CTheScripts::IsPedStopped(ped), pos,
 	                                ped->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }
@@ -1917,7 +1917,7 @@ l_peds_locatestoppedonfoot3d(lua_State *L)
 	CVector centre; float dX, dY, dZ; bool debug;
 	ReadBox(L, 2, true, &centre, &dX, &dY, &dZ, &debug);
 	CVector pos = ped->InVehicle() ? ped->m_pMyVehicle->GetPosition() : ped->GetPosition();
-	lua_pushboolean(L, LocateAround(true, LOCATE_ON_FOOT, true, CTheScripts::IsPedStopped(ped), pos,
+	lua_pushboolean(L, LocateAround(L, true, LOCATE_ON_FOOT, true, CTheScripts::IsPedStopped(ped), pos,
 	                                ped->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }
@@ -1930,7 +1930,7 @@ l_peds_locatestoppedincar3d(lua_State *L)
 	CVector centre; float dX, dY, dZ; bool debug;
 	ReadBox(L, 2, true, &centre, &dX, &dY, &dZ, &debug);
 	CVector pos = ped->InVehicle() ? ped->m_pMyVehicle->GetPosition() : ped->GetPosition();
-	lua_pushboolean(L, LocateAround(true, LOCATE_IN_CAR, true, CTheScripts::IsPedStopped(ped), pos,
+	lua_pushboolean(L, LocateAround(L, true, LOCATE_IN_CAR, true, CTheScripts::IsPedStopped(ped), pos,
 	                                ped->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }
@@ -1945,7 +1945,7 @@ l_peds_locatecharanymeanschar3d(lua_State *L)
 	float dX, dY, dZ; bool debug;
 	ReadExtents(L, 3, true, &dX, &dY, &dZ, &debug);
 	CVector pos = ped->bInVehicle ? ped->m_pMyVehicle->GetPosition() : ped->GetPosition();
-	lua_pushboolean(L, LocateAround(true, LOCATE_ANY, false, true, pos,
+	lua_pushboolean(L, LocateAround(L, true, LOCATE_ANY, false, true, pos,
 	                                ped->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }
@@ -1960,7 +1960,7 @@ l_peds_locatecharonfootchar3d(lua_State *L)
 	float dX, dY, dZ; bool debug;
 	ReadExtents(L, 3, true, &dX, &dY, &dZ, &debug);
 	CVector pos = ped->bInVehicle ? ped->m_pMyVehicle->GetPosition() : ped->GetPosition();
-	lua_pushboolean(L, LocateAround(true, LOCATE_ON_FOOT, false, true, pos,
+	lua_pushboolean(L, LocateAround(L, true, LOCATE_ON_FOOT, false, true, pos,
 	                                ped->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }
@@ -1975,7 +1975,7 @@ l_peds_locatecharincarchar3d(lua_State *L)
 	float dX, dY, dZ; bool debug;
 	ReadExtents(L, 3, true, &dX, &dY, &dZ, &debug);
 	CVector pos = ped->bInVehicle ? ped->m_pMyVehicle->GetPosition() : ped->GetPosition();
-	lua_pushboolean(L, LocateAround(true, LOCATE_IN_CAR, false, true, pos,
+	lua_pushboolean(L, LocateAround(L, true, LOCATE_IN_CAR, false, true, pos,
 	                                ped->bInVehicle, centre, dX, dY, dZ, debug));
 	return 1;
 }

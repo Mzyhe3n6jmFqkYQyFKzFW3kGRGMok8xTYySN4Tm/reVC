@@ -144,14 +144,12 @@ PlayerPedAt(lua_State *L, int index)
 	return ped;
 }
 
-// The id the bodies that highlight a debug area or own a corona hand over. They
-// used the address of the one script object the direct command runner kept; a
-// call from Lua has the same single owner.
-static char s_cmdOwner;
+// The id an area test draws its ground indicator under: the command itself, so
+// two area tests of one thread get two markers.
 static uintptr
-CmdOwner(void)
+CmdOwner(lua_State *L)
 {
-	return (uintptr)&s_cmdOwner;
+	return ScriptCommandId(L);
 }
 
 // 1209 GET_CHAR_WEAPON_IN_SLOT: the weapon in one of his slots, its total ammo
@@ -465,7 +463,7 @@ l_weapons_drawweaponshopcorona(lua_State *L)
 
 	if(pos.z <= MAP_Z_LOW_LIMIT)
 		pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
-	CCoronas::RegisterCorona((uint32)CmdOwner(), red, green, blue, 255, pos, size,
+	CCoronas::RegisterCorona((uint32)CmdOwner(L), red, green, blue, 255, pos, size,
 		150.0f, picture, flare, 1, 0, 0, 0.0f, false, 0.2f);
 	return 0;
 }
@@ -616,7 +614,7 @@ l_objects_locate2d(lua_State *L)
 	              y - dY <= pos.y && y + dY >= pos.y;
 	lua_pushboolean(L, result);
 	if(debugArea)
-		CTheScripts::HighlightImportantArea(CmdOwner(), x - dX, y - dY, x + dX, y + dY, MAP_Z_LOW_LIMIT);
+		CTheScripts::HighlightImportantArea(CmdOwner(L), x - dX, y - dY, x + dX, y + dY, MAP_Z_LOW_LIMIT);
 	if(CTheScripts::DbgFlag)
 		CTheScripts::DrawDebugSquare(x - dX, y - dY, x + dX, y + dY);
 	return 1;
@@ -639,7 +637,7 @@ l_objects_locate3d(lua_State *L)
 	              z - dZ <= pos.z && z + dZ >= pos.z;
 	lua_pushboolean(L, result);
 	if(debugArea)
-		CTheScripts::HighlightImportantArea(CmdOwner(), x - dX, y - dY, x + dX, y + dY, z);
+		CTheScripts::HighlightImportantArea(CmdOwner(L), x - dX, y - dY, x + dX, y + dY, z);
 	if(CTheScripts::DbgFlag)
 		CTheScripts::DrawDebugCube(x - dX, y - dY, z - dZ, x + dX, y + dY, z + dZ);
 	return 1;
@@ -674,7 +672,7 @@ l_objects_isinarea2d(lua_State *L)
 	              infY <= pos.y && supY >= pos.y;
 	lua_pushboolean(L, result);
 	if(debugArea)
-		CTheScripts::HighlightImportantArea(CmdOwner(), infX, infY, supX, supY, MAP_Z_LOW_LIMIT);
+		CTheScripts::HighlightImportantArea(CmdOwner(L), infX, infY, supX, supY, MAP_Z_LOW_LIMIT);
 	if(CTheScripts::DbgFlag)
 		CTheScripts::DrawDebugSquare(infX, infY, supX, supY);
 	return 1;
@@ -701,7 +699,7 @@ l_objects_isinarea3d(lua_State *L)
 	              infZ <= pos.z && supZ >= pos.z;
 	lua_pushboolean(L, result);
 	if(debugArea)
-		CTheScripts::HighlightImportantArea(CmdOwner(), infX, infY, supX, supY, (infZ + supZ) / 2);
+		CTheScripts::HighlightImportantArea(CmdOwner(L), infX, infY, supX, supY, (infZ + supZ) / 2);
 	if(CTheScripts::DbgFlag)
 		CTheScripts::DrawDebugCube(infX, infY, infZ, supX, supY, supZ);
 	return 1;
@@ -2379,7 +2377,7 @@ l_vehicles_isinangledarea2d(lua_State *L)
 		0.0f, 0.0f, &rotatedSupX, &rotatedSupY, &rotatedInfX, &rotatedInfY);
 	lua_pushboolean(L, result);
 	if(debugArea)
-		CTheScripts::HighlightImportantAngledArea(CmdOwner(), infX, infY, supX, supY,
+		CTheScripts::HighlightImportantAngledArea(CmdOwner(L), infX, infY, supX, supY,
 			rotatedSupX, rotatedSupY, rotatedInfX, rotatedInfY, MAP_Z_LOW_LIMIT);
 	if(CTheScripts::DbgFlag)
 		CTheScripts::DrawDebugAngledSquare(infX, infY, supX, supY,
@@ -2408,7 +2406,7 @@ l_vehicles_isinangledarea3d(lua_State *L)
 		infZ, supZ, &rotatedSupX, &rotatedSupY, &rotatedInfX, &rotatedInfY);
 	lua_pushboolean(L, result);
 	if(debugArea)
-		CTheScripts::HighlightImportantAngledArea(CmdOwner(), infX, infY, supX, supY,
+		CTheScripts::HighlightImportantAngledArea(CmdOwner(L), infX, infY, supX, supY,
 			rotatedSupX, rotatedSupY, rotatedInfX, rotatedInfY, (infZ + supZ) / 2);
 	if(CTheScripts::DbgFlag)
 		CTheScripts::DrawDebugAngledCube(infX, infY, infZ, supX, supY, supZ,

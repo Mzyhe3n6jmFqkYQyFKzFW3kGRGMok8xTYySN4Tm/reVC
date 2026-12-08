@@ -28,4 +28,8 @@ void OpenCmdExports6(lua_State *L);     // opcodes 1400..1499
 
 void OpenCmdExports(lua_State *L);
 
+// The id a command's ground indicator is drawn under: the C function that
+// runs the command, one per opcode.
+uint32 ScriptCommandId(lua_State *L);
+
 #endif

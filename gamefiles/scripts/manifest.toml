@@ -1,32 +1,20 @@
 # The game's own scripts are a source like a mod's. `namespace` is what another
-# source asks for them with: mod.require("game", "core.util"). `directory` is
-# left out, so the whole scripts folder is reachable that way; a mod names a
-# folder of its own to publish only part of its scripts.
+# source asks for them with: mod.require("game", "mission"). `directory` is what
+# that name reaches: only core and story are published, so test and types stay
+# the game's own. More than one folder is a comma separated list, read in order.
 namespace = "game"
-
-[[script]]
-name  = "demo"
-path  = "system/demo"
-kind  = "system"
-order = 10
+directory = "core, story"
 
 # The converted main.scm is the campaign: Utils/scm2lua.py --sections -o
 # scripts/missions writes main.lua and every script it starts (the missions in
-# the table and the threads the main block starts by offset).
+# the table and the threads the main block starts by offset). It is the goto
+# form the hand-written missions replace, kept for comparison.
 [[script]]
 name  = "scm"
 title = "Main story (converted main.scm)"
 path  = "missions/main.lua"
 kind  = "story"
 order = 20
-
-# A small hand-written story, kept as an example of the state-machine form.
-[[script]]
-name  = "main"
-title = "Demo story"
-path  = "story/demo"
-kind  = "story"
-order = 30
 
 # The hand-written Vice City campaign: main.scm's contact points and missions
 # written in Lua, starting with the hotel. core/campaign.lua keeps it in step.

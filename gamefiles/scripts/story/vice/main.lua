@@ -17,6 +17,7 @@
 
 local campaign = require("core.campaign")
 local an_old_friend = require("story.vice.missions.an_old_friend")
+local the_party = require("story.vice.missions.the_party")
 
 local vice = campaign.new("vice")
 
@@ -62,18 +63,22 @@ vice:mission{
 -- makes the lawyer mission the one on offer, and the story keeps the 'LAW1'
 -- watcher thread for its point the way it kept 'HOT' for the hotel's.
 --
--- The mission itself is not written in Lua yet, so there is no `start` and no
--- point on the map: core/campaign.lua only puts up a point it can run something
--- from. Its block prints big 'LAW_1' 15000 ms 2 and then runs the mission.
+-- The mission itself is hand-written in Lua now: story/vice/missions/the_party.lua
+-- is the :LAWYER1 block, from the office cutscene to the drop-off at the club.
+-- `intro` is the print_big the 'LAW1' watcher did before it launched the
+-- mission (:LAW1_35), and the story's watcher starts the body from the point
+-- above.
 vice:mission{
     id = "LAWYER1",                          -- script_name 'LAWYER1'
     requires = "HOTEL",                      -- $222 = 1
     watch = "LAW1",                          -- script_name 'LAW1'
+    intro = "LAW_1",                         -- print_big 'LAW_1' 15000 ms 2
     contact = {
         x = 119.2, y = -826.9, z = 9.7,      -- $456 $457 $458
         radius = { 1.2, 1.2, 2.0 },          -- radius 1.2 1.2 2.0
         icon = 9,                            -- $417
     },
+    start = the_party.start,
 }
 
 -- main.scm's main block opens with the world itself: the player is put at the

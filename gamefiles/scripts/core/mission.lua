@@ -5,6 +5,7 @@
 ---@field thread thread
 ---@field blipHandle integer|nil
 ---@field didPass boolean
+---@field silentPass boolean a pass with no screen, see ctx:finished
 
 ---@class missionDef
 ---@field id string stable name, what a save holds
@@ -36,6 +37,16 @@
 --       end,
 --   }
 --
+-- A mission may also end with nothing to show for it, which main.scm does
+-- wherever a block only turns a flag over. That is the silent finish:
+--
+--   m:finished()    -- passed, no tune, no text, no money
+--
+-- The save keeps it as completed, the same as a pass, so the story offers what
+-- comes next; what is missing is the tune, the M_PASS screen, the
+-- REGISTER_MISSION_PASSED call and the money. The intro is one of these: it is
+-- a cutscene, and the original ends it on the last frame of it.
+--
 -- What the runner does around the body, which a converted script did with
 -- opcodes and a loop:
 --
@@ -44,7 +55,12 @@
 --   * every wait re-checks the fail conditions, so a dead player fails the
 --     mission without every mission writing that check;
 --   * a pass pays, plays the tune, shows the passed screen and finishes; a
---     failure shows the failed screen and finishes the same way;
+--     silent finish records the pass and finishes the same way with none of
+--     that; a failure shows the failed screen and finishes the same way;
+--   * after the mission's own cleanup the world is put back whatever happened
+--     to the body, so a mission that leaves the letterbox up or the player
+--     frozen cannot strand the player; the restore clears prints too, so it
+--     runs before the screen that pass or failure puts up;
 --   * MISSION_HAS_FINISHED runs in this one place, so the entities go.
 --
 -- The block is a coroutine, so anything that waits (dialogue.line, m:waitUntil,
@@ -175,7 +191,7 @@ function ctx:playerInArea(x, y, z, radius)
     return dx * dx + dy * dy + dz * dz <= radius * radius
 end
 
---- Ends the mission as passed: pays, and shows the passed screen.
+--- Ends the mission as passed: pays, and shows the passed screen and the tune.
 function ctx:passed()
     local def = self.def
     self:clearBlip()
@@ -188,8 +204,40 @@ function ctx:passed()
     end
 end
 
---- Runs a mission: the body runs to the end (or to a failure), then the pass
---- or fail screen, then the mission's entities are handed back.
+--- Ends the mission as passed with nothing to announce: the pass is the save's
+--- business alone.
+---
+--- The runner records it as completed and offers whatever required it, but it
+--- plays no tune, prints no text and pays nothing, which is what the original
+--- does where a block is only a cutscene or a flag. A mission that has
+--- something to celebrate wants ctx:passed instead.
+function ctx:finished()
+    self:clearBlip()
+    self.didPass = true
+    self.silentPass = true
+end
+
+-- The world after a mission, whatever became of it: no letterbox, control back
+-- with the player, and nothing the mission said left on screen. The engine's
+-- own MISSION_HAS_FINISHED undoes some of this, but only what a mission thread
+-- did, and a Lua mission is not one; a body that leaves the letterbox up or the
+-- player frozen would otherwise strand the player with no way back. Every call
+-- here sets a value rather than toggling one, so running it under a body that
+-- already restored the same things costs nothing.
+local function restoreWorld()
+    cmd.SWITCH_WIDESCREEN(0)
+    -- A mission run from the console at the frontend has no player to give
+    -- control back to, and the call would dereference nil.
+    if game.player() ~= nil then
+        cmd.SET_PLAYER_CONTROL(0, 1)
+    end
+    cmd.CLEAR_PRINTS()
+    cmd.CLEAR_HELP()
+end
+
+--- Runs a mission: the body runs to the end (or to a failure), its cleanup and
+--- the world restore follow, then the pass or fail screen, then the mission's
+--- entities are handed back.
 ---@param def missionDef
 function mission.run(def)
     -- One mission at a time. A converted mission is a mission thread the same
@@ -209,6 +257,7 @@ function mission.run(def)
         thread = coroutine.running(),
         blipHandle = nil,
         didPass = false,
+        silentPass = false,
     }, ctx)
 
     current = ctx
@@ -224,7 +273,29 @@ function mission.run(def)
     local ok, err = pcall(def.body, ctx)
     local passed = ok and ctx.didPass
 
-    if passed then
+    -- The mission's own undo, and it runs whether the body passed or failed: a
+    -- body that fails part-way has not reached its last lines, and what it did
+    -- to the world (control, visibility, streaming) would stay done. A cleanup
+    -- that is safe to run twice lets the body do it in place and still have the
+    -- failure path covered.
+    if def.cleanup ~= nil then
+        local cleaned, why = pcall(def.cleanup, ctx)
+        if not cleaned then
+            print("mission " .. def.id .. " cleanup: " .. tostring(why))
+        end
+    end
+
+    -- The floor under every mission's own restore: the four things that would
+    -- leave the game unplayable if they were the one a body forgot. It runs
+    -- here, after the body's cleanup had its say and before the engine's
+    -- teardown, so what the body restored stays restored.
+    restoreWorld()
+
+    -- Then what the run has to show for itself, and last, because the pass and
+    -- fail screens are big messages and the print clear above empties those as
+    -- well: a screen printed before it would be gone before a frame of it was
+    -- drawn.
+    if passed and not ctx.silentPass then
         cmd.PLAY_MISSION_PASSED_TUNE(0)
     elseif not ok then
         if type(err) == "table" and err.failed then
@@ -237,18 +308,6 @@ function mission.run(def)
             print("mission " .. def.id .. " stopped: " .. tostring(err))
             cmd.PRINT_BIG(def.failText or "M_FAIL", 4000, 1)
             cmd.FAIL_CURRENT_MISSION()
-        end
-    end
-
-    -- The mission's own undo, and it runs whether the body passed or failed: a
-    -- body that fails part-way has not reached its last lines, and what it did
-    -- to the world (control, visibility, streaming) would stay done. A cleanup
-    -- that is safe to run twice lets the body do it in place and still have the
-    -- failure path covered.
-    if def.cleanup ~= nil then
-        local cleaned, why = pcall(def.cleanup, ctx)
-        if not cleaned then
-            print("mission " .. def.id .. " cleanup: " .. tostring(why))
         end
     end
 

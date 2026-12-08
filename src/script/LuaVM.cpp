@@ -137,9 +137,46 @@ struct ScriptSource
 {
 	std::string name;
 	std::string ns;
-	std::string dir;
+	// the folders the name publishes; one entry, empty, is the root
+	std::vector<std::string> dirs;
 	int env;	// registry reference; LUA_NOREF until the first script runs
 };
+
+// "core, story" -> { "core", "story" }; an empty value is the root, which is
+// what a mod with one flat scripts folder wants.
+static std::vector<std::string>
+ParseDirectories(const char *text)
+{
+	std::vector<std::string> dirs;
+	std::string current;
+	for(const char *p = text; ; p++){
+		if(*p != ',' && *p != ';' && *p != '\0'){
+			current += *p;
+			continue;
+		}
+		size_t start = current.find_first_not_of(" \t");
+		size_t end = current.find_last_not_of(" \t");
+		if(start != std::string::npos){
+			std::string dir = current.substr(start, end - start + 1);
+			for(size_t i = 0; i < dir.size(); i++)
+				if(dir[i] == '\\')
+					dir[i] = '/';
+			while(!dir.empty() && dir[0] == '/')
+				dir.erase(0, 1);
+			while(!dir.empty() && dir.back() == '/')
+				dir.pop_back();
+			if(dir == ".")
+				dir.clear();
+			dirs.push_back(dir);
+		}
+		current.clear();
+		if(*p == '\0')
+			break;
+	}
+	if(dirs.empty())
+		dirs.push_back("");
+	return dirs;
+}
 
 // A map, not a vector: NamespaceSource hands out the stored name and the
 // entries must not move under it.
@@ -253,6 +290,8 @@ FindNamespace(const char *name)
 static int
 LoadScriptEnvironment(lua_State *L, const char *source, const char *directory,
                       const char *name, bool ownOnly);
+static bool
+ModulePath(const char *directory, const char *name, char *out, int pathSize);
 
 static int
 LuaRequire(lua_State *L)
@@ -276,9 +315,24 @@ l_mod_require(lua_State *L)
 	const char *source = CLuaVM::NamespaceSource(ns);
 	if(source == nil)
 		return luaL_error(L, "mod.require: no namespace named %s", ns);
+
+	// The name is read inside each folder the source published, in the order
+	// the manifest lists them; the first one that has the file is the module.
 	ScriptSource *target = FindSource(source);
-	return LoadScriptEnvironment(L, source, target ? target->dir.c_str() : nil,
-	                             name, false);
+	if(target != nil){
+		for(size_t i = 0; i < target->dirs.size(); i++){
+			char path[300];
+			if(!ModulePath(target->dirs[i].c_str(), name, path, sizeof(path)))
+				continue;
+			int fd = CFileMgr::OpenFile(path, "rb");
+			if(fd > 0){
+				CFileMgr::CloseFile(fd);
+				return LoadScriptEnvironment(L, source, target->dirs[i].c_str(),
+				                             name, false);
+			}
+		}
+	}
+	return luaL_error(L, "mod.require: %s has no module %s", ns, name);
 }
 
 // A module name as a file under scripts/. `directory` is the folder a source
@@ -476,14 +530,14 @@ CLuaVM::AddSource(const char *source, const char *namespaceName, const char *dir
 	if(entry != nil){
 		// a rescan can publish, unpublish or move what the name reaches
 		entry->ns = namespaceName ? namespaceName : "";
-		entry->dir = directory ? directory : "";
+		entry->dirs = ParseDirectories(directory ? directory : "");
 		return;
 	}
 
 	ScriptSource created;
 	created.name = source;
 	created.ns = namespaceName ? namespaceName : "";
-	created.dir = directory ? directory : "";
+	created.dirs = ParseDirectories(directory ? directory : "");
 	created.env = LUA_NOREF;
 	s_sources[source] = created;
 }

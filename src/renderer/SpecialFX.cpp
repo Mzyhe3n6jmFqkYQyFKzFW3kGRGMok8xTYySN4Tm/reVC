@@ -743,6 +743,7 @@ C3dMarkers::Init()
 		m_aMarkerArray[i].m_Color.alpha = 255;
 		m_aMarkerArray[i].m_nPulsePeriod = 1024;
 		m_aMarkerArray[i].m_nRotateRate = 5;
+		m_aMarkerArray[i].m_nLastPlacedFrame = 0;
 		m_aMarkerArray[i].m_nStartTime = 0;
 		m_aMarkerArray[i].m_fPulseFraction = 0.25f;
 		m_aMarkerArray[i].m_fStdSize = 1.0f;
@@ -780,7 +781,8 @@ C3dMarkers::Render()
 	NumActiveMarkers = 0;
 	ActivateDirectional();
 	for (int i = 0; i < NUM3DMARKERS; i++) {
-		if (m_aMarkerArray[i].m_bIsUsed) {
+		if (m_aMarkerArray[i].m_bIsUsed ||
+		    m_aMarkerArray[i].m_nLastPlacedFrame == CTimer::GetFrameCounter()) {
 			if (m_aMarkerArray[i].m_fCameraRange < 150.0f) {
 				m_aMarkerArray[i].Render();
 				if (m_aMarkerArray[i].m_nType == MARKERTYPE_ARROW) {
