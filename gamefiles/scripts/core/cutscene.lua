@@ -4,8 +4,9 @@
 -- The engine side is CCutsceneMgr (src/animation/CutsceneMgr.cpp): a cutscene is
 -- an IFP of animations and a camera spline out of CUTS.IMG, the objects that
 -- play those animations, and a clock the script compares its lines against.
--- There is no Lua binding for it yet, so this is the one place that goes
--- through the opcodes:
+-- The engine exports those operations under the name `cutscene` itself, so this
+-- file keeps that table before its own module takes the name, and every call
+-- below is one of the engine's:
 --
 --   cutscene.load("INT_B")                  -- load_cutscene 'INT_B'
 --   cutscene.offset(231.411, -1277.707, 19.069)
@@ -31,6 +32,9 @@
 -- so the dialogue is only subtitles here: no mission audio slot is used, and
 -- there is nothing to wait for between lines but the clock.
 
+-- The engine's own cutscene table, before the module below is named cutscene.
+local engine = cutscene
+
 local cutscene = {}
 
 -- How long a subtitle stays up when the caller does not say. 10000 is what
@@ -42,7 +46,7 @@ local DEFAULT_TIME = 10000
 --- call comes before anything else and can be slow on the first frame.
 ---@param name string
 function cutscene.load(name)
-    cmd.LOAD_CUTSCENE(name)
+    engine.load(name)
 end
 
 --- Where the cutscene's own coordinates start. The camera spline and the
@@ -52,28 +56,28 @@ end
 ---@param y number
 ---@param z number
 function cutscene.offset(x, y, z)
-    cmd.SET_CUTSCENE_OFFSET(x, y, z)
+    engine.setOffset(x, y, z)
 end
 
 --- How close the cutscene camera may clip. The game's own near clip is too far
 --- for a person filling the frame, which is what 0.1 is for.
 ---@param distance number
 function cutscene.nearClip(distance)
-    cmd.SET_NEAR_CLIP(distance)
+    script.setNearClip(distance)
 end
 
 --- Takes the controls off a player and puts them out of harm's way for the
 --- cutscene: make_player_safe_for_cutscene. LOAD_CUTSCENE does it for player 0
 --- already; the opcode is for a cutscene that names the player itself.
----@param player integer player slot, 0 in single player
-function cutscene.makePlayerSafe(player)
-    cmd.MAKE_PLAYER_SAFE_FOR_CUTSCENE(player)
+---@param index integer player slot, 0 in single player
+function cutscene.makePlayerSafe(index)
+    player.makeSafeForCutscene(index)
 end
 
 --- Stops the cutscene's peds from casting the game's own shadows, for a set
 --- whose light a baked shadow would fight: disable_cutscene_shadows.
 function cutscene.disableShadows()
-    cmd.DISABLE_CUTSCENE_SHADOWS()
+    fx.disableCutsceneShadows()
 end
 
 --- One object taking part in the cutscene: create it from a model, give it its
@@ -86,9 +90,9 @@ end
 ---@param anim? string animation name in the cutscene's IFP
 ---@return integer handle
 function cutscene.object(model, anim)
-    local handle = cmd.CREATE_CUTSCENE_OBJECT(model)
+    local handle = objects.createCutscene(model)
     if anim ~= nil then
-        cmd.SET_CUTSCENE_ANIM(handle, anim)
+        engine.setAnim(handle, anim)
     end
     return handle
 end
@@ -98,7 +102,7 @@ end
 --- names it, since it changes an animation a cutscene object already has.
 ---@param anim string animation name in the cutscene's IFP
 function cutscene.loop(anim)
-    cmd.SET_CUTSCENE_ANIM_TO_LOOP(anim)
+    engine.setAnimToLoop(anim)
 end
 
 --- A head of its own for a cutscene object, for the case where the body is one
@@ -113,7 +117,7 @@ end
 ---@param anim? string face animation name, e.g. "TOMMY" for INT_B_TOMMY.anm
 ---@return integer handle
 function cutscene.head(body, model, anim)
-    local handle = cmd.CREATE_CUTSCENE_HEAD(body, model)
+    local handle = engine.createHead(body, model)
     if anim ~= nil and handle ~= -1 then
         cutscene.headAnim(handle, anim)
     end
@@ -126,7 +130,7 @@ end
 ---@param handle integer a CREATE_CUTSCENE_HEAD handle
 ---@param anim string face animation name
 function cutscene.headAnim(handle, anim)
-    cmd.SET_CUTSCENE_HEAD_ANIM(handle, anim)
+    engine.setHeadAnim(handle, anim)
 end
 
 --- Hangs a cutscene object off one bone of another, so it moves with the body:
@@ -135,7 +139,7 @@ end
 ---@param body integer handle of the cutscene object it hangs from
 ---@param bone integer bone tag, e.g. 5 for the head
 function cutscene.attachToBone(object, body, bone)
-    cmd.ATTACH_CUTSCENE_OBJECT_TO_BONE(object, body, bone)
+    objects.attachCutsceneToBone(object, body, bone)
 end
 
 --- Hangs a cutscene object off a named frame of another object, for a body that
@@ -145,7 +149,7 @@ end
 ---@param body integer handle of the object it hangs from
 ---@param frame string frame name in the body's clump
 function cutscene.attachToComponent(object, body, frame)
-    cmd.ATTACH_CUTSCENE_OBJECT_TO_COMPONENT(object, body, frame)
+    objects.attachCutsceneToComponent(object, body, frame)
 end
 
 --- Hangs a cutscene object off a vehicle, for the shots where something is
@@ -153,33 +157,33 @@ end
 ---@param object integer handle of the cutscene object being attached
 ---@param vehicle integer vehicle handle
 function cutscene.attachToVehicle(object, vehicle)
-    cmd.ATTACH_CUTSCENE_OBJECT_TO_VEHICLE(object, vehicle)
+    objects.attachCutsceneToVehicle(object, vehicle)
 end
 
 --- Starts the camera spline and the animations: start_cutscene.
 function cutscene.start()
-    cmd.START_CUTSCENE()
+    engine.start()
 end
 
 --- Marks where the cutscene starts, for the builds whose streaming budget is
 --- told what the sequence will need: mark_cutscene_start. The PC build has no
 --- body for it, so it costs nothing here.
 function cutscene.markStart()
-    cmd.MARK_CUTSCENE_START()
+    engine.markStart()
 end
 
 --- The cutscene's clock, in milliseconds since it started. This is the value
 --- the SCM kept in $cut_scene_time.
 ---@return integer
 function cutscene.time()
-    return cmd.GET_CUTSCENE_TIME()
+    return engine.getTime()
 end
 
 --- Whether the camera spline has run to its end. A skipped cutscene answers
 --- yes too, because skipping moves the clock to the finish time.
 ---@return boolean
 function cutscene.finished()
-    return cmd.HAS_CUTSCENE_FINISHED()
+    return engine.hasFinished()
 end
 
 --- Whether the player skipped this cutscene: was_cutscene_skipped. The next
@@ -187,7 +191,7 @@ end
 --- next one.
 ---@return boolean
 function cutscene.skipped()
-    return cmd.WAS_CUTSCENE_SKIPPED()
+    return engine.wasSkipped()
 end
 
 --- Waits until the cutscene's clock reaches a mark, replacing the byte code's
@@ -217,33 +221,33 @@ end
 
 --- Empties the subtitles on screen, the clear_prints a cutscene ends with.
 function cutscene.clearPrints()
-    cmd.CLEAR_PRINTS()
+    messages.clear()
 end
 
 --- The end mark of a cutscene, the other half of markStart: mark_cutscene_end.
 --- A no-op on PC, where only the mobile builds have a body for it.
 function cutscene.markEnd()
-    cmd.MARK_CUTSCENE_END()
+    engine.markEnd()
 end
 
 --- The mobile builds' scrolling pass over the cutscene's objects, run between
 --- the two marks. A no-op on PC.
 function cutscene.scroll()
-    cmd.CUTSCENE_SCROLL()
+    engine.scroll()
 end
 
 --- Empties the world for a cutscene that needs all of it: every ped and vehicle
 --- that can be deleted goes, collision is dropped and streaming stops until
 --- CLEAR_CUTSCENE puts the world back. remove_everything_for_huge_cutscene.
 function cutscene.removeEverything()
-    cmd.REMOVE_EVERYTHING_FOR_HUGE_CUTSCENE()
+    engine.removeEverythingForHuge()
 end
 
 --- Deletes every object the cutscene created, drops the animation file, stops
 --- the music, restores the camera and gives the player their controls back:
 --- clear_cutscene. The wide screen bars go with it.
 function cutscene.clear()
-    cmd.CLEAR_CUTSCENE()
+    engine.clear()
 end
 
 return cutscene

@@ -128,16 +128,16 @@ end
 --- walk into is not a point that was entered.
 ---@return boolean
 function point:inside()
-    if not cmd.IS_PLAYER_PLAYING(0) then
+    if not player.isPlaying(0) then
         return false
     end
     if self.onFoot then
         -- LOCATE_PLAYER_ON_FOOT_3D $player_char 0 x y z radius rx ry rz
-        return cmd.LOCATE_PLAYER_ON_FOOT_3D(0, self.x, self.y, self.z,
-                                            self.rx, self.ry, self.rz, 0) == true
+        return player.locateOnFoot3d(0, self.x, self.y, self.z,
+                                     self.rx, self.ry, self.rz, 0) == true
     end
-    return cmd.LOCATE_PLAYER_ANY_MEANS_3D(0, self.x, self.y, self.z,
-                                          self.rx, self.ry, self.rz, 0) == true
+    return player.locateAnyMeans3d(0, self.x, self.y, self.z,
+                                   self.rx, self.ry, self.rz, 0) == true
 end
 
 --- Takes every contact blip off the map. The story re-derives which ones should

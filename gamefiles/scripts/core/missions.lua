@@ -97,11 +97,11 @@ function missions.releaseEntities()
     for i = 1, #list do
         local entity = list[i]
         if entity.kind == "ped" then
-            cmd.MARK_CHAR_AS_NO_LONGER_NEEDED(entity.handle)
+            peds.markAsNoLongerNeeded(entity.handle)
         elseif entity.kind == "vehicle" then
-            cmd.MARK_CAR_AS_NO_LONGER_NEEDED(entity.handle)
+            vehicles.markAsNoLongerNeeded(entity.handle)
         elseif entity.kind == "object" then
-            cmd.MARK_OBJECT_AS_NO_LONGER_NEEDED(entity.handle)
+            objects.markAsNoLongerNeeded(entity.handle)
         end
     end
 end

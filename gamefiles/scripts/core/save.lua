@@ -104,7 +104,7 @@ function save.write(slot)
     local bytes = serialize.encode(save.snapshot())
     -- the engine writes the header the slot list shows: which story, the
     -- mission it was made in, and the money
-    local ok = rawWrite(slot, bytes, save.story.mission or "", cmd.STORE_SCORE(0))
+    local ok = rawWrite(slot, bytes, save.story.mission or "", stats.storeScore(0))
     if ok then
         game.emit("save")
     end
@@ -147,25 +147,25 @@ end
 -- the scripts made.
 
 save.register("player", function()
-    local x, y, z = cmd.GET_PLAYER_COORDINATES(0)
+    local x, y, z = player.coords(0)
     local ped = game.player()
     return {
         position = { x, y, z },
-        health = cmd.GET_PLAYER_HEALTH(0),
+        health = player.getHealth(0),
         -- no opcode reads the player's armour, the ped object does, and the
         -- player's ped is the one game.player() hands out
         armour = ped ~= nil and ped:getArmour() or nil,
-        money = cmd.STORE_SCORE(0),
+        money = stats.storeScore(0),
     }
 end, function(data)
-    if not cmd.IS_PLAYER_PLAYING(0) then
+    if not player.isPlaying(0) then
         return
     end
     if data.position ~= nil then
-        cmd.SET_PLAYER_COORDINATES(0, data.position[1], data.position[2], data.position[3])
+        player.setCoordinates(0, data.position[1], data.position[2], data.position[3])
     end
     if data.health ~= nil then
-        cmd.SET_PLAYER_HEALTH(0, data.health)
+        player.setHealth(0, data.health)
     end
     if data.armour ~= nil then
         local ped = game.player()
@@ -174,7 +174,7 @@ end, function(data)
         end
     end
     if data.money ~= nil then
-        cmd.ADD_SCORE(0, data.money - cmd.STORE_SCORE(0))
+        stats.addScore(0, data.money - stats.storeScore(0))
     end
 end)
 
@@ -253,7 +253,7 @@ end
 save.register("story", function()
     -- the score is the only copy of the money: read it now rather than store
     -- what the last save said
-    save.story.money = cmd.STORE_SCORE(0)
+    save.story.money = stats.storeScore(0)
     return save.story
 end, function(data)
     -- a load does not put a mission back: the script that was running is not
@@ -289,33 +289,33 @@ local LAST_WEAPON = 36
 ---@field current integer the id of the one in hand, 0 for fists
 
 save.register("weapons", function()
-    if not cmd.IS_PLAYER_PLAYING(0) then
+    if not player.isPlaying(0) then
         return nil
     end
     local list = {}
     for weapon = FIRST_WEAPON, LAST_WEAPON do
-        if cmd.HAS_PLAYER_GOT_WEAPON(0, weapon) then
+        if player.hasGotWeapon(0, weapon) then
             list[#list + 1] = {
                 weapon = weapon,
-                ammo = cmd.GET_AMMO_IN_PLAYER_WEAPON(0, weapon),
+                ammo = player.getAmmoInWeapon(0, weapon),
             }
         end
     end
-    return { list = list, current = cmd.GET_CURRENT_PLAYER_WEAPON(0) }
+    return { list = list, current = player.getCurrentWeapon(0) }
 end, function(data)
-    if not cmd.IS_PLAYER_PLAYING(0) then
+    if not player.isPlaying(0) then
         return
     end
     -- emptied first: the saved list is the whole loadout, and a give into an
     -- empty slot takes its ammo as given instead of adding to what was there
-    cmd.REMOVE_ALL_PLAYER_WEAPONS(0)
+    player.removeAllWeapons(0)
     for _, entry in ipairs(data.list or {}) do
-        cmd.GIVE_WEAPON_TO_PLAYER(0, entry.weapon, entry.ammo or 0)
+        player.giveWeapon(0, entry.weapon, entry.ammo or 0)
     end
     -- the give leaves its own choice selected; put back the one saved. The
     -- opcode moves the selection, it does not put a model in the player's hand
     if data.current ~= nil then
-        cmd.SET_CURRENT_PLAYER_WEAPON(0, data.current)
+        player.setCurrentWeapon(0, data.current)
     end
 end)
 
@@ -327,12 +327,12 @@ end)
 ---@field level integer 0..6
 
 save.register("wanted", function()
-    if not cmd.IS_PLAYER_PLAYING(0) then
+    if not player.isPlaying(0) then
         return nil
     end
-    return { level = cmd.STORE_WANTED_LEVEL(0) }
+    return { level = player.wanted(0) }
 end, function(data)
-    if not cmd.IS_PLAYER_PLAYING(0) then
+    if not player.isPlaying(0) then
         return
     end
     local level = data.level or 0
@@ -342,9 +342,9 @@ end, function(data)
         level = 6
     end
     if level == 0 then
-        cmd.CLEAR_WANTED_LEVEL(0)
+        player.clearWanted(0)
     else
-        cmd.ALTER_WANTED_LEVEL(0, level)
+        player.setWanted(0, level)
     end
 end)
 

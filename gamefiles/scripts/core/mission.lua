@@ -66,6 +66,7 @@
 -- The block is a coroutine, so anything that waits (dialogue.line, m:waitUntil,
 -- playback.fade) is a plain call and the next statement happens after it.
 
+local missions = require("core.missions")
 local scm = require("core.scm")
 local save = require("core.save")
 
@@ -94,7 +95,7 @@ ctx.__index = ctx
 
 ---@return integer milliseconds, the game clock
 function ctx:now()
-    return cmd.GET_GAME_TIMER()
+    return game.getGameTimer()
 end
 
 ---@param ms integer
@@ -126,7 +127,7 @@ end
 
 -- Called after every wait, and by the runner at the end.
 function ctx:check()
-    if not cmd.IS_PLAYER_PLAYING(0) then
+    if not player.isPlaying(0) then
         self:fail("the player is not playing")
     end
     local fail = self.def.fail
@@ -140,12 +141,12 @@ end
 
 ---@param key string text key
 function ctx:help(key)
-    cmd.PRINT_HELP(key)
+    messages.printHelp(key)
 end
 
 ---@param amount integer
 function ctx:money(amount)
-    cmd.ADD_SCORE(0, amount)
+    stats.addScore(0, amount)
 end
 
 ---@param x number
@@ -186,7 +187,7 @@ end
 ---@param radius number
 ---@return boolean
 function ctx:playerInArea(x, y, z, radius)
-    local px, py, pz = cmd.GET_PLAYER_COORDINATES(0)
+    local px, py, pz = player.coords(0)
     local dx, dy, dz = px - x, py - y, pz - z
     return dx * dx + dy * dy + dz * dz <= radius * radius
 end
@@ -198,9 +199,14 @@ function ctx:passed()
     self.didPass = true
     if def.money ~= nil and def.money > 0 then
         self:money(def.money)
-        cmd.PRINT_WITH_NUMBER_BIG(def.passText or "M_PASS", def.money, 5000, 1)
+        -- print_with_number_big: the style comes one lower than the opcode's,
+        -- and the numbers the message does not use are -1, as the opcode had them
+        messages.printBigWithNumber(def.passText or "M_PASS", 5000, 0,
+            def.money, -1, -1, -1, -1, -1)
     else
-        cmd.REGISTER_MISSION_PASSED(def.passText or "M_PASS")
+        -- REGISTER_MISSION_PASSED: the checkpoint is the whole body, and the
+        -- opcode's text key is not read by it
+        stats.missionPassed()
     end
 end
 
@@ -225,14 +231,16 @@ end
 -- here sets a value rather than toggling one, so running it under a body that
 -- already restored the same things costs nothing.
 local function restoreWorld()
-    cmd.SWITCH_WIDESCREEN(0)
+    -- switch_widescreen 0: the bars go, and the argument is a number in the
+    -- byte code, so the false is what it meant
+    playback.widescreen(false)
     -- A mission run from the console at the frontend has no player to give
     -- control back to, and the call would dereference nil.
     if game.player() ~= nil then
-        cmd.SET_PLAYER_CONTROL(0, 1)
+        player.setControl(0, 1)
     end
-    cmd.CLEAR_PRINTS()
-    cmd.CLEAR_HELP()
+    messages.clear()
+    messages.clearHelp()
 end
 
 --- Runs a mission: the body runs to the end (or to a failure), its cleanup and
@@ -261,7 +269,7 @@ function mission.run(def)
     }, ctx)
 
     current = ctx
-    cmd.DECLARE_MISSION_FLAG(mission.flagSlot)
+    scm.setFlagSlot(mission.flagSlot)
     scm.setInt(mission.flagSlot, 1)
     -- the mission id is in missions.running() while its thread runs, which is
     -- only the thread's own answer; the save's story section says it for
@@ -296,18 +304,20 @@ function mission.run(def)
     -- well: a screen printed before it would be gone before a frame of it was
     -- drawn.
     if passed and not ctx.silentPass then
-        cmd.PLAY_MISSION_PASSED_TUNE(0)
+        script.playMissionPassedTune(0)
     elseif not ok then
         if type(err) == "table" and err.failed then
-            cmd.PRINT_BIG(def.failText or "M_FAIL", 4000, 1)
-            cmd.FAIL_CURRENT_MISSION()
+            -- print_big ... 4000 ms 1: the style is one lower, and script.fail
+            -- is FAIL_CURRENT_MISSION
+            messages.printBig(def.failText or "M_FAIL", 4000, 0)
+            script.failCurrentMission()
             print("mission " .. def.id .. " failed: " .. tostring(err.reason))
         else
             -- a mistake in the mission itself: say so, and fail it rather than
             -- leaving the game on a mission that will never end
             print("mission " .. def.id .. " stopped: " .. tostring(err))
-            cmd.PRINT_BIG(def.failText or "M_FAIL", 4000, 1)
-            cmd.FAIL_CURRENT_MISSION()
+            messages.printBig(def.failText or "M_FAIL", 4000, 0)
+            script.failCurrentMission()
         end
     end
 
@@ -329,7 +339,10 @@ function mission.run(def)
     ctx:clearBlip()
     scm.setInt(mission.flagSlot, 0)
     current = nil
-    cmd.MISSION_HAS_FINISHED()
+    -- MISSION_HAS_FINISHED: the mission's entities are released, then the
+    -- engine's own teardown, which is what the command did
+    missions.releaseEntities()
+    missions.endEngine()
 end
 
 -- the shared layer: a script of any source uses this without requiring it

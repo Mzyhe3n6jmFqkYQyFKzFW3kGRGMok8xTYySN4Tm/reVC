@@ -42,11 +42,10 @@ local stuck = {}
 -- one entry per slot: how long the car has been on its roof, in milliseconds.
 local upsideDown = {}
 
---- The game's clock, the number the C++ check read itself. GET_GAME_TIMER is
---- that clock and is not ported, so this is the generated opcode.
+--- The game's clock, the number the C++ check read itself.
 ---@return integer
 local function now()
-    return cmd.GET_GAME_TIMER()
+    return game.getGameTimer()
 end
 
 ---@param v { x: number, y: number, z: number }

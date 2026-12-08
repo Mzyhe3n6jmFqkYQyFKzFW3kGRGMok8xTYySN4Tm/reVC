@@ -226,7 +226,8 @@ function campaign:start(id)
         return false, "the game is already on a mission"
     end
     if def.intro ~= nil then
-        cmd.PRINT_BIG(def.intro, 15000, 2)          -- print_big 'LAW_1' 15000 ms 2
+        -- print_big 'LAW_1' 15000 ms 2: the engine takes the style one lower
+        messages.printBig(def.intro, 15000, 1)
     end
     scheduler.start(function()
         def.start(self)
@@ -272,7 +273,7 @@ local function watch(self, def, point)
     local id = def.id
     while true do
         wait(WATCH_MS)
-        if self:offered(id) and point:inside() and cmd.CAN_PLAYER_START_MISSION(0) then
+        if self:offered(id) and point:inside() and player.canStartMission(0) then
             self:start(id)
             return
         end

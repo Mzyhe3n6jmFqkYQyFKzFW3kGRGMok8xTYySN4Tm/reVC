@@ -60,7 +60,7 @@ local function newThread(fn, name, mission, at, source)
 end
 
 local function now()
-    return cmd.GET_GAME_TIMER()
+    return game.getGameTimer()
 end
 
 -- Resumes one thread and records when it wants to run again.
