@@ -1803,9 +1803,9 @@ void CModLoader::UpdateMenuText(int page) {
     TheText.AddCustomKey(fixed[i].key, wide);
   }
 
-  // 8 rows per page, the same count MenuScreensCustom.cpp has
-  for (int row = 0; row < 8; row++) {
-    int32 mod = page * 8 + row;
+  // the page size is shared with MenuScreensCustom.cpp, which draws the rows
+  for (int row = 0; row < MODS_PAGE_ROWS; row++) {
+    int32 mod = page * MODS_PAGE_ROWS + row;
     char key[8];
     sprintf(key, "MM%02d", row + 1);
 

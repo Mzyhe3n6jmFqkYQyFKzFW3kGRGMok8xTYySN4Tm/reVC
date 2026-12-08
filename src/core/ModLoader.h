@@ -25,6 +25,11 @@
 // Higher priority wins a file conflict, and at equal priority the folder name
 // decides, later winning. MODS in the main menu opens a page that lists every
 // mod with its switch and priority, and rescans the folder on demand.
+
+// How many mods that page lists at once. The rows are the text keys MM01.., so
+// the page that draws them and UpdateMenuText that fills them have to agree.
+#define MODS_PAGE_ROWS 6
+
 class CModLoader {
 public:
   enum { MAX_MODS = 32, MAX_IMAGES = 8, DEFAULT_PRIORITY = 50 };
@@ -86,7 +91,6 @@ public:
   // drawn by MenuScreensCustom.cpp, which calls this when it changes page.
   static void UpdateMenuText(int page);
   static bool IsProfileLocked(void);
-
   // True when a mod provides this game file; out receives its path.
   static bool Resolve(const char *path, char *out, int outSize);
 

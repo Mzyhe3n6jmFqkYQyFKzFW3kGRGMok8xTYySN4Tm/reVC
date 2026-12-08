@@ -401,30 +401,97 @@ void ControllerTypeAfterChange(int8 before, int8 after) {
 }
 #endif
 
-// The rows that close a list page sit at the foot of the menu, outside the list
-// itself, so they stay there whatever the list holds. They are placed by their
-// own Y instead of following the last row of the list.
-#define MENU_LIST_FIRST_FOOT_Y 295
-#define MENU_LIST_SECOND_FOOT_Y 320
-#define MENU_LIST_BACK_Y 345
+
+// A list page's own foot: the page number, the row that turns the page and the
+// rows that close it. Every one of them has its own place, so a page with two
+// stories and a page with eight close the same way and the rows do not move
+// with the list. The page row carries both directions on one line: the word on
+// the left is the page before, the one on the right the page after, and a side
+// the page does not have has no word on it.
+#define MENU_FOOT_PAGE_Y 278
+#define MENU_FOOT_PAGE_ROW_Y 303
+#define MENU_FOOT_EXTRA_Y 328
+#define MENU_FOOT_BACK_Y 353
+
+// One row of a page under construction: the entry, where it sits and how it is
+// aligned. Returns the index the row got, so the page can remember where its
+// PREV and NEXT rows ended up.
+static int PageRow(CMenuScreenCustom::CMenuEntry *rows, int count,
+                   const CMenuScreenCustom::CMenuEntry &entry, int x, int y,
+                   int align) {
+  rows[count] = entry;
+  rows[count].m_X = x;
+  rows[count].m_Y = y;
+  rows[count].m_Align = align;
+  return count;
+}
+
+// A custom key: the labels the frontend does not have a string for.
+static void PageText(const char *key, const char *ascii) {
+  wchar wide[64];
+  int i = 0;
+  for (; i < 63 && ascii[i] != '\0'; i++)
+    wide[i] = (unsigned char)ascii[i];
+  wide[i] = '\0';
+  TheText.AddCustomKey(key, wide);
+}
+
+// The right side of a page row: the direction the page has in front of it.
+static wchar pageRight[32];
+static wchar *PageRight(const char *ascii) {
+  int i = 0;
+  for (; i < 31 && ascii[i] != '\0'; i++)
+    pageRight[i] = (unsigned char)ascii[i];
+  pageRight[i] = '\0';
+  return pageRight;
+}
+
+// What a press on a page row means: LEFT goes back a page, RIGHT goes forward,
+// and a selection goes the way of the word the mouse is on - a pad or the
+// keyboard has no pointer, so there a selection goes forward. FOCUSLOSS is not
+// a press - it arrives when the cursor leaves the row - and stepping on it
+// made the page flip by itself as the mouse crossed the row.
+static bool PageStepAction(int8 action, int *step) {
+  if (action == FEOPTION_ACTION_LEFT) {
+    *step = -1;
+    return true;
+  }
+  if (action == FEOPTION_ACTION_RIGHT) {
+    *step = 1;
+    return true;
+  }
+  if (action == FEOPTION_ACTION_SELECT) {
+    // a mouse click is the left button let go, the way the frontend itself
+    // reads one; a pad button or Enter has no pointer behind it
+    if (CPad::GetPad(0)->GetLeftMouseJustUp())
+      *step = FrontEndMenuManager.m_nMousePosX < SCREEN_STRETCH_X(320) ? -1 : 1;
+    else
+      *step = 1;
+    return true;
+  }
+  return false;
+}
 
 // MENUPAGE_MODS: the mod list as a normal frontend page. One row per mod with
 // its switch and priority, then the profile above it and, at the foot of the
-// page, the page number, the reload and back. The names are not strings in the
-// GXT, so CModLoader::UpdateMenuText fills the keys the rows use. The page is
-// laid out again whenever the list changes.
+// page, the page number, the page row, the reload and back. The names are not
+// strings in the GXT, so CModLoader::UpdateMenuText fills the keys the rows
+// use. The page is laid out again whenever the list changes.
 //
-// Eight per page keeps the list at nine rows, and the three rows under it are
+// Six per page keeps the list at seven rows, and the four rows under it are
 // pinned, so the whole page is twelve rows - what the menu shows without a
 // scrollbar, so the wheel is free to adjust the values.
-#define MODS_PAGE_ROWS 8
 #define MODS_ROW_PROFILE 0
 #define MODS_ROW_FIRST 1
 #define MODS_ROW_PAGE (MODS_ROW_FIRST + MODS_PAGE_ROWS)
-#define MODS_ROW_RELOAD (MODS_ROW_PAGE + 1)
+#define MODS_ROW_PAGEROW (MODS_ROW_PAGE + 1)
+#define MODS_ROW_RELOAD (MODS_ROW_PAGEROW + 1)
 #define MODS_ROW_BACK (MODS_ROW_RELOAD + 1)
 
 static int modsPage;
+// where the page row ended up in the list just built, -1 when there is no
+// second page to turn to
+static int modsPageRow = -1;
 static int modsPending[MODS_PAGE_ROWS];
 static wchar modsText[MODS_PAGE_ROWS][64];
 
@@ -447,13 +514,6 @@ static wchar *ModsWide(int slot, const char *ascii) {
   return modsText[slot];
 }
 
-static int ModsUsedSlots(void) {
-  int used = 0;
-  for (int slot = 0; slot < MODS_PAGE_ROWS; slot++)
-    if (ModsModAtSlot(slot) >= 0)
-      used++;
-  return used;
-}
 
 // The rows as they are in the array to begin with: the page is rebuilt from
 // these every time, because an unused mod row is dropped instead of staying an
@@ -484,6 +544,8 @@ void ModsMenuRefresh(void) {
   int pages = ModsPageCount();
   if (modsPage >= pages)
     modsPage = pages - 1;
+  if (modsPage < 0)
+    modsPage = 0;
 
   ModsResetPending();
 
@@ -491,29 +553,30 @@ void ModsMenuRefresh(void) {
   memset(rows, 0, sizeof(rows));
 
   int count = 0;
-  rows[count++] = modsEntries[MODS_ROW_PROFILE];
+  PageRow(rows, count++, modsEntries[MODS_ROW_PROFILE], 0, 0, MENUALIGN_LEFT);
   for (int slot = 0; slot < MODS_PAGE_ROWS; slot++) {
     if (ModsModAtSlot(slot) < 0)
       break;
-    rows[count++] = modsEntries[MODS_ROW_FIRST + slot];
+    PageRow(rows, count++, modsEntries[MODS_ROW_FIRST + slot], 0, 0,
+            MENUALIGN_LEFT);
   }
 
-  // the list ends here and the rest of the page is below it, pinned: the page
-  // row, the reload and back do not move with the number of mods
-  rows[count] = modsEntries[MODS_ROW_PAGE];
-  rows[count].m_X = 40;
-  rows[count].m_Y = MENU_LIST_FIRST_FOOT_Y;
-  count++;
+  // The list ends here. The page number, the page row, the reload and back are
+  // pinned to the foot of the page, so they stay where they are whatever the
+  // list holds and only the rows above them move with it.
+  modsPageRow = -1;
+  if (pages > 1) {
+    PageRow(rows, count++, modsEntries[MODS_ROW_PAGE], 40, MENU_FOOT_PAGE_Y,
+            MENUALIGN_LEFT);
+    modsPageRow = count;
+    PageRow(rows, count++, modsEntries[MODS_ROW_PAGEROW], 40,
+            MENU_FOOT_PAGE_ROW_Y, MENUALIGN_LEFT);
+  }
 
-  rows[count] = modsEntries[MODS_ROW_RELOAD];
-  rows[count].m_X = 40;
-  rows[count].m_Y = MENU_LIST_SECOND_FOOT_Y;
-  count++;
-
-  rows[count] = modsEntries[MODS_ROW_BACK];
-  rows[count].m_X = 320;
-  rows[count].m_Y = MENU_LIST_BACK_Y;
-  count++;
+  PageRow(rows, count++, modsEntries[MODS_ROW_RELOAD], 40, MENU_FOOT_EXTRA_Y,
+          MENUALIGN_LEFT);
+  PageRow(rows, count++, modsEntries[MODS_ROW_BACK], 320, MENU_FOOT_BACK_Y,
+          MENUALIGN_CENTER);
 
   for (int i = count; i < NUM_MENUROWS; i++)
     rows[i].m_Action = MENUACTION_NOTHING;
@@ -531,6 +594,7 @@ void ModsMenuRefresh(void) {
       FrontEndMenuManager.m_nOptionMouseHovering >= count)
     FrontEndMenuManager.m_nOptionMouseHovering = -1;
 
+  PageText("MEN_SPP", modsPage > 0 ? "PREVIOUS PAGE" : "");
   CModLoader::UpdateMenuText(modsPage);
 }
 
@@ -597,31 +661,37 @@ static void ModsRowPress(int slot, int8 action) {
   }
 }
 
-static wchar *ModsPageDraw(bool *disabled, bool) {
+static wchar *ModsPageDraw(bool *, bool) {
   char text[32];
   int pages = ModsPageCount();
   sprintf(text, "%d/%d", modsPage + 1, pages);
-  if (pages <= 1)
-    *disabled = true;
   return ModsWide(0, text);
 }
 
-static void ModsPagePress(int8 action) {
-  if (action != FEOPTION_ACTION_SELECT && action != FEOPTION_ACTION_LEFT &&
-      action != FEOPTION_ACTION_RIGHT)
-    return;
-
+// A page step is the same for every list page: move the page, lay it out
+// again, and leave the cursor on the row that turned it.
+static void ModsPageStep(int step) {
   int pages = ModsPageCount();
-  if (pages <= 1)
-    return;
-
-  int next = modsPage + (action == FEOPTION_ACTION_LEFT ? -1 : 1);
+  int next = modsPage + step;
   if (next < 0 || next >= pages)
     return;
 
   modsPage = next;
   ModsMenuRefresh();
-  FrontEndMenuManager.m_nCurrOption = 1 + ModsUsedSlots();
+  FrontEndMenuManager.m_nCurrOption = modsPageRow;
+  if (FrontEndMenuManager.m_nCurrOption < 0)
+    FrontEndMenuManager.m_nCurrOption = 0;
+}
+
+static wchar *ModsPageRowDraw(bool *, bool) {
+  return PageRight(modsPage < ModsPageCount() - 1 ? "NEXT PAGE" : "");
+}
+
+static void ModsPageRowPress(int8 action) {
+  int step;
+  if (!PageStepAction(action, &step))
+    return;
+  ModsPageStep(step);
 }
 
 static wchar *ModsReloadDraw(bool *, bool) { return ModsWide(0, ""); }
@@ -721,12 +791,14 @@ void NewGameMenuRefresh(void) {
 // MENUPAGE_STORY_SELECT: which campaign "START NEW GAME" begins, and
 // MENUPAGE_LOAD_STORY_SELECT: which campaign the slots that get loaded belong
 // to. The list is the story entries of scripts/manifest.toml, so another
-// campaign is a manifest entry, not a row here. Eight per page is what the menu
-// shows without a scrollbar, the same count the mods page uses.
-#define STORY_PAGE_ROWS 8
+// campaign is a manifest entry, not a row here. Seven per page keeps the list
+// and the page's foot inside the twelve rows the menu shows without a
+// scrollbar, the same count the mods page uses.
+#define STORY_PAGE_ROWS 7
 #define STORY_ROW_FIRST 0
 #define STORY_ROW_PAGE (STORY_ROW_FIRST + STORY_PAGE_ROWS)
-#define STORY_ROW_START (STORY_ROW_PAGE + 1)
+#define STORY_ROW_PAGEROW (STORY_ROW_PAGE + 1)
+#define STORY_ROW_START (STORY_ROW_PAGEROW + 1)
 #define STORY_ROW_BACK (STORY_ROW_START + 1)
 #define STORY_ROW_COUNT (STORY_ROW_BACK + 1)
 
@@ -735,6 +807,9 @@ void NewGameMenuRefresh(void) {
 enum { STORY_LIST_NEW_GAME, STORY_LIST_LOAD, STORY_LIST_COUNT };
 
 static int storyPage[STORY_LIST_COUNT];
+// Where the page row ended up in the list that was just built, so a step can
+// leave the cursor on it. -1 when the list has one page and no row.
+static int storyPageRow[STORY_LIST_COUNT] = {-1, -1};
 static wchar storyText[STORY_PAGE_ROWS][64];
 
 // The entries that do not move between rebuilds, as they are in the array.
@@ -774,13 +849,6 @@ static wchar *StoryWide(int slot, const char *ascii) {
   return AsciiWide(storyText[slot], 64, ascii);
 }
 
-static int StoryUsedSlots(int list) {
-  int used = 0;
-  for (int slot = 0; slot < STORY_PAGE_ROWS; slot++)
-    if (StoryAtSlot(list, slot) >= 0)
-      used++;
-  return used;
-}
 
 // Lays one of the story pages out for its page and story count. Called before
 // the page is processed, never while it is being drawn.
@@ -810,26 +878,37 @@ static void StoryMenuRefreshList(int list, int screen) {
   if (any) {
     for (int slot = 0; slot < STORY_PAGE_ROWS; slot++)
       if (StoryAtSlot(list, slot) >= 0)
-        rows[count++] = storyEntries[list][STORY_ROW_FIRST + slot];
-    rows[count++] = storyEntries[list][STORY_ROW_PAGE];
-    // a new game starts what its page picked, so that page has the row that
-    // says so; loading a slot needs no such row
-    if (list == STORY_LIST_NEW_GAME)
-      rows[count++] = storyEntries[list][STORY_ROW_START];
+        PageRow(rows, count++, storyEntries[list][STORY_ROW_FIRST + slot], 0,
+                0, MENUALIGN_LEFT);
   } else {
     // nothing to start: one row says so instead of a START that cannot
-    rows[count++] = storyEntries[list][STORY_ROW_FIRST];
+    PageRow(rows, count++, storyEntries[list][STORY_ROW_FIRST], 0, 0,
+            MENUALIGN_LEFT);
   }
-  rows[count++] = storyEntries[list][STORY_ROW_BACK];
+
+  // The list ends here. The page number and the page row are pinned to the
+  // foot of the page, so they stay where they are whatever the list holds: a
+  // list with one page has neither row.
+  storyPageRow[list] = -1;
+  if (any && pages > 1) {
+    PageRow(rows, count++, storyEntries[list][STORY_ROW_PAGE], 40,
+            MENU_FOOT_PAGE_Y, MENUALIGN_LEFT);
+    storyPageRow[list] = count;
+    PageRow(rows, count++, storyEntries[list][STORY_ROW_PAGEROW], 40,
+            MENU_FOOT_PAGE_ROW_Y, MENUALIGN_LEFT);
+  }
+
+  // a new game starts what its page picked, so that page has the row that
+  // says so; loading a slot needs no such row
+  if (any && list == STORY_LIST_NEW_GAME)
+    PageRow(rows, count++, storyEntries[list][STORY_ROW_START], 320,
+            MENU_FOOT_EXTRA_Y, MENUALIGN_CENTER);
+
+  PageRow(rows, count++, storyEntries[list][STORY_ROW_BACK], 320,
+          MENU_FOOT_BACK_Y, MENUALIGN_CENTER);
 
   for (int i = count; i < NUM_MENUROWS; i++)
     rows[i].m_Action = MENUACTION_NOTHING;
-
-  // the positions are worked out again on the next draw
-  for (int i = 0; i < count; i++) {
-    rows[i].m_X = i == count - 1 ? 320 : 0; // the back row is centred
-    rows[i].m_Y = 0;
-  }
 
   memcpy(page.m_aEntries, rows, sizeof(rows));
 
@@ -846,6 +925,8 @@ static void StoryMenuRefreshList(int list, int screen) {
   // the titles and the fixed labels are not strings in the GXT
   wchar wide[128];
   TheText.AddCustomKey("MEN_SPG", AsciiWide(wide, 128, "PAGE"));
+  TheText.AddCustomKey("MEN_SPP", AsciiWide(
+      wide, 128, storyPage[list] > 0 ? "PREVIOUS PAGE" : ""));
   if (list == STORY_LIST_NEW_GAME) {
     TheText.AddCustomKey("FET_STO", AsciiWide(wide, 128, "NEW GAME"));
     TheText.AddCustomKey("MEN_SST", AsciiWide(wide, 128, "START GAME"));
@@ -876,8 +957,9 @@ void LoadStoryMenuRefresh(void) {
   StoryMenuRefreshList(STORY_LIST_LOAD, MENUPAGE_LOAD_STORY_SELECT);
 }
 
-// The row label is the title; the right side is the script name, and the one a
-// new game would begin says so.
+// The row label is the title. The right side says which one is the story the
+// game is set to, and nothing else: a script's own name is not a thing to
+// read on a page about titles.
 static wchar *StoryRowDraw(int slot, bool *disabled, bool) {
   int list = StoryListOfScreen(FrontEndMenuManager.m_nCurrScreen);
   int index = StoryAtSlot(list, slot);
@@ -887,14 +969,12 @@ static wchar *StoryRowDraw(int slot, bool *disabled, bool) {
   }
 
   const char *name = CScriptManager::StoryNameAt(index);
-  const char *selected = CScriptManager::SelectedStory();
-  char text[80];
-  if (list == STORY_LIST_LOAD)
-    snprintf(text, sizeof(text), "%s", name ? name : "");
-  else
-    snprintf(text, sizeof(text), "%s%s", name ? name : "",
-             name != nil && strcmp(name, selected) == 0 ? "  (current)" : "");
-  return StoryWide(slot, text);
+  if (name == nil)
+    return StoryWide(slot, "");
+  const char *current = list == STORY_LIST_LOAD
+                            ? SlotMenuStory()
+                            : CScriptManager::SelectedStory();
+  return StoryWide(slot, strcmp(name, current) == 0 ? "(CURRENT)" : "");
 }
 
 static void StoryRowPress(int slot, int8 action) {
@@ -924,27 +1004,19 @@ static void StoryRowPress(int slot, int8 action) {
   }
 }
 
-static wchar *StoryPageDraw(bool *disabled, bool) {
+static wchar *StoryPageDraw(bool *, bool) {
   int list = StoryListOfScreen(FrontEndMenuManager.m_nCurrScreen);
   char text[32];
-  int pages = StoryPageCount();
-  sprintf(text, "%d/%d", storyPage[list] + 1, pages);
-  if (pages <= 1)
-    *disabled = true;
+  sprintf(text, "%d/%d", storyPage[list] + 1, StoryPageCount());
   return StoryWide(0, text);
 }
 
-static void StoryPagePress(int8 action) {
-  if (action != FEOPTION_ACTION_SELECT && action != FEOPTION_ACTION_LEFT &&
-      action != FEOPTION_ACTION_RIGHT)
-    return;
-
-  int pages = StoryPageCount();
-  if (pages <= 1)
-    return;
-
+// A page step: move the page, lay it out again, and leave the cursor on the
+// row that turned it.
+static void StoryPageStep(int step) {
   int list = StoryListOfScreen(FrontEndMenuManager.m_nCurrScreen);
-  int next = storyPage[list] + (action == FEOPTION_ACTION_LEFT ? -1 : 1);
+  int pages = StoryPageCount();
+  int next = storyPage[list] + step;
   if (next < 0 || next >= pages)
     return;
 
@@ -953,7 +1025,22 @@ static void StoryPagePress(int8 action) {
     LoadStoryMenuRefresh();
   else
     StoryMenuRefresh();
-  FrontEndMenuManager.m_nCurrOption = StoryUsedSlots(list);
+  FrontEndMenuManager.m_nCurrOption = storyPageRow[list];
+  if (FrontEndMenuManager.m_nCurrOption < 0)
+    FrontEndMenuManager.m_nCurrOption = 0;
+}
+
+static wchar *StoryPageRowDraw(bool *, bool) {
+  int list = StoryListOfScreen(FrontEndMenuManager.m_nCurrScreen);
+  return PageRight(storyPage[list] < StoryPageCount() - 1 ? "NEXT PAGE"
+                                                            : "");
+}
+
+static void StoryPageRowPress(int8 action) {
+  int step;
+  if (!PageStepAction(action, &step))
+    return;
+  StoryPageStep(step);
 }
 
 // The frontend callbacks get no context, so each row gets a small wrapper that
@@ -978,14 +1065,15 @@ STORY_ROW_CALLBACKS(7)
       {new CCFODynamic(nil, nil, nil, StoryRowDraw##n, StoryRowPress##n)}, 0,  \
       0, MENUALIGN_LEFT,
 
-// The slot pages: the saves of one story, ten to a page, then the row that
+// The slot pages: the saves of one story, eight to a page, then the row that
 // turns the page and the row that closes the list. The two rows under the list
 // are pinned to the foot of the menu; the list is the only part that moves, so
-// a full page is ten slots and the page never has to scroll.
-#define SLOT_PAGE_ROWS 10
+// a full page is eight slots and the page never has to scroll.
+#define SLOT_PAGE_ROWS 8
 #define SLOT_ROW_FIRST 0
 #define SLOT_ROW_PAGE (SLOT_ROW_FIRST + SLOT_PAGE_ROWS)
-#define SLOT_ROW_LAST (SLOT_ROW_PAGE + 1)
+#define SLOT_ROW_PAGEROW (SLOT_ROW_PAGE + 1)
+#define SLOT_ROW_LAST (SLOT_ROW_PAGEROW + 1)
 #define SLOT_ROW_COUNT (SLOT_ROW_LAST + 1)
 
 // The three pages that list slots differ in what picking a row does and in the
@@ -993,6 +1081,9 @@ STORY_ROW_CALLBACKS(7)
 enum { SLOT_LIST_LOAD, SLOT_LIST_SAVE, SLOT_LIST_DELETE, SLOT_LIST_COUNT };
 
 static int slotPage;
+// where the page row ended up in the list just built, -1 when there is no
+// second page to turn to
+static int slotPageRow = -1;
 // Set when the page was turned by its own row: the refresh keeps the page
 // instead of starting at the first one.
 static bool slotKeepPage;
@@ -1135,23 +1226,25 @@ void SlotMenuRefresh(void) {
   int slots = SlotListRows();
   for (int i = 0; i < slots; i++) {
     // the slot a row is, not where the row happens to be: the page moves
-    rows[count] = slotEntries[list][SLOT_ROW_FIRST + i];
+    PageRow(rows, count, slotEntries[list][SLOT_ROW_FIRST + i], 0, 0,
+            MENUALIGN_LEFT);
     rows[count].m_SaveSlot = SlotAtRow(i) + SAVESLOT_1;
     count++;
   }
 
-  // The list ends here: the page row and the row that closes the page are
-  // pinned to the foot of the menu, so they stay there whatever the list
-  // holds and only the rows above them move with it.
-  rows[count] = slotEntries[list][SLOT_ROW_PAGE];
-  rows[count].m_X = 40;
-  rows[count].m_Y = MENU_LIST_SECOND_FOOT_Y;
-  count++;
+  // The list ends here. The page number and the page row are pinned to the
+  // foot of the menu, so they stay there whatever the list holds.
+  slotPageRow = -1;
+  if (pages > 1) {
+    PageRow(rows, count++, slotEntries[list][SLOT_ROW_PAGE], 40,
+            MENU_FOOT_PAGE_Y, MENUALIGN_LEFT);
+    slotPageRow = count;
+    PageRow(rows, count++, slotEntries[list][SLOT_ROW_PAGEROW], 40,
+            MENU_FOOT_PAGE_ROW_Y, MENUALIGN_LEFT);
+  }
 
-  rows[count] = slotEntries[list][SLOT_ROW_LAST];
-  rows[count].m_X = 320;
-  rows[count].m_Y = MENU_LIST_BACK_Y;
-  count++;
+  PageRow(rows, count++, slotEntries[list][SLOT_ROW_LAST], 320,
+          MENU_FOOT_BACK_Y, MENUALIGN_CENTER);
 
   for (int i = count; i < NUM_MENUROWS; i++)
     rows[i].m_Action = MENUACTION_NOTHING;
@@ -1172,6 +1265,8 @@ void SlotMenuRefresh(void) {
   // first eight, so a row is labelled with its slot number
   wchar wide[128];
   TheText.AddCustomKey("MEN_SPG", AsciiWide(wide, 128, "PAGE"));
+  TheText.AddCustomKey("MEN_SPP", AsciiWide(
+      wide, 128, slotPage > 0 ? "PREVIOUS PAGE" : ""));
   for (int i = 0; i < slots; i++) {
     char text[32];
     sprintf(text, "SLOT %d", SlotAtRow(i) + 1);
@@ -1238,32 +1333,38 @@ static void SlotRowPress(int row, int8 action) {
   FrontEndMenuManager.SwitchToNewScreen(target);
 }
 
-static wchar *SlotPageDraw(bool *disabled, bool) {
+static wchar *SlotPageDraw(bool *, bool) {
   char text[128];
   snprintf(text, sizeof(text), "%s  %d/%d", StoryTitleOf(slotStory),
            slotPage + 1, SlotPageCount());
-  if (SlotPageCount() <= 1)
-    *disabled = true;
   return SlotWide(0, text);
 }
 
-static void SlotPagePress(int8 action) {
-  if (action != FEOPTION_ACTION_SELECT && action != FEOPTION_ACTION_LEFT &&
-      action != FEOPTION_ACTION_RIGHT)
-    return;
-
+// A page step: move the page, lay it out again, and leave the cursor on the
+// row that turned it.
+static void SlotPageStep(int step) {
   int pages = SlotPageCount();
-  if (pages <= 1)
-    return;
-
-  int next = slotPage + (action == FEOPTION_ACTION_LEFT ? -1 : 1);
+  int next = slotPage + step;
   if (next < 0 || next >= pages)
     return;
 
   slotPage = next;
   slotKeepPage = true;
   SlotMenuRefresh();
-  FrontEndMenuManager.m_nCurrOption = SlotListRows();
+  FrontEndMenuManager.m_nCurrOption = slotPageRow;
+  if (FrontEndMenuManager.m_nCurrOption < 0)
+    FrontEndMenuManager.m_nCurrOption = 0;
+}
+
+static wchar *SlotPageRowDraw(bool *, bool) {
+  return PageRight(slotPage < SlotPageCount() - 1 ? "NEXT PAGE" : "");
+}
+
+static void SlotPageRowPress(int8 action) {
+  int step;
+  if (!PageStepAction(action, &step))
+    return;
+  SlotPageStep(step);
 }
 
 // The frontend callbacks get no context, so each row gets a small wrapper that
@@ -1281,8 +1382,7 @@ SLOT_ROW_CALLBACKS(4)
 SLOT_ROW_CALLBACKS(5)
 SLOT_ROW_CALLBACKS(6)
 SLOT_ROW_CALLBACKS(7)
-SLOT_ROW_CALLBACKS(8)
-SLOT_ROW_CALLBACKS(9)
+
 #undef SLOT_ROW_CALLBACKS
 
 #define SLOT_ROW_ENTRY(n, key)                                                 \
@@ -1666,7 +1766,7 @@ CMenuScreenCustom aScreens[] = {
 
     // MENUPAGE_CHOOSE_LOAD_SLOT = 8
     // The rows are rebuilt by SlotMenuRefresh before the page is shown: the
-    // saves of the story the load page picked, ten to a page.
+    // saves of the story the load page picked, eight to a page.
     {
         "FET_LG",
         MENUPAGE_LOAD_STORY_SELECT,
@@ -1674,11 +1774,17 @@ CMenuScreenCustom aScreens[] = {
         nil,
         SLOT_ROW_ENTRY(0, "SL01") SLOT_ROW_ENTRY(1, "SL02") SLOT_ROW_ENTRY(
             2, "SL03") SLOT_ROW_ENTRY(3, "SL04") SLOT_ROW_ENTRY(4, "SL05")
-            SLOT_ROW_ENTRY(5, "SL06") SLOT_ROW_ENTRY(6, "SL07")
-                SLOT_ROW_ENTRY(7, "SL08") SLOT_ROW_ENTRY(8, "SL09")
-                    SLOT_ROW_ENTRY(9, "SL10") MENUACTION_CFO_DYNAMIC,
+            SLOT_ROW_ENTRY(5, "SL06")
+                SLOT_ROW_ENTRY(6, "SL07") SLOT_ROW_ENTRY(7, "SL08")
+                    MENUACTION_CFO_DYNAMIC,
         "MEN_SPG",
-        {new CCFODynamic(nil, nil, nil, SlotPageDraw, SlotPagePress)},
+        {new CCFODynamic(nil, nil, nil, SlotPageDraw, nil)},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        MENUACTION_CFO_DYNAMIC,
+        "MEN_SPP",
+        {new CCFODynamic(nil, nil, nil, SlotPageRowDraw, SlotPageRowPress)},
         0,
         0,
         MENUALIGN_LEFT,
@@ -1698,11 +1804,17 @@ CMenuScreenCustom aScreens[] = {
         nil,
         SLOT_ROW_ENTRY(0, "SL01") SLOT_ROW_ENTRY(1, "SL02") SLOT_ROW_ENTRY(
             2, "SL03") SLOT_ROW_ENTRY(3, "SL04") SLOT_ROW_ENTRY(4, "SL05")
-            SLOT_ROW_ENTRY(5, "SL06") SLOT_ROW_ENTRY(6, "SL07")
-                SLOT_ROW_ENTRY(7, "SL08") SLOT_ROW_ENTRY(8, "SL09")
-                    SLOT_ROW_ENTRY(9, "SL10") MENUACTION_CFO_DYNAMIC,
+            SLOT_ROW_ENTRY(5, "SL06")
+                SLOT_ROW_ENTRY(6, "SL07") SLOT_ROW_ENTRY(7, "SL08")
+                    MENUACTION_CFO_DYNAMIC,
         "MEN_SPG",
-        {new CCFODynamic(nil, nil, nil, SlotPageDraw, SlotPagePress)},
+        {new CCFODynamic(nil, nil, nil, SlotPageDraw, nil)},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        MENUACTION_CFO_DYNAMIC,
+        "MEN_SPP",
+        {new CCFODynamic(nil, nil, nil, SlotPageRowDraw, SlotPageRowPress)},
         0,
         0,
         MENUALIGN_LEFT,
@@ -1812,11 +1924,17 @@ CMenuScreenCustom aScreens[] = {
         nil,
         SLOT_ROW_ENTRY(0, "SL01") SLOT_ROW_ENTRY(1, "SL02") SLOT_ROW_ENTRY(
             2, "SL03") SLOT_ROW_ENTRY(3, "SL04") SLOT_ROW_ENTRY(4, "SL05")
-            SLOT_ROW_ENTRY(5, "SL06") SLOT_ROW_ENTRY(6, "SL07")
-                SLOT_ROW_ENTRY(7, "SL08") SLOT_ROW_ENTRY(8, "SL09")
-                    SLOT_ROW_ENTRY(9, "SL10") MENUACTION_CFO_DYNAMIC,
+            SLOT_ROW_ENTRY(5, "SL06")
+                SLOT_ROW_ENTRY(6, "SL07") SLOT_ROW_ENTRY(7, "SL08")
+                    MENUACTION_CFO_DYNAMIC,
         "MEN_SPG",
-        {new CCFODynamic(nil, nil, nil, SlotPageDraw, SlotPagePress)},
+        {new CCFODynamic(nil, nil, nil, SlotPageDraw, nil)},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        MENUACTION_CFO_DYNAMIC,
+        "MEN_SPP",
+        {new CCFODynamic(nil, nil, nil, SlotPageRowDraw, SlotPageRowPress)},
         0,
         0,
         MENUALIGN_LEFT,
@@ -2678,10 +2796,15 @@ CMenuScreenCustom aScreens[] = {
         MENUALIGN_LEFT,
         MODS_ROW_ENTRY(0, "MM01") MODS_ROW_ENTRY(1, "MM02") MODS_ROW_ENTRY(
             2, "MM03") MODS_ROW_ENTRY(3, "MM04") MODS_ROW_ENTRY(4, "MM05")
-            MODS_ROW_ENTRY(5, "MM06") MODS_ROW_ENTRY(6, "MM07")
-                MODS_ROW_ENTRY(7, "MM08") MENUACTION_CFO_DYNAMIC,
+            MODS_ROW_ENTRY(5, "MM06") MENUACTION_CFO_DYNAMIC,
         "MEN_MPG",
-        {new CCFODynamic(nil, nil, nil, ModsPageDraw, ModsPagePress)},
+        {new CCFODynamic(nil, nil, nil, ModsPageDraw, nil)},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        MENUACTION_CFO_DYNAMIC,
+        "MEN_SPP",
+        {new CCFODynamic(nil, nil, nil, ModsPageRowDraw, ModsPageRowPress)},
         0,
         0,
         MENUALIGN_LEFT,
@@ -2710,10 +2833,16 @@ CMenuScreenCustom aScreens[] = {
         nil,
         STORY_ROW_ENTRY(0, "MS01") STORY_ROW_ENTRY(1, "MS02") STORY_ROW_ENTRY(
             2, "MS03") STORY_ROW_ENTRY(3, "MS04") STORY_ROW_ENTRY(4, "MS05")
-            STORY_ROW_ENTRY(5, "MS06") STORY_ROW_ENTRY(6, "MS07")
-                STORY_ROW_ENTRY(7, "MS08") MENUACTION_CFO_DYNAMIC,
+            STORY_ROW_ENTRY(5, "MS06")
+                STORY_ROW_ENTRY(6, "MS07") MENUACTION_CFO_DYNAMIC,
         "MEN_SPG",
-        {new CCFODynamic(nil, nil, nil, StoryPageDraw, StoryPagePress)},
+        {new CCFODynamic(nil, nil, nil, StoryPageDraw, nil)},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        MENUACTION_CFO_DYNAMIC,
+        "MEN_SPP",
+        {new CCFODynamic(nil, nil, nil, StoryPageRowDraw, StoryPageRowPress)},
         0,
         0,
         MENUALIGN_LEFT,
@@ -2741,10 +2870,16 @@ CMenuScreenCustom aScreens[] = {
         nil,
         STORY_ROW_ENTRY(0, "LS01") STORY_ROW_ENTRY(1, "LS02") STORY_ROW_ENTRY(
             2, "LS03") STORY_ROW_ENTRY(3, "LS04") STORY_ROW_ENTRY(4, "LS05")
-            STORY_ROW_ENTRY(5, "LS06") STORY_ROW_ENTRY(6, "LS07")
-                STORY_ROW_ENTRY(7, "LS08") MENUACTION_CFO_DYNAMIC,
+            STORY_ROW_ENTRY(5, "LS06")
+                STORY_ROW_ENTRY(6, "LS07") MENUACTION_CFO_DYNAMIC,
         "MEN_SPG",
-        {new CCFODynamic(nil, nil, nil, StoryPageDraw, StoryPagePress)},
+        {new CCFODynamic(nil, nil, nil, StoryPageDraw, nil)},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        MENUACTION_CFO_DYNAMIC,
+        "MEN_SPP",
+        {new CCFODynamic(nil, nil, nil, StoryPageRowDraw, StoryPageRowPress)},
         0,
         0,
         MENUALIGN_LEFT,
