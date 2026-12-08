@@ -16,12 +16,12 @@ Register it with opencode:
     "mcp": {
       "revc": {
         "type": "local",
-        "command": ["python", "L:/gta/reVC/tools/revc-mcp.py"],
+        "command": ["python", "path/to/reVC/tools/revc-mcp.py"],
         "enabled": true
       }
     }
 
-Set REVC_DIR to test another install (default L:/gta/test).
+Set REVC_DIR to the game install to drive; it has no default.
 """
 
 import base64
@@ -31,7 +31,9 @@ import os
 import sys
 import time
 
-GAME_DIR = os.environ.get("REVC_DIR", r"L:\gta\test")
+GAME_DIR = os.environ.get("REVC_DIR")
+if GAME_DIR is None:
+    sys.exit("revc-mcp: REVC_DIR is not set (point it at the game install)")
 CMD = os.path.join(GAME_DIR, "opencode-cmd.txt")
 STATE = os.path.join(GAME_DIR, "opencode-state.json")
 SHOT = os.path.join(GAME_DIR, "opencode-shot.png")

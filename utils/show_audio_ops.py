@@ -1,8 +1,12 @@
+import os
 import sys
-sys.path.insert(0, r'Utils')
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import scm2lua as s
 
-data = open(r'L:\gta\test\data\main.scm', 'rb').read()
+if len(sys.argv) < 2:
+    sys.exit("usage: show_audio_ops.py <main.scm>")
+data = open(sys.argv[1], 'rb').read()
 h = s.read_header(data)
 ops = s.load_opcodes()
 

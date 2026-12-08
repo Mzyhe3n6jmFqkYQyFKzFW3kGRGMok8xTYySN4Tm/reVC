@@ -32,7 +32,7 @@ int32 s_nextHigh; // moved models come from the top, see Allocate
 int32 s_moved;
 int32 s_foreign;
 
-// "L:\gta\test\mods\artemowsk city\..." -> "artemowsk city"
+// "mods\artemowsk city\..." -> "artemowsk city"
 std::string OwnerOf(const char *path) {
   if (path == nil)
     return "base";

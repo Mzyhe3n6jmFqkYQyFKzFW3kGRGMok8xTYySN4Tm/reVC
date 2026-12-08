@@ -514,6 +514,8 @@ upstream work it stands on:
   here are theirs.
 - [librw](https://github.com/aap/librw) — the RenderWare reimplementation,
   vendored in `vendor/librw` and patched for this build.
+- [Mod Loader](https://github.com/thelink2012/modloader) — the `mods/<mod>/`
+  folder layout and the overlay idea the engine's own loader follows.
 - The vendored libraries: [Lua 5.4](https://www.lua.org/),
   [OpenAL Soft](https://openal-soft.org/), [mpg123](https://www.mpg123.de/),
   [libsndfile](https://libsndfile.github.io/libsndfile/),
