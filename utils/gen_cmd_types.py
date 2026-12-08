@@ -45,10 +45,7 @@ def main():
         "-- One function per script command. A condition answers a boolean, the",
         "-- rest answer whatever the command produces.",
         "",
-        "---@class cmdImpl",
-        "cmdImpl = {}",
-        "",
-        "---@class cmd : cmdImpl",
+        "---@class cmd",
         "cmd = {}",
         "",
     ]
