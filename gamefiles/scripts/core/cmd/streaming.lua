@@ -1,7 +1,7 @@
 -- Cmd: the streaming commands, written by hand.
 --
--- A function here takes the name over from the generated wrapper
--- (core/cmd/generated/streaming.lua) and is loaded after it.
+-- A function here takes the name over from the opcode table in
+-- core/cmd/builtin.lua and is loaded after it.
 
 local rects = require("core.rects")
 

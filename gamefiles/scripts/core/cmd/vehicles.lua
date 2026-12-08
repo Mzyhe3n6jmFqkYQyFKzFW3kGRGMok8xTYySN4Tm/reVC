@@ -1,7 +1,7 @@
 -- Cmd: the vehicles commands, written by hand.
 --
--- A function here takes the name over from the generated wrapper
--- (core/cmd/generated/vehicles.lua) and is loaded after it.
+-- A function here takes the name over from the opcode table in
+-- core/cmd/builtin.lua and is loaded after it.
 
 local common = require("core.cmd.common")
 local degrees, within2d, within3d = common.degrees, common.within2d, common.within3d

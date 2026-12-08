@@ -1,7 +1,7 @@
 -- Cmd: the objects commands, written by hand.
 --
--- A function here takes the name over from the generated wrapper
--- (core/cmd/generated/objects.lua) and is loaded after it.
+-- A function here takes the name over from the opcode table in
+-- core/cmd/builtin.lua and is loaded after it.
 
 local common = require("core.cmd.common")
 local GROUND_Z, pedPosition, inBox2D, inBox3D, highlightArea = common.GROUND_Z, common.pedPosition, common.inBox2D, common.inBox3D, common.highlightArea

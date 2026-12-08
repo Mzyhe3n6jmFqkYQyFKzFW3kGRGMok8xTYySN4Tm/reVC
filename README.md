@@ -221,7 +221,9 @@ brings models:
 
 The command bodies (`cmd`, the opcodes a converted .scm calls) are Lua as well,
 one file per engine module in `scripts/core/cmd/`: `peds.lua`, `vehicles.lua`,
-`text.lua`, ... with the generated wrappers next to them in `cmd/generated/`.
+`messages.lua`, ... The opcodes whose body is still an engine method are named
+by `cmd/builtin.lua` (generated), and `core/cmd.lua` turns each into a
+`cmd.NAME` call.
 
 The manifests add up: the game's `scripts/manifest.toml` is read first, then
 each enabled mod's, in the order the mod loader applies files. A mod writes only

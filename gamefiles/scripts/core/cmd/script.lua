@@ -1,7 +1,7 @@
 -- Cmd: the script commands, written by hand.
 --
--- A function here takes the name over from the generated wrapper
--- (core/cmd/generated/script.lua) and is loaded after it.
+-- A function here takes the name over from the opcode table in
+-- core/cmd/builtin.lua and is loaded after it.
 
 local common = require("core.cmd.common")
 local METRES_IN_FOOT, FEET_IN_METRE = common.METRES_IN_FOOT, common.FEET_IN_METRE
