@@ -219,6 +219,10 @@ brings models:
     mods/<mod>/scripts/manifest.toml   its script entries
     mods/<mod>/scripts/...lua          its modules
 
+The command bodies (`cmd`, the opcodes a converted .scm calls) are Lua as well,
+one file per engine module in `scripts/core/cmd/`: `peds.lua`, `vehicles.lua`,
+`text.lua`, ... with the generated wrappers next to them in `cmd/generated/`.
+
 The manifests add up: the game's `scripts/manifest.toml` is read first, then
 each enabled mod's, in the order the mod loader applies files. A mod writes only
 the entries it adds; it does not replace the game's list.
@@ -246,13 +250,16 @@ There are three layers:
 | layer | what is in it | who writes it |
 | --- | --- | --- |
 | the engine's table (`_G`) | `cmd`, `game`, `script`, `peds`, `print`, the libraries | C++ only |
-| the shared layer | what the core scripts export: `wait`, `scheduler`, `console` | `mod.export` |
+| the shared layer | `wait`, `scheduler`, `console`, and the core modules (`scm`, `text`, `mission`, `campaign`, ...) | `mod.export` |
 | a source's environment | that source's own globals | that source's scripts |
 
 The game's own scripts and every mod's run in an environment of their own, and
 each reads through to the shared layer, which reads through to the engine's
 table. `_G` inside an environment is that environment, so a stray global stays
-where it was written. A script that wants something in the shared layer says so:
+where it was written. The core modules are loaded at boot and export
+themselves, so `mission.start(...)` works in a mod's script without a
+`require`. A script that wants something of its own in the shared layer says
+so:
 
     mod.export("mymod.lib", lib)
 

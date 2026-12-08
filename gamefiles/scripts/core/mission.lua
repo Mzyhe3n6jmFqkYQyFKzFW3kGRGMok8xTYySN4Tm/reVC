@@ -273,4 +273,7 @@ function mission.run(def)
     cmd.MISSION_HAS_FINISHED()
 end
 
+-- the shared layer: a script of any source uses this without requiring it
+mod.export("mission", mission)
+
 return mission

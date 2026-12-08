@@ -113,4 +113,7 @@ function spheres.clear()
     oneTick = {}
 end
 
+-- the shared layer: a script of any source uses this without requiring it
+mod.export("spheres", spheres)
+
 return spheres

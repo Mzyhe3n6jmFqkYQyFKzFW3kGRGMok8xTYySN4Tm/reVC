@@ -152,4 +152,7 @@ function contact.reset()
     end
 end
 
+-- the shared layer: a script of any source uses this without requiring it
+mod.export("contact", contact)
+
 return contact

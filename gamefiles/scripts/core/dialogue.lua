@@ -55,4 +55,7 @@ function dialogue.duringFadeOut(ms, fn)
     end
 end
 
+-- the shared layer: a script of any source uses this without requiring it
+mod.export("dialogue", dialogue)
+
 return dialogue

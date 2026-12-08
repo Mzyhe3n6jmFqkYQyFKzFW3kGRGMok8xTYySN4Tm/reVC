@@ -72,4 +72,7 @@ function scm.restore(data)
     vars = data or {}
 end
 
+-- the shared layer: a script of any source uses this without requiring it
+mod.export("scm", scm)
+
 return scm

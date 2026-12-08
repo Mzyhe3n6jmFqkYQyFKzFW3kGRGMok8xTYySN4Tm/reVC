@@ -126,4 +126,7 @@ function rects.draw(underFade)
     end
 end
 
+-- the shared layer: a script of any source uses this without requiring it
+mod.export("rects", rects)
+
 return rects

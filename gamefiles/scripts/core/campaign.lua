@@ -346,4 +346,7 @@ function campaign:stop()
     self.running = false
 end
 
+-- the shared layer: a script of any source uses this without requiring it
+mod.export("campaign", campaign)
+
 return campaign

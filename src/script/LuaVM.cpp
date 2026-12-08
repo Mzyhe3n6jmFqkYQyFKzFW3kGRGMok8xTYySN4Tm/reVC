@@ -727,6 +727,9 @@ CLuaVM::Init(void)
 	RequireModule("core.console");
 	// and so is Cmd, over the generated table
 	RequireModule("core.cmd");
+	// the rest of the core modules, so the shared layer they export is complete
+	// before the first script (a mod's too) runs
+	RequireModule("core.modules");
 	// wait(ms) and the thread list: the scripts own their own scheduling
 	RequireModule("core.scheduler");
 	// the save module: the engine carries the bytes, this decides what is in

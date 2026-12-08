@@ -129,4 +129,7 @@ function serialize.decode(bytes)
     return value
 end
 
+-- the shared layer: a script of any source uses this without requiring it
+mod.export("serialize", serialize)
+
 return serialize

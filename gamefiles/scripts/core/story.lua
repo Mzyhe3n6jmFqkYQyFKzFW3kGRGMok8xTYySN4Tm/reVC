@@ -48,4 +48,7 @@ function story:run(start)
     end
 end
 
+-- the shared layer: a script of any source uses this without requiring it
+mod.export("story", story)
+
 return story

@@ -180,4 +180,7 @@ function text.draw(beforeFade)
     end
 end
 
+-- the shared layer: a script of any source uses this without requiring it
+mod.export("text", text)
+
 return text

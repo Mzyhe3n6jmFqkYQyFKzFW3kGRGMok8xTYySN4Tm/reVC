@@ -208,4 +208,7 @@ function vehiclechecks.reset()
     upsideDown = {}
 end
 
+-- the shared layer: a script of any source uses this without requiring it
+mod.export("vehiclechecks", vehiclechecks)
+
 return vehiclechecks

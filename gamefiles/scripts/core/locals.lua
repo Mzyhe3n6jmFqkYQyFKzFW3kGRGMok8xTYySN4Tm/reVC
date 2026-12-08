@@ -34,4 +34,7 @@ function locals.new()
     })
 end
 
+-- the shared layer: a script of any source uses this without requiring it
+mod.export("locals", locals)
+
 return locals
