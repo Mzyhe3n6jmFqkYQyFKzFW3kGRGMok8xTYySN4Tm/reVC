@@ -45,21 +45,20 @@ extern "C" {
 #include "lauxlib.h"
 }
 
-// Opcodes 300..499: the bodies of src/control/Script2.cpp as methods on their
+// Opcodes 300..499: the command bodies of that block, as methods on their
 // modules.
 //
-// A converted script still calls Cmd.NAME(...), which is the Lua wrapper in
+// A converted script calls Cmd.NAME(...), which is the Lua wrapper in
 // core/cmd/generated/, and that wrapper calls the method here:
 // vehicles.createGenerator, peds.setObjWaitOnFoot, and so on. The opcode switch
-// loses the case as its body moves, so Script2.cpp keeps only the commands that
-// have no body and the ones this port does not reach.
+// is gone; a command with no method here is one the port does not reach.
 //
 // Arguments are read in the opcode table's order and type (OpcodeTable.inc:
 // OP_INT is an integer, OP_FLOAT a number, OP_STRING a text key), and results
-// are pushed in the order the case left them in ScriptParams, with the
-// condition after them when the command asks a question. The result slot the
-// byte code spelled as the first argument of the next command is not used here:
-// the value is the answer.
+// are pushed in the order the command produced them, with the condition after
+// them when the command asks a question. The result slot the byte code spelled
+// as the first argument of the next command is not used here: the value is the
+// answer.
 //
 // A handle that no longer names anything is a Lua error, which is what the
 // body's script_assert said; the bodies that answered a gone handle instead
@@ -2600,10 +2599,10 @@ l_script_savevarfloat(lua_State *L)
 }
 
 // 499 IS_CAR_IN_AIR_PROPER: no wheel of the car on the ground, the collision
-// records of the frame rather than the car's own "in air" flag. The case stood
-// in ProcessCommands400To499, which the dispatcher never reaches for a command
-// of the 500s; the body is ported here because this file lost it, and the
-// module name is the one the 500 block's wrapper calls.
+// records of the frame rather than the car's own "in air" flag. The command sat
+// in the 400 block, which the old dispatcher never reached for a command of the
+// 500s; the body is ported here because this file lost it, and the module name
+// is the one the 500 block's wrapper calls.
 static int
 l_vehicles_isinairproper(lua_State *L)
 {

@@ -14,10 +14,6 @@ class CPed;
 class CObject;
 class CPlayerInfo;
 
-class CRunningScript;
-
-extern int32 ScriptParams[32];
-
 void FlushLog();
 #define script_assert(_Expression) FlushLog(); assert(_Expression);
 
@@ -129,129 +125,6 @@ struct tBuildingSwap
 	int32 m_nOldModel;
 };
 
-
-class CRunningScript
-{
-	enum {
-		ANDOR_NONE = 0,
-		ANDS_1 = 1,
-		ANDS_2,
-		ANDS_3,
-		ANDS_4,
-		ANDS_5,
-		ANDS_6,
-		ANDS_7,
-		ANDS_8,
-		ORS_1 = 21,
-		ORS_2,
-		ORS_3,
-		ORS_4,
-		ORS_5,
-		ORS_6,
-		ORS_7,
-		ORS_8
-	};
-
-public:
-	char m_abScriptName[8];
-	bool m_bCondResult;
-	bool m_bIsMissionScript;
-	bool m_bSkipWakeTime;
-	uint32 m_nWakeTime;
-	uint16 m_nAndOrState;
-	bool m_bNotFlag;
-	bool m_bDeatharrestEnabled = true;
-	bool m_bDeatharrestExecuted;
-	bool m_bMissionFlag;
-
-public:
-	void Save(uint8*& buf);
-	void Load(uint8*& buf);
-
-	// One command, with the arguments already in ScriptParams and the results
-	// left there. This is what the Lua side calls: no byte code is read.
-	int8 ExecuteCommand(int32 command);
-
-	// While this is set, a command reads its arguments out of ScriptParams and
-	// leaves its results there. Only set for the length of one Lua command call.
-	static bool s_directCommand;
-	// The text key the command being run directly was called with, for the
-	// commands that take a string.
-	static const char *s_directText;
-	// What the result slots hold. A few commands look at the variable a result
-	// goes into (a blip that is replaced, a handle that is reused); for a Lua
-	// call the slot starts empty.
-	static int32 s_directOut[18];
-	static int32 s_directOutAt;
-
-
-	static const uint32 nSaveStructSize;
-
-	// The next result slot, for the commands that reuse the variable their
-	// result went into. A call from Lua names none, so the slot is empty.
-	int32 TakeResultSlot(void);
-
-	void UpdateCompareFlag(bool);
-	int16 GetPadState(uint16, uint16);
-
-	int8 ProcessCommands0To99(int32);
-	int8 ProcessCommands100To199(int32);
-	int8 ProcessCommands200To299(int32);
-	int8 ProcessCommands300To399(int32);
-	int8 ProcessCommands400To499(int32);
-	int8 ProcessCommands500To599(int32);
-	int8 ProcessCommands600To699(int32);
-	int8 ProcessCommands700To799(int32);
-	int8 ProcessCommands800To899(int32);
-	int8 ProcessCommands900To999(int32);
-	int8 ProcessCommands1000To1099(int32);
-	int8 ProcessCommands1100To1199(int32);
-	int8 ProcessCommands1200To1299(int32);
-	int8 ProcessCommands1300To1399(int32);
-	int8 ProcessCommands1400To1499(int32);
-
-	// The LOCATE_* family: whether an entity is within the box around a point
-	// or another entity, and the IS_*_IN_AREA family: whether it is inside the
-	// box the script gave. Both report through UpdateCompareFlag and can draw
-	// the area when the script asked for it.
-	void IsPlayerInAreaAroundPoint(int32);
-	void IsPlayerInAreaAroundChar(int32);
-	void IsPlayerInAreaAroundCar(int32);
-	void IsCharInAreaAroundPoint(int32);
-	void IsCharInAreaAroundChar(int32);
-	void IsCharInAreaAroundCar(int32);
-	void IsCharInAreaAroundObject(int32);
-	void IsCarInAreaAroundPoint(int32);
-	void IsSniperBulletInArea(int32);
-	void IsPlayerInBox(int32);
-	void IsPlayerInAngledBox(int32);
-	void IsCharInBox(int32);
-	void IsCarInBox(int32);
-	void IsObjectInAreaAroundPoint(int32);
-	void IsObjectInBox(int32);
-
-#ifdef GTA_SCRIPT_COLLECTIVE
-	void IsCollectiveInAreaAroundPoint(int32);
-	void IsCollectiveInAreaAroundChar(int32);
-	void IsCollectiveInAreaAroundCar(int32);
-	void IsCollectiveInAreaAroundPlayer(int32);
-	void IsCollectiveInBox(int32);
-#endif
-
-#ifdef MISSION_REPLAY
-	bool CanAllowMissionReplay();
-#endif
-
-	float LimitAngleOnCircle(float angle) { return angle < 0.0f ? angle + 360.0f : angle; }
-
-	bool ThisIsAValidRandomCop(uint32 mi, int cop, int swat, int fbi, int army, int miami);
-	bool ThisIsAValidRandomPed(uint32 pedtype, int civ, int gang, int criminal);
-
-	bool CheckDamagedWeaponType(int32 actual, int32 type);
-	
-};
-
-
 enum {
 #ifdef PS2
 	SIZE_MAIN_SCRIPT = 205512,
@@ -286,7 +159,6 @@ public:
 	static CMissionCleanup MissionCleanUp;
 	static int32 StoreVehicleIndex;
 	static bool StoreVehicleWasRandom;
-	static int32 NextFreeCollectiveIndex;
 	static int32 LastRandomPedId;
 	static uint16 NumberOfUsedObjects;
 	static bool bUsingAMultiScriptFile;
@@ -337,14 +209,16 @@ public:
 	static int32* VariableSlot(int32 offset) { assert(offset >= 8 && offset < CTheScripts::VariableSpaceSize()); return (int32*)&ScriptSpace[offset]; }
 
 	// The text key a command was called with, kept as the eight characters the
-	// old script space held.
+	// old script space held. A command that takes a key is called by name from
+	// Lua, so the key is handed over separately from its numbers.
+	static const char *s_textKey;
+	static void SetTextKey(const char *key) { s_textKey = key; }
 	static void ReadTextLabelFromScript(char* buf) {
-		strncpy(buf, CRunningScript::s_directText ? CRunningScript::s_directText : "",
-		        KEY_LENGTH_IN_SCRIPT);
+		strncpy(buf, s_textKey ? s_textKey : "", KEY_LENGTH_IN_SCRIPT);
 		buf[KEY_LENGTH_IN_SCRIPT - 1] = '\0';
 	}
 	static wchar* GetTextByKeyFromScript() {
-		return TheText.Get(CRunningScript::s_directText ? CRunningScript::s_directText : "");
+		return TheText.Get(s_textKey ? s_textKey : "");
 	}
 	// The size of the variable space, from the four bytes of main.scm's header
 	// that hold it.
@@ -395,25 +269,6 @@ public:
 	static void RemoveThisPed(CPed* pPed);
 
 	static uint32& GetLastMissionPassedTime() { return LastMissionPassedTime; }
-
-#ifdef GTA_SCRIPT_COLLECTIVE
-	static void AdvanceCollectiveIndex()
-	{
-		if (NextFreeCollectiveIndex == INT32_MAX)
-			NextFreeCollectiveIndex = 0;
-		else
-			NextFreeCollectiveIndex++;
-	}
-
-	static int AddPedsInVehicleToCollective(int);
-	static int AddPedsInAreaToCollective(float, float, float, float);
-	static int FindFreeSlotInCollectiveArray();
-	static void SetObjectiveForAllPedsInCollective(int, eObjective, int16, int16);
-	static void SetObjectiveForAllPedsInCollective(int, eObjective, CVector, float);
-	static void SetObjectiveForAllPedsInCollective(int, eObjective, CVector);
-	static void SetObjectiveForAllPedsInCollective(int, eObjective, void*);
-	static void SetObjectiveForAllPedsInCollective(int, eObjective);
-#endif
 
 #ifdef USE_MISSION_REPLAY_OVERRIDE_FOR_NON_MOBILE_SCRIPT
 	static bool MissionSupportsMissionReplay(int index)

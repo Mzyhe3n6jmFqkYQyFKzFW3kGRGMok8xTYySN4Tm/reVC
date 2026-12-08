@@ -52,15 +52,13 @@ extern "C" {
 #include "lauxlib.h"
 }
 
-// Opcodes 1000..1199: the bodies of src/control/Script6.cpp as methods on their
+// Opcodes 1000..1199: the command bodies of that block, as methods on their
 // modules.
 //
-// Each function here is the case body of one command, with the arguments read
-// from the call instead of ScriptParams and the results pushed instead of
+// Each function here is one command's body, with the arguments read from the
+// call instead of the old parameter block and the results pushed instead of
 // stored, and is added to the module and method the generated Lua wrapper
-// (gamefiles/scripts/core/cmd/generated/NNNN_MMMM.lua) calls. The case is gone
-// from ProcessCommands1000To1099 / ProcessCommands1100To1199 once its body is
-// here.
+// (gamefiles/scripts/core/cmd/generated/NNNN_MMMM.lua) calls.
 //
 // Three things needed a decision rather than a copy:
 //
@@ -642,7 +640,7 @@ l_peds_setignoreleveltransitions(lua_State *L)
 static int
 l_peds_getrandomcopinzone(lua_State *L)
 {
-	CRunningScript::s_directText = luaL_checkstring(L, 1);
+	CTheScripts::SetTextKey(luaL_checkstring(L, 1));
 	char zone[KEY_LENGTH_IN_SCRIPT];
 	CTheScripts::ReadTextLabelFromScript(zone);
 	(void)luaL_checkinteger(L, 2);
@@ -650,7 +648,7 @@ l_peds_getrandomcopinzone(lua_State *L)
 	(void)luaL_checkinteger(L, 4);
 	(void)luaL_checkinteger(L, 5);
 	(void)luaL_checkinteger(L, 6);
-	CRunningScript::s_directText = nil;
+	CTheScripts::SetTextKey(nil);
 
 	int nZone = CTheZones::FindZoneByLabelAndReturnIndex(zone, ZONE_DEFAULT);
 	CZone *pZone = CTheZones::GetNavigationZone(nZone);

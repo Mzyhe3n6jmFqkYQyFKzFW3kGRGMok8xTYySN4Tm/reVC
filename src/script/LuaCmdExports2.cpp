@@ -47,13 +47,13 @@ extern "C" {
 #include "lauxlib.h"
 }
 
-// Opcodes 500..799: the bodies of src/control/Script3.cpp as methods on their
-// modules. Each one is added with AddCmdExport, and the case is deleted from the
-// ProcessCommands switch as its body moves here.
+// Opcodes 500..799: the command bodies of that block, as methods on their
+// modules. Each one is added with AddCmdExport; the opcode switch they were
+// cases of is gone.
 //
 // The arguments arrive in the order OpcodeTable.inc gives them: an int is
 // luaL_checkinteger, a float luaL_checknumber, and a text key is a string the
-// bodies still look up the way they did, through s_directText. The result is
+// body looks up through CTheScripts::SetTextKey. The result is
 // returned instead of being left in a variable, and a question answers its
 // boolean.
 
@@ -280,12 +280,12 @@ l_player_setpoliceignore(lua_State *L)
 static int
 l_script_startkillfrenzy(lua_State *L)
 {
-	CRunningScript::s_directText = luaL_checkstring(L, 1);
+	CTheScripts::SetTextKey(luaL_checkstring(L, 1));
 	wchar *text = CTheScripts::GetTextByKeyFromScript();
 	CDarkel::StartFrenzy((eWeaponType)IntArg(L, 2), IntArg(L, 3), IntArg(L, 4),
 		IntArg(L, 5), text, IntArg(L, 6), IntArg(L, 7), IntArg(L, 8),
 		IntArg(L, 9) != 0, false);
-	CRunningScript::s_directText = nil;
+	CTheScripts::SetTextKey(nil);
 	return 0;
 }
 
@@ -751,13 +751,13 @@ static int
 l_script_loadspecialcharacter(lua_State *L)
 {
 	int32 slot = IntArg(L, 1);
-	CRunningScript::s_directText = luaL_checkstring(L, 2);
+	CTheScripts::SetTextKey(luaL_checkstring(L, 2));
 	char name[KEY_LENGTH_IN_SCRIPT];
 	CTheScripts::ReadTextLabelFromScript(name);
 	for(int i = 0; i < KEY_LENGTH_IN_SCRIPT && name[i]; i++)
 		name[i] = tolower(name[i]);
 	CStreaming::RequestSpecialChar(slot - 1, name, STREAMFLAGS_DEPENDENCY | STREAMFLAGS_SCRIPTOWNED);
-	CRunningScript::s_directText = nil;
+	CTheScripts::SetTextKey(nil);
 	return 0;
 }
 
@@ -1314,13 +1314,13 @@ l_vehicles_setboatcruisespeed(lua_State *L)
 static int
 l_peds_getrandominzone(lua_State *L)
 {
-	CRunningScript::s_directText = luaL_checkstring(L, 1);
+	CTheScripts::SetTextKey(luaL_checkstring(L, 1));
 	char zone[KEY_LENGTH_IN_SCRIPT];
 	CTheScripts::ReadTextLabelFromScript(zone);
 	int32 populationType = IntArg(L, 2);
 	int32 gang = IntArg(L, 3);
 	int32 pedType = IntArg(L, 4);
-	CRunningScript::s_directText = nil;
+	CTheScripts::SetTextKey(nil);
 
 	int nZone = CTheZones::FindZoneByLabelAndReturnIndex(zone, ZONE_DEFAULT);
 	CZone *pZone = CTheZones::GetNavigationZone(nZone);
@@ -1420,11 +1420,11 @@ l_vehicles_getspeedmps(lua_State *L)
 static int
 l_cutscene_load(lua_State *L)
 {
-	CRunningScript::s_directText = luaL_checkstring(L, 1);
+	CTheScripts::SetTextKey(luaL_checkstring(L, 1));
 	char name[KEY_LENGTH_IN_SCRIPT];
 	CTheScripts::ReadTextLabelFromScript(name);
 	CCutsceneMgr::LoadCutsceneData(name);
-	CRunningScript::s_directText = nil;
+	CTheScripts::SetTextKey(nil);
 	return 0;
 }
 
@@ -1443,11 +1443,11 @@ static int
 l_cutscene_setanim(lua_State *L)
 {
 	CObject *pObject = ObjectAt(L, 1);
-	CRunningScript::s_directText = luaL_checkstring(L, 2);
+	CTheScripts::SetTextKey(luaL_checkstring(L, 2));
 	char name[KEY_LENGTH_IN_SCRIPT];
 	CTheScripts::ReadTextLabelFromScript(name);
 	CCutsceneMgr::SetCutsceneAnim(name, pObject);
-	CRunningScript::s_directText = nil;
+	CTheScripts::SetTextKey(nil);
 	return 0;
 }
 
@@ -1522,13 +1522,13 @@ static int
 l_streaming_loadspecial(lua_State *L)
 {
 	int32 slot = IntArg(L, 1);
-	CRunningScript::s_directText = luaL_checkstring(L, 2);
+	CTheScripts::SetTextKey(luaL_checkstring(L, 2));
 	char name[KEY_LENGTH_IN_SCRIPT];
 	CTheScripts::ReadTextLabelFromScript(name);
 	for(int i = 0; i < KEY_LENGTH_IN_SCRIPT && name[i]; i++)
 		name[i] = tolower(name[i]);
 	CStreaming::RequestSpecialModel(slot, name, STREAMFLAGS_DEPENDENCY | STREAMFLAGS_SCRIPTOWNED);
-	CRunningScript::s_directText = nil;
+	CTheScripts::SetTextKey(nil);
 	return 0;
 }
 
@@ -1548,11 +1548,11 @@ static int
 l_cutscene_setheadanim(lua_State *L)
 {
 	CObject *pObject = ObjectAt(L, 1);
-	CRunningScript::s_directText = luaL_checkstring(L, 2);
+	CTheScripts::SetTextKey(luaL_checkstring(L, 2));
 	char name[KEY_LENGTH_IN_SCRIPT];
 	CTheScripts::ReadTextLabelFromScript(name);
 	CCutsceneMgr::SetHeadAnim(name, pObject);
-	CRunningScript::s_directText = nil;
+	CTheScripts::SetTextKey(nil);
 	return 0;
 }
 
@@ -1590,14 +1590,14 @@ l_world_changegaragetype(lua_State *L)
 static int
 l_messages_printwith2numbersnow(lua_State *L)
 {
-	CRunningScript::s_directText = luaL_checkstring(L, 1);
+	CTheScripts::SetTextKey(luaL_checkstring(L, 1));
 	wchar *text = CTheScripts::GetTextByKeyFromScript();
 	int32 first = IntArg(L, 2);
 	int32 second = IntArg(L, 3);
 	int32 time = IntArg(L, 4);
 	int32 pos = IntArg(L, 5);
 	CMessages::AddMessageJumpQWithNumber(text, time, pos, first, second, -1, -1, -1, -1);
-	CRunningScript::s_directText = nil;
+	CTheScripts::SetTextKey(nil);
 	return 0;
 }
 
@@ -1708,7 +1708,7 @@ l_script_registermissiongiven(lua_State *L)
 static int
 l_script_registermissionpassed(lua_State *L)
 {
-	CRunningScript::s_directText = luaL_checkstring(L, 1);
+	CTheScripts::SetTextKey(luaL_checkstring(L, 1));
 	char name[KEY_LENGTH_IN_SCRIPT];
 	CTheScripts::ReadTextLabelFromScript(name);
 	strncpy(CStats::LastMissionPassedName, name, KEY_LENGTH_IN_SCRIPT);
@@ -1716,7 +1716,7 @@ l_script_registermissionpassed(lua_State *L)
 	CStats::CheckPointReachedSuccessfully();
 	CTheScripts::LastMissionPassedTime = CTimer::GetTimeInMilliseconds();
 	CGameLogic::RemoveShortCutDropOffPointForMission();
-	CRunningScript::s_directText = nil;
+	CTheScripts::SetTextKey(nil);
 	return 0;
 }
 
@@ -1784,11 +1784,11 @@ l_vehicles_hasbeendamagedbyweapon(lua_State *L)
 static int
 l_messages_addpagerwithnumber(lua_State *L)
 {
-	CRunningScript::s_directText = luaL_checkstring(L, 1);
+	CTheScripts::SetTextKey(luaL_checkstring(L, 1));
 	wchar *text = CTheScripts::GetTextByKeyFromScript();
 	CUserDisplay::Pager.AddMessageWithNumber(text, IntArg(L, 2), -1, -1, -1, -1, -1,
 		IntArg(L, 3), IntArg(L, 4), IntArg(L, 5));
-	CRunningScript::s_directText = nil;
+	CTheScripts::SetTextKey(nil);
 	return 0;
 }
 
@@ -1797,11 +1797,11 @@ l_messages_addpagerwithnumber(lua_State *L)
 static int
 l_messages_printwithnumberbigq(lua_State *L)
 {
-	CRunningScript::s_directText = luaL_checkstring(L, 1);
+	CTheScripts::SetTextKey(luaL_checkstring(L, 1));
 	wchar *text = CTheScripts::GetTextByKeyFromScript();
 	CMessages::AddBigMessageWithNumberQ(text, IntArg(L, 3), IntArg(L, 4) - 1,
 		IntArg(L, 2), -1, -1, -1, -1, -1);
-	CRunningScript::s_directText = nil;
+	CTheScripts::SetTextKey(nil);
 	return 0;
 }
 
@@ -2033,10 +2033,10 @@ static int
 l_messages_setrepeatedphone(lua_State *L)
 {
 	int32 phone = IntArg(L, 1);
-	CRunningScript::s_directText = luaL_checkstring(L, 2);
+	CTheScripts::SetTextKey(luaL_checkstring(L, 2));
 	wchar *text = CTheScripts::GetTextByKeyFromScript();
 	gPhoneInfo.SetPhoneMessage_Repeatedly(phone, text, nil, nil, nil, nil, nil);
-	CRunningScript::s_directText = nil;
+	CTheScripts::SetTextKey(nil);
 	return 0;
 }
 
@@ -2045,10 +2045,10 @@ static int
 l_messages_setphone(lua_State *L)
 {
 	int32 phone = IntArg(L, 1);
-	CRunningScript::s_directText = luaL_checkstring(L, 2);
+	CTheScripts::SetTextKey(luaL_checkstring(L, 2));
 	wchar *text = CTheScripts::GetTextByKeyFromScript();
 	gPhoneInfo.SetPhoneMessage_JustOnce(phone, text, nil, nil, nil, nil, nil);
-	CRunningScript::s_directText = nil;
+	CTheScripts::SetTextKey(nil);
 	return 0;
 }
 
@@ -2478,11 +2478,11 @@ l_script_activatecrushercrane(lua_State *L)
 static int
 l_messages_printwith2numbers(lua_State *L)
 {
-	CRunningScript::s_directText = luaL_checkstring(L, 1);
+	CTheScripts::SetTextKey(luaL_checkstring(L, 1));
 	wchar *text = CTheScripts::GetTextByKeyFromScript();
 	CMessages::AddMessageWithNumber(text, IntArg(L, 4), IntArg(L, 5),
 		IntArg(L, 2), IntArg(L, 3), -1, -1, -1, -1);
-	CRunningScript::s_directText = nil;
+	CTheScripts::SetTextKey(nil);
 	return 0;
 }
 
@@ -2490,11 +2490,11 @@ l_messages_printwith2numbers(lua_State *L)
 static int
 l_messages_printwith2numberssoon(lua_State *L)
 {
-	CRunningScript::s_directText = luaL_checkstring(L, 1);
+	CTheScripts::SetTextKey(luaL_checkstring(L, 1));
 	wchar *text = CTheScripts::GetTextByKeyFromScript();
 	CMessages::AddMessageSoonWithNumber(text, IntArg(L, 4), IntArg(L, 5),
 		IntArg(L, 2), IntArg(L, 3), -1, -1, -1, -1);
-	CRunningScript::s_directText = nil;
+	CTheScripts::SetTextKey(nil);
 	return 0;
 }
 
@@ -2503,11 +2503,11 @@ l_messages_printwith2numberssoon(lua_State *L)
 static int
 l_messages_printwith3numbersnow(lua_State *L)
 {
-	CRunningScript::s_directText = luaL_checkstring(L, 1);
+	CTheScripts::SetTextKey(luaL_checkstring(L, 1));
 	wchar *text = CTheScripts::GetTextByKeyFromScript();
 	CMessages::AddMessageJumpQWithNumber(text, IntArg(L, 5), IntArg(L, 6),
 		IntArg(L, 2), IntArg(L, 3), IntArg(L, 4), -1, -1, -1);
-	CRunningScript::s_directText = nil;
+	CTheScripts::SetTextKey(nil);
 	return 0;
 }
 
@@ -2515,11 +2515,11 @@ l_messages_printwith3numbersnow(lua_State *L)
 static int
 l_messages_printwith3numberssoon(lua_State *L)
 {
-	CRunningScript::s_directText = luaL_checkstring(L, 1);
+	CTheScripts::SetTextKey(luaL_checkstring(L, 1));
 	wchar *text = CTheScripts::GetTextByKeyFromScript();
 	CMessages::AddMessageSoonWithNumber(text, IntArg(L, 5), IntArg(L, 6),
 		IntArg(L, 2), IntArg(L, 3), IntArg(L, 4), -1, -1, -1);
-	CRunningScript::s_directText = nil;
+	CTheScripts::SetTextKey(nil);
 	return 0;
 }
 
@@ -2527,11 +2527,11 @@ l_messages_printwith3numberssoon(lua_State *L)
 static int
 l_messages_printwith4numbersnow(lua_State *L)
 {
-	CRunningScript::s_directText = luaL_checkstring(L, 1);
+	CTheScripts::SetTextKey(luaL_checkstring(L, 1));
 	wchar *text = CTheScripts::GetTextByKeyFromScript();
 	CMessages::AddMessageJumpQWithNumber(text, IntArg(L, 6), IntArg(L, 7),
 		IntArg(L, 2), IntArg(L, 3), IntArg(L, 4), IntArg(L, 5), -1, -1);
-	CRunningScript::s_directText = nil;
+	CTheScripts::SetTextKey(nil);
 	return 0;
 }
 
@@ -2539,11 +2539,11 @@ l_messages_printwith4numbersnow(lua_State *L)
 static int
 l_messages_printwith4numberssoon(lua_State *L)
 {
-	CRunningScript::s_directText = luaL_checkstring(L, 1);
+	CTheScripts::SetTextKey(luaL_checkstring(L, 1));
 	wchar *text = CTheScripts::GetTextByKeyFromScript();
 	CMessages::AddMessageSoonWithNumber(text, IntArg(L, 6), IntArg(L, 7),
 		IntArg(L, 2), IntArg(L, 3), IntArg(L, 4), IntArg(L, 5), -1, -1);
-	CRunningScript::s_directText = nil;
+	CTheScripts::SetTextKey(nil);
 	return 0;
 }
 
@@ -2551,11 +2551,11 @@ l_messages_printwith4numberssoon(lua_State *L)
 static int
 l_messages_printwith5numbers(lua_State *L)
 {
-	CRunningScript::s_directText = luaL_checkstring(L, 1);
+	CTheScripts::SetTextKey(luaL_checkstring(L, 1));
 	wchar *text = CTheScripts::GetTextByKeyFromScript();
 	CMessages::AddMessageWithNumber(text, IntArg(L, 7), IntArg(L, 8),
 		IntArg(L, 2), IntArg(L, 3), IntArg(L, 4), IntArg(L, 5), IntArg(L, 6), -1);
-	CRunningScript::s_directText = nil;
+	CTheScripts::SetTextKey(nil);
 	return 0;
 }
 
@@ -2563,11 +2563,11 @@ l_messages_printwith5numbers(lua_State *L)
 static int
 l_messages_printwith5numbersnow(lua_State *L)
 {
-	CRunningScript::s_directText = luaL_checkstring(L, 1);
+	CTheScripts::SetTextKey(luaL_checkstring(L, 1));
 	wchar *text = CTheScripts::GetTextByKeyFromScript();
 	CMessages::AddMessageJumpQWithNumber(text, IntArg(L, 7), IntArg(L, 8),
 		IntArg(L, 2), IntArg(L, 3), IntArg(L, 4), IntArg(L, 5), IntArg(L, 6), -1);
-	CRunningScript::s_directText = nil;
+	CTheScripts::SetTextKey(nil);
 	return 0;
 }
 
@@ -2575,11 +2575,11 @@ l_messages_printwith5numbersnow(lua_State *L)
 static int
 l_messages_printwith5numberssoon(lua_State *L)
 {
-	CRunningScript::s_directText = luaL_checkstring(L, 1);
+	CTheScripts::SetTextKey(luaL_checkstring(L, 1));
 	wchar *text = CTheScripts::GetTextByKeyFromScript();
 	CMessages::AddMessageSoonWithNumber(text, IntArg(L, 7), IntArg(L, 8),
 		IntArg(L, 2), IntArg(L, 3), IntArg(L, 4), IntArg(L, 5), IntArg(L, 6), -1);
-	CRunningScript::s_directText = nil;
+	CTheScripts::SetTextKey(nil);
 	return 0;
 }
 
@@ -2587,11 +2587,11 @@ l_messages_printwith5numberssoon(lua_State *L)
 static int
 l_messages_printwith6numbersnow(lua_State *L)
 {
-	CRunningScript::s_directText = luaL_checkstring(L, 1);
+	CTheScripts::SetTextKey(luaL_checkstring(L, 1));
 	wchar *text = CTheScripts::GetTextByKeyFromScript();
 	CMessages::AddMessageJumpQWithNumber(text, IntArg(L, 8), IntArg(L, 9),
 		IntArg(L, 2), IntArg(L, 3), IntArg(L, 4), IntArg(L, 5), IntArg(L, 6), IntArg(L, 7));
-	CRunningScript::s_directText = nil;
+	CTheScripts::SetTextKey(nil);
 	return 0;
 }
 
@@ -2599,11 +2599,11 @@ l_messages_printwith6numbersnow(lua_State *L)
 static int
 l_messages_printwith6numberssoon(lua_State *L)
 {
-	CRunningScript::s_directText = luaL_checkstring(L, 1);
+	CTheScripts::SetTextKey(luaL_checkstring(L, 1));
 	wchar *text = CTheScripts::GetTextByKeyFromScript();
 	CMessages::AddMessageSoonWithNumber(text, IntArg(L, 8), IntArg(L, 9),
 		IntArg(L, 2), IntArg(L, 3), IntArg(L, 4), IntArg(L, 5), IntArg(L, 6), IntArg(L, 7));
-	CRunningScript::s_directText = nil;
+	CTheScripts::SetTextKey(nil);
 	return 0;
 }
 

@@ -24,8 +24,6 @@ void OpenGameAPI(lua_State *L);
 // which pool it belongs to; a bare number is looked up in the ped pool first,
 // then the vehicles, then the objects (LuaAPI.cpp).
 CEntity *LuaEntity(lua_State *L, int index);
-// Registers Cmd.*: the SCM opcodes as Lua commands (LuaOpcodes.cpp).
-void OpenOpcodeAPI(lua_State *L);
 // The engine modules the opcodes are made of (LuaRadar.cpp, ...).
 void OpenRadarAPI(lua_State *L);
 void OpenMessagesAPI(lua_State *L);
@@ -42,10 +40,6 @@ void OpenAudioAPI(lua_State *L);
 void OpenMissionsAPI(lua_State *L);
 void OpenPlaybackAPI(lua_State *L);
 void OpenSaveAPI(lua_State *L);
-// Writes the opcode table the converter reads (id name cond args | results).
-void DumpOpcodeTable(const char *path);
-// Logs every Cmd call, for following a converted script.
-void SetOpcodeTrace(bool on);
 
 class CLuaVM
 {

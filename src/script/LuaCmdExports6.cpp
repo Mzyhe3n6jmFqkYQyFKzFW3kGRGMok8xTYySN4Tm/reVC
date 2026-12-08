@@ -44,9 +44,9 @@ extern "C" {
 #include "lauxlib.h"
 }
 
-// Opcodes 1400..1499: the bodies of src/control/Script8.cpp as methods on their
-// modules. Each one is added with AddCmdExport, and the case is deleted from the
-// ProcessCommands switch as its body moves here.
+// Opcodes 1400..1499: the command bodies of that block, as methods on their
+// modules. Each one is added with AddCmdExport; the opcode switch they were
+// cases of is gone.
 //
 // The bodies are the switch's own code, with the handle a script passes
 // resolved through its pool first. A handle that no longer names anything is a
@@ -119,10 +119,32 @@ PlayerAt(lua_State *L, int index)
 	return &CWorld::Players[player];
 }
 
-// ThisIsAValidRandomPed is a member of CRunningScript but reads nothing from
-// the script it belongs to; it is called here rather than copied, through an
-// instance the way the opcode bridge keeps one.
-static CRunningScript s_command;
+// ThisIsAValidRandomPed, the filter the random-character searches put on a
+// ped's type: a plain function of the four flags the command gives it.
+static bool
+ValidRandomPedType(uint32 pedtype, int civ, int gang, int criminal)
+{
+	switch(pedtype){
+	case PEDTYPE_CIVMALE:
+	case PEDTYPE_CIVFEMALE:
+		return civ;
+	case PEDTYPE_GANG1:
+	case PEDTYPE_GANG2:
+	case PEDTYPE_GANG3:
+	case PEDTYPE_GANG4:
+	case PEDTYPE_GANG5:
+	case PEDTYPE_GANG6:
+	case PEDTYPE_GANG7:
+	case PEDTYPE_GANG8:
+	case PEDTYPE_GANG9:
+		return gang;
+	case PEDTYPE_CRIMINAL:
+	case PEDTYPE_PROSTITUTE:
+		return criminal;
+	default:
+		return false;
+	}
+}
 
 // CLEAR_ALL_CHAR_ANIMS: the character forgets every animation he was playing
 // and stands idle again. Nothing happens while he is in a car, which owns his
@@ -451,7 +473,7 @@ l_world_getrandomicecreamcustomerinarea(lua_State *L)
 			continue;
 		if(ped->m_attractor)
 			continue;
-		if(!s_command.ThisIsAValidRandomPed(ped->m_nPedType, civ, gang, criminal))
+		if(!ValidRandomPedType(ped->m_nPedType, civ, gang, criminal))
 			continue;
 		if(ped->bIsLeader || ped->m_leader)
 			continue;
@@ -519,7 +541,7 @@ l_world_getrandomicecreamcustomerinzone(lua_State *L)
 			continue;
 		if(ped->m_attractor)
 			continue;
-		if(!s_command.ThisIsAValidRandomPed(ped->m_nPedType, civ, gang, criminal))
+		if(!ValidRandomPedType(ped->m_nPedType, civ, gang, criminal))
 			continue;
 		if(ped->bIsLeader || ped->m_leader)
 			continue;

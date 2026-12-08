@@ -1,6 +1,7 @@
 #include "common.h"
 
 #include "LuaVM.h"
+#include "LuaCmdExports.h"
 #include "ScriptThreads.h"
 #include "ScriptManager.h"
 #include "luaconsole.h"
@@ -1014,8 +1015,7 @@ l_game_selectedstory(lua_State *L)
 //   input.isAffectedByController()       whether the last input came from a pad
 //
 // The key numbers are the byte code's own (0 left stick X, 1 left stick Y, ...
-// 16 cross, 17 circle); the table is the one CRunningScript::GetPadState reads,
-// which is a member of a script object and so cannot be called from here.
+// 16 cross, 17 circle); the table is the one the GET_PAD_STATE body read.
 
 static CPad *
 PadAt(lua_State *L, int index)
@@ -1265,6 +1265,8 @@ OpenGameAPI(lua_State *L)
 	OpenPlaybackAPI(L);
 	OpenSaveAPI(L);
 
-	// Cmd.NAME(...): the opcodes, for the converted scripts
-	OpenOpcodeAPI(L);
+	// The engine methods the command bodies became (peds.setWaitState,
+	// vehicles.setCruiseSpeed, ...). Cmd.NAME is Lua (scripts/core/cmd.lua)
+	// and its wrappers call these.
+	OpenCmdExports(L);
 }

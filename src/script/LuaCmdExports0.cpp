@@ -35,9 +35,9 @@ extern "C" {
 #include "lauxlib.h"
 }
 
-// Opcodes 0..299: the bodies of src/control/Script.cpp as methods on their modules.
-// Each one is added with AddCmdExport, and the case is deleted from the
-// ProcessCommands switch as its body moves here.
+// Opcodes 0..299: the command bodies of that block, as methods on their modules.
+// Each one is added with AddCmdExport; the opcode switch they were cases of is
+// gone.
 //
 // The argument order and the returned values are the opcode table's
 // (OpcodeTable.inc): an OP_FLOAT argument is a number, a text key is a string,
@@ -1407,10 +1407,10 @@ l_player_warpfromcartocoord(lua_State *L)
 
 // ------------------------------------------------------ 227..262 the LOCATE_*
 
-// The four LOCATE_* bodies of src/control/Script5.cpp, with the opcode's own
-// choices passed in instead of read from the command number: which box (2D or
-// 3D), which answer (any means, on foot, in a car), whether the subject must be
-// standing still, and where the box is (a point, or another character's place).
+// The four LOCATE_* bodies, with the opcode's own choices passed in instead of
+// read from the command number: which box (2D or 3D), which answer (any means,
+// on foot, in a car), whether the subject must be standing still, and where the
+// box is (a point, or another character's place).
 
 enum eLocateKind
 {

@@ -55,19 +55,18 @@ extern "C" {
 #include "lauxlib.h"
 }
 
-// Opcodes 1200..1399: the bodies of src/control/Script7.cpp as methods on their
+// Opcodes 1200..1399: the command bodies of that block, as methods on their
 // modules.
 //
-// A converted script still calls Cmd.NAME(...), which is the Lua wrapper in
+// A converted script calls Cmd.NAME(...), which is the Lua wrapper in
 // core/cmd/generated/, and that wrapper calls the method here:
 // peds.getWeaponInSlot, vehicles.setForwardSpeed, and so on. The opcode switch
-// loses the case as its body moves, so Script7.cpp keeps only the commands that
-// have no body and the ones this port does not reach.
+// is gone; a command with no method here is one the port does not reach.
 //
 // Arguments are read in the opcode table's order and type (OpcodeTable.inc:
 // OP_INT is an integer, OP_FLOAT a number, OP_STRING a text key), and results
-// are pushed in the order the case left them in ScriptParams, with the
-// condition after them when the command asks a question.
+// are pushed in the order the command produced them, with the condition after
+// them when the command asks a question.
 //
 // A handle that no longer names anything is a Lua error, which is what the
 // body's script_assert said. The four bodies that answered a gone handle

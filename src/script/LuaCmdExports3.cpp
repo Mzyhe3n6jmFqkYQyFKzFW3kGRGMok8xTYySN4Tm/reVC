@@ -69,14 +69,13 @@ extern "C" {
 #include "lauxlib.h"
 }
 
-// Opcodes 800..999: the bodies of src/control/Script4.cpp as methods on their modules.
-// Each one is added with AddCmdExport, and the case is deleted from the
-// ProcessCommands switch as its body moves here.
+// Opcodes 800..999: the command bodies of that block, as methods on their modules.
+// Each one is added with AddCmdExport; the opcode switch they were cases of is
+// gone.
 //
 // The argument order is the one the opcode table lists, and a text key is an
 // ordinary string argument (the body read it from the command's own key slot).
-// Results come back in the opcode's order, a condition last, which is what the
-// old fallback closure did for a name no module implemented.
+// Results come back in the opcode's order, a condition last.
 //
 // An entity handle that no longer names anything is a Lua error, the way the
 // body's script_assert was: that is the one case where an opcode that used to
