@@ -2,7 +2,7 @@
 #define __GTA_COLLINE_H__
 
 struct CColLine {
-  // NB: this has to be compatible with two CVuVectors
+  // NB: each endpoint occupies 16 bytes, vector plus pad
   CVector p0;
   int pad0;
   CVector p1;

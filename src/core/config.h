@@ -186,15 +186,13 @@ enum Config {
   NUM_SHORTCUT_START_POINTS = 16
 };
 
-// We don't expect to compile for PS2 or Xbox
+// We don't expect to compile for Xbox
 // but it might be interesting for documentation purposes
 #define GTA_PC
-// #define GTA_PS2
 // #define GTA_XBOX
 #define GTA_MOBILE
 
 // Version defines
-#define GTAVC_PS2 400
 #define GTAVC_PC_10 410
 #define GTAVC_PC_11 411
 #define GTAVC_PC_JAP 412
@@ -212,13 +210,6 @@ enum Config {
 // #define GTA3_STEAM_PATCH
 // #define GTAVC_JP_PATCH
 
-#if defined GTA_PS2
-#define GTA_PS2_STUFF
-#define RANDOMSPLASH
-// #	define USE_CUSTOM_ALLOCATOR
-#define VU_COLLISION
-#define PS2_MENU
-#elif defined GTA_PC
 #define EXTERNAL_3D_SOUND
 #define AUDIO_REVERB
 #ifndef GTA_HANDHELD
@@ -230,11 +221,6 @@ enum Config {
 #define PC_WATER
 #define GTA_PC_CONTROLS // enables keyboard and mouse. currently GTA_PC and a
                         // few other defines will not work without this
-#elif defined GTA_XBOX
-#elif defined GTA_MOBILE
-#define MISSION_REPLAY
-#define SIMPLER_MISSIONS
-#endif
 
 // This is enabled for all released games.
 // any debug stuff that isn't left in any game is not in FINAL
@@ -271,9 +257,6 @@ enum Config {
 // #define USE_TEXTURE_POOL // not possible because R* used custom RW33
 #define AUDIO_REFLECTIONS
 #else
-// This enables things from the PS2 version on PC
-#define GTA_PS2_STUFF
-
 // quality of life fixes that should also be in FINAL
 #define NASTY_GAME // nasty game for all languages
 
@@ -293,15 +276,9 @@ enum Config {
 // vertices #define ANIM_COMPRESSION	// only keep most recently used anims
 // uncompressed
 
-#if defined GTA_PC && defined GTA_PS2_STUFF
 #define USE_PS2_RAND
 #define RANDOMSPLASH // use random splash as on PS2
 #define PS2_MATFX
-#endif
-
-#ifdef VU_COLLISION
-#define COMPRESSED_COL_VECTORS // currently need compressed vectors in this code
-#endif
 
 #ifdef MASTER
         // only in master builds
@@ -417,10 +394,6 @@ enum Config {
 #define FIX_RADAR      // use radar size from early version before R* broke it
 #define RADIO_OFF_TEXT // Won't work without FIX_BUGS
 
-#ifndef PC_MENU
-#define PS2_MENU
-// #	define PS2_MENU_USEALLPAGEICONS
-#else
 #define MAP_ENHANCEMENTS // Adding waypoint and better mouse support
 #if defined(XINPUT) || defined(GTA_HANDHELD)
 #define GAMEPAD_MENU // Add gamepad menu
@@ -441,7 +414,6 @@ enum Config {
 #define MULTISAMPLING       // adds MSAA option
 #define INVERT_LOOK_FOR_PAD // enable the hidden option
 #define PED_CAR_DENSITY_SLIDERS
-#endif
 #endif
 
 // Script
@@ -560,8 +532,4 @@ static_assert(
 #if defined(AUDIO_OAL) && !defined(EXTERNAL_3D_SOUND)
 #error AUDIO_OAL cannot work without EXTERNAL_3D_SOUND
 #endif
-#if defined(GTA_PS2) && defined(EXTERNAL_3D_SOUND)
-#error EXTERNAL_3D_SOUND cannot work on PS2
-#endif
-
 #endif // __GTA_CONFIG_H__

@@ -21,7 +21,6 @@
 #include "Timer.h"
 #include "TrafficLights.h"
 #include "TxdStore.h"
-#include "VuVector.h"
 #include "Weather.h"
 #include "WindModifiers.h"
 #include "World.h"
@@ -223,17 +222,10 @@ CVector CEntity::GetBoundCentre(void) {
   return GetMatrix() * col->boundingSphere.center;
 }
 
-#ifdef GTA_PS2
-void CEntity::GetBoundCentre(CVuVector &out) {
-  TransformPoint(out, GetMatrix(),
-                 CModelInfo::GetColModel(m_modelIndex)->boundingSphere.center);
-}
-#else
 void CEntity::GetBoundCentre(CVector &out) {
   CColModel *col = CModelInfo::GetColModel(m_modelIndex);
   out = col ? GetMatrix() * col->boundingSphere.center : GetPosition();
 }
-#endif
 
 float CEntity::GetBoundRadius(void) {
   CColModel *col = CModelInfo::GetColModel(m_modelIndex);
@@ -421,11 +413,7 @@ bool CEntity::GetIsOnScreen(void) {
 }
 
 bool CEntity::GetIsOnScreenComplex(void) {
-#ifdef GTA_PS2
-  CVuVector boundBox[8];
-#else
   CVector boundBox[8];
-#endif
 
   if (TheCamera.IsPointVisible(GetBoundCentre(), &TheCamera.GetCameraMatrix()))
     return true;

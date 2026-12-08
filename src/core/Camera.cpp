@@ -4367,16 +4367,11 @@ void CCamera::CalculateDerivedValues(void) {
 }
 
 bool CCamera::IsPointVisible(const CVector &center, const CMatrix *mat) {
-#ifdef GTA_PS2
-  CVuVector c;
-  TransformPoint(c, *mat, center);
-#else
   CVector c = center;
 #ifdef FIX_BUGS
   c = *mat * center;
 #else
   RwV3dTransformPoints(&c, &c, 1, (RwMatrix *)mat);
-#endif
 #endif
   if (c.y < CDraw::GetNearClipZ())
     return false;
@@ -4395,16 +4390,11 @@ bool CCamera::IsPointVisible(const CVector &center, const CMatrix *mat) {
 
 bool CCamera::IsSphereVisible(const CVector &center, float radius,
                               const CMatrix *mat) {
-#ifdef GTA_PS2
-  CVuVector c;
-  TransformPoint(c, *mat, center);
-#else
   CVector c = center;
 #ifdef FIX_BUGS
   c = *mat * center;
 #else
   RwV3dTransformPoints(&c, &c, 1, (RwMatrix *)mat);
-#endif
 #endif
   if (c.y + radius < CDraw::GetNearClipZ())
     return false;
@@ -4428,15 +4418,11 @@ bool CCamera::IsSphereVisible(const CVector &center, float radius) {
 bool CCamera::IsBoxVisible(CVUVECTOR *box, const CMatrix *mat) {
   int i;
   int frustumTests[6] = {0};
-#ifdef GTA_PS2
-  TransformPoints(box, 8, *mat, box);
-#else
 #ifdef FIX_BUGS
   for (i = 0; i < 8; i++)
     box[i] = *mat * box[i];
 #else
   RwV3dTransformPoints(box, box, 8, (RwMatrix *)mat);
-#endif
 #endif
 
   for (i = 0; i < 8; i++) {

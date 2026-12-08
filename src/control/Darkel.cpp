@@ -312,9 +312,7 @@ void CDarkel::StartFrenzy(eWeaponType weaponType, int32 time, uint16 kill,
   CPlayerPed *player = FindPlayerPed();
   if (fixedWeapon < WEAPONTYPE_TOTALWEAPONS) {
     InterruptedWeaponSelected = player->GetWeapon()->m_eWeaponType;
-#if (defined FIX_BUGS || !defined GTA_PS2)
     player->RemoveWeaponAnims(InterruptedWeaponSelected, -1000.0f);
-#endif
     InterruptedWeaponType =
         player->GetWeapon(player->GetWeaponSlot(fixedWeapon)).m_eWeaponType;
     AmmoInterruptedWeapon =
@@ -324,9 +322,6 @@ void CDarkel::StartFrenzy(eWeaponType weaponType, int32 time, uint16 kill,
           CWeaponInfo::GetWeaponInfo((eWeaponType)InterruptedWeaponType)
               ->m_nModelId)
           ->AddRef();
-#if (!defined FIX_BUGS && defined GTA_PS2)
-    player->RemoveWeaponAnims(InterruptedWeaponSelected, -1000.0f);
-#endif
     player->GiveWeapon(fixedWeapon, 30000);
     player->SetCurrentWeapon(fixedWeapon);
     player->MakeChangesForNewWeapon(player->m_nSelectedWepSlot);

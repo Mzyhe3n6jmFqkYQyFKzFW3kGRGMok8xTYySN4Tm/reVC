@@ -361,23 +361,6 @@ void CGarage::Update() {
   if (m_bDeactivated && m_eGarageState == GS_FULLYCLOSED)
     return;
   if (m_bRotatedDoor) {
-#ifdef GTA_PS2
-    if (m_eGarageState == GS_OPENING) {
-      if (m_pDoor1) {
-        if (FindPlayerPed()->m_pCurrentPhysSurface == m_pDoor1)
-          m_pDoor1->bUsesCollision = false;
-      }
-      if (m_pDoor2) {
-        if (FindPlayerPed()->m_pCurrentPhysSurface == m_pDoor2)
-          m_pDoor2->bUsesCollision = false;
-      }
-    } else if (m_eGarageState == GS_OPENED) {
-      if (m_pDoor1)
-        m_pDoor1->bUsesCollision = true;
-      if (m_pDoor2)
-        m_pDoor2->bUsesCollision = true;
-    }
-#else
     if (m_eGarageState == GS_OPENING || m_eGarageState == GS_OPENED) {
       if (m_pDoor1) {
         if (FindPlayerPed()->m_pCurrentPhysSurface == m_pDoor1 ||
@@ -399,7 +382,6 @@ void CGarage::Update() {
       if (m_pDoor2)
         m_pDoor2->bUsesCollision = true;
     }
-#endif
   }
   switch (m_eGarageType) {
   case GARAGE_RESPRAY:
@@ -648,17 +630,9 @@ void CGarage::Update() {
                            BOMB_PRICE);
           if (FindPlayerVehicle() &&
               (FindPlayerVehicle()->IsCar() || FindPlayerVehicle()->IsBike())) {
-#if (!defined GTA_PS2 || defined FIX_BUGS)
             FindPlayerVehicle()->m_bombType =
                 CGarages::GetBombTypeForGarageType(m_eGarageType);
             FindPlayerVehicle()->m_pBombRigger = FindPlayerPed();
-#else // PS2 version contained a bug: CBike was casted to CAutomobile, but due
-      // to coincidence it didn't corrupt memory
-            ((CAutomobile *)(FindPlayerVehicle()))->m_bombType =
-                CGarages::GetBombTypeForGarageType(m_eGarageType);
-            ((CAutomobile *)(FindPlayerVehicle()))->m_pBombRigger =
-                FindPlayerPed();
-#endif
             if (m_eGarageType == GARAGE_BOMBSHOP3)
               CGarages::GivePlayerDetonator();
             CStats::KgsOfExplosivesUsed += KGS_OF_EXPLOSIVES_IN_BOMB;
@@ -745,11 +719,8 @@ void CGarage::Update() {
       if (((CVector2D)FindPlayerCoors() -
            CVector2D(GetGarageCenterX(), GetGarageCenterY()))
               .MagnitudeSqr() > SQR(DISTANCE_TO_CLOSE_MISSION_GARAGE)) {
-        if ((CTimer::GetFrameCounter() & 0x1F) == 0
-#ifndef GTA_PS2
-            && (!m_pTarget || IsEntityTouching3D(m_pTarget))
-#endif
-        ) {
+        if ((CTimer::GetFrameCounter() & 0x1F) == 0 &&
+            (!m_pTarget || IsEntityTouching3D(m_pTarget))) {
           m_eGarageState = GS_CLOSING;
           m_bClosingWithoutTargetCar = true;
         }
@@ -1612,11 +1583,8 @@ bool CGarages::IsCarSprayable(CVehicle *pVehicle) {
   int32 _mi = pVehicle->GetModelIndex();
   if (_mi == MI_FIRETRUCK || _mi == MI_AMBULAN || _mi == MI_POLICE ||
       _mi == MI_ENFORCER || _mi == MI_BUS || _mi == MI_RHINO ||
-      _mi == MI_BARRACKS || _mi == MI_DODO || _mi == MI_COACH
-#ifndef GTA_PS2
-      || _mi == MI_FBIRANCH
-#endif
-  ) {
+      _mi == MI_BARRACKS || _mi == MI_DODO || _mi == MI_COACH ||
+      _mi == MI_FBIRANCH) {
     return false;
   }
   return true;

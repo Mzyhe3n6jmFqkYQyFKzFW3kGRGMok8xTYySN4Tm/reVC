@@ -4,7 +4,7 @@
 #include "SurfaceTable.h"
 
 struct CSphere {
-  // NB: this has to be compatible with a CVuVector
+  // NB: the radius shares the vector's 16-byte slot
   CVector center;
   float radius;
   void Set(float radius, const CVector &center) {

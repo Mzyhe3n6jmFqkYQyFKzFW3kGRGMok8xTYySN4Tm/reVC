@@ -226,10 +226,8 @@ void CFileLoader::LoadLevel(const char *filename) {
 #ifndef DISABLE_LOADING_SCREEN
       LoadSplash(GetRandomSplashScreen());
 #endif
-#ifndef GTA_PS2
     } else if (strncmp(line, "CDIMAGE", 7) == 0) {
       CdStreamAddImage(line + 8);
-#endif
     } else if (strncmp(line, "DIR", 3) == 0) {
       // load dff/txd/col/ifp straight from a directory instead of an IMG
       CStreaming::LoadLooseDirectory(line + 4);

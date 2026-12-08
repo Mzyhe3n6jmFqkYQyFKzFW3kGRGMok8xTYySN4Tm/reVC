@@ -20,12 +20,7 @@ CDummyPool *CPools::ms_pDummyPool;
 CAudioScriptObjectPool *CPools::ms_pAudioScriptObjectPool;
 CColModelPool *CPools::ms_pColModelPool;
 
-#if defined GTA_PS2 && !defined MASTER // or USE_CUSTOM_ALLOCATOR
-// not in VC. perhaps ifdef'ed away
-#define CHECKMEM(msg) CMemCheck::AllocateMemCheckBlock(msg)
-#else
 #define CHECKMEM(msg)
-#endif
 
 bool ReadSettingFromFile(const char *file, const char *cat, const char *key,
                          uint32 *out);

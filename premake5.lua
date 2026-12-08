@@ -6,13 +6,6 @@ newoption {
 }
 
 newoption {
-	trigger     = "glfwdir32",
-	value       = "PATH",
-	description = "Directory of glfw",
-	default     = "vendor/glfw-3.3.4.bin.WIN32",
-}
-
-newoption {
 	trigger     = "with-asan",
 	description = "Build with address sanitizer"
 }
@@ -206,19 +199,12 @@ workspace "reVC"
 	filter { "system:windows" }
 		configurations { "Vanilla" }
 		platforms {
-			"win-x86-RW34_d3d8-mss",
-			"win-x86-librw_d3d9-mss",
-			"win-x86-librw_gl3_glfw-mss",
-			"win-x86-RW34_d3d8-oal",
-			"win-x86-librw_d3d9-oal",
-			"win-x86-librw_gl3_glfw-oal",
 			"win-amd64-librw_d3d9-oal",
 			"win-amd64-librw_gl3_glfw-oal",
 		}
 
 	filter { "system:linux" }
 		platforms {
-			"linux-x86-librw_gl3_glfw-oal",
 			"linux-amd64-librw_gl3_glfw-oal",
 			"linux-arm-librw_gl3_glfw-oal",
 			"linux-arm64-librw_gl3_glfw-oal",
@@ -226,7 +212,6 @@ workspace "reVC"
 
 	filter { "system:bsd" }
 		platforms {
-			"bsd-x86-librw_gl3_glfw-oal",
 			"bsd-amd64-librw_gl3_glfw-oal",
 			"bsd-arm-librw_gl3_glfw-oal",
 			"bsd-arm64-librw_gl3_glfw-oal"
@@ -265,9 +250,6 @@ workspace "reVC"
 	filter { "platforms:macosx*" }
 		system "macosx"
 
-	filter { "platforms:*x86*" }
-		architecture "x86"
-
 	filter { "platforms:*amd64*" }
 		architecture "amd64"
 
@@ -299,9 +281,6 @@ workspace "reVC"
 		if(not _OPTIONS["with-librw"]) then
 			libdirs { path.join(Librw, "lib/%{getsys(cfg.system)}-%{getarch(cfg.architecture)}-gl3/%{cfg.buildcfg}") }
 		end
-
-	filter "platforms:*x86-librw_gl3_glfw*"
-		includedirs { path.join(_OPTIONS["glfwdir32"], "include") }
 
 	filter "platforms:*amd64-librw_gl3_glfw*"
 		includedirs { path.join(_OPTIONS["glfwdir64"], "include") }
@@ -340,9 +319,6 @@ project "librw"
 	files { path.join(Librw, "src/*/*.*") }
 	files { path.join(Librw, "src/gl/*/*.*") }
 
-	filter { "platforms:*x86*" }
-		architecture "x86"
-
 	filter { "platforms:*amd64*" }
 		architecture "amd64"
 
@@ -374,8 +350,6 @@ project "librw"
 	filter "platforms:*gl3_glfw*"
 		staticruntime "off"
 
-	filter "platforms:*RW34*"
-		flags { "ExcludeFromBuild" }
 	filter  {}
 end
 
@@ -610,11 +584,6 @@ project "reVC"
 		includedirs { "vendor/libsndfile/include" }
 		includedirs { "vendor/mpg123/include" }
 
-	filter "platforms:win-x86*oal"
-		libdirs { "vendor/mpg123/lib/Win32" }
-		libdirs { "vendor/libsndfile/lib/Win32" }
-		libdirs { "vendor/openal-soft/libs/Win32" }
-
 	filter "platforms:win-amd64*oal"
 		libdirs { "vendor/mpg123/lib/Win64" }
 		libdirs { "vendor/libsndfile/lib/Win64" }
@@ -644,13 +613,6 @@ project "reVC"
 		links { "opusfile" }
 	end
 
-	filter "platforms:*RW34*"
-		includedirs { "sdk/rwsdk/include/d3d8" }
-		libdirs { "sdk/rwsdk/lib/d3d8/release" }
-		links { "rwcore", "rpworld", "rpmatfx", "rpskin", "rphanim", "rtbmp", "rtquat", "rtanim", "rtcharse", "rpanisot" }
-		defines { "RWLIBS" }
-		linkoptions "/SECTION:_rwcseg,ER!W /MERGE:_rwcseg=.text"
-
 	filter "platforms:*librw*"
 		defines { "LIBRW" }
 		files { addSrcFiles("src/fakerw") }
@@ -664,14 +626,6 @@ project "reVC"
 	filter "platforms:*d3d9*"
 		defines { "USE_D3D9" }
 		links { "d3d9", "dbghelp" }
-
-	filter "platforms:*x86*d3d*"
-		includedirs { "sdk/dx8sdk/include" }
-		libdirs { "sdk/dx8sdk/lib" }
-
-	filter "platforms:win-x86*gl3_glfw*"
-		libdirs { path.join(_OPTIONS["glfwdir32"], "lib-" .. string.gsub(_ACTION or '', "vs", "vc")) }
-		links { "opengl32", "glfw3" }
 
 	filter "platforms:win-amd64*gl3_glfw*"
 		libdirs { path.join(_OPTIONS["glfwdir64"], "lib-" .. string.gsub(_ACTION or '', "vs", "vc")) }

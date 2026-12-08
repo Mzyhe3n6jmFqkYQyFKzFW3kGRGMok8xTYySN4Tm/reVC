@@ -1444,7 +1444,7 @@ enum {
   COMMAND_DISARM_CAR_BOMB,
 #if (defined GTAVC_JP_PATCH || defined SUPPORT_JAPANESE_SCRIPT)
   COMMAND_IS_JAPANESE_GAME,
-#elif (!defined GTA_PS2)
+#else
   COMMAND_SET_ONSCREEN_COUNTER_FLASH_WHEN_FIRST_DISPLAYED,
 #endif
 #if (defined GTA_PC && !defined GTAVC_JP_PATCH || defined GTA_XBOX ||          \
