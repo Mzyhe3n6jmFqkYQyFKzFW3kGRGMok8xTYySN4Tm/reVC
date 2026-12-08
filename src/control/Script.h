@@ -14,10 +14,7 @@ class CPed;
 class CObject;
 class CPlayerInfo;
 
-void FlushLog();
-#define script_assert(_Expression)                                             \
-  FlushLog();                                                                  \
-  assert(_Expression);
+#define script_assert(_Expression) assert(_Expression);
 
 #define PICKUP_PLACEMENT_OFFSET (0.5f)
 #define PED_FIND_Z_OFFSET (5.0f)
@@ -269,12 +266,6 @@ public:
     return index >= 3 && index <= 35 || index >= 51 && index <= 65 ||
            index >= 67 && index <= 74 || index >= 83 && index <= 87;
   }
-#endif
-
-#ifdef USE_ADVANCED_SCRIPT_DEBUG_OUTPUT
-  static void LogAfterScriptInitializing();
-  static void LogBeforeScriptProcessing();
-  static void LogAfterScriptProcessing();
 #endif
 };
 

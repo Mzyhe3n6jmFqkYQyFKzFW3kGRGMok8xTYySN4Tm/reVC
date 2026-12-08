@@ -19,7 +19,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SOURCES = os.path.join(ROOT, "src", "control", "Script*.cpp")
-TABLE = os.path.join(ROOT, "src", "control", "ScriptDebug.cpp")
+TABLE = os.path.join(ROOT, "src", "script", "OpcodeTable.def")
 
 CASE = re.compile(r"case\s+(COMMAND_\w+)\s*:")
 COLLECT = re.compile(r"CollectParameters\s*\(\s*&m_nIp\s*,\s*(\d+)\s*\)")

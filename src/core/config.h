@@ -466,22 +466,6 @@ static_assert(
 // #define SIMPLER_MISSIONS // apply simplifications from mobile
 #define USE_MISSION_REPLAY_OVERRIDE_FOR_NON_MOBILE_SCRIPT
 #endif
-#define USE_ADVANCED_SCRIPT_DEBUG_OUTPUT
-#define SCRIPT_LOG_FILE_LEVEL                                                  \
-  0 // 0 == no log, 1 == overwrite every frame, 2 == full log
-
-#if SCRIPT_LOG_FILE_LEVEL == 0
-#undef USE_ADVANCED_SCRIPT_DEBUG_OUTPUT
-#endif
-
-#ifndef USE_ADVANCED_SCRIPT_DEBUG_OUTPUT
-#define USE_BASIC_SCRIPT_DEBUG_OUTPUT
-#endif
-
-#ifdef MASTER
-#undef USE_ADVANCED_SCRIPT_DEBUG_OUTPUT
-#undef USE_BASIC_SCRIPT_DEBUG_OUTPUT
-#endif
 
 #ifndef MISSION_REPLAY
 #undef USE_MISSION_REPLAY_OVERRIDE_FOR_NON_MOBILE_SCRIPT

@@ -54,9 +54,6 @@
 #include "Timecycle.h"
 #include "TxdStore.h"
 #include "Bike.h"
-#ifdef USE_ADVANCED_SCRIPT_DEBUG_OUTPUT
-#include <stdarg.h>
-#endif
 
 uint8 CTheScripts::ScriptSpace[SIZE_SCRIPT_SPACE];
 CSprite2d CTheScripts::ScriptSprites[MAX_NUM_SCRIPT_SRPITES];
@@ -528,9 +525,6 @@ void CTheScripts::Init()
 	for (int i = 0; i < MAX_NUM_INVISIBILITY_SETTINGS; i++)
 		InvisibilitySettingArray[i] = nil;
 
-#ifdef USE_ADVANCED_SCRIPT_DEBUG_OUTPUT
-	LogAfterScriptInitializing();
-#endif
 #ifdef USE_MISSION_REPLAY_OVERRIDE_FOR_NON_MOBILE_SCRIPT
 	UsingMobileScript = false;
 	AlreadySavedGame = false;
@@ -616,18 +610,12 @@ void CTheScripts::Process()
 		WaitForSave = 0;
 #endif
 
-#ifdef USE_ADVANCED_SCRIPT_DEBUG_OUTPUT
-	LogBeforeScriptProcessing();
-#endif
 
 	// The byte code loop that used to be here ran the SCM threads: the script
 	// threads are Lua's now (CScriptThreads::Process, called from CGame next to
 	// this), and nothing feeds the old list any more.
 	DbgFlag = false;
 
-#ifdef USE_ADVANCED_SCRIPT_DEBUG_OUTPUT
-	LogAfterScriptProcessing();
-#endif
 }
 
 static bool s_luaOnMission;
