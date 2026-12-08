@@ -89,10 +89,13 @@ public:
   T *GetBase(void) const { return m_data; }
 
   // Entries are never given back one at a time: an array only goes away whole,
-  // when its owner rebuilds it.
+  // when its owner rebuilds it. The committed pages are settled with the budget
+  // first, the way CPool::Flush does, or the release would leave them debited.
   void Release(void) {
     if (m_data == nil)
       return;
+    if (m_pageCommitted > 0)
+      PoolDecommit(m_data, 0, m_pageCommitted);
     PoolRelease(m_data);
     m_data = nil;
     m_committed = 0;

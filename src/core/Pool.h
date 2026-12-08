@@ -116,6 +116,9 @@ template <typename T, typename U = T> class CPool {
 #ifdef _WIN32
     if (!m_reserved || p1 <= p0)
       return true;
+    // an index the caller should have rejected must not reach the page table
+    if (p0 < 0)
+      p0 = 0;
     if (p1 > m_numPages)
       p1 = m_numPages;
     ReservePages(p1 - 1);
@@ -187,24 +190,26 @@ template <typename T, typename U = T> class CPool {
   void RecomputePages(void) {
     m_freePages = 0;
     m_used = 0;
-    if (!m_reserved || m_size <= 0)
+    if (m_size <= 0)
+      return;
+    int32 usedTotal = 0;
+    for (int32 i = 0; i < m_size; i++)
+      if (!GetIsFree(i))
+        usedTotal++;
+    m_used = usedTotal;
+    if (!m_reserved)
       return;
     ReservePages(LastPageOf(m_size - 1));
     for (int32 p = 0; p < m_pageSlots; p++)
       m_pageUsed[p] = 0;
-    int32 usedTotal = 0;
-    for (int32 i = 0; i < m_size; i++) {
-      if (GetIsFree(i))
-        continue;
-      usedTotal++;
-      for (int32 p = PageOf(i); p <= LastPageOf(i); p++)
-        m_pageUsed[p]++;
-    }
+    for (int32 i = 0; i < m_size; i++)
+      if (!GetIsFree(i))
+        for (int32 p = PageOf(i); p <= LastPageOf(i); p++)
+          m_pageUsed[p]++;
     int32 first = FirstFreePage();
     for (int32 p = first; p < m_pageSlots; p++)
       if (m_pageCommitted[p] && m_pageUsed[p] == 0)
         m_freePages++;
-    m_used = usedTotal;
   }
 
   // Give up to want wholly free pages above the base back, highest first.
@@ -277,7 +282,8 @@ public:
         m_reserved = false;
         return;
       }
-      if (!CommitPages(0, LastPageOf(size - 1) + 1) || !CommitFlags(size)) {
+      if (size > 0 &&
+          (!CommitPages(0, LastPageOf(size - 1) + 1) || !CommitFlags(size))) {
         // the base pool is not there, so nothing can be handed out: give the
         // reservation back and report full on the first allocation
         debug("%s: could not commit %d base slots\n", m_name, size);
@@ -307,9 +313,12 @@ public:
     int32 next = m_size + m_growChunk;
     if (next > m_capacity)
       next = m_capacity;
-    if (!CommitPages(PageOf(m_size), LastPageOf(next - 1) + 1))
-      return false;
+    // the flags go first: they are one byte per slot, and a trim can only reach
+    // the pages of the usable part, so a big entry commit followed by a flag
+    // commit that the budget refuses would pin megabytes no trim can find
     if (!CommitFlags(next))
+      return false;
+    if (!CommitPages(PageOf(m_size), LastPageOf(next - 1) + 1))
       return false;
     for (int32 i = m_size; i < next; i++) {
       SetId(i, 0);
@@ -362,10 +371,11 @@ public:
     for (int32 p = firstPage; p <= lastPage; p++) {
       if (!m_pageCommitted[p] || m_pageUsed[p] > 0)
         continue;
+      if (!PoolDecommit(m_entries, (size_t)p * PAGE, PAGE))
+        continue;
+      m_pageCommitted[p] = 0;
       if (p >= FirstFreePage() && m_freePages > 0)
         m_freePages--;
-      PoolDecommit(m_entries, (size_t)p * PAGE, PAGE);
-      m_pageCommitted[p] = 0;
     }
     ReleaseFlags(newSize);
     debug("%s: %d slots above the last one in use were given back\n", m_name,
@@ -414,7 +424,7 @@ public:
   // Gives every wholly free page above the base pool back to the system. Called
   // when the map is rebuilt; during play the pool trims itself (MaybeTrim).
   void Trim(void) {
-    if (!m_reserved)
+    if (!m_reserved || !PoolAutoTrimAllowed())
       return;
     ReleaseFreePages(m_freePages);
     ShrinkTail();
@@ -422,7 +432,11 @@ public:
 
   int GetId(int i) const { return m_flags[i] & POOLFLAG_ID; }
 
-  bool GetIsFree(int i) const { return !!(m_flags[i] & POOLFLAG_ISFREE); }
+  bool GetIsFree(int i) const {
+    // a slot index past the pool has no committed flags: free is the safe
+    // answer, and it is what the callers do with an index they cannot use
+    return !HasSlot(i) || !!(m_flags[i] & POOLFLAG_ISFREE);
+  }
 
   void SetId(int i, int id) {
     m_flags[i] = (m_flags[i] & POOLFLAG_ISFREE) | (id & POOLFLAG_ID);
@@ -525,6 +539,10 @@ public:
   }
   T *New(int32 handle) {
     int32 idx = handle >> 8;
+    // a handle out of a save file or a script may name a slot this pool does
+    // not have, or none at all
+    if (idx < 0 || idx >= m_capacity)
+      return nil;
     if (idx >= m_size && !GrowTo(idx + 1))
       return nil;
     if (!CommitPages(PageOf(idx), LastPageOf(idx) + 1))
@@ -535,6 +553,8 @@ public:
   }
   void SetNotFreeAt(int32 handle) {
     int32 idx = handle >> 8;
+    if (idx < 0 || idx >= m_capacity)
+      return;
     // the pool may have been shrunk since the handle was written
     if (idx >= m_size && !GrowTo(idx + 1))
       return;
@@ -562,7 +582,13 @@ public:
       m_allocPtr = i;
     MaybeTrim();
   }
-  T *GetSlot(int i) { return GetIsFree(i) ? nil : (T *)&m_entries[i]; }
+  // A slot index that comes from a save file or a script may be past the end of
+  // the pool, where the flags of that slot were never committed: say "free" and
+  // "nothing there" rather than read the page.
+  bool HasSlot(int32 i) const { return (uint32)i < (uint32)m_size; }
+  T *GetSlot(int i) {
+    return !HasSlot(i) || GetIsFree(i) ? nil : (T *)&m_entries[i];
+  }
   T *GetAt(int handle) {
     int32 idx = handle >> 8;
     // a handle can outlive the slot it names: a save or a replay snapshot may
@@ -620,19 +646,22 @@ public:
     int32 n = m_storedSize > 0 ? m_storedSize : m_size;
     if (n > m_size && !GrowTo(n))
       n = m_size;
+    // The pages the snapshot has used slots on may have been given back since
+    // it was taken (the replay empties the pools while it plays), so commit
+    // them first. The snapshot's own flags say which slots those are: doing
+    // this after m_flags has been replaced would leave live slots over pages
+    // that were never committed if the budget refused one.
+    for (int32 i = 0; i < n; i++)
+      if (!(flags[i] & POOLFLAG_ISFREE) &&
+          !CommitPages(PageOf(i), LastPageOf(i) + 1)) {
+        ClearStorage(flags, entries);
+        return;
+      }
     if (!CommitFlags(n)) {
       ClearStorage(flags, entries);
       return;
     }
     memcpy(m_flags, flags, sizeof(uint8) * n);
-    // a page the snapshot has used slots on may have been given back since
-    // it was taken (the replay empties the pools while it plays), so commit it
-    // again before its entries go back
-    for (int32 i = 0; i < n; i++)
-      if (!GetIsFree(i) && !CommitPages(PageOf(i), LastPageOf(i) + 1)) {
-        ClearStorage(flags, entries);
-        return;
-      }
     CopyCommittedPages(m_entries, entries, n);
     debug("Size copied:%d (%d of %d)\n", sizeof(U) * n, n, m_size);
     RecomputePages();
