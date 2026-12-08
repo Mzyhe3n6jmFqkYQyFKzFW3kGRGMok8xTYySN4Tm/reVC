@@ -69,17 +69,23 @@ public:
 
 	// Script sources: the game's own scripts ("game"), and each enabled mod by
 	// its folder name. A source has one module space and one environment; the
-	// game's is the real global table, a mod's is a sandbox.
-	static void AddSource(const char *source, const char *name);
+	// game's scripts export what a mod's scripts may use (mod.export).
+	static void AddSource(const char *source, const char *namespaceName,
+	                      const char *directory);
 	static void ResetSources(void);
-	// The source that published this name with `namespace`, or nil. Only a
-	// published name can be reached from another source (mod.require).
+	// The source that published this namespace, or nil. Only a published name
+	// can be reached from another source (mod.require), and only the folder it
+	// published is reachable through it.
 	static const char *NamespaceSource(const char *name);
-	// Pushes the environment of a source (creating a mod's sandbox on first
-	// use), on the state it is asked for: a script runs in a coroutine, and the
+	// Pushes the environment of a source (creating its sandbox on first use), on
+	// the state it is asked for: a script runs in a coroutine, and the
 	// environment has to land on that thread's stack, not the main one. False
 	// when the source is not registered.
 	static bool PushSourceEnvironment(lua_State *L, const char *source);
+	// Pushes a global the engine calls by name. The core scripts keep their
+	// globals in their own environment now, so this is the engine's table first,
+	// then that environment (scheduler, console, spheres, ...).
+	static bool PushGlobal(lua_State *L, const char *name);
 	// Sets the _ENV of a loaded chunk to the source's environment.
 	static bool SetEnvironment(lua_State *L, int functionIndex, const char *source);
 	// Drops a source's environment and every module it loaded, which is what a

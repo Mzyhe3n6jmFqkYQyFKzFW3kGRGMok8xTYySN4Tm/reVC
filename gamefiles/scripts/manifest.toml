@@ -1,3 +1,9 @@
+# The game's own scripts are a source like a mod's. `namespace` is what another
+# source asks for them with: mod.require("game", "core.util"). `directory` is
+# left out, so the whole scripts folder is reachable that way; a mod names a
+# folder of its own to publish only part of its scripts.
+namespace = "game"
+
 [[script]]
 name  = "demo"
 path  = "system/demo"

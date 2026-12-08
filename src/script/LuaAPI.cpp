@@ -993,7 +993,7 @@ l_game_sources(lua_State *L)
 	int32 count = CScriptManager::SourceCount();
 	lua_createtable(L, count, 0);
 	for(int32 i = 0; i < count; i++){
-		lua_createtable(L, 0, 2);
+		lua_createtable(L, 0, 3);
 		lua_pushstring(L, CScriptManager::SourceNameAt(i)); lua_setfield(L, -2, "source");
 		const char *ns = CScriptManager::SourceNamespaceAt(i);
 		if(ns != nil && ns[0] != '\0')
@@ -1001,6 +1001,12 @@ l_game_sources(lua_State *L)
 		else
 			lua_pushnil(L);
 		lua_setfield(L, -2, "namespace");
+		const char *dir = CScriptManager::SourceDirectoryAt(i);
+		if(dir != nil && dir[0] != '\0')
+			lua_pushstring(L, dir);
+		else
+			lua_pushnil(L);
+		lua_setfield(L, -2, "directory");
 		lua_rawseti(L, -2, i + 1);
 	}
 	return 1;

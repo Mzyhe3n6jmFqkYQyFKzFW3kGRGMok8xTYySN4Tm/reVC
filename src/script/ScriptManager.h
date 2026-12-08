@@ -67,6 +67,7 @@ public:
 	static int32 SourceCount(void);
 	static const char *SourceNameAt(int32 index);
 	static const char *SourceNamespaceAt(int32 index);
+	static const char *SourceDirectoryAt(int32 index);
 
 	static void Dump(void);
 };

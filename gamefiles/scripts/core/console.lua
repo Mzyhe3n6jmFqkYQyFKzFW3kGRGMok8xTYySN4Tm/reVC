@@ -142,7 +142,10 @@ console.register("scripts", "scripts [reload [source]] - list the scripts, or re
 
     local sources = {}
     for _, info in ipairs(game.sources()) do
-        sources[info.source] = info.namespace
+        if info.namespace then
+            sources[info.source] = info.namespace ..
+                (info.directory and (" -> " .. info.directory) or "")
+        end
     end
 
     for _, info in ipairs(game.scripts()) do
@@ -172,5 +175,8 @@ console.register("story", "story <name> - start a story script", function(arg)
     end
 end)
 
-_G.console = console
+-- The console is what the engine dispatches a typed line to, and it is not a
+-- module anything requires: it goes into the shared layer where the engine and
+-- the rest of the scripts see it.
+mod.export("console", console)
 return console

@@ -926,24 +926,31 @@ function game.reloadScripts(source) end
 function game.scripts() end
 
 --- The sources a mod.require can name, as the manifests declared them. The
---- game's own is always "game"; a mod without `namespace` has no name.
----@return { source: string, namespace: string|nil }[]
+--- game's own is always "game"; a mod without `namespace` has no name, and
+--- `directory` is the folder that name reaches (nil for the whole source).
+---@return { source: string, namespace: string|nil, directory: string|nil }[]
 function game.sources() end
 
 --[[--------------------------------------------------------------------------
-    mod: another script source's modules
+    mod: the shared layer and the other sources' modules
 --------------------------------------------------------------------------]]
 
---- A mod's scripts run in their own environment, and require() there only finds
---- the files that mod brought. mod.require is the one way across: the target
---- has to have published a name in its manifest (`namespace = "mymod"`), and
---- the game's own scripts are always "game". The module is loaded once per
---- source, so every caller gets the same table.
+--- Every script runs in its own environment, over a shared layer the core
+--- scripts export into. require() only finds the files the source brought;
+--- mod.require reaches another source's published folder, and mod.export is
+--- how a script puts something where everyone sees it.
 ---@class mod
 mod = {}
 
+--- Puts a value in the shared layer, where the core scripts and every mod see
+--- it. A name that is already taken - print, or anything another source
+--- exported - is refused with an error instead of being taken over.
+---@param name string
+---@param value any
+function mod.export(name, value) end
+
 ---@param namespace string the target's published name, "game" for the game's own
----@param name string a module name, as require takes it ("core.util")
+---@param name string a module name, read inside the folder it published
 ---@return any
 function mod.require(namespace, name) end
 

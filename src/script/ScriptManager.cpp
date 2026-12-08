@@ -16,7 +16,8 @@ extern void StoreIni(const char *cat, const char *key, char *val, int size);
 
 // scripts/manifest.toml, and one in every mod that brings scripts:
 //
-//   namespace = "mymod"     # optional, file-wide: what other sources call us
+//   namespace = "mymod"     # optional: what other sources call us
+//   directory = "mymod/lib" # optional: the folder that name reaches
 //
 //   [[script]]
 //   name  = "demo"
@@ -31,11 +32,10 @@ extern void StoreIni(const char *cat, const char *key, char *val, int size);
 // only writes the entries it brings.
 //
 // A source is the game ("game") or one mod, by its folder name. Every source
-// has its own module space (require) and its own environment: the game's
-// scripts run in the real global table, a mod's in a sandbox. `namespace`
-// publishes a source so another one can reach its modules with
-// mod.require("mymod", "mymod.util"); without it the source is private, and
-// its own scripts are still the only ones it can require.
+// has its own module space (require) and its own environment, a sandbox over
+// the shared layer the core scripts export into. `namespace` publishes a source
+// and `directory` is the folder the name reaches, so a mod can keep part of its
+// scripts private: without a namespace it is private altogether.
 //
 // The parser only understands what the manifest uses: [[table]], strings,
 // integers, booleans and comments. Anything else is reported and skipped.
@@ -63,6 +63,7 @@ struct SourceDecl
 {
 	std::string name;
 	std::string ns;
+	std::string dir;	// the folder the namespace reaches, "" for the root
 };
 
 std::string s_selectedStory;
@@ -111,6 +112,24 @@ IsFolder(const std::string &path)
 	return path.find('.') == std::string::npos;
 }
 
+// A published folder is a path inside scripts/: forward slashes, no leading or
+// trailing one, and "." or an empty value is the root (the whole source).
+std::string
+NormalizeDirectory(const std::string &text)
+{
+	std::string dir = text;
+	for(size_t i = 0; i < dir.size(); i++)
+		if(dir[i] == '\\')
+			dir[i] = '/';
+	while(!dir.empty() && dir[0] == '/')
+		dir.erase(0, 1);
+	while(!dir.empty() && dir.back() == '/')
+		dir.pop_back();
+	if(dir == ".")
+		dir.clear();
+	return dir;
+}
+
 void
 LoadEntry(ScriptEntry &entry)
 {
@@ -134,10 +153,12 @@ LoadEntry(ScriptEntry &entry)
 }
 
 // One manifest file. `source` is who it belongs to and what its entries load
-// as; the namespace is returned in `declaredName` so a mod that only provides
-// modules, and has no entries to read it from, can still be published.
+// as; the namespace and the folder it reaches come back through `declaredName`
+// and `declaredDir`, so a mod that only provides modules, and has no entries to
+// read them from, can still be published.
 bool
-ParseManifest(const char *path, const char *source, std::string &declaredName)
+ParseManifest(const char *path, const char *source, std::string &declaredName,
+              std::string &declaredDir)
 {
 	int fd = CFileMgr::OpenFile(path, "rb");
 	if(fd <= 0)
@@ -172,6 +193,7 @@ ParseManifest(const char *path, const char *source, std::string &declaredName)
 
 	std::vector<ScriptEntry> entries;
 	std::string ns;
+	std::string dir;
 	bool inEntry = false;
 
 	for(size_t i = 0; i < lines.size(); i++){
@@ -193,14 +215,15 @@ ParseManifest(const char *path, const char *source, std::string &declaredName)
 		std::string key = Trim(line.substr(0, eq));
 		std::string value = Unquote(Trim(line.substr(eq + 1)));
 
-		// namespace is the file's own key, wherever it is written; a manifest
-		// that only has it publishes modules and starts nothing
+		// namespace and directory are the file's own keys, wherever they are
+		// written; a manifest that only has them publishes modules and starts
+		// nothing
 		if(key == "namespace"){
-			if(strcmp(source, "game") == 0)
-				debug("scripts: the game's namespace is \"game\"; %s is ignored\n",
-				      value.c_str());
-			else
-				ns = value;
+			ns = value;
+			continue;
+		}
+		if(key == "directory"){
+			dir = value;
 			continue;
 		}
 
@@ -221,6 +244,7 @@ ParseManifest(const char *path, const char *source, std::string &declaredName)
 
 	// the namespace is the file's, so every entry it brings runs in it
 	declaredName = ns;
+	declaredDir = NormalizeDirectory(dir);
 	for(size_t i = 0; i < entries.size(); i++){
 		entries[i].ns = ns;
 		s_scripts.push_back(entries[i]);
@@ -245,18 +269,22 @@ ParseAll(void)
 	// the game's own file, by its absolute path: a mod that ships a
 	// scripts/manifest.toml must not replace it, only add to it
 	std::string base = std::string(CFileMgr::GetRootDirName()) + "scripts\\manifest.toml";
-	std::string unused;
-	s_sources.push_back(SourceDecl{"game", "game"});
-	if(!ParseManifest(base.c_str(), "game", unused))
+	std::string baseNs = "game";
+	std::string baseDir;
+	bool baseFound = ParseManifest(base.c_str(), "game", baseNs, baseDir);
+	if(baseNs.empty())
+		baseNs = "game";
+	s_sources.push_back(SourceDecl{"game", baseNs, baseDir});
+	if(!baseFound)
 		debug("scripts: no scripts/manifest.toml\n");
 
 	for(int i = 0; i < CModLoader::GetOrderedCount(); i++){
 		const char *mod = CModLoader::GetOrderedName(i);
 		const char *path = CModLoader::GetOrderedPath(i);
 		std::string pathFile = std::string(path) + "\\scripts\\manifest.toml";
-		std::string ns;
-		if(ParseManifest(pathFile.c_str(), mod, ns))
-			s_sources.push_back(SourceDecl{mod, ns});
+		std::string ns, dir;
+		if(ParseManifest(pathFile.c_str(), mod, ns, dir))
+			s_sources.push_back(SourceDecl{mod, ns, dir});
 	}
 
 	// lowest order first, then the source and the name, so the load order is
@@ -280,7 +308,8 @@ ParseAll(void)
 	// every source the module system can see, whether it starts a script or
 	// only publishes modules
 	for(size_t i = 0; i < s_sources.size(); i++)
-		CLuaVM::AddSource(s_sources[i].name.c_str(), s_sources[i].ns.c_str());
+		CLuaVM::AddSource(s_sources[i].name.c_str(), s_sources[i].ns.c_str(),
+		                  s_sources[i].dir.c_str());
 
 	return !s_scripts.empty();
 }
@@ -656,6 +685,14 @@ CScriptManager::SourceNamespaceAt(int32 index)
 	if(index < 0 || index >= (int32)s_sources.size())
 		return nil;
 	return s_sources[index].ns.c_str();
+}
+
+const char *
+CScriptManager::SourceDirectoryAt(int32 index)
+{
+	if(index < 0 || index >= (int32)s_sources.size())
+		return nil;
+	return s_sources[index].dir.c_str();
 }
 
 void

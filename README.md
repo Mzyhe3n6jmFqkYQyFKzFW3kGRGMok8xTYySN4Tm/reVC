@@ -224,6 +224,7 @@ each enabled mod's, in the order the mod loader applies files. A mod writes only
 the entries it adds; it does not replace the game's list.
 
     namespace = "mymod"        # optional, see below
+    directory = "mymod/lib"    # optional: the folder the name reaches
 
     [[script]]
     name  = "mymod"
@@ -238,35 +239,50 @@ after that source — the game's `vice`, a mod's `mymod/probe` — so two source
 can both have a `main` and still be told apart. A mod's story also gets its own
 save names: `mymod/main` is `saves/mymod-main-slot1.vsav`.
 
-#### Environments and require
+#### Environments, exports and require
 
-Each source has one environment. The game's own scripts run in the real global
-table; a mod's run in a sandbox (its `_ENV` reads through to the real table),
-so a stray global a mod writes stays in the mod. `_G` inside a sandbox is the
-sandbox itself.
+There are three layers:
+
+| layer | what is in it | who writes it |
+| --- | --- | --- |
+| the engine's table (`_G`) | `cmd`, `game`, `script`, `peds`, `print`, the libraries | C++ only |
+| the shared layer | what the core scripts export: `wait`, `scheduler`, `console` | `mod.export` |
+| a source's environment | that source's own globals | that source's scripts |
+
+The game's own scripts and every mod's run in an environment of their own, and
+each reads through to the shared layer, which reads through to the engine's
+table. `_G` inside an environment is that environment, so a stray global stays
+where it was written. A script that wants something in the shared layer says so:
+
+    mod.export("mymod.lib", lib)
+
+`mod.export` refuses a name that is already there — `print`, or anything
+another source exported — with a Lua error, so a mod cannot change what `print`
+is for the whole game. A mod's exports are dropped when the mod is reloaded.
 
 `require` is scoped to the source's own files: a mod only finds the files it
 brought. The game's modules are reached explicitly:
 
     local util = mod.require("game", "core.util")
-    local lib  = mod.require("othermod", "othermod.lib")
+    local lib  = mod.require("othermod", "lib")
+
+`namespace` is the name other sources ask for; `directory` is the folder it
+reaches, so a mod can publish one folder and keep the rest to itself. Without a
+namespace a mod is private altogether. The game's namespace is `game` and it
+publishes the whole `scripts/` folder. A module is loaded once per file, so the
+same module reached by its own path and through a namespace is one table.
 
 A name is a path under `scripts/`, so an editor's Lua language server resolves
 it when its library root is `scripts/` (the game's scripts) or
 `mods/<mod>/scripts/` (a mod's) — the same folders the engine reads.
 
-`namespace` in a mod's manifest publishes it for `mod.require`; a mod without
-one is private, and nothing outside it can load its modules. The game's
-namespace is always `game`. A module is loaded once per source, so every caller
-in that source gets the same table.
-
 #### Reloading
 
 `scripts reload` restarts everything. `scripts reload <mod>` is the single-mod
-reload: it stops that mod's threads, drops its hooks and its modules, and runs
-its entries again while the game and the other mods keep going. It reads the
-mod's files as they are on disk, so let the folder watcher finish its own reload
-first.
+reload: it stops that mod's threads, drops its hooks, its modules and its
+exports, and runs its entries again while the game and the other mods keep
+going. It reads the mod's files as they are on disk, so let the folder watcher
+finish its own reload first.
 
 ### Hot reload
 

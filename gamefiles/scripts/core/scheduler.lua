@@ -332,4 +332,10 @@ function scheduler.dump()
     print(string.format("scripts: %d running", #threads))
 end
 
+-- The two things a mod's scripts need before they can require anything: the
+-- wait they yield with, and the thread list they start threads on. They go into
+-- the shared layer, which every environment reads through to.
+mod.export("wait", wait)
+mod.export("scheduler", scheduler)
+
 return scheduler

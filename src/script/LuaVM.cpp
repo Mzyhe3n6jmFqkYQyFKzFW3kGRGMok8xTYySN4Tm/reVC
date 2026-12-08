@@ -120,10 +120,175 @@ LuaLog(lua_State *L)
 
 // require is rooted at scripts/: a module name is a path under it, with dots or
 // slashes, so the whole folder is the module space and scripts can be laid out
-// however the author likes.
-static bool
-LoadScriptSource(const char *name, char *path, int pathSize, char **source, int *len)
+// however the author likes. (ModulePath, below, turns the name into the file.)
+
+// require keeps what a module returned, the way package.loaded does: two
+// scripts requiring the same module have to get the same table, or the shared
+// state between them is lost. The key carries the source, so two mods that both
+// call a module "helper" get two modules, and a reload drops one source's
+// entries without touching another's.
+#define REQUIRE_TABLE "gta.require"
+
+// A script source: the game's own scripts ("game"), or one enabled mod by its
+// folder name. The name in `ns` is what another source may ask for with
+// mod.require, and `dir` is the folder that name publishes: a mod can keep part
+// of its scripts to itself by publishing one folder and leaving the rest out.
+struct ScriptSource
 {
+	std::string name;
+	std::string ns;
+	std::string dir;
+	int env;	// registry reference; LUA_NOREF until the first script runs
+};
+
+// A map, not a vector: NamespaceSource hands out the stored name and the
+// entries must not move under it.
+static std::map<std::string, ScriptSource> s_sources;
+
+// The shared layer: what the core scripts export with mod.export, and what
+// every environment reads through to. Its metatable reaches the engine's own
+// table, where the C++ API lives (cmd, game, print, the libraries).
+static int s_shared = LUA_NOREF;
+// Who exported a name, so a mod reload takes its exports back instead of
+// leaving a name that the next run cannot export again.
+static std::map<std::string, std::string> s_exportOwners;
+
+static void
+PushShared(lua_State *L)
+{
+	if(s_shared == LUA_NOREF){
+		lua_newtable(L);			// the shared layer
+		lua_newtable(L);			// its metatable
+		lua_pushglobaltable(L);			// the engine's own table
+		lua_setfield(L, -2, "__index");
+		lua_setmetatable(L, -2);
+		s_shared = luaL_ref(L, LUA_REGISTRYINDEX);
+	}
+	lua_rawgeti(L, LUA_REGISTRYINDEX, s_shared);
+}
+
+// mod.export(name, value): puts something in the shared layer, where the core
+// scripts and every mod see it. A name that is already there - print, or
+// anything another source exported - is refused with an error rather than
+// taken over, so a mod cannot change what print is for the whole game.
+static int
+l_mod_export(lua_State *L)
+{
+	const char *name = luaL_checkstring(L, 1);
+	const char *source = lua_tostring(L, lua_upvalueindex(1));
+	if(source == nil)
+		source = "game";
+
+	lua_getglobal(L, name);
+	bool taken = !lua_isnil(L, -1);
+	lua_pop(L, 1);
+	if(!taken){
+		PushShared(L);
+		lua_getfield(L, -1, name);
+		taken = !lua_isnil(L, -1);
+		lua_pop(L, 2);
+	}
+	if(taken)
+		return luaL_error(L, "mod.export: `%s` is already taken", name);
+
+	if(lua_isnone(L, 2))
+		lua_pushnil(L);
+	else
+		lua_pushvalue(L, 2);
+
+	PushShared(L);
+	lua_pushvalue(L, -2);
+	lua_setfield(L, -2, name);
+	lua_pop(L, 2);
+
+	s_exportOwners[name] = source;
+	return 0;
+}
+
+// The mod table an environment sees: the engine's own has require, this one adds
+// export bound to the source that is asking.
+static void
+PushModProxy(lua_State *L, const char *source)
+{
+	lua_getglobal(L, "mod");
+	if(!lua_istable(L, -1)){
+		lua_pop(L, 1);
+		lua_newtable(L);
+	}
+
+	lua_newtable(L);			// the proxy
+	lua_newtable(L);			// its metatable
+	lua_pushvalue(L, -3);			// the engine table
+	lua_setfield(L, -2, "__index");
+	lua_setmetatable(L, -2);
+
+	lua_pushstring(L, source);
+	lua_pushcclosure(L, l_mod_export, 1);
+	lua_setfield(L, -2, "export");
+
+	lua_remove(L, -2);			// leave the proxy
+}
+
+static ScriptSource *
+FindSource(const char *name)
+{
+	if(name == nil)
+		return nil;
+	std::map<std::string, ScriptSource>::iterator it = s_sources.find(name);
+	return it == s_sources.end() ? nil : &it->second;
+}
+
+static ScriptSource *
+FindNamespace(const char *name)
+{
+	if(name == nil || name[0] == '\0')
+		return nil;
+	for(std::map<std::string, ScriptSource>::iterator it = s_sources.begin();
+	    it != s_sources.end(); ++it)
+		if(!it->second.ns.empty() && it->second.ns == name)
+			return &it->second;
+	return nil;
+}
+
+static int
+LoadScriptEnvironment(lua_State *L, const char *source, const char *directory,
+                      const char *name, bool ownOnly);
+
+static int
+LuaRequire(lua_State *L)
+{
+	const char *name = luaL_checkstring(L, 1);
+	// the game's own require has no upvalue; a sandboxed one carries its source
+	const char *source = lua_tostring(L, lua_upvalueindex(1));
+	if(source == nil)
+		source = "game";
+	return LoadScriptEnvironment(L, source, nil, name, strcmp(source, "game") != 0);
+}
+
+// mod.require(namespace, name): the way from one source's scripts into another
+// source's modules. The name is read inside the folder that source published,
+// so what it did not publish stays private.
+static int
+l_mod_require(lua_State *L)
+{
+	const char *ns = luaL_checkstring(L, 1);
+	const char *name = luaL_checkstring(L, 2);
+	const char *source = CLuaVM::NamespaceSource(ns);
+	if(source == nil)
+		return luaL_error(L, "mod.require: no namespace named %s", ns);
+	ScriptSource *target = FindSource(source);
+	return LoadScriptEnvironment(L, source, target ? target->dir.c_str() : nil,
+	                             name, false);
+}
+
+// A module name as a file under scripts/. `directory` is the folder a source
+// published: with it, the name is read inside that folder.
+static bool
+ModulePath(const char *directory, const char *name, char *out, int pathSize)
+{
+	if(name == nil || name[0] == '\0')
+		return false;
+
 	char relative[300];
 	snprintf(relative, sizeof(relative), "%s", name);
 	// core.story and core/story are the same module; a name may come with the
@@ -134,10 +299,21 @@ LoadScriptSource(const char *name, char *path, int pathSize, char **source, int 
 	for(char *p = relative; *p; p++)
 		if(*p == '.')
 			*p = '/';
-	strncat(relative, ".lua", sizeof(relative) - strlen(relative) - 1);
-	if(!CLuaVM::ResolvePath(relative, path, pathSize))
-		return false;
 
+	char full[400];
+	if(directory != nil && directory[0] != '\0')
+		snprintf(full, sizeof(full), "%s/%s", directory, relative);
+	else
+		snprintf(full, sizeof(full), "%s", relative);
+	strncat(full, ".lua", sizeof(full) - strlen(full) - 1);
+
+	return CLuaVM::ResolvePath(full, out, pathSize);
+}
+
+// The file a resolved module path names.
+static bool
+LoadScriptFile(const char *path, char **source, int *len)
+{
 	int fd = CFileMgr::OpenFile(path, "rb");
 	if(fd <= 0)
 		return false;
@@ -153,77 +329,24 @@ LoadScriptSource(const char *name, char *path, int pathSize, char **source, int 
 	return true;
 }
 
-// require keeps what a module returned, the way package.loaded does: two
-// scripts requiring the same module have to get the same table, or the shared
-// state between them is lost. The key carries the source, so two mods that both
-// call a module "helper" get two modules, and a reload drops one source's
-// entries without touching another's.
-#define REQUIRE_TABLE "gta.require"
-
-// A script source: the game's own scripts ("game"), or one enabled mod by its
-// folder name. The name in `ns` is what another source may ask for with
-// mod.require; it is empty when the mod did not publish one.
-struct ScriptSource
-{
-	std::string name;
-	std::string ns;
-	int env;	// registry reference; LUA_NOREF until the first script runs
-};
-
-// A map, not a vector: NamespaceSource hands out the stored name and the
-// entries must not move under it.
-static std::map<std::string, ScriptSource> s_sources;
-
-static ScriptSource *
-FindSource(const char *name)
-{
-	if(name == nil)
-		return nil;
-	std::map<std::string, ScriptSource>::iterator it = s_sources.find(name);
-	return it == s_sources.end() ? nil : &it->second;
-}
-
 static int
-LoadScriptEnvironment(lua_State *L, const char *source, const char *name,
-                      bool ownOnly);
-
-static int
-LuaRequire(lua_State *L)
-{
-	const char *name = luaL_checkstring(L, 1);
-	// the game's own require has no upvalue; a sandboxed one carries its source
-	const char *source = lua_tostring(L, lua_upvalueindex(1));
-	if(source == nil)
-		source = "game";
-	return LoadScriptEnvironment(L, source, name, strcmp(source, "game") != 0);
-}
-
-// mod.require(namespace, name): the way from one source's scripts into another
-// source's modules. A source that did not publish a namespace has no name to
-// ask for, so it stays private.
-static int
-l_mod_require(lua_State *L)
-{
-	const char *ns = luaL_checkstring(L, 1);
-	const char *name = luaL_checkstring(L, 2);
-	const char *source = CLuaVM::NamespaceSource(ns);
-	if(source == nil)
-		return luaL_error(L, "mod.require: no namespace named %s", ns);
-	return LoadScriptEnvironment(L, source, name, false);
-}
-
-static int
-LoadScriptEnvironment(lua_State *L, const char *source, const char *name,
-                      bool ownOnly)
+LoadScriptEnvironment(lua_State *L, const char *source, const char *directory,
+                      const char *name, bool ownOnly)
 {
 	char path[300];
 	char *text = nil;
 	int len = 0;
+
 	if(name == nil || strstr(name, "..") != nil)
 		return luaL_error(L, "require: bad module name");
+	if(!ModulePath(directory, name, path, sizeof(path)))
+		return luaL_error(L, "require: no module %s", name);
 
+	// The cache is per file, so a module a source required by its own path and
+	// the same module another source asked for through the namespace are one
+	// instance, not two with two states.
 	char key[400];
-	snprintf(key, sizeof(key), "%s|%s", source, name);
+	snprintf(key, sizeof(key), "%s|%s", source, path);
 
 	lua_getfield(L, LUA_REGISTRYINDEX, REQUIRE_TABLE);
 	if(!lua_istable(L, -1)){
@@ -237,11 +360,11 @@ LoadScriptEnvironment(lua_State *L, const char *source, const char *name,
 		return 1;	// already loaded
 	lua_pop(L, 2);
 
-	if(!LoadScriptSource(name, path, sizeof(path), &text, &len))
+	if(!LoadScriptFile(path, &text, &len))
 		return luaL_error(L, "require: no module %s", name);
 
 	// A mod only reads the files it brought. The game's own scripts are not
-	// visible from a sandbox: a mod that wants core.util asks for it with
+	// visible from a mod: a mod that wants core.util asks for it with
 	// mod.require("game", "core.util"), which is the same call that reaches
 	// another mod. The game itself loads anything under scripts/, which is what
 	// lets a mod replace one of its files.
@@ -300,21 +423,21 @@ RequireModule(const char *name)
 	lua_pop(L, 1);
 }
 
-// The environment a source's scripts run in. The game's own is the real global
-// table: the core modules set globals up there and the engine looks them up by
-// name. A mod's is a sandbox that reads through to it, so a stray global is
-// written into the sandbox and not into everyone's.
+// The environment a source's scripts run in: a sandbox that reads through to
+// the shared layer, which itself reads through to the engine's own table. The
+// core scripts export what the rest may see with mod.export; a mod's own writes
+// stay in its sandbox.
 static void
 PushSandbox(lua_State *L, const char *source)
 {
 	lua_newtable(L);			// the environment
 	lua_newtable(L);			// its metatable
-	lua_pushglobaltable(L);
+	PushShared(L);				// what core scripts exported, then the engine
 	lua_setfield(L, -2, "__index");
 	lua_setmetatable(L, -2);
 
-	// _G inside the sandbox is the sandbox, so writing through it stays here;
-	// reading still falls through to the real table.
+	// _G inside a sandbox is the sandbox, so writing through it stays here;
+	// reading still falls through.
 	lua_pushvalue(L, -1);
 	lua_setfield(L, -2, "_G");
 
@@ -322,14 +445,17 @@ PushSandbox(lua_State *L, const char *source)
 	lua_pushcclosure(L, LuaRequire, 1);
 	lua_setfield(L, -2, "require");
 
-	// game.on has to know which source is asking, or a reload cannot drop the
-	// hooks it registered
+	// game.on and mod.export have to know which source is asking: a reload
+	// drops the hooks and the exports that source made
 	PushGameProxy(L, source);
 	lua_setfield(L, -2, "game");
+
+	PushModProxy(L, source);
+	lua_setfield(L, -2, "mod");
 }
 
 void
-CLuaVM::AddSource(const char *source, const char *name)
+CLuaVM::AddSource(const char *source, const char *namespaceName, const char *directory)
 {
 	if(source == nil || source[0] == '\0')
 		return;
@@ -337,29 +463,29 @@ CLuaVM::AddSource(const char *source, const char *name)
 	// A published name is what mod.require asks for, so it belongs to one
 	// source. The first one registered keeps it; a later mod that declares the
 	// same namespace is private instead, and the log says why.
-	if(name != nil && name[0] != '\0'){
-		for(std::map<std::string, ScriptSource>::iterator it = s_sources.begin();
-		    it != s_sources.end(); ++it){
-			if(it->first != source && it->second.ns == name){
-				debug("lua: namespace %s is %s's, %s keeps its own\n",
-				      name, it->first.c_str(), source);
-				name = "";
-				break;
-			}
+	if(namespaceName != nil && namespaceName[0] != '\0'){
+		ScriptSource *taken = FindNamespace(namespaceName);
+		if(taken != nil && taken->name != source){
+			debug("lua: namespace %s is %s's, %s keeps its own\n",
+			      namespaceName, taken->name.c_str(), source);
+			namespaceName = "";
 		}
 	}
 
-	if(FindSource(source) != nil){
-		// a rescan can publish or unpublish the name
-		FindSource(source)->ns = name ? name : "";
+	ScriptSource *entry = FindSource(source);
+	if(entry != nil){
+		// a rescan can publish, unpublish or move what the name reaches
+		entry->ns = namespaceName ? namespaceName : "";
+		entry->dir = directory ? directory : "";
 		return;
 	}
 
-	ScriptSource entry;
-	entry.name = source;
-	entry.ns = name ? name : "";
-	entry.env = LUA_NOREF;
-	s_sources[source] = entry;
+	ScriptSource created;
+	created.name = source;
+	created.ns = namespaceName ? namespaceName : "";
+	created.dir = directory ? directory : "";
+	created.env = LUA_NOREF;
+	s_sources[source] = created;
 }
 
 void
@@ -367,20 +493,15 @@ CLuaVM::ResetSources(void)
 {
 	// the Lua state they pointed into is gone
 	s_sources.clear();
+	s_exportOwners.clear();
+	s_shared = LUA_NOREF;
 }
 
 const char *
 CLuaVM::NamespaceSource(const char *name)
 {
-	if(name == nil || name[0] == '\0')
-		return nil;
-
-	for(std::map<std::string, ScriptSource>::iterator it = s_sources.begin();
-	    it != s_sources.end(); ++it){
-		if(!it->second.ns.empty() && it->second.ns == name)
-			return it->second.name.c_str();
-	}
-	return nil;
+	ScriptSource *entry = FindNamespace(name);
+	return entry ? entry->name.c_str() : nil;
 }
 
 bool
@@ -395,15 +516,30 @@ CLuaVM::PushSourceEnvironment(lua_State *L, const char *source)
 		return true;
 	}
 
-	if(strcmp(source, "game") == 0){
-		// the game's own scripts read and write the real table
-		lua_pushglobaltable(L);
-		return true;
-	}
-
 	PushSandbox(L, source);
 	entry->env = luaL_ref(L, LUA_REGISTRYINDEX);
 	lua_rawgeti(L, LUA_REGISTRYINDEX, entry->env);
+	return true;
+}
+
+bool
+CLuaVM::PushGlobal(lua_State *L, const char *name)
+{
+	if(L == nil || name == nil)
+		return false;
+
+	lua_getglobal(L, name);
+	if(!lua_isnil(L, -1))
+		return true;
+	lua_pop(L, 1);
+
+	// The core scripts keep their globals in their own environment now, and
+	// what they exported is in the shared layer the environment reaches: the
+	// engine asks the same place a script would.
+	if(!PushSourceEnvironment(L, "game"))
+		return false;
+	lua_getfield(L, -1, name);
+	lua_remove(L, -2);
 	return true;
 }
 
@@ -460,6 +596,23 @@ CLuaVM::DropSource(const char *source)
 		}
 	}
 	lua_pop(ms_state, 1);
+
+	// what it exported goes with it, or the next run would find its own names
+	// taken by the run before
+	if(!s_exportOwners.empty()){
+		PushShared(ms_state);
+		for(std::map<std::string, std::string>::iterator it = s_exportOwners.begin();
+		    it != s_exportOwners.end(); ){
+			if(it->second == source){
+				lua_pushnil(ms_state);
+				lua_setfield(ms_state, -2, it->first.c_str());
+				s_exportOwners.erase(it++);
+			}else{
+				++it;
+			}
+		}
+		lua_pop(ms_state, 1);
+	}
 
 	ScriptSource *entry = FindSource(source);
 	if(entry == nil)
@@ -553,10 +706,12 @@ CLuaVM::Init(void)
 		return false;
 	}
 
-	// The game's own scripts are a source: their modules are keyed "game|<name>"
-	// and their environment is the real table. A mod gets its own, made when its
-	// first script runs.
-	AddSource("game", "game");
+	// The game's own scripts are a source like a mod's: their environment is
+	// where the core modules live, and what they export with mod.export is what
+	// a mod's scripts see. The manifest scan already registered it when there is
+	// a manifest; the name and the folder it publishes come from there.
+	if(FindSource("game") == nil)
+		AddSource("game", "game", "");
 
 	OpenSandbox(ms_state);
 	OpenGameAPI(ms_state);
@@ -609,8 +764,12 @@ CLuaVM::RunString(const char *chunk, const char *chunkName, const char *logTag)
 
 	s_lastError[0] = '\0';
 	int status = luaL_loadbuffer(ms_state, chunk, strlen(chunk), chunkName ? chunkName : "chunk");
-	if(status == LUA_OK)
+	if(status == LUA_OK){
+		// one-off code runs where the core scripts run, so it sees what they
+		// exported (scheduler, wait, console) and nothing else's sandbox
+		SetEnvironment(ms_state, -1, "game");
 		status = lua_pcall(ms_state, 0, 0, 0);
+	}
 
 	if(status != LUA_OK){
 		const char *message = lua_tostring(ms_state, -1);
@@ -633,7 +792,7 @@ CLuaVM::RunCommand(const char *line, char *out, int outSize)
 	if(!Init())
 		return -1;
 
-	lua_getglobal(ms_state, "console");
+	PushGlobal(ms_state, "console");
 	if(!lua_istable(ms_state, -1)){
 		lua_pop(ms_state, 1);
 		return 0;
@@ -667,7 +826,7 @@ CLuaVM::Complete(const char *line, char *out, int outSize,
 	if(line == nil || !Init())
 		return false;
 
-	lua_getglobal(ms_state, "console");
+	PushGlobal(ms_state, "console");
 	if(!lua_istable(ms_state, -1)){
 		lua_pop(ms_state, 1);
 		return false;
@@ -730,8 +889,12 @@ CLuaVM::RunConsole(const char *code, char *out, int outSize)
 		lua_pop(ms_state, 1);
 		status = luaL_loadbuffer(ms_state, code, strlen(code), "console");
 	}
-	if(status == LUA_OK)
+	if(status == LUA_OK){
+		// the console runs in the core scripts' environment: it is their
+		// commands it calls, and it should see what they see
+		SetEnvironment(ms_state, -1, "game");
 		status = lua_pcall(ms_state, 0, LUA_MULTRET, 0);
+	}
 
 	if(status != LUA_OK){
 		const char *message = lua_tostring(ms_state, -1);
@@ -765,7 +928,11 @@ CLuaVM::CallMethod(lua_State *L, const char *table, const char *name,
 	if(L == nil)
 		return false;
 
-	lua_getglobal(L, table);
+	if(!PushGlobal(L, table)){
+		lua_pop(L, nargs);
+		debug("scripts: %s is not there\n", table);
+		return false;
+	}
 	if(!lua_istable(L, -1)){
 		lua_pop(L, 1 + nargs);
 		debug("scripts: %s is not there\n", table);
