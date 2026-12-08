@@ -11,9 +11,6 @@
 #include "ZoneCull.h"
 #include "Zones.h"
 
-bool ReadSettingFromFile(const char *file, const char *cat, const char *key,
-                         uint32 *out);
-
 int32 CCullZones::NumAttributeZones;
 CAttributeZone *CCullZones::aAttributeZones;
 
@@ -148,37 +145,25 @@ void CCullZones::MarkSubwayAsInvisible(bool visible) {
 }
 
 static int32 CullZoneSlots;
-int32 CCullZones::ms_zoneLimit = DEFAULT_ATTRIB_ZONES;
 
 void CCullZones::EnsureCullZones(int32 count) {
-  static bool limitRead;
-  if (!limitRead) {
-    limitRead = true;
-    uint32 limit;
-    if (ReadSettingFromFile("revc.toml", "Limits", "MaxCullZones", &limit)) {
-      if (limit < NUMATTRIBZONES)
-        limit = NUMATTRIBZONES;
-      if (limit > DEFAULT_ATTRIB_ZONES)
-        limit = DEFAULT_ATTRIB_ZONES;
-      ms_zoneLimit = limit;
-    }
-  }
-
+  // The reserve is the compiled ceiling (DEFAULT_ATTRIB_ZONES); the zone file
+  // decides how much of it is committed.
   if (aAttributeZones == nil) {
-    aAttributeZones =
-        (CAttributeZone *)PoolReserve(sizeof(CAttributeZone) * ms_zoneLimit);
+    aAttributeZones = (CAttributeZone *)PoolReserve(sizeof(CAttributeZone) *
+                                                    DEFAULT_ATTRIB_ZONES);
     CullZoneSlots = 0;
   }
   if (count <= CullZoneSlots)
     return;
-  if (count > ms_zoneLimit)
-    count = ms_zoneLimit;
+  if (count > DEFAULT_ATTRIB_ZONES)
+    count = DEFAULT_ATTRIB_ZONES;
 
   int32 next = CullZoneSlots + 64;
   if (next < count)
     next = count;
-  if (next > ms_zoneLimit)
-    next = ms_zoneLimit;
+  if (next > DEFAULT_ATTRIB_ZONES)
+    next = DEFAULT_ATTRIB_ZONES;
 
   if (!PoolCommit(aAttributeZones,
                   (size_t)CullZoneSlots * sizeof(CAttributeZone),

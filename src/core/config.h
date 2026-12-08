@@ -94,7 +94,7 @@ enum Config {
 
   // Zones
   // The initial counts are Vice City's; the arrays grow when a mod or a copy
-  // of the map adds zones, up to the ceilings in [Limits].
+  // of the map adds zones, up to the compiled ceilings below.
   NUMAUDIOZONES = 14,
   DEFAULT_AUDIO_ZONES = 64,
   NUMINFOZONES = 169,
@@ -106,7 +106,7 @@ enum Config {
 
   // Cull zones
   NUMATTRIBZONES = 704,
-  // default ceiling; [Limits] overrides it
+  // the ceiling for the zone file's own list
   DEFAULT_ATTRIB_ZONES = 4096,
 
   NUMOCCLUSIONVOLUMES = 350,

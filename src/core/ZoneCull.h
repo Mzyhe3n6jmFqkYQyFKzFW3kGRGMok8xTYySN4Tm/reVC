@@ -31,8 +31,6 @@ public:
   // reserved address space, committed as zones are added; a map copy adds
   // another set of them
   static CAttributeZone *aAttributeZones;
-  static int32 ms_zoneLimit;
-  static int32 GetZoneLimit(void) { return ms_zoneLimit; }
   static void EnsureCullZones(int32 count);
 
   static int32 CurrentWantedLevelDrop_Player;

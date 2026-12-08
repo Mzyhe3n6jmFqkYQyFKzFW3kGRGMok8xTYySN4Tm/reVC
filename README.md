@@ -391,11 +391,6 @@ The game rewrites it, so hand-written comments are lost.
     MaxTexDictionaries = 2048
     MaxAnimBlocks = 128
     MaxAnimations = 4096
-    MaxCullZones = 4096
-    MaxNavZones = 96
-    MaxInfoZones = 768
-    MaxMapZones = 192
-    MaxAudioZones = 64
     MaxPathNodes = 9650
     MaxCarPathLinks = 3500
     MaxPathConnections = 20400
@@ -407,24 +402,19 @@ The game rewrites it, so hand-written comments are lost.
     MaxPedModels = 256
     MaxVehicleModels = 160
     Max2dEffects = 3000
-    MaxPtrNodes = 800000
-    MaxEntryInfos = 51200
-    MaxPeds = 1120
-    MaxVehicles = 880
-    MaxBuildings = 112000
-    MaxTreadables = 128
-    MaxObjects = 7360
-    MaxDummies = 37440
-    MaxAudioScriptObjects = 1536
-    MaxColModels = 35200
 
 `[Limits]` is the ceiling each store may grow to, not an initial size: every
 store starts at the Vice City count and only allocates past it when a mod or a
 map copy actually needs the entries. The values are read at startup, clamped, and
 written back. Nothing here needs a rebuild: the stream id layout is computed from
-these same numbers. The pool entries (`MaxPtrNodes` ... `MaxColModels`) are soft
-caps: a pool may borrow up to four times its value from the budget before it
-stops growing.
+these same numbers. They exist for one reason: a mod that adds models, texture
+dictionaries, collision files, animation blocks or path nodes needs room past
+what Vice City shipped with.
+
+The pools are not on this list. `CPedPool`, `CVehiclePool` and the rest start at
+the Vice City count, have room for several times that before they log that they
+are past it, and then grow until the budget below runs out, so there is no
+per-pool number to keep in sync with a map.
 
 `[Budgets] TotalMB` is the shared pot every pool, store and zone list commits
 from, every RenderWare allocation included: the librw allocator keeps the size in

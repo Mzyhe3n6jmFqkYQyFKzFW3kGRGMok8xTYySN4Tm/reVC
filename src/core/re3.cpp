@@ -912,37 +912,18 @@ void SaveINISettings() {
   }
 #endif
 
-  // the ceilings the slot stores were given; they are only read at startup,
-  // but keeping them in the file is what makes them tunable. SaveINISettings
+  // the ceilings the stores were given; they are only read at startup, but
+  // keeping them in the file is what lets a big mod raise them. SaveINISettings
   // also runs before the pools exist, and then there is nothing to ask yet.
   if (CPools::GetPtrNodePool() != nil) {
+    // The pool and zone ceilings are compiled in now, so a file written by an
+    // older build still carries keys the game no longer reads. The section is
+    // rebuilt from what it does read, which drops them on the next save.
+    cfg.erase("Limits");
     StoreIni("Limits", "MaxColSlots", CColStore::GetSlotCapacity());
     StoreIni("Limits", "MaxTexDictionaries", CTxdStore::GetSlotCapacity());
     StoreIni("Limits", "MaxAnimBlocks", CAnimManager::GetBlockLimit());
     StoreIni("Limits", "MaxAnimations", CAnimManager::GetAnimationLimit());
-    StoreIni("Limits", "MaxCullZones", CCullZones::GetZoneLimit());
-    StoreIni("Limits", "MaxNavZones", CTheZones::GetNavZoneLimit());
-    StoreIni("Limits", "MaxInfoZones", CTheZones::GetInfoZoneLimit());
-    StoreIni("Limits", "MaxMapZones", CTheZones::GetMapZoneLimit());
-    StoreIni("Limits", "MaxAudioZones", CTheZones::GetAudioZoneLimit());
-    // A pool's capacity is four times the [Limits] value it was given (that is
-    // the room it may borrow from the budget). Writing the capacity back made
-    // every save raise the configured number by four, until the read clamped
-    // it, so the file drifted to the largest size the code accepts. Store what
-    // was configured instead and the file stays where it is.
-    StoreIni("Limits", "MaxPtrNodes", CPools::GetPtrNodePool()->GetSoftCap());
-    StoreIni("Limits", "MaxEntryInfos",
-             CPools::GetEntryInfoNodePool()->GetSoftCap());
-    StoreIni("Limits", "MaxPeds", CPools::GetPedPool()->GetSoftCap());
-    StoreIni("Limits", "MaxVehicles", CPools::GetVehiclePool()->GetSoftCap());
-    StoreIni("Limits", "MaxBuildings", CPools::GetBuildingPool()->GetSoftCap());
-    StoreIni("Limits", "MaxTreadables",
-             CPools::GetTreadablePool()->GetSoftCap());
-    StoreIni("Limits", "MaxObjects", CPools::GetObjectPool()->GetSoftCap());
-    StoreIni("Limits", "MaxDummies", CPools::GetDummyPool()->GetSoftCap());
-    StoreIni("Limits", "MaxAudioScriptObjects",
-             CPools::GetAudioScriptObjectPool()->GetSoftCap());
-    StoreIni("Limits", "MaxColModels", CPools::GetColModelPool()->GetSoftCap());
     StoreIni("Budgets", "TotalMB", (uint32)(PoolBudgetTotal() / (1024 * 1024)));
     StoreIni("Budgets", "ReserveMB",
              (uint32)(PoolArenaTotal() / (1024 * 1024)));

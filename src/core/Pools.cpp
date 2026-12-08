@@ -37,26 +37,12 @@ CColModelPool *CPools::ms_pColModelPool;
 bool ReadSettingFromFile(const char *file, const char *cat, const char *key,
                          uint32 *out);
 
-// The value in [Limits] is a soft cap: the pool may borrow up to four times it
-// while the shared budget has room. The fallback is what the game used before.
-static int32 PoolCapacity(const char *key, int32 fallback, int32 minimum) {
-  uint32 value;
-  if (ReadSettingFromFile("revc.toml", "Limits", key, &value)) {
-    if ((int32)value < minimum)
-      return minimum;
-    // Older builds wrote the pool capacity (four times the configured
-    // number) back into the file, so files that have been saved a few times
-    // ask for a pool far bigger than anything the game uses. The ceiling
-    // here keeps such a file from reserving that space, and because the
-    // file is written with the configured number again, it heals itself.
-    if ((int32)value > fallback * 2)
-      return fallback * 2;
-    return (int32)value;
-  }
-  return fallback;
-}
-
-static int32 PoolBorrowCeiling(int32 soft) { return soft * 4; }
+// A pool starts at the Vice City count, has room for a mod (a multiple of that
+// count) before it says once that it is past its soft cap, and may borrow up
+// to four times the soft cap from the shared budget. Only the budget is a
+// setting: the multiples describe the room the game gives itself, not a knob,
+// so they stay in code instead of being copied into revc.toml on every save.
+static int32 PoolCeiling(int32 softCap) { return softCap * 4; }
 
 void CPools::Initialise(void) {
   PUSH_MEMID(MEMID_POOLS);
@@ -73,48 +59,46 @@ void CPools::Initialise(void) {
     mb = 32768;
   PoolBudgetSetTotal((size_t)mb * 1024 * 1024);
   debug("memory budget: %u MB\n", mb);
-  // The [Limits] number is the soft cap: the pool starts there and may borrow
-  // up to four times it while the shared budget has room.
+  // The [Budgets] total is the whole setting: it is what the pools, the
+  // stores and RenderWare commit from, so a bigger map needs a bigger budget
+  // and no per-class number.
   int32 s;
-  s = PoolCapacity("MaxPtrNodes", NUMPTRNODES * 16, NUMPTRNODES);
+  s = NUMPTRNODES * 16;
   ms_pPtrNodePool =
-      new CCPtrNodePool(NUMPTRNODES, "PtrNode", PoolBorrowCeiling(s), 0, s);
+      new CCPtrNodePool(NUMPTRNODES, "PtrNode", PoolCeiling(s), 0, s);
   CHECKMEM("after CPtrNodePool");
-  s = PoolCapacity("MaxEntryInfos", NUMENTRYINFOS * 16, NUMENTRYINFOS);
+  s = NUMENTRYINFOS * 16;
   ms_pEntryInfoNodePool = new CEntryInfoNodePool(NUMENTRYINFOS, "EntryInfoNode",
-                                                 PoolBorrowCeiling(s), 0, s);
+                                                 PoolCeiling(s), 0, s);
   CHECKMEM("after CEntryInfoNodePool");
-  s = PoolCapacity("MaxPeds", NUMPEDS * 8, NUMPEDS);
-  ms_pPedPool = new CPedPool(NUMPEDS, "Peds", PoolBorrowCeiling(s), 0, s);
+  s = NUMPEDS * 8;
+  ms_pPedPool = new CPedPool(NUMPEDS, "Peds", PoolCeiling(s), 0, s);
   CHECKMEM("after CPedPool");
-  s = PoolCapacity("MaxVehicles", NUMVEHICLES * 8, NUMVEHICLES);
+  s = NUMVEHICLES * 8;
   ms_pVehiclePool =
-      new CVehiclePool(NUMVEHICLES, "Vehicles", PoolBorrowCeiling(s), 0, s);
+      new CVehiclePool(NUMVEHICLES, "Vehicles", PoolCeiling(s), 0, s);
   CHECKMEM("after CVehiclePool");
-  s = PoolCapacity("MaxBuildings", NUMBUILDINGS * 16, NUMBUILDINGS);
+  s = NUMBUILDINGS * 16;
   ms_pBuildingPool =
-      new CBuildingPool(NUMBUILDINGS, "Buildings", PoolBorrowCeiling(s), 0, s);
+      new CBuildingPool(NUMBUILDINGS, "Buildings", PoolCeiling(s), 0, s);
   CHECKMEM("after CBuildingPool");
-  s = PoolCapacity("MaxTreadables", 128, NUMTREADABLES);
-  ms_pTreadablePool = new CTreadablePool(NUMTREADABLES, "Treadables",
-                                         PoolBorrowCeiling(s), 0, s);
+  s = 128;
+  ms_pTreadablePool =
+      new CTreadablePool(NUMTREADABLES, "Treadables", PoolCeiling(s), 0, s);
   CHECKMEM("after CTreadablePool");
-  s = PoolCapacity("MaxObjects", NUMOBJECTS * 16, NUMOBJECTS);
-  ms_pObjectPool =
-      new CObjectPool(NUMOBJECTS, "Objects", PoolBorrowCeiling(s), 0, s);
+  s = NUMOBJECTS * 16;
+  ms_pObjectPool = new CObjectPool(NUMOBJECTS, "Objects", PoolCeiling(s), 0, s);
   CHECKMEM("after CObjectPool");
-  s = PoolCapacity("MaxDummies", NUMDUMMIES * 16, NUMDUMMIES);
-  ms_pDummyPool =
-      new CDummyPool(NUMDUMMIES, "Dummys", PoolBorrowCeiling(s), 0, s);
+  s = NUMDUMMIES * 16;
+  ms_pDummyPool = new CDummyPool(NUMDUMMIES, "Dummys", PoolCeiling(s), 0, s);
   CHECKMEM("after CDummyPool");
-  s = PoolCapacity("MaxAudioScriptObjects", NUMAUDIOSCRIPTOBJECTS * 8,
-                   NUMAUDIOSCRIPTOBJECTS);
+  s = NUMAUDIOSCRIPTOBJECTS * 8;
   ms_pAudioScriptObjectPool = new CAudioScriptObjectPool(
-      NUMAUDIOSCRIPTOBJECTS, "AudioScriptObj", PoolBorrowCeiling(s), 0, s);
+      NUMAUDIOSCRIPTOBJECTS, "AudioScriptObj", PoolCeiling(s), 0, s);
   CHECKMEM("after cAudioScriptObjectPool");
-  s = PoolCapacity("MaxColModels", NUMCOLMODELS * 8, NUMCOLMODELS);
+  s = NUMCOLMODELS * 8;
   ms_pColModelPool =
-      new CColModelPool(NUMCOLMODELS, "ColModel", PoolBorrowCeiling(s), 0, s);
+      new CColModelPool(NUMCOLMODELS, "ColModel", PoolCeiling(s), 0, s);
   CHECKMEM("after pools");
   POP_MEMID();
 }

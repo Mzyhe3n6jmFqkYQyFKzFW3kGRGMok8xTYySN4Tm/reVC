@@ -4,9 +4,6 @@
 
 #include "Zones.h"
 
-bool ReadSettingFromFile(const char *file, const char *cat, const char *key,
-                         uint32 *out);
-
 #include "Clock.h"
 #include "SaveBuf.h"
 #include "Text.h"
@@ -61,44 +58,9 @@ static bool CommitZoneArray(void **array, int32 *slots, int32 want,
 
 bool CTheZones::EnsureZones(int32 nav, int32 info, int32 map, int32 audio,
                             int32 zoneInfos) {
-  static bool limitsRead;
-  if (!limitsRead) {
-    limitsRead = true;
-    uint32 v;
-    ms_maxNavZones = DEFAULT_NAV_ZONES;
-    ms_maxInfoZones = DEFAULT_INFO_ZONES;
-    ms_maxMapZones = DEFAULT_MAP_ZONES;
-    ms_maxAudioZones = DEFAULT_AUDIO_ZONES;
-    if (ReadSettingFromFile("revc.toml", "Limits", "MaxNavZones", &v)) {
-      if (v < NUMNAVIGZONES)
-        v = NUMNAVIGZONES;
-      if (v > DEFAULT_NAV_ZONES)
-        v = DEFAULT_NAV_ZONES;
-      ms_maxNavZones = v;
-    }
-    if (ReadSettingFromFile("revc.toml", "Limits", "MaxInfoZones", &v)) {
-      if (v < NUMINFOZONES)
-        v = NUMINFOZONES;
-      if (v > DEFAULT_INFO_ZONES)
-        v = DEFAULT_INFO_ZONES;
-      ms_maxInfoZones = v;
-    }
-    if (ReadSettingFromFile("revc.toml", "Limits", "MaxMapZones", &v)) {
-      if (v < NUMMAPZONES)
-        v = NUMMAPZONES;
-      if (v > DEFAULT_MAP_ZONES)
-        v = DEFAULT_MAP_ZONES;
-      ms_maxMapZones = v;
-    }
-    if (ReadSettingFromFile("revc.toml", "Limits", "MaxAudioZones", &v)) {
-      if (v < NUMAUDIOZONES)
-        v = NUMAUDIOZONES;
-      if (v > DEFAULT_AUDIO_ZONES)
-        v = DEFAULT_AUDIO_ZONES;
-      ms_maxAudioZones = v;
-    }
-  }
-
+  // The DEFAULT_* ceilings are compiled in, and a settings value could only
+  // lower them: that turned a map the game would have loaded into a refused
+  // load, so there is nothing to read here.
   if (nav > ms_maxNavZones || info > ms_maxInfoZones || map > ms_maxMapZones ||
       audio > ms_maxAudioZones || zoneInfos > 2 * ms_maxInfoZones)
     return false;

@@ -113,8 +113,9 @@ template <typename T, typename U = T> class CPool {
   int32 m_used = 0;
   bool m_reserved;
   int32 m_growChunk = GROW_CHUNK;
-  // The soft cap is what [Limits] asks for; the pool may grow past it into
-  // the capacity while the shared budget has room, and says so once.
+  // The soft cap is the room a mod is expected to need; growing past it into
+  // the capacity is still allowed while the shared budget has room, and the
+  // pool says so once.
   int32 m_softCap;
   int32 m_baseSize;
   bool m_softLogged;
@@ -427,7 +428,6 @@ public:
     ReleaseFreePages(m_freePages);
     ShrinkTail();
   }
-  int32 GetSoftCap(void) const { return m_softCap; }
 
   int GetId(int i) const { return m_flags[i] & POOLFLAG_ID; }
 
@@ -570,13 +570,12 @@ public:
   }
   T *GetSlot(int i) { return GetIsFree(i) ? nil : (T *)&m_entries[i]; }
   T *GetAt(int handle) {
-#ifdef FIX_BUGS
-    if (handle == -1)
+    int32 idx = handle >> 8;
+    // a handle can outlive the slot it names: a save or a replay snapshot may
+    // have been written while the pool was bigger than it is now
+    if (handle == -1 || idx >= m_size)
       return nil;
-#endif
-    return m_flags[handle >> 8] == (handle & 0xFF)
-               ? (T *)&m_entries[handle >> 8]
-               : nil;
+    return m_flags[idx] == (handle & 0xFF) ? (T *)&m_entries[idx] : nil;
   }
   int32 GetIndex(T *entry) {
     int i = GetJustIndex_NoFreeAssert(entry);
