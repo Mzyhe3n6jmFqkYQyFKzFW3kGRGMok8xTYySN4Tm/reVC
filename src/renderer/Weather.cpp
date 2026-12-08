@@ -646,6 +646,27 @@ void CWeather::RenderRainStreaks(void)
 	TempBufferIndicesStored = 0;
 }
 
+float CWeather::Stored_InterpolationValue;
+float CWeather::Stored_Rain;
+int16 CWeather::Stored_NewWeatherType;
+int16 CWeather::Stored_OldWeatherType;
+
+void CWeather::StoreWeatherState(void)
+{
+	Stored_InterpolationValue = InterpolationValue;
+	Stored_Rain = Rain;
+	Stored_NewWeatherType = NewWeatherType;
+	Stored_OldWeatherType = OldWeatherType;
+}
+
+void CWeather::RestoreWeatherState(void)
+{
+	InterpolationValue = Stored_InterpolationValue;
+	Rain = Stored_Rain;
+	NewWeatherType = Stored_NewWeatherType;
+	OldWeatherType = Stored_OldWeatherType;
+}
+
 #ifdef SECUROM
 void CWeather::ForceHurricaneWeather()
 {

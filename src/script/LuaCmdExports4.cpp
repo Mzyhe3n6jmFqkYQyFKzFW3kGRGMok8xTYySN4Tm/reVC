@@ -2587,9 +2587,45 @@ l_messages_clearsmallprints(lua_State *L)
 	return 0;
 }
 
+// 1052 SET_CHAR_SAY: the script sound the original handled, and only that one
+// (the lcs branch has the same single case, still marked TODO there).
+static int
+l_peds_setsay(lua_State *L)
+{
+	CPed *ped = PedAt(L, 1);
+	int32 what = (int32)luaL_checkinteger(L, 2);
+	if(what == 15)
+		ped->Say(0x93);
+	return 0;
+}
+
+// 1148 LOCATE_SNIPER_BULLET_3D: the 3D form of the area test, with the same
+// highlight and debug cube the other area commands draw.
+static int
+l_script_locatesniperbullet3d(lua_State *L)
+{
+	float x = (float)luaL_checknumber(L, 1);
+	float y = (float)luaL_checknumber(L, 2);
+	float z = (float)luaL_checknumber(L, 3);
+	float dX = (float)luaL_checknumber(L, 4);
+	float dY = (float)luaL_checknumber(L, 5);
+	float dZ = (float)luaL_checknumber(L, 6);
+	int32 debug = (int32)luaL_checkinteger(L, 7);
+	bool result = CBulletInfo::TestForSniperBullet(x - dX, x + dX, y - dY, y + dY, z - dZ, z + dZ);
+	if(debug)
+		CTheScripts::HighlightImportantArea(1148, x - dX, y - dY, x + dX, y + dY, z);
+	if(CTheScripts::DbgFlag)
+		CTheScripts::DrawDebugCube(x - dX, y - dY, z - dZ, x + dX, y + dY, z + dZ);
+	lua_pushboolean(L, result);
+	return 1;
+}
+
 void
 OpenCmdExports4(lua_State *L)
 {
+	AddCmdExport(L, "peds", "setSay", l_peds_setsay);
+	AddCmdExport(L, "script", "locateSniperBullet3d", l_script_locatesniperbullet3d);
+
 	// peds
 	AddCmdExport(L, "peds", "setThreatForType", l_peds_setthreatfortype);
 	AddCmdExport(L, "peds", "clearThreatForType", l_peds_clearthreatfortype);

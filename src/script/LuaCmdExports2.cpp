@@ -2649,9 +2649,32 @@ l_peds_isincharsgroup(lua_State *L)
 	return 1;
 }
 
+// 593 STORE_WEATHER / 594 RESTORE_WEATHER: the sky as it is, kept while a
+// cutscene or a mission needs another one. (The VC switch had no body for
+// these; the lcs branch of re3 keeps the four values, and this engine has the
+// same four.)
+static int
+l_clock_storeweather(lua_State *L)
+{
+	(void)L;
+	CWeather::StoreWeatherState();
+	return 0;
+}
+
+static int
+l_clock_restoreweather(lua_State *L)
+{
+	(void)L;
+	CWeather::RestoreWeatherState();
+	return 0;
+}
+
 void
 OpenCmdExports2(lua_State *L)
 {
+	AddCmdExport(L, "clock", "storeWeather", l_clock_storeweather);
+	AddCmdExport(L, "clock", "restoreWeather", l_clock_restoreweather);
+
 	AddCmdExport(L, "player", "getChar", l_player_getchar);
 	AddCmdExport(L, "script", "cancelOverrideRestart", l_script_canceloverriderestart);
 	AddCmdExport(L, "player", "setPoliceIgnore", l_player_setpoliceignore);

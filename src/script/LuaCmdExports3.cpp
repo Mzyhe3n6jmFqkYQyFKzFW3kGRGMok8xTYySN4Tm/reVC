@@ -2575,9 +2575,20 @@ l_radar_addspriteforpickup(lua_State *L)
 	return 1;
 }
 
+// 875 SWITCH_CAR_RADIO: the mode the audio is in, not a station. The VC switch
+// had no body; lcs has this one call.
+static int
+l_vehicles_switchradio(lua_State *L)
+{
+	DMAudio.ChangeMusicMode((uint8)luaL_checkinteger(L, 1));
+	return 0;
+}
+
 void
 OpenCmdExports3(lua_State *L)
 {
+	AddCmdExport(L, "vehicles", "switchRadio", l_vehicles_switchradio);
+
 	AddCmdExport(L, "peds", "isInPlayersGroup", l_peds_isinplayersgroup);
 	AddCmdExport(L, "peds", "explodeHead", l_peds_explodehead);
 	AddCmdExport(L, "peds", "startFire", l_peds_startfire);

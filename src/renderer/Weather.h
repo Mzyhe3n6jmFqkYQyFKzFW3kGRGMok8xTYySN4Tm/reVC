@@ -43,6 +43,15 @@ public:
 
 	static bool bScriptsForceRain;
 
+	// STORE_WEATHER / RESTORE_WEATHER: the sky as it is now, kept while a
+	// cutscene or a mission does something else with it, and put back.
+	static float Stored_InterpolationValue;
+	static float Stored_Rain;
+	static int16 Stored_NewWeatherType;
+	static int16 Stored_OldWeatherType;
+	static void StoreWeatherState(void);
+	static void RestoreWeatherState(void);
+
 	static void RenderRainStreaks(void);
 	static void Update(void);
 	static void Init(void);
