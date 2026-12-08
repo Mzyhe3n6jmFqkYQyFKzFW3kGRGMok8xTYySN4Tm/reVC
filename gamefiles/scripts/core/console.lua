@@ -124,15 +124,32 @@ console.register("clear", "clear - empty the console", function()
     game.clearConsole()
 end)
 
-console.register("scripts", "scripts [reload] - list the scripts, or reload them", function(arg)
-    if arg == "reload" then
-        game.reloadScripts()
-        print("scripts reloaded")
+console.register("scripts", "scripts [reload [source]] - list the scripts, or reload them", function(arg)
+    local what, source = arg:match("^(%S+)%s*(%S*)$")
+    if what == "reload" then
+        if source ~= nil and source ~= "" then
+            if game.reloadScripts(source) then
+                print("scripts: source " .. source .. " reloaded")
+            else
+                print("scripts: no source called " .. source)
+            end
+        else
+            game.reloadScripts()
+            print("scripts reloaded")
+        end
         return
     end
+
+    local sources = {}
+    for _, info in ipairs(game.sources()) do
+        sources[info.source] = info.namespace
+    end
+
     for _, info in ipairs(game.scripts()) do
         local mark = (info.kind == "story" and info.name ~= game.selectedStory()) and " (not selected)" or ""
-        print(string.format("  %-16s %-8s %s%s", info.name, info.kind, info.path, mark))
+        local ns = sources[info.source]
+        print(string.format("  %-20s %-8s %-10s %s%s", info.name, info.kind, info.source,
+            info.path .. (ns and (" [" .. ns .. "]") or ""), mark))
     end
 end)
 

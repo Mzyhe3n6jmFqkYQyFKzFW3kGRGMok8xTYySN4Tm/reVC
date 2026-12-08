@@ -621,7 +621,12 @@ bool CGame::Initialise(const char* datFile)
 		// (spheres, mission clean up, the text lines).
 		CScriptManager::BeginGame();
 		CTheScripts::Process();
-		TheCamera.Process();
+		// The camera follows the player, and the story is what puts one in the
+		// world (main.scm did it in its first lines). A story that has not got
+		// that far yet must not bring the null down here; the camera runs every
+		// frame after this one anyway.
+		if(FindPlayerPed() != nil)
+			TheCamera.Process();
 	}
 	LoadPhase("start script");
 

@@ -67,7 +67,8 @@ LoadSource(const char *path, char **source, int *length)
 }
 
 bool
-CScriptThreads::Start(const char *name, const char *path, bool immediate, bool mission)
+CScriptThreads::Start(const char *name, const char *path, bool immediate, bool mission,
+                      const char *source)
 {
 	lua_State *L = CLuaVM::State();
 	if(L == nil && !CLuaVM::Init())
@@ -80,26 +81,35 @@ CScriptThreads::Start(const char *name, const char *path, bool immediate, bool m
 		return false;
 	}
 
-	char *source = nil;
+	char *source_text = nil;
 	int length = 0;
-	if(!LoadSource(resolved, &source, &length)){
+	if(!LoadSource(resolved, &source_text, &length)){
 		debug("scripts: cannot read %s\n", path);
 		return false;
 	}
 
-	int status = luaL_loadbuffer(L, source, length, resolved);
-	free(source);
+	int status = luaL_loadbuffer(L, source_text, length, resolved);
+	free(source_text);
 	if(status != LUA_OK){
 		debug("scripts: %s: %s\n", path, lua_tostring(L, -1));
 		lua_pop(L, 1);
 		return false;
 	}
 
-	// scheduler.start(fn, name, mission, immediate)
+	// The entry runs in its source's environment: the game's is the real table,
+	// a mod's is its sandbox. The chunk is a closure, so the environment stays
+	// with it however often the thread is resumed.
+	if(!CLuaVM::SetEnvironment(L, -1, source ? source : "game")){
+		lua_pop(L, 1);
+		return false;
+	}
+
+	// scheduler.start(fn, name, mission, immediate, source)
 	lua_pushstring(L, name ? name : path);
 	lua_pushboolean(L, mission);
 	lua_pushboolean(L, immediate);
-	bool ok = CallScheduler(L, "start", 4, 1);
+	lua_pushstring(L, source ? source : "game");
+	bool ok = CallScheduler(L, "start", 5, 1);
 	bool started = false;
 	if(ok){
 		started = lua_toboolean(L, -1) != 0;
@@ -109,7 +119,8 @@ CScriptThreads::Start(const char *name, const char *path, bool immediate, bool m
 }
 
 bool
-CScriptThreads::StartFunction(const char *name, int32 reference, const char *argument)
+CScriptThreads::StartFunction(const char *name, int32 reference, const char *argument,
+                              const char *source)
 {
 	lua_State *L = CLuaVM::State();
 	if(L == nil)
@@ -121,7 +132,8 @@ CScriptThreads::StartFunction(const char *name, int32 reference, const char *arg
 		lua_pushstring(L, argument);
 	else
 		lua_pushnil(L);
-	CallScheduler(L, "startFunction", 3, 0);
+	lua_pushstring(L, source ? source : "game");
+	CallScheduler(L, "startFunction", 4, 0);
 	return true;
 }
 
@@ -163,6 +175,16 @@ CScriptThreads::StopStarted(void)
 	if(L == nil)
 		return;
 	CallScheduler(L, "stopStarted", 0, 0);
+}
+
+void
+CScriptThreads::StopSource(const char *source)
+{
+	lua_State *L = CLuaVM::State();
+	if(L == nil)
+		return;
+	lua_pushstring(L, source ? source : "game");
+	CallScheduler(L, "stopSource", 1, 0);
 }
 
 int32

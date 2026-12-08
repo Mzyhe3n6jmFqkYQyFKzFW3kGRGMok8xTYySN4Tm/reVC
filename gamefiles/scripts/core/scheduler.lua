@@ -22,6 +22,11 @@ end
 
 local threads = {}
 local current = nil
+-- The source the running thread belongs to: "game" for the engine's own
+-- scripts, the mod's folder name for a mod's. A thread started from Lua
+-- inherits it, so a mod's own loops belong to the mod and a reload of that mod
+-- stops them and nothing else.
+local currentSource = "game"
 
 -- The deatharrest flag a script can ask about: the byte code set it on a
 -- thread when the player died or was arrested, and the mission's loop then
@@ -31,11 +36,19 @@ local deaths = 0
 game.on("wasted", function() deaths = deaths + 1 end)
 game.on("busted", function() deaths = deaths + 1 end)
 
-local function newThread(fn, name, mission, at)
+local function newThread(fn, name, mission, at, source)
     return {
-        co = coroutine.create(fn),
+        -- the error handler keeps the traceback: the message alone names the
+        -- error but not the line, and a converted mission is one long chunk
+        co = coroutine.create(function(...)
+            local ok, err = xpcall(fn, debug.traceback, ...)
+            if not ok then
+                error(err, 0)
+            end
+        end),
         name = name,
         mission = mission and true or false,
+        source = source or "game",
         wake = 0,
         dead = false,
         timer = { 0, 0 },
@@ -61,7 +74,9 @@ local function resume(thread, at)
     end
 
     local previous = current
+    local previousSource = currentSource
     current = thread
+    currentSource = thread.source
 
     -- TIMERA/TIMERB grow with game time, including the wait
     local elapsed = at - thread.timerAt
@@ -73,6 +88,7 @@ local function resume(thread, at)
     local ok, delay = coroutine.resume(thread.co)
     script.leave()
     current = previous
+    currentSource = previousSource
 
     if not ok then
         print("scripts: " .. thread.name .. ": " .. tostring(delay))
@@ -89,10 +105,11 @@ end
 ---@param name string
 ---@param mission boolean
 ---@param immediate boolean run it now, up to its first wait
+---@param source? string the source it belongs to, "game" when left out
 ---@return boolean started
-function scheduler.start(fn, name, mission, immediate)
+function scheduler.start(fn, name, mission, immediate, source)
     local at = now()
-    local thread = newThread(fn, name, mission, at)
+    local thread = newThread(fn, name, mission, at, source or currentSource)
     threads[#threads + 1] = thread
     if immediate then
         resume(thread, at)
@@ -105,11 +122,12 @@ end
 ---@param fn function
 ---@param name string
 ---@param argument string|nil
-function scheduler.startFunction(fn, name, argument)
+---@param source? string the source it belongs to, "game" when left out
+function scheduler.startFunction(fn, name, argument, source)
     local at = now()
     threads[#threads + 1] = newThread(function()
         return fn(argument)
-    end, name, false, at)
+    end, name, false, at, source or currentSource)
 end
 
 --- One tick: resume the threads whose wait is over.
@@ -191,6 +209,18 @@ function scheduler.stopAll()
         threads[i].dead = true
     end
     threads = {}
+end
+
+--- Stops every thread one source started. A mod reload calls this for its own
+--- source, so the threads of the other mods and of the game keep running.
+---@param source string
+function scheduler.stopSource(source)
+    for i = #threads, 1, -1 do
+        if threads[i].source == source then
+            threads[i].dead = true
+            table.remove(threads, i)
+        end
+    end
 end
 
 ---@return integer

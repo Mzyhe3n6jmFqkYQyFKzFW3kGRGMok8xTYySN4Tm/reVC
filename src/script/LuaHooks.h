@@ -21,11 +21,21 @@ struct lua_State;
 // up) until the event is over. Such a hook cannot wait.
 void OpenHooksAPI(lua_State *L);
 
+// Pushes the game table an environment sees: the real one, with `on` bound to
+// the source, so a hook is registered as the source that asked for it and a
+// mod reload can drop exactly those. The rest (off, emit, fired) reads through
+// from the real table.
+void PushGameProxy(lua_State *L, const char *source);
+
 // Runs every function registered for the event: as script threads, or straight
 // away for the synchronous events above.
 void EmitHook(const char *event);
 
 // Forgets the hooks: the Lua state that held them is gone.
 void ClearHooks(void);
+
+// Forgets the hooks one source registered, keeping the game's own: what a
+// single mod reload needs.
+void ClearSourceHooks(const char *source);
 
 #endif

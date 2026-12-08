@@ -58,12 +58,24 @@ struct SaveFileHeader
 	int32 money;
 };
 
-// The story the running game is, which is what its saves belong to.
+// The story the running game is, which is what its saves belong to. A mod's
+// story is named "mod/name", and a save name is a file name, so the separator
+// becomes a dash: mymod/main is mymod-main-slot1.vsav.
 static void
 StoryName(char *out, int32 size)
 {
 	const char *story = CScriptManager::SelectedStory();
-	snprintf(out, size, "%s", story != nil && story[0] != '\0' ? story : "main");
+	if(story == nil || story[0] == '\0')
+		story = "main";
+
+	int32 used = 0;
+	for(const char *p = story; *p != '\0' && used < size - 1; p++){
+		char c = *p;
+		bool safe = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+		            (c >= '0' && c <= '9') || c == '_' || c == '-';
+		out[used++] = safe ? c : '-';
+	}
+	out[used] = '\0';
 }
 
 // A story name is a file name: letters, digits, and nothing that could leave

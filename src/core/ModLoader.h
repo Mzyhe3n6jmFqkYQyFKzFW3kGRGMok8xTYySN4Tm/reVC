@@ -65,6 +65,17 @@ public:
 	static int32 GetModPriority(int index);
 	static bool  GetModEnabled(int index);
 
+	// The enabled mods in the order their files are applied, which is also the
+	// order their scripts/manifest.toml files are read in.
+	static int  GetOrderedCount(void);
+	static const char *GetOrderedName(int index);
+	static const char *GetOrderedPath(int index);
+
+	// The mod that provides this game file (a path like "scripts/core/util.lua"),
+	// or nil when the game's own file is the one that is read. A mod's require
+	// only accepts its own files, and asks this.
+	static const char *GetFileOwner(const char *path);
+
 	// Switches a mod and changes its priority; both are written to mods.toml and
 	// applied right away, because the frontend menu calls them.
 	static void SetModEnabled(int index, bool enabled);

@@ -67,6 +67,25 @@ public:
 	// name tries to leave it.
 	static bool ResolvePath(const char *name, char *out, int size);
 
+	// Script sources: the game's own scripts ("game"), and each enabled mod by
+	// its folder name. A source has one module space and one environment; the
+	// game's is the real global table, a mod's is a sandbox.
+	static void AddSource(const char *source, const char *name);
+	static void ResetSources(void);
+	// The source that published this name with `namespace`, or nil. Only a
+	// published name can be reached from another source (mod.require).
+	static const char *NamespaceSource(const char *name);
+	// Pushes the environment of a source (creating a mod's sandbox on first
+	// use), on the state it is asked for: a script runs in a coroutine, and the
+	// environment has to land on that thread's stack, not the main one. False
+	// when the source is not registered.
+	static bool PushSourceEnvironment(lua_State *L, const char *source);
+	// Sets the _ENV of a loaded chunk to the source's environment.
+	static bool SetEnvironment(lua_State *L, int functionIndex, const char *source);
+	// Drops a source's environment and every module it loaded, which is what a
+	// single mod reload needs before the mod's scripts run again.
+	static void DropSource(const char *source);
+
 	// Calls <table>.<name>(args...), with the arguments already on the stack:
 	// the engine's way into a script module (scheduler.step, spheres.draw, ...).
 	// On error the message is logged and false is returned; nothing is left on

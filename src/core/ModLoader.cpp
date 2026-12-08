@@ -99,8 +99,10 @@ static std::vector<std::string> s_musicFiles;
 // data/ file a mod replaces instead of adding to it: relative -> its file,
 // after the apply order, so the winning mod is the one kept
 static std::unordered_map<std::string, std::string> s_override;
-// path relative to the mod -> the mod that provides it, for the conflict log
+// path relative to the mod -> the mod that provides it, for the conflict log,
+// and the same by file name for the requests that come without a directory
 static std::unordered_map<std::string, std::string> s_fileOwners;
+static std::unordered_map<std::string, std::string> s_fileOwnersByName;
 // file patterns the active profile keeps out of the mods
 static std::vector<std::string> s_ignorePatterns;
 // exclusive mod names the active profile chain owns
@@ -256,6 +258,7 @@ ScanDirectory(ModInfo &mod, const std::string &relative, int depth)
 			size_t slash = key.find_last_of('\\');
 			std::string name = slash == std::string::npos ? key : key.substr(slash + 1);
 			s_filesByName[name] = full;
+			s_fileOwnersByName[name] = mod.name;
 		}
 
 		size_t dot = child.find_last_of('.');
@@ -285,6 +288,7 @@ ClearModData(void)
 	s_files.clear();
 	s_filesByName.clear();
 	s_fileOwners.clear();
+	s_fileOwnersByName.clear();
 	s_levelFiles.clear();
 	s_textFiles.clear();
 	s_musicFiles.clear();
@@ -1369,6 +1373,76 @@ CModLoader::GetModEnabled(int index)
 	return s_mods[index].enabled != 0;
 }
 
+// The enabled mods in the order their files are applied. The script loader
+// merges the manifests in this order, so the same mod that wins a file
+// conflict also wins a script name.
+static std::vector<std::string> s_orderNames;
+static std::vector<std::string> s_orderPaths;
+
+static void
+RefreshOrder(void)
+{
+	std::vector<int32> order;
+	GetApplyOrder(order);
+
+	s_orderNames.clear();
+	s_orderPaths.clear();
+	for(size_t i = 0; i < order.size(); i++){
+		s_orderNames.push_back(s_mods[order[i]].name);
+		s_orderPaths.push_back(s_mods[order[i]].path);
+	}
+}
+
+int
+CModLoader::GetOrderedCount(void)
+{
+	RefreshOrder();
+	return (int)s_orderNames.size();
+}
+
+const char *
+CModLoader::GetOrderedName(int index)
+{
+	RefreshOrder();
+	if(index < 0 || index >= (int)s_orderNames.size())
+		return nil;
+	return s_orderNames[index].c_str();
+}
+
+const char *
+CModLoader::GetOrderedPath(int index)
+{
+	RefreshOrder();
+	if(index < 0 || index >= (int)s_orderPaths.size())
+		return nil;
+	return s_orderPaths[index].c_str();
+}
+
+// Which mod provides this game file, or nil when the game's own copy is the
+// one that is read. A mod's require is kept inside the files it provides, and
+// this is what it asks.
+const char *
+CModLoader::GetFileOwner(const char *path)
+{
+	if(!s_initialised || path == nil)
+		return nil;
+
+	std::string key = path;
+	NormalizePath(key);
+
+	std::unordered_map<std::string, std::string>::iterator it = s_fileOwners.find(key);
+	if(it == s_fileOwners.end()){
+		// the same fallback Resolve uses: a request that is only a file name
+		size_t slash = key.find_last_of('\\');
+		if(slash == std::string::npos)
+			return nil;
+		it = s_fileOwnersByName.find(key.substr(slash + 1));
+		if(it == s_fileOwnersByName.end())
+			return nil;
+	}
+	return it->second.c_str();
+}
+
 bool
 CModLoader::Resolve(const char *path, char *out, int outSize)
 {
@@ -1392,6 +1466,14 @@ CModLoader::Resolve(const char *path, char *out, int outSize)
 	std::unordered_map<std::string, std::string>::iterator it = s_files.find(key);
 
 	if(it == s_files.end()){
+		// A script is always asked for by its full path, and falling back to
+		// the file name would let a mod's scripts/main.lua answer a request for
+		// scripts/system/demo/main.lua. Models do need the fallback: a loose
+		// file is often asked for by whichever path the IDE gives it.
+		const char *dot = strrchr(key.c_str(), '.');
+		if(dot != nil && _stricmp(dot, ".lua") == 0)
+			return false;
+
 		// requests can be relative to the current directory, in which case
 		// only the file name is passed
 		size_t slash = key.find_last_of('\\');

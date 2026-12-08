@@ -211,6 +211,63 @@ A `.txt` in the mod root is a readme, and the data lines in it are read too
 
 Everything else is a plain override.
 
+### Scripts
+
+The script system is Lua (`scripts/`), and a mod brings its own the same way it
+brings models:
+
+    mods/<mod>/scripts/manifest.toml   its script entries
+    mods/<mod>/scripts/...lua          its modules
+
+The manifests add up: the game's `scripts/manifest.toml` is read first, then
+each enabled mod's, in the order the mod loader applies files. A mod writes only
+the entries it adds; it does not replace the game's list.
+
+    namespace = "mymod"        # optional, see below
+
+    [[script]]
+    name  = "mymod"
+    path  = "mymod"            # a folder under scripts/, or a .lua file
+    entry = "main.lua"         # the file inside the folder
+    kind  = "system"           # "system" starts with the game; "story" is
+    order = 10                 # listed in the new game menu
+
+Lowest `order` first; the game's own entries come before a mod's at equal order.
+Every entry belongs to a source: `game`, or the mod folder. Its thread is named
+after that source — the game's `vice`, a mod's `mymod/probe` — so two sources
+can both have a `main` and still be told apart. A mod's story also gets its own
+save names: `mymod/main` is `saves/mymod-main-slot1.vsav`.
+
+#### Environments and require
+
+Each source has one environment. The game's own scripts run in the real global
+table; a mod's run in a sandbox (its `_ENV` reads through to the real table),
+so a stray global a mod writes stays in the mod. `_G` inside a sandbox is the
+sandbox itself.
+
+`require` is scoped to the source's own files: a mod only finds the files it
+brought. The game's modules are reached explicitly:
+
+    local util = mod.require("game", "core.util")
+    local lib  = mod.require("othermod", "othermod.lib")
+
+A name is a path under `scripts/`, so an editor's Lua language server resolves
+it when its library root is `scripts/` (the game's scripts) or
+`mods/<mod>/scripts/` (a mod's) — the same folders the engine reads.
+
+`namespace` in a mod's manifest publishes it for `mod.require`; a mod without
+one is private, and nothing outside it can load its modules. The game's
+namespace is always `game`. A module is loaded once per source, so every caller
+in that source gets the same table.
+
+#### Reloading
+
+`scripts reload` restarts everything. `scripts reload <mod>` is the single-mod
+reload: it stops that mod's threads, drops its hooks and its modules, and runs
+its entries again while the game and the other mods keep going. It reads the
+mod's files as they are on disk, so let the folder watcher finish its own reload
+first.
+
 ### Hot reload
 
 Changing anything under `mods/` reloads it a few seconds after the writes stop:

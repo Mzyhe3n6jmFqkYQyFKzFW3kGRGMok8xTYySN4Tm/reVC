@@ -911,7 +911,41 @@ function game.setDebugDraw(on) end
 ---@param code string a Lua expression to run in the console
 function game.eval(code) end
 
-function game.reloadScripts() end
+--- Reloads every script, or one source's. A source is "game", or a mod by its
+--- folder name (what game.sources() lists). A single source reload stops its
+--- threads and hooks, drops its modules and runs its entries again, while the
+--- game and the other mods keep running. Returns false for a name it does not
+--- know, and nil when it reloaded everything.
+---@param source? string
+---@return boolean|nil
+function game.reloadScripts(source) end
+
+--- The manifest entries: name is the identity a thread and a story are named by
+--- ("vice" for the game's, "mymod/probe" for a mod's).
+---@return { name: string, path: string, kind: string, source: string, namespace: string|nil }[]
+function game.scripts() end
+
+--- The sources a mod.require can name, as the manifests declared them. The
+--- game's own is always "game"; a mod without `namespace` has no name.
+---@return { source: string, namespace: string|nil }[]
+function game.sources() end
+
+--[[--------------------------------------------------------------------------
+    mod: another script source's modules
+--------------------------------------------------------------------------]]
+
+--- A mod's scripts run in their own environment, and require() there only finds
+--- the files that mod brought. mod.require is the one way across: the target
+--- has to have published a name in its manifest (`namespace = "mymod"`), and
+--- the game's own scripts are always "game". The module is loaded once per
+--- source, so every caller gets the same table.
+---@class mod
+mod = {}
+
+---@param namespace string the target's published name, "game" for the game's own
+---@param name string a module name, as require takes it ("core.util")
+---@return any
+function mod.require(namespace, name) end
 
 --[[--------------------------------------------------------------------------
     game.world: the map itself

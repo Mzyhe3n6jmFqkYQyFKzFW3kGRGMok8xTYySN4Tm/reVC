@@ -7,13 +7,16 @@
 #include "FileMgr.h"
 #include "LuaVM.h"
 #include "LuaHooks.h"
+#include "ModLoader.h"
 
 extern bool ReadIniIfExists(const char *cat, const char *key, char *out, int size);
 extern void StoreIni(const char *cat, const char *key, char *val, int size);
 #include "ScriptManager.h"
 #include "ScriptThreads.h"
 
-// scripts/manifest.toml
+// scripts/manifest.toml, and one in every mod that brings scripts:
+//
+//   namespace = "mymod"     # optional, file-wide: what other sources call us
 //
 //   [[script]]
 //   name  = "demo"
@@ -21,6 +24,18 @@ extern void StoreIni(const char *cat, const char *key, char *val, int size);
 //   entry = "main.lua"      # the file inside the folder (default main.lua)
 //   kind  = "system"        # "story" is saved with the game, "system" is not
 //   order = 10              # lower runs first
+//
+// The game's own manifest is read from the game folder, then each enabled
+// mod's from mods/<mod>/scripts/manifest.toml, in the order the mod loader
+// applies files. The lists add up instead of replacing one another, so a mod
+// only writes the entries it brings.
+//
+// A source is the game ("game") or one mod, by its folder name. Every source
+// has its own module space (require) and its own environment: the game's
+// scripts run in the real global table, a mod's in a sandbox. `namespace`
+// publishes a source so another one can reach its modules with
+// mod.require("mymod", "mymod.util"); without it the source is private, and
+// its own scripts are still the only ones it can require.
 //
 // The parser only understands what the manifest uses: [[table]], strings,
 // integers, booleans and comments. Anything else is reported and skipped.
@@ -34,17 +49,40 @@ struct ScriptEntry
 	std::string path;
 	std::string entry;
 	std::string kind;
+	std::string source;	// "game", or the mod folder the entry came from
+	std::string ns;		// published namespace; empty means private
 	int32 order;
 	bool loaded;
 
-	ScriptEntry() : entry("main.lua"), kind("system"), order(100), loaded(false) {}
+	ScriptEntry() : entry("main.lua"), kind("system"), source("game"), order(100), loaded(false) {}
+};
+
+// A source that may not start a script but still publishes modules: a mod with
+// a manifest and nothing to run.
+struct SourceDecl
+{
+	std::string name;
+	std::string ns;
 };
 
 std::string s_selectedStory;
 
 std::vector<ScriptEntry> s_scripts;
+std::vector<SourceDecl> s_sources;
 bool s_loaded;
 bool s_scanned;
+
+// What a source is called outside its own scripts: the game's entries keep
+// their name ("vice"), a mod's are prefixed ("mymod/main"). Two sources can
+// both have a "main" and still be told apart, which is what a thread name, the
+// story list and a reload all key on.
+std::string
+Identity(const ScriptEntry &entry)
+{
+	if(entry.source == "game")
+		return entry.name;
+	return entry.source + "/" + entry.name;
+}
 
 std::string
 Trim(const std::string &text)
@@ -82,26 +120,29 @@ LoadEntry(ScriptEntry &entry)
 		file = entry.path + "/" + entry.entry;
 
 	// an entry is a thread, not a one-off call: it may wait at the top level
-	if(CScriptThreads::Start(entry.name.c_str(), file.c_str())){
+	if(CScriptThreads::Start(Identity(entry).c_str(), file.c_str(), true, false,
+	                         entry.source.c_str())){
 		entry.loaded = true;
-		debug("scripts: %s loaded from %s (%s, order %d)\n",
-		      entry.name.c_str(), file.c_str(), entry.kind.c_str(), entry.order);
+		debug("scripts: %s loaded from %s (%s, order %d, source %s)\n",
+		      Identity(entry).c_str(), file.c_str(), entry.kind.c_str(),
+		      entry.order, entry.source.c_str());
 	}else{
 		entry.loaded = false;
-		debug("scripts: %s failed to load from %s\n", entry.name.c_str(), file.c_str());
+		debug("scripts: %s failed to load from %s\n",
+		      Identity(entry).c_str(), file.c_str());
 	}
 }
 
+// One manifest file. `source` is who it belongs to and what its entries load
+// as; the namespace is returned in `declaredName` so a mod that only provides
+// modules, and has no entries to read it from, can still be published.
 bool
-ParseManifest(void)
+ParseManifest(const char *path, const char *source, std::string &declaredName)
 {
-	s_scripts.clear();
-
-	int fd = CFileMgr::OpenFile("scripts/manifest.toml", "rb");
-	if(fd <= 0){
-		debug("scripts: no scripts/manifest.toml\n");
+	int fd = CFileMgr::OpenFile(path, "rb");
+	if(fd <= 0)
 		return false;
-	}
+
 	int length = CFileMgr::GetFileLength(fd);
 	char *buffer = (char*)malloc(length + 1);
 	if(buffer == nil || CFileMgr::Read(fd, buffer, length) != (size_t)length){
@@ -129,43 +170,117 @@ ParseManifest(void)
 	}
 	free(buffer);
 
+	std::vector<ScriptEntry> entries;
+	std::string ns;
+	bool inEntry = false;
+
 	for(size_t i = 0; i < lines.size(); i++){
 		std::string line = Trim(lines[i]);
 		if(line.empty() || line[0] == '#')
 			continue;
 		if(line == "[[script]]"){
-			s_scripts.push_back(ScriptEntry());
-			continue;
-		}
-		if(s_scripts.empty()){
-			debug("scripts: manifest line before [[script]]: %s\n", line.c_str());
+			entries.push_back(ScriptEntry());
+			entries.back().source = source;
+			inEntry = true;
 			continue;
 		}
 
 		size_t eq = line.find('=');
 		if(eq == std::string::npos){
-			debug("scripts: cannot read manifest line: %s\n", line.c_str());
+			debug("scripts: %s: cannot read manifest line: %s\n", path, line.c_str());
 			continue;
 		}
 		std::string key = Trim(line.substr(0, eq));
 		std::string value = Unquote(Trim(line.substr(eq + 1)));
-		ScriptEntry &entry = s_scripts.back();
 
+		// namespace is the file's own key, wherever it is written; a manifest
+		// that only has it publishes modules and starts nothing
+		if(key == "namespace"){
+			if(strcmp(source, "game") == 0)
+				debug("scripts: the game's namespace is \"game\"; %s is ignored\n",
+				      value.c_str());
+			else
+				ns = value;
+			continue;
+		}
+
+		if(!inEntry){
+			debug("scripts: %s: %s is outside a [[script]] block\n", path, key.c_str());
+			continue;
+		}
+
+		ScriptEntry &entry = entries.back();
 		if(key == "name") entry.name = value;
 		else if(key == "title") entry.title = value;
 		else if(key == "path") entry.path = value;
 		else if(key == "entry") entry.entry = value;
 		else if(key == "kind") entry.kind = value;
 		else if(key == "order") entry.order = atoi(value.c_str());
-		else debug("scripts: unknown manifest key %s\n", key.c_str());
+		else debug("scripts: %s: unknown manifest key %s\n", path, key.c_str());
 	}
 
-	// lowest order first, name breaks a tie so the load order is stable
+	// the namespace is the file's, so every entry it brings runs in it
+	declaredName = ns;
+	for(size_t i = 0; i < entries.size(); i++){
+		entries[i].ns = ns;
+		s_scripts.push_back(entries[i]);
+	}
+
+	return true;
+}
+
+// Reads the game's manifest and every mod's, and returns the entries sorted by
+// the order they should start in. `loaded` survives the rescan: a reload of one
+// source must not report the others' running scripts as stopped.
+bool
+ParseAll(void)
+{
+	std::vector<std::pair<std::string, bool> > wasLoaded;
+	for(size_t i = 0; i < s_scripts.size(); i++)
+		wasLoaded.push_back(std::make_pair(Identity(s_scripts[i]), s_scripts[i].loaded));
+
+	s_scripts.clear();
+	s_sources.clear();
+
+	// the game's own file, by its absolute path: a mod that ships a
+	// scripts/manifest.toml must not replace it, only add to it
+	std::string base = std::string(CFileMgr::GetRootDirName()) + "scripts\\manifest.toml";
+	std::string unused;
+	s_sources.push_back(SourceDecl{"game", "game"});
+	if(!ParseManifest(base.c_str(), "game", unused))
+		debug("scripts: no scripts/manifest.toml\n");
+
+	for(int i = 0; i < CModLoader::GetOrderedCount(); i++){
+		const char *mod = CModLoader::GetOrderedName(i);
+		const char *path = CModLoader::GetOrderedPath(i);
+		std::string pathFile = std::string(path) + "\\scripts\\manifest.toml";
+		std::string ns;
+		if(ParseManifest(pathFile.c_str(), mod, ns))
+			s_sources.push_back(SourceDecl{mod, ns});
+	}
+
+	// lowest order first, then the source and the name, so the load order is
+	// stable and the game's own entries come before a mod's at equal order
 	std::stable_sort(s_scripts.begin(), s_scripts.end(),
 		[](const ScriptEntry &a, const ScriptEntry &b){
 			if(a.order != b.order) return a.order < b.order;
+			if(a.source != b.source) return a.source < b.source;
 			return a.name < b.name;
 		});
+
+	for(size_t i = 0; i < s_scripts.size(); i++){
+		for(size_t n = 0; n < wasLoaded.size(); n++){
+			if(wasLoaded[n].first == Identity(s_scripts[i])){
+				s_scripts[i].loaded = wasLoaded[n].second;
+				break;
+			}
+		}
+	}
+
+	// every source the module system can see, whether it starts a script or
+	// only publishes modules
+	for(size_t i = 0; i < s_sources.size(); i++)
+		CLuaVM::AddSource(s_sources[i].name.c_str(), s_sources[i].ns.c_str());
 
 	return !s_scripts.empty();
 }
@@ -176,12 +291,40 @@ ParseManifest(void)
 static const char *
 PickStory(void)
 {
+	static std::string picked;
+
 	if(!s_selectedStory.empty())
 		return s_selectedStory.c_str();
 	for(size_t i = 0; i < s_scripts.size(); i++)
-		if(s_scripts[i].kind == "story")
-			return s_scripts[i].name.c_str();
+		if(s_scripts[i].kind == "story"){
+			picked = Identity(s_scripts[i]);
+			return picked.c_str();
+		}
 	return nil;
+}
+
+// A story by its identity ("vice", "mymod/main"), or by its bare name when
+// that name is not taken by two sources. The game's own story wins a bare name
+// it shares with a mod, so an old "vice" in the settings keeps working.
+static ScriptEntry *
+FindStory(const char *name)
+{
+	if(name == nil || name[0] == '\0')
+		return nil;
+
+	ScriptEntry *bare = nil;
+	int32 matches = 0;
+	for(size_t i = 0; i < s_scripts.size(); i++){
+		if(s_scripts[i].kind != "story")
+			continue;
+		if(Identity(s_scripts[i]) == name)
+			return &s_scripts[i];
+		if(s_scripts[i].name == name){
+			bare = &s_scripts[i];
+			matches++;
+		}
+	}
+	return matches == 1 ? bare : nil;
 }
 
 void
@@ -191,7 +334,7 @@ CScriptManager::Scan(void)
 		return;
 	s_scanned = true;
 
-	if(!ParseManifest())
+	if(!ParseAll())
 		return;
 
 	char selected[64];
@@ -212,7 +355,8 @@ CScriptManager::Load(void)
 		return;
 	}
 
-	debug("scripts: %d entries\n", (int32)s_scripts.size());
+	debug("scripts: %d entries, %d sources\n", (int32)s_scripts.size(),
+	      (int32)s_sources.size());
 	for(size_t i = 0; i < s_scripts.size(); i++){
 		// a story starts with the game, not with the state: starting it here
 		// would run it before there is a world to act on
@@ -276,8 +420,12 @@ StoryAt(int32 index)
 const char *
 CScriptManager::StoryNameAt(int32 index)
 {
+	static std::string name;
 	ScriptEntry *entry = StoryAt(index);
-	return entry ? entry->name.c_str() : nil;
+	if(entry == nil)
+		return nil;
+	name = Identity(*entry);
+	return name.c_str();
 }
 
 const char *
@@ -304,16 +452,14 @@ CScriptManager::SelectStory(const char *name)
 
 	Scan();
 
-	ScriptEntry *wanted = nil;
-	for(size_t i = 0; i < s_scripts.size(); i++)
-		if(s_scripts[i].kind == "story" && s_scripts[i].name == name)
-			wanted = &s_scripts[i];
+	ScriptEntry *wanted = FindStory(name);
 	if(wanted == nil)
 		return false;
 
-	s_selectedStory = name;
-	StoreIni("Scripts", "Story", (char*)name, (int)strlen(name) + 1);
-	debug("scripts: story %s selected\n", name);
+	s_selectedStory = Identity(*wanted);
+	StoreIni("Scripts", "Story", (char*)s_selectedStory.c_str(),
+	         (int)s_selectedStory.size() + 1);
+	debug("scripts: story %s selected\n", s_selectedStory.c_str());
 	return true;
 }
 
@@ -323,10 +469,7 @@ CScriptManager::StartStory(const char *name)
 	if(!SelectStory(name))
 		return false;
 
-	ScriptEntry *wanted = nil;
-	for(size_t i = 0; i < s_scripts.size(); i++)
-		if(s_scripts[i].kind == "story" && s_scripts[i].name == name)
-			wanted = &s_scripts[i];
+	ScriptEntry *wanted = FindStory(s_selectedStory.c_str());
 
 	if(!CLuaVM::Init())
 		return false;
@@ -334,10 +477,12 @@ CScriptManager::StartStory(const char *name)
 	// stop every story thread; only one campaign may run
 	for(size_t i = 0; i < s_scripts.size(); i++)
 		if(s_scripts[i].kind == "story"){
-			CScriptThreads::Stop(s_scripts[i].name.c_str());
+			CScriptThreads::Stop(Identity(s_scripts[i]).c_str());
 			s_scripts[i].loaded = false;
 		}
 
+	if(wanted == nil)
+		return false;
 	LoadEntry(*wanted);
 	if(wanted->loaded)
 		EmitHook("storyStart");
@@ -360,12 +505,72 @@ CScriptManager::Unload(void)
 }
 
 bool
+CScriptManager::ReloadSource(const char *source)
+{
+	if(source == nil || source[0] == '\0')
+		return false;
+	// the game's own scripts are the state itself: they are ReloadAll
+	if(strcmp(source, "game") == 0)
+		return false;
+
+	Scan();
+
+	// what this source was running, so a story it had up comes back
+	bool storyWasUp = false;
+	for(size_t i = 0; i < s_scripts.size(); i++)
+		if(s_scripts[i].source == source && s_scripts[i].kind == "story" &&
+		   s_scripts[i].loaded && Identity(s_scripts[i]) == s_selectedStory)
+			storyWasUp = true;
+
+	// its threads and hooks first: a hook would otherwise start a thread of a
+	// source whose environment is gone
+	CScriptThreads::StopSource(source);
+	ClearSourceHooks(source);
+	CLuaVM::DropSource(source);
+
+	// the mod's files may have changed with the manifest
+	s_scanned = false;
+	Scan();
+
+	// a name that is neither a declared source nor one of its entries is not
+	// a source this build knows
+	bool known = false;
+	for(size_t i = 0; i < s_sources.size(); i++)
+		if(s_sources[i].name == source)
+			known = true;
+	if(!known){
+		debug("scripts: no source called %s\n", source);
+		return false;
+	}
+
+	bool restarted = false;
+	for(size_t i = 0; i < s_scripts.size(); i++){
+		ScriptEntry &entry = s_scripts[i];
+		if(entry.source != source)
+			continue;
+		entry.loaded = false;
+		if(entry.kind == "story")
+			continue;
+		LoadEntry(entry);
+		restarted = true;
+	}
+
+	if(storyWasUp)
+		StartStory(s_selectedStory.c_str());
+
+	debug("scripts: source %s reloaded (%d entries%s)\n", source,
+	      (int32)s_scripts.size(), restarted ? "" : ", modules only");
+	return true;
+}
+
+bool
 CScriptManager::Reload(const char *name)
 {
 	if(name == nil)
 		return false;
+	Scan();
 	for(size_t i = 0; i < s_scripts.size(); i++){
-		if(s_scripts[i].name == name){
+		if(Identity(s_scripts[i]) == name){
 			// the list is read again here, so the entry is looked up by
 			// position after the reload rather than by the old reference
 			Unload();
@@ -392,9 +597,11 @@ CScriptManager::Count(void)
 const char *
 CScriptManager::NameAt(int32 index)
 {
+	static std::string name;
 	if(index < 0 || index >= (int32)s_scripts.size())
 		return nil;
-	return s_scripts[index].name.c_str();
+	name = Identity(s_scripts[index]);
+	return name.c_str();
 }
 
 const char *
@@ -413,16 +620,58 @@ CScriptManager::KindAt(int32 index)
 	return s_scripts[index].kind.c_str();
 }
 
+const char *
+CScriptManager::SourceAt(int32 index)
+{
+	if(index < 0 || index >= (int32)s_scripts.size())
+		return nil;
+	return s_scripts[index].source.c_str();
+}
+
+const char *
+CScriptManager::NamespaceAt(int32 index)
+{
+	if(index < 0 || index >= (int32)s_scripts.size())
+		return nil;
+	return s_scripts[index].ns.c_str();
+}
+
+int32
+CScriptManager::SourceCount(void)
+{
+	return (int32)s_sources.size();
+}
+
+const char *
+CScriptManager::SourceNameAt(int32 index)
+{
+	if(index < 0 || index >= (int32)s_sources.size())
+		return nil;
+	return s_sources[index].name.c_str();
+}
+
+const char *
+CScriptManager::SourceNamespaceAt(int32 index)
+{
+	if(index < 0 || index >= (int32)s_sources.size())
+		return nil;
+	return s_sources[index].ns.c_str();
+}
+
 void
 CScriptManager::Dump(void)
 {
-	debug("scripts: %d entries, %d loaded\n", (int32)s_scripts.size(),
+	debug("scripts: %d entries, %d sources, %d loaded\n", (int32)s_scripts.size(),
+	      (int32)s_sources.size(),
 	      (int32)std::count_if(s_scripts.begin(), s_scripts.end(),
 	                           [](const ScriptEntry &e){ return e.loaded; }));
-	for(size_t i = 0; i < s_scripts.size(); i++)
-		debug("scripts:   %-16s %-32s %-8s order %d %s\n",
-		      s_scripts[i].name.c_str(), s_scripts[i].path.c_str(),
+	for(size_t i = 0; i < s_scripts.size(); i++){
+		debug("scripts:   %-24s %-32s %-8s order %d source %-10s ns %s %s\n",
+		      Identity(s_scripts[i]).c_str(), s_scripts[i].path.c_str(),
 		      s_scripts[i].kind.c_str(), s_scripts[i].order,
+		      s_scripts[i].source.c_str(),
+		      s_scripts[i].ns.empty() ? "-" : s_scripts[i].ns.c_str(),
 		      s_scripts[i].loaded ? "" :
 		      s_scripts[i].kind == "story" ? "(not the selected story)" : "(not loaded)");
+	}
 }

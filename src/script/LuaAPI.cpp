@@ -953,9 +953,16 @@ l_game_clearconsole(lua_State *L)
 static int
 l_game_reloadscripts(lua_State *L)
 {
-	(void)L;
-	CScriptManager::ReloadAll();
-	return 0;
+	// no argument reloads everything; a name reloads one mod's source and
+	// leaves the game and the other mods running
+	if(lua_isnoneornil(L, 1)){
+		CScriptManager::ReloadAll();
+		lua_pushboolean(L, 1);
+		return 1;
+	}
+	const char *source = luaL_checkstring(L, 1);
+	lua_pushboolean(L, CScriptManager::ReloadSource(source));
+	return 1;
 }
 
 static int
@@ -964,10 +971,36 @@ l_game_scripts(lua_State *L)
 	int32 count = CScriptManager::Count();
 	lua_createtable(L, count, 0);
 	for(int32 i = 0; i < count; i++){
-		lua_createtable(L, 0, 3);
+		lua_createtable(L, 0, 5);
 		lua_pushstring(L, CScriptManager::NameAt(i)); lua_setfield(L, -2, "name");
 		lua_pushstring(L, CScriptManager::PathAt(i)); lua_setfield(L, -2, "path");
 		lua_pushstring(L, CScriptManager::KindAt(i)); lua_setfield(L, -2, "kind");
+		lua_pushstring(L, CScriptManager::SourceAt(i)); lua_setfield(L, -2, "source");
+		const char *ns = CScriptManager::NamespaceAt(i);
+		if(ns != nil && ns[0] != '\0')
+			lua_pushstring(L, ns);
+		else
+			lua_pushnil(L);
+		lua_setfield(L, -2, "namespace");
+		lua_rawseti(L, -2, i + 1);
+	}
+	return 1;
+}
+
+static int
+l_game_sources(lua_State *L)
+{
+	int32 count = CScriptManager::SourceCount();
+	lua_createtable(L, count, 0);
+	for(int32 i = 0; i < count; i++){
+		lua_createtable(L, 0, 2);
+		lua_pushstring(L, CScriptManager::SourceNameAt(i)); lua_setfield(L, -2, "source");
+		const char *ns = CScriptManager::SourceNamespaceAt(i);
+		if(ns != nil && ns[0] != '\0')
+			lua_pushstring(L, ns);
+		else
+			lua_pushnil(L);
+		lua_setfield(L, -2, "namespace");
 		lua_rawseti(L, -2, i + 1);
 	}
 	return 1;
@@ -1214,6 +1247,7 @@ OpenGameAPI(lua_State *L)
 	REG("clearConsole",		l_game_clearconsole);
 	REG("reloadScripts",		l_game_reloadscripts);
 	REG("scripts",			l_game_scripts);
+	REG("sources",			l_game_sources);
 	REG("stories",			l_game_stories);
 	REG("startStory",		l_game_startstory);
 	REG("selectedStory",		l_game_selectedstory);

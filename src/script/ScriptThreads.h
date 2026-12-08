@@ -19,14 +19,18 @@ public:
 	// mission table): what it creates goes on the cleanup list, and the opcodes
 	// see m_bIsMissionScript.
 	static bool Start(const char *name, const char *path, bool immediate = true,
-	                  bool mission = false);
+	                  bool mission = false, const char *source = "game");
 	// Starts a function that is already in the Lua registry as a thread of its
 	// own. `argument` is passed to it when it is not nil. This is how a hook
 	// runs: the function is kept, and the thread is made when the event fires.
-	static bool StartFunction(const char *name, int32 reference, const char *argument = nil);
+	static bool StartFunction(const char *name, int32 reference, const char *argument = nil,
+	                          const char *source = "game");
 	static void Process(void);
 	static void Stop(const char *name);
 	static void StopAll(void);
+	// Stops every thread one source started: the game's own, or one mod's. What
+	// a single mod reload does before it runs the mod's scripts again.
+	static void StopSource(const char *source);
 	// Stops the threads a script started (Script.start), which are named
 	// "lua:<path>", and leaves the manifest's own entries alone.
 	static void StopStarted(void);

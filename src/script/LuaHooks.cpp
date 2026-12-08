@@ -74,6 +74,10 @@ struct Hook
 	std::string event;
 	int32 reference;
 	int32 id;
+	// The source (the game, or a mod) that registered it: a mod reload drops
+	// its hooks instead of leaving a function behind that points at a name it
+	// no longer runs.
+	std::string source;
 };
 
 static std::vector<Hook> s_hooks;
@@ -115,7 +119,8 @@ StartHook(const Hook &hook)
 {
 	char name[96];
 	snprintf(name, sizeof(name), "hook:%s", hook.event.c_str());
-	CScriptThreads::StartFunction(name, hook.reference, hook.event.c_str());
+	CScriptThreads::StartFunction(name, hook.reference, hook.event.c_str(),
+	                              hook.source.c_str());
 }
 
 // Turns the error a synchronous hook left on the stack into one log line. The
@@ -204,11 +209,16 @@ l_game_on(lua_State *L)
 	const char *event = luaL_checkstring(L, 1);
 	luaL_checktype(L, 2, LUA_TFUNCTION);
 
+	// the game's own game.on carries no upvalue; a sandboxed environment gets a
+	// copy that carries the source it belongs to
+	const char *source = lua_tostring(L, lua_upvalueindex(1));
+
 	lua_pushvalue(L, 2);
 	Hook hook;
 	hook.event = event;
 	hook.reference = luaL_ref(L, LUA_REGISTRYINDEX);
 	hook.id = s_nextId++;
+	hook.source = source ? source : "game";
 	s_hooks.push_back(hook);
 
 	// an event that already happened runs now: "init" is the usual case for a
@@ -307,4 +317,43 @@ ClearHooks(void)
 	s_emitting.clear();
 	s_reported.clear();
 	s_syncDepth = 0;
+}
+
+void
+ClearSourceHooks(const char *source)
+{
+	if(source == nil)
+		return;
+
+	lua_State *L = CLuaVM::State();
+	for(size_t i = s_hooks.size(); i-- > 0; ){
+		if(s_hooks[i].source != source)
+			continue;
+		// the function is kept by the registry, so the reference goes with it
+		if(L != nil)
+			luaL_unref(L, LUA_REGISTRYINDEX, s_hooks[i].reference);
+		s_hooks.erase(s_hooks.begin() + i);
+	}
+}
+
+void
+PushGameProxy(lua_State *L, const char *source)
+{
+	lua_getglobal(L, "game");
+	if(!lua_istable(L, -1)){
+		lua_pop(L, 1);
+		lua_newtable(L);
+	}
+
+	lua_newtable(L);			// the proxy
+	lua_newtable(L);			// its metatable
+	lua_pushvalue(L, -3);			// the real table
+	lua_setfield(L, -2, "__index");
+	lua_setmetatable(L, -2);
+
+	lua_pushstring(L, source);
+	lua_pushcclosure(L, l_game_on, 1);
+	lua_setfield(L, -2, "on");
+
+	lua_remove(L, -2);			// leave the proxy
 }
