@@ -4,109 +4,83 @@
 #include <new>
 
 #include "Pool.h"
+#include "PoolArray.h"
 
 // A store of model infos. The ceiling comes from [Limits]; the entries are
 // reserved as address space and constructed in chunks as the game needs them,
 // so a bigger ceiling costs nothing until it is used. Addresses stay stable
 // (the model info pointers are handed out), which is why this does not realloc.
+// It is a CPoolArray with a bump allocator on top: the same reserved pages, the
+// same budget, the same way of giving a removed mod's entries back.
 template <typename T, int32 defaultSize> class CStore {
+  static constexpr int32 CHUNK = 256;
+
 public:
-  int32 allocPtr;
-  int32 capacity;
-  int32 made;
-  int32 committed; // bytes of `store` committed, always page aligned
-  T *store;
+  CPoolArray<T> store;
+  int32 allocPtr = 0;
 
-  CStore(void) : allocPtr(0), capacity(0), made(0), committed(0), store(nil) {}
-
-  // Commits whole pages up to `want` entries. The pages are what the budget is
-  // charged for, so the watermark is kept page aligned and a Clear can hand
-  // exactly those pages back.
-  bool CommitTo(int32 want) {
-    size_t need = (size_t)want * sizeof(T);
-    size_t to = (need + 4095) & ~(size_t)4095;
-    if ((int32)to <= committed)
-      return true;
-    if (!PoolCommit(store, (size_t)committed, to - (size_t)committed))
-      return false;
-    committed = (int32)to;
-    return true;
+  // What a Clear keeps: the entries the game had before a mod added its own.
+  int32 GetKept(void) const {
+    return defaultSize < store.GetCommitted() ? defaultSize
+                                              : store.GetCommitted();
   }
 
   void GrowTo(int32 want) {
+    const int32 made = store.GetCommitted();
     if (want <= made)
       return;
-    int32 next = made + 256;
-    if (next < want)
-      next = want;
-    if (next > capacity)
-      next = capacity;
-    if (!CommitTo(next))
+    if (!store.Ensure(want))
       return;
-    for (int32 i = made; i < next; i++)
+    for (int32 i = made; i < store.GetCommitted(); i++)
       new (&store[i]) T();
-    made = next;
   }
 
   void Configure(int32 ceiling) {
-    if (store)
+    if (store.GetBase() != nil)
       return;
     if (ceiling < defaultSize)
       ceiling = defaultSize;
-    capacity = ceiling;
-    store = (T *)PoolReserve(sizeof(T) * capacity);
-    GrowTo(defaultSize < capacity ? defaultSize : capacity);
-  }
-
-  // Entry slots up to `keep` are what stays: everything above them was shut
-  // down by its owner before the game re-initialised the store (a level or a
-  // mod reload), so the pages holding only those entries go back to the budget
-  // instead of staying committed for the rest of the run.
-  void ReleaseAbove(int32 keep) {
-    if (!store || committed <= 0)
+    if (!store.Reserve(ceiling, CHUNK))
       return;
-    size_t from = ((size_t)keep * sizeof(T) + 4095) & ~(size_t)4095;
-    if (from >= (size_t)committed)
-      return;
-    if (!PoolDecommit(store, from, (size_t)committed - from))
-      return;
-    committed = (int32)from;
-    if (made > keep)
-      made = keep;
+    GrowTo(defaultSize);
   }
 
   T *Alloc(void) {
-    if (store == nil)
+    if (store.GetBase() == nil)
       Configure(defaultSize);
+    const int32 capacity = store.GetCapacity();
     if (allocPtr >= capacity) {
       printf("Store is full at %d entries\n", capacity);
       assert(0);
       // never hand out a slot past the end: the caller writes through it
       return &store[capacity - 1];
     }
-    if (allocPtr >= made) {
-      GrowTo(allocPtr + 1);
-      // the budget may have refused the memory: the store cannot grow
-      if (allocPtr >= made) {
-        printf("Store has no room for another entry (budget)\n");
-        return &store[(made > 0 ? made : 1) - 1];
-      }
+    GrowTo(allocPtr + 1);
+    // the budget may have refused the memory: the store cannot grow
+    if (store.GetCommitted() <= allocPtr) {
+      printf("Store has no room for another entry (budget)\n");
+      return &store[(store.GetCommitted() > 0 ? store.GetCommitted() : 1) - 1];
     }
     return &store[allocPtr++];
   }
+
+  // The entries above the default were shut down by their owner before the game
+  // re-initialised the store (a level or a mod reload), so the pages holding
+  // only those go back to the budget instead of staying committed.
   void Clear(void) {
-    ReleaseAbove(defaultSize < made ? defaultSize : made);
+    store.ReleaseAbove(GetKept());
     allocPtr = 0;
   }
+
   int32 GetIndex(T *item) {
-    assert(item >= &store[0]);
-    assert(item < &store[capacity]);
-    return item - store;
+    assert(item >= store.GetBase());
+    assert(item < store.GetBase() + store.GetCapacity());
+    return (int32)(item - store.GetBase());
   }
-  int32 GetCapacity(void) const { return capacity; }
+  int32 GetCapacity(void) const { return store.GetCapacity(); }
   T *GetItem(int32 index) {
     assert(index >= 0);
-    assert(index < made);
+    assert(index < store.GetCommitted());
     return &store[index];
   }
 };

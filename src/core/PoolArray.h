@@ -61,6 +61,23 @@ public:
     return true;
   }
 
+  // Gives the pages above `keep` entries back to the budget. The entries there
+  // belong to something the owner has shut down (a level or a mod reload), so
+  // nothing may read them until Ensure commits them again; the page the last
+  // kept entry sits on stays.
+  void ReleaseAbove(int32 keep) {
+    if (m_data == nil)
+      return;
+    const size_t from = PageRound((size_t)keep * sizeof(T));
+    if (from >= m_pageCommitted)
+      return;
+    if (!PoolDecommit(m_data, from, m_pageCommitted - from))
+      return;
+    m_pageCommitted = from;
+    if (m_committed > keep)
+      m_committed = keep;
+  }
+
   // An entry that was never committed is not readable, so this hands out the
   // address only; the caller ensures the count first.
   T *Get(int32 index) {
