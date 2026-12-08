@@ -493,12 +493,17 @@ ped's seat in a car is not part of a save yet.
 
 ## Contributing
 
-This is a personal tree, not a pull request against upstream reVC; the commit
-history is the changelog.
+Contributions are welcome here: bug reports, fixes, Lua scripts and engine
+work. Open an issue or a pull request against `miami`; there is no contributor
+agreement, and nothing has to go through upstream first.
+
+A change is easier to take when it says what it fixes and what you ran: the
+log line, the save file, the command you typed, or the frame you saw it on.
+The commit history is the changelog.
 
 ## Credits
 
-None of this is original work: the tree is a fork of the Vice City reverse
+None of this is original work: the tree grew out of the Vice City reverse
 engineering and keeps its history, so `git log` is the real credit list. The
 upstream work it stands on:
 
