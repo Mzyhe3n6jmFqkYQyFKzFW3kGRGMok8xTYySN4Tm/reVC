@@ -1,0 +1,124 @@
+# CMake build of the same target premake builds (see "Building" in README.md).
+#
+# This workflow used to install the dependencies with conan. That path cannot
+# work any more:
+#   * conanfile.py is conan 1 syntax (`from conans import ...`, a
+#     `generators = "cmake", "cmake_find_package"` list, `export_sources_folder`),
+#     and conan 1.x is end of life (1.66.0 was the last 1.x release);
+#   * it does `requires("librw/master")`, which no remote serves, and the
+#     `conan export vendor/librw librw/master@` step that used to provide it
+#     fails because vendor/librw no longer ships a conanfile.py (only
+#     vendor/librw/cmake/ps2/cmaketoolchain still has one).
+# TODO: a conan job needs a conan 2 port of conanfile.py, a conan 2 librw
+# recipe and a remote that serves it. Until then the CMake build below is the
+# only path that needs nothing but a checkout, so this is what runs.
+name: reVC cmake
+
+on:
+  pull_request:
+  push:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows x64 (D3D9)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Configure
+        run: >
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+          -DLIBRW_PLATFORM=D3D9 -DREVC_AUDIO=OAL -DREVC_INSTALL=ON
+
+      - name: Build
+        run: cmake --build build --config RelWithDebInfo --parallel
+
+      - name: Create binary package (cpack)
+        working-directory: ./build
+        run: cpack -C RelWithDebInfo
+
+      - name: Archive binary package (github artifacts)
+        uses: actions/upload-artifact@v4
+        with:
+          name: reVC-cmake-windows-d3d9
+          path: build/*.tar.xz
+          if-no-files-found: error
+
+  linux:
+    name: Linux x64 (GL3 + GLFW)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      # glfw3, OpenAL and mpg123 come from the distribution. The X11 headers
+      # are for the keyboard input path and for librw's glfw3 lookup.
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake libgl1-mesa-dev libglfw3-dev libopenal-dev libmpg123-dev \
+            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
+
+      - name: Configure
+        run: >
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          -DLIBRW_PLATFORM=GL3 -DLIBRW_GL3_GFXLIB=GLFW -DREVC_AUDIO=OAL
+          -DREVC_INSTALL=ON
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Create binary package (cpack)
+        working-directory: ./build
+        run: cpack -C RelWithDebInfo
+
+      - name: Archive binary package (github artifacts)
+        uses: actions/upload-artifact@v4
+        with:
+          name: reVC-cmake-linux-gl3-glfw
+          path: build/*.tar.xz
+          if-no-files-found: error
+
+  macos:
+    name: macOS (GL3 + GLFW)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Install dependencies
+        run: brew install glfw openal-soft mpg123
+
+      - name: Configure
+        run: >
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          -DCMAKE_PREFIX_PATH=/opt/homebrew
+          -DLIBRW_PLATFORM=GL3 -DLIBRW_GL3_GFXLIB=GLFW -DREVC_AUDIO=OAL
+          -DREVC_INSTALL=ON
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Create binary package (cpack)
+        working-directory: ./build
+        run: cpack -C RelWithDebInfo
+
+      - name: Archive binary package (github artifacts)
+        uses: actions/upload-artifact@v4
+        with:
+          name: reVC-cmake-macos-gl3-glfw
+          path: build/*.tar.xz
+          if-no-files-found: error
