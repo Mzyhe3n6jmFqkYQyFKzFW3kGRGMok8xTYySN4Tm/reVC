@@ -178,14 +178,13 @@ void _psCreateFolder(LPCSTR path) {
  *****************************************************************************
  */
 const char *_psGetUserFilesFolder() {
-  // The user files (settings, saves) live next to the exe. They used to go to
-  // Documents\GTA Vice City User Files in the retail build; this one has
-  // nowhere else to be, and a folder in the game directory is easier to move,
-  // back up and inspect.
-  static CHAR szUserFiles[256];
-  strcpy(szUserFiles, "userfiles");
-  _psCreateFolder(szUserFiles);
-  return szUserFiles;
+  // There is no user files folder any more. The settings are in revc.toml
+  // and the saves in saves/, both next to the exe, so the few things that
+  // still ask for a user files folder (the stats text the stats page can
+  // write, a replay, a debug script dump) go in the game directory itself,
+  // which is where they went when the folder did not exist yet. Nothing is
+  // created for them: an empty userfiles folder was all this used to make.
+  return ".";
 }
 
 /*

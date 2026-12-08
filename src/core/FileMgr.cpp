@@ -13,8 +13,6 @@
 
 #include "FileMgr.h"
 
-const char *_psGetUserFilesFolder();
-
 /*
  * Windows FILE is BROKEN for GTA.
  *
@@ -431,8 +429,9 @@ void CFileMgr::SetDir(const char *dir) {
 }
 
 void CFileMgr::SetDirMyDocuments(void) {
-  SetDir(""); // better start at the root if user directory is relative
-  mychdir(_psGetUserFilesFolder());
+  // the game directory is where the user files go now; nothing is made for
+  // them (see _psGetUserFilesFolder)
+  SetDir("");
 }
 
 ssize_t CFileMgr::LoadFile(const char *file, uint8 *buf, int maxlen,
