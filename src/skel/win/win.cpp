@@ -3,13 +3,13 @@
 #define _WIN32_WINDOWS 0x0500
 #define WINVER 0x0500
 
+#include <winerror.h>
+#include <windows.h>
 #include <mmsystem.h>
 #include <shellapi.h>
-#include <windows.h>
-#include <winerror.h>
 
-#include <basetsd.h>
 #include <windowsx.h>
+#include <basetsd.h>
 
 #include <regstr.h>
 #include <shlobj.h>
@@ -25,8 +25,8 @@
       // how?
 #endif
 
-#include <DShow.h>
 #include <ddraw.h>
+#include <DShow.h>
 #pragma warning(pop)
 
 #define WM_GRAPHNOTIFY WM_USER + 13
@@ -47,12 +47,12 @@
 #if (defined(_MSC_VER))
 #include <tchar.h>
 #endif /* (defined(_MSC_VER)) */
-#include "crossplatform.h"
-#include "platform.h"
-#include "resource.h"
-#include "rwcore.h"
-#include "skeleton.h"
 #include <stdio.h>
+#include "rwcore.h"
+#include "resource.h"
+#include "skeleton.h"
+#include "platform.h"
+#include "crossplatform.h"
 
 #define MAX_SUBSYSTEMS (16)
 
@@ -95,23 +95,23 @@ static psGlobalType PsGlobal;
     return;                                                                    \
   }
 
-#include "AnimViewer.h"
-#include "ControllerConfig.h"
-#include "DMAudio.h"
+#include "main.h"
 #include "FileMgr.h"
+#include "Text.h"
+#include "Pad.h"
+#include "Timer.h"
+#include "DMAudio.h"
+#include "ControllerConfig.h"
 #include "Frontend.h"
 #include "Game.h"
-#include "MemoryMgr.h"
 #include "PCSave.h"
-#include "Pad.h"
-#include "Text.h"
-#include "Timer.h"
+#include "AnimViewer.h"
+#include "MemoryMgr.h"
 #include "luaconsole.h"
-#include "main.h"
 
 #ifdef PS2_MENU
-#include "Font.h"
 #include "MemoryCard.h"
+#include "Font.h"
 #endif
 
 VALIDATE_SIZE(psGlobalType, 0x28);

@@ -2,40 +2,40 @@
 #include <windows.h>
 #endif
 
-#include "CarCtrl.h"
+#include "common.h"
+#include "ModLoader.h"
+#include "Streaming.h"
 #include "CdStream.h"
-#include "ColStore.h"
-#include "Cranes.h"
 #include "FileLoader.h"
 #include "FileMgr.h"
 #include "Frontend.h"
-#include "HandlingMgr.h"
-#include "ModLoader.h"
-#include "ModelInfo.h"
-#include "ObjectData.h"
-#include "ParticleMgr.h"
-#include "Ped.h"
-#include "PedType.h"
 #include "Pools.h"
-#include "Population.h"
-#include "Streaming.h"
-#include "SurfaceTable.h"
+#include "ColStore.h"
+#include "Cranes.h"
 #include "Text.h"
+#include "HandlingMgr.h"
 #include "VehicleModelInfo.h"
 #include "WeaponInfo.h"
-#include "common.h"
+#include "PedType.h"
+#include "ObjectData.h"
+#include "Ped.h"
+#include "ParticleMgr.h"
+#include "SurfaceTable.h"
+#include "Population.h"
+#include "CarCtrl.h"
+#include "ModelInfo.h"
 #include "toml.hpp"
 
+#include <fstream>
+#include <sstream>
+#include <iterator>
+#include <string>
+#include <vector>
+#include <map>
+#include <unordered_map>
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
-#include <fstream>
-#include <iterator>
-#include <map>
-#include <sstream>
-#include <string>
-#include <unordered_map>
-#include <vector>
 
 #define MODS_DIR "mods"
 #define MODS_CONFIG "mods\\mods.toml"

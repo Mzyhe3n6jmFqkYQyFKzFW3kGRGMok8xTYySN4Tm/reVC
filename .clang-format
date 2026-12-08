@@ -3,3 +3,9 @@
 # The rules that used to be here came from the upstream re3 fork and describe
 # its style, not this one.
 Language: Cpp
+# The one default that does not fit: several files list their includes in
+# the order the headers have to be read in (#include <rwcore.h> before
+# <rpworld.h>, AnimViewer.h after the headers that declare what it uses),
+# and sorting them alphabetically does not compile. Formatting does not
+# reorder includes here.
+SortIncludes: Never

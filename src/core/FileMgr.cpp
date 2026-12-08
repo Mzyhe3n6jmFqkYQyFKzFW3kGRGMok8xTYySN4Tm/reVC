@@ -7,9 +7,9 @@
 #include <mach-o/dyld.h>
 #include <sys/stat.h>
 #endif
-#include "ModLoader.h"
 #include "common.h"
 #include "crossplatform.h"
+#include "ModLoader.h"
 
 #include "FileMgr.h"
 

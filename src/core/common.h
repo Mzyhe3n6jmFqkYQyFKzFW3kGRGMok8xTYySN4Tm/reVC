@@ -60,8 +60,10 @@
 #include <dinput.h>
 #endif
 
-#include <rpworld.h>
+// the fakerw headers that stand in for the RenderWare SDK here are not
+// self-contained: rwcore.h is what declares the rw:: names rpworld.h uses
 #include <rwcore.h>
+#include <rpworld.h>
 
 // gotta put this somewhere
 #ifdef LIBRW
@@ -228,17 +230,17 @@ inline uint32 ldb(uint32 p, uint32 s, uint32 w) {
 #define SCALE_AND_CENTER_X(x) SCREEN_STRETCH_X(x)
 #endif
 
-#include "Vector.h"
 #include "maths.h"
+#include "Vector.h"
 #ifdef GTA_PS2
 #include "VuVector.h"
 #define CVUVECTOR CVuVector
 #else
 #define CVUVECTOR CVector
 #endif
+#include "Vector2D.h"
 #include "Matrix.h"
 #include "Rect.h"
-#include "Vector2D.h"
 
 class CRGBA {
 public:
