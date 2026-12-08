@@ -384,7 +384,6 @@ The game rewrites it, so hand-written comments are lost.
 
     [Budgets]
     TotalMB = 4096
-    ReserveMB = 4096
 
     [Limits]
     MaxColSlots = 512
@@ -413,19 +412,21 @@ what Vice City shipped with.
 
 The pools are not on this list. `CPedPool`, `CVehiclePool` and the rest start at
 the Vice City count, have room for several times that before they log that they
-are past it, and then grow until the budget below runs out, so there is no
-per-pool number to keep in sync with a map.
+are past it, and then grow until the budget below runs out: the number of slots
+a pool reserves is what the budget could ever commit for it (one flag byte per
+slot included), so there is no per-pool number to keep in sync with a map. A
+pool's pages are committed as it grows and given back to the system - and to the
+budget - when a trim finds them empty, so a map that loads and unloads again
+does not leave the memory behind.
 
 `[Budgets] TotalMB` is the shared pot every pool, store and zone list commits
 from, every RenderWare allocation included: the librw allocator keeps the size in
 front of each block and debits it, so geometry, textures and streamed models all
 count. A commit that runs out first asks streaming to drop its least used models
-and retries, so the cache gives memory back before anything fails. Per-store ceilings still stop one class from eating everything, but the
-total is what actually runs out: when it does, growth fails and the log says
-which allocation was refused, instead of each class hitting a different cap.
-`ReserveMB` is the address range those buffers are carved from; it costs no
-memory, only address space, and a store that does not fit falls back to its own
-reserve with a log line. `Debug` > `Log memory budget` prints both numbers.
+and retries, so the cache gives memory back before anything fails. The total is what
+actually runs out: when it does, growth fails and the log says which allocation
+was refused, instead of each class hitting a different cap. `Debug` > `Log
+memory budget` prints it.
 
     [Debug]
     DebugWindow = 1
@@ -435,9 +436,9 @@ reserve with a log line. `Debug` > `Log memory budget` prints both numbers.
 `Ctrl-M` opens the menu; the three windows stay on screen while it is closed and
 are toggled on the `Debug` page. Which of them is open is kept here, together
 with where each window was left, so the layout survives a restart. `Memory` holds
-nothing but memory numbers (budget, arena, store occupancy); frame time, build,
-position and zone are in `Debug`; speed, wanted level and the cheat string being
-typed are in `Player`.
+nothing but memory numbers (budget, store occupancy); frame time, build, position
+and zone are in `Debug`; speed, wanted level and the cheat string being typed are
+in `Player`.
 
 `reVC.ini` is read once on the first start after the switch and written back as
 TOML. The retail `gta_vc.set` is not read or written any more.

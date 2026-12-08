@@ -924,9 +924,11 @@ void SaveINISettings() {
     StoreIni("Limits", "MaxTexDictionaries", CTxdStore::GetSlotCapacity());
     StoreIni("Limits", "MaxAnimBlocks", CAnimManager::GetBlockLimit());
     StoreIni("Limits", "MaxAnimations", CAnimManager::GetAnimationLimit());
+    // The budget is one number now: the divisor keys a build used to read
+    // (ReserveMB and the per-pool ceilings) are gone, and the section is
+    // rebuilt so an old file drops them.
+    cfg.erase("Budgets");
     StoreIni("Budgets", "TotalMB", (uint32)(PoolBudgetTotal() / (1024 * 1024)));
-    StoreIni("Budgets", "ReserveMB",
-             (uint32)(PoolArenaTotal() / (1024 * 1024)));
     StoreIni("Limits", "MaxModels", gModelInfoSize);
     StoreIni("Limits", "MaxSimpleModels", CModelInfo::GetSimpleModelCapacity());
     StoreIni("Limits", "MaxTimeModels", CModelInfo::GetTimeModelCapacity());
@@ -1493,11 +1495,9 @@ void DebugMenuPopulate(void) {
 #ifdef USE_CUSTOM_ALLOCATOR
     DebugMenuAddCmd("Debug", "Parse Heap", ParseHeap);
     DebugMenuAddCmd("Debug", "Log memory budget", [] {
-      debug("memory: %u of %u MB committed, arena %u of %u MB reserved\n",
+      debug("memory: %u of %u MB committed\n",
             (uint32)(PoolBudgetUsed() / (1024 * 1024)),
-            (uint32)(PoolBudgetTotal() / (1024 * 1024)),
-            (uint32)(PoolArenaUsed() / (1024 * 1024)),
-            (uint32)(PoolArenaTotal() / (1024 * 1024)));
+            (uint32)(PoolBudgetTotal() / (1024 * 1024)));
     });
 #endif
 #endif

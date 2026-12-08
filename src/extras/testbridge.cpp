@@ -134,7 +134,7 @@ WriteState(void)
 	// script set or the population deciding not to create any. Before a level is
 	// loaded the zone table is not there, so only report the multipliers.
 	if(CPools::GetPtrNodePool() == nil){
-		fprintf(f, "  \"population\": {\"pedDensity\": %.2f, \"carDensity\": %.2f, \"maxPeds\": %d, \"totalPeds\": %d, \"totalMissionPeds\": %d}\n",
+		fprintf(f, "  \"population\": {\"pedDensity\": %.2f, \"carDensity\": %.2f, \"maxPeds\": %d, \"totalPeds\": %d, \"totalMissionPeds\": %d},\n",
 		        CPopulation::PedDensityMultiplier, CCarCtrl::CarDensityMultiplier,
 		        CPopulation::MaxNumberOfPedsInUse, (int)CPopulation::ms_nTotalPeds,
 		        (int)CPopulation::ms_nTotalMissionPeds);
@@ -617,6 +617,15 @@ RunCommand(char *line)
 			else if(strcmp(what, "right") == 0) s_holdRight = on;
 			else debug("testbridge: no hold called %s\n", what);
 			debug("testbridge: hold %s %s\n", what, state);
+		}
+	}else if(strncmp(line, "fkey ", 5) == 0){
+		// a function key, which the game reads straight from the keyboard state
+		// (the replay is F1/F2/F3); the bridge runs before the pads are updated,
+		// so this is the same frame a real key press would land in
+		int n = atoi(line + 5);
+		if(n >= 0 && n < 12){
+			CPad::TempKeyState.F[n] = 255;
+			debug("testbridge: f%d\n", n + 1);
 		}
 	}else if(strcmp(line, "scripts") == 0){
 		CScriptManager::Load();

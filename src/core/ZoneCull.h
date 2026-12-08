@@ -1,3 +1,5 @@
+#include "PoolArray.h"
+
 class CEntity;
 
 enum eZoneAttribs {
@@ -30,7 +32,7 @@ public:
   static int32 NumAttributeZones;
   // reserved address space, committed as zones are added; a map copy adds
   // another set of them
-  static CAttributeZone *aAttributeZones;
+  static CPoolArray<CAttributeZone> aAttributeZones;
   static void EnsureCullZones(int32 count);
 
   static int32 CurrentWantedLevelDrop_Player;

@@ -1,6 +1,7 @@
 #ifndef __GTA_PATHFIND_H__
 #define __GTA_PATHFIND_H__
 
+#include "PoolArray.h"
 #include "Treadable.h"
 
 class CVehicle;
@@ -203,14 +204,14 @@ public:
   // Sized at Init from [Limits]; the counts below are what is in use. A map
   // with more path data than the configured size is cut off with a log line
   // rather than written past the end.
-  CPathNode *m_pathNodes;
-  CCarPathLink *m_carPathLinks;
+  CPoolArray<CPathNode> m_pathNodes;
+  CPoolArray<CCarPathLink> m_carPathLinks;
   CTreadable **m_mapObjects = nil;
   int32 m_mapObjectsSize = 0;
   // grown on demand, the path data no longer limits how many map objects exist
-  uint16 *m_connections; // and flags
-  uint8 *m_distances;
-  int16 *m_carPathConnections;
+  CPoolArray<uint16> m_connections; // and flags
+  CPoolArray<uint8> m_distances;
+  CPoolArray<int16> m_carPathConnections;
   int32 m_pathNodeCapacity;
   int32 m_connectionCapacity;
   int32 m_carPathLinkCapacity;

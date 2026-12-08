@@ -12,7 +12,7 @@
 #include "Zones.h"
 
 int32 CCullZones::NumAttributeZones;
-CAttributeZone *CCullZones::aAttributeZones;
+CPoolArray<CAttributeZone> CCullZones::aAttributeZones;
 
 int32 CCullZones::CurrentWantedLevelDrop_Player;
 int32 CCullZones::CurrentFlags_Camera;
@@ -144,32 +144,12 @@ void CCullZones::MarkSubwayAsInvisible(bool visible) {
   }
 }
 
-static int32 CullZoneSlots;
-
 void CCullZones::EnsureCullZones(int32 count) {
   // The reserve is the compiled ceiling (DEFAULT_ATTRIB_ZONES); the zone file
   // decides how much of it is committed.
-  if (aAttributeZones == nil) {
-    aAttributeZones = (CAttributeZone *)PoolReserve(sizeof(CAttributeZone) *
-                                                    DEFAULT_ATTRIB_ZONES);
-    CullZoneSlots = 0;
-  }
-  if (count <= CullZoneSlots)
+  if (!aAttributeZones.Reserve(DEFAULT_ATTRIB_ZONES, 64))
     return;
-  if (count > DEFAULT_ATTRIB_ZONES)
-    count = DEFAULT_ATTRIB_ZONES;
-
-  int32 next = CullZoneSlots + 64;
-  if (next < count)
-    next = count;
-  if (next > DEFAULT_ATTRIB_ZONES)
-    next = DEFAULT_ATTRIB_ZONES;
-
-  if (!PoolCommit(aAttributeZones,
-                  (size_t)CullZoneSlots * sizeof(CAttributeZone),
-                  (size_t)(next - CullZoneSlots) * sizeof(CAttributeZone)))
-    return;
-  CullZoneSlots = next;
+  (void)aAttributeZones.Ensure(count);
 }
 
 void CCullZones::AddCullZone(CVector const &position, float minx, float maxx,

@@ -1274,8 +1274,6 @@ static void RenderMemoryInfo(void) {
   // geometry and textures built from them take a good deal more
   ImGui::Text("  files   %u MB  (cd size)",
               (uint32)(CStreaming::ms_memoryUsed / MB));
-  ImGui::Text("arena     %u / %u MB", (uint32)(PoolArenaUsed() / MB),
-              (uint32)(PoolArenaTotal() / MB));
 #ifdef _WIN32
   {
     // what the process really costs, so the numbers above can be compared

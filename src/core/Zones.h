@@ -4,6 +4,7 @@
 #include "CarCtrl.h"
 #include "Game.h"
 #include "Gangs.h"
+#include "PoolArray.h"
 
 enum eZoneType {
   ZONE_DEFAULT,
@@ -52,16 +53,16 @@ class CTheZones {
   static int16 FindIndex;
 
   static uint16 NumberOfAudioZones;
-  static int16 *AudioZoneArray;
+  static CPoolArray<int16> AudioZoneArray;
   static uint16 TotalNumberOfMapZones;
   static uint16 TotalNumberOfInfoZones;
   static uint16 TotalNumberOfNavigationZones;
-  static CZone *InfoZoneArray;
-  static CZone *MapZoneArray;
-  static CZone *NavigationZoneArray;
+  static CPoolArray<CZone> InfoZoneArray;
+  static CPoolArray<CZone> MapZoneArray;
+  static CPoolArray<CZone> NavigationZoneArray;
   static uint16 TotalNumberOfZoneInfos;
-  static CZoneInfo *ZoneInfoArray;
-  // Ceilings from [Limits]; the compiled reserves are the hard limits.
+  static CPoolArray<CZoneInfo> ZoneInfoArray;
+  // The compiled ceilings; the zone file commits what it actually needs.
   static int32 ms_maxNavZones, ms_maxInfoZones, ms_maxMapZones,
       ms_maxAudioZones;
 
@@ -118,7 +119,7 @@ public:
     return i == -1 ? nil : &NavigationZoneArray[i];
   }
   static ssize_t GetIndexForNavigationZonePointer(CZone *zone) {
-    return zone == nil ? -1 : zone - NavigationZoneArray;
+    return zone == nil ? -1 : zone - NavigationZoneArray.GetBase();
   }
   static void AddZoneToAudioZoneArray(CZone *zone);
   static void InitialiseAudioZoneArray(void);

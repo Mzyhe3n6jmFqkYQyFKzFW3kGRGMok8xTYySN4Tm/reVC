@@ -14,47 +14,19 @@ eLevelName CTheZones::m_CurrLevel;
 int16 CTheZones::FindIndex;
 
 uint16 CTheZones::NumberOfAudioZones;
-int16 *CTheZones::AudioZoneArray;
+CPoolArray<int16> CTheZones::AudioZoneArray;
 uint16 CTheZones::TotalNumberOfMapZones;
 uint16 CTheZones::TotalNumberOfInfoZones;
 uint16 CTheZones::TotalNumberOfNavigationZones;
-CZone *CTheZones::InfoZoneArray;
-CZone *CTheZones::MapZoneArray;
-CZone *CTheZones::NavigationZoneArray;
+CPoolArray<CZone> CTheZones::InfoZoneArray;
+CPoolArray<CZone> CTheZones::MapZoneArray;
+CPoolArray<CZone> CTheZones::NavigationZoneArray;
 uint16 CTheZones::TotalNumberOfZoneInfos;
-CZoneInfo *CTheZones::ZoneInfoArray;
+CPoolArray<CZoneInfo> CTheZones::ZoneInfoArray;
 int32 CTheZones::ms_maxNavZones = DEFAULT_NAV_ZONES;
 int32 CTheZones::ms_maxInfoZones = DEFAULT_INFO_ZONES;
 int32 CTheZones::ms_maxMapZones = DEFAULT_MAP_ZONES;
 int32 CTheZones::ms_maxAudioZones = DEFAULT_AUDIO_ZONES;
-
-// Committed entries of each reserved array.
-static int32 ZoneSlotsNav, ZoneSlotsInfo, ZoneSlotsMap, ZoneSlotsAudio,
-    ZoneSlotsZoneInfo;
-
-static bool CommitZoneArray(void **array, int32 *slots, int32 want,
-                            int32 reserve, size_t itemSize, int32 chunk) {
-  if (*array == nil) {
-    *array = PoolReserve(itemSize * reserve);
-    *slots = 0;
-  }
-  if (want <= *slots)
-    return true;
-  if (want > reserve)
-    want = reserve;
-
-  int32 next = *slots + chunk;
-  if (next < want)
-    next = want;
-  if (next > reserve)
-    next = reserve;
-
-  if (!PoolCommit(*array, (size_t)*slots * itemSize,
-                  (size_t)(next - *slots) * itemSize))
-    return false;
-  *slots = next;
-  return true;
-}
 
 bool CTheZones::EnsureZones(int32 nav, int32 info, int32 map, int32 audio,
                             int32 zoneInfos) {
@@ -65,22 +37,16 @@ bool CTheZones::EnsureZones(int32 nav, int32 info, int32 map, int32 audio,
       audio > ms_maxAudioZones || zoneInfos > 2 * ms_maxInfoZones)
     return false;
 
-  if (!CommitZoneArray((void **)&NavigationZoneArray, &ZoneSlotsNav, nav,
-                       ms_maxNavZones, sizeof(CZone), 32))
+  if (!NavigationZoneArray.Reserve(ms_maxNavZones, 32) ||
+      !InfoZoneArray.Reserve(ms_maxInfoZones, 32) ||
+      !MapZoneArray.Reserve(ms_maxMapZones, 32) ||
+      !AudioZoneArray.Reserve(ms_maxAudioZones, 16) ||
+      !ZoneInfoArray.Reserve(2 * ms_maxInfoZones, 64))
     return false;
-  if (!CommitZoneArray((void **)&InfoZoneArray, &ZoneSlotsInfo, info,
-                       ms_maxInfoZones, sizeof(CZone), 32))
-    return false;
-  if (!CommitZoneArray((void **)&MapZoneArray, &ZoneSlotsMap, map,
-                       ms_maxMapZones, sizeof(CZone), 32))
-    return false;
-  if (!CommitZoneArray((void **)&AudioZoneArray, &ZoneSlotsAudio, audio,
-                       ms_maxAudioZones, sizeof(int16), 16))
-    return false;
-  if (!CommitZoneArray((void **)&ZoneInfoArray, &ZoneSlotsZoneInfo, zoneInfos,
-                       2 * ms_maxInfoZones, sizeof(CZoneInfo), 64))
-    return false;
-  return true;
+
+  return NavigationZoneArray.Ensure(nav) && InfoZoneArray.Ensure(info) &&
+         MapZoneArray.Ensure(map) && AudioZoneArray.Ensure(audio) &&
+         ZoneInfoArray.Ensure(zoneInfos);
 }
 
 #define SWAPF(a, b)                                                            \
@@ -732,21 +698,31 @@ void CTheZones::SaveAllZones(uint8 *buffer, uint32 *size) {
   INITSAVEBUF
   int i;
 
+  // The save has always counted those arrays by the size of a pointer to them,
+  // which is the layout a save on disk was written with: the zone and zone info
+  // loops run no times, and the audio ids are the four a pointer covers. The
+  // counts come off the reserves so they keep meaning the same thing.
+  CZone *navZones = NavigationZoneArray.GetBase();
+  CZone *infoZones = InfoZoneArray.GetBase();
+  CZone *mapZones = MapZoneArray.GetBase();
+  CZoneInfo *zoneInfos = ZoneInfoArray.GetBase();
+  int16 *audioZones = AudioZoneArray.GetBase();
+
 #define CZONE_SAVE_SIZE                                                        \
   (sizeof(char) * 8 + sizeof(float) + sizeof(float) + sizeof(float) +          \
    sizeof(float) + sizeof(float) + sizeof(float) + sizeof(eZoneType) +         \
    sizeof(eLevelName) + sizeof(int16) + sizeof(int16) + sizeof(int32) +        \
    sizeof(int32) + sizeof(int32))
 
-  *size =
-      SAVE_HEADER_SIZE + sizeof(m_CurrLevel) + sizeof(FindIndex) +
-      sizeof(int16) // padding
-      + CZONE_SAVE_SIZE * ARRAY_SIZE(NavigationZoneArray) +
-      CZONE_SAVE_SIZE * ARRAY_SIZE(InfoZoneArray) + sizeof(ZoneInfoArray) +
-      sizeof(TotalNumberOfNavigationZones) + sizeof(TotalNumberOfInfoZones) +
-      sizeof(TotalNumberOfZoneInfos) + sizeof(int16) // padding
-      + CZONE_SAVE_SIZE * ARRAY_SIZE(MapZoneArray) + sizeof(AudioZoneArray) +
-      sizeof(TotalNumberOfMapZones) + sizeof(NumberOfAudioZones);
+  *size = SAVE_HEADER_SIZE + sizeof(m_CurrLevel) + sizeof(FindIndex) +
+          sizeof(int16) // padding
+          + CZONE_SAVE_SIZE * ARRAY_SIZE(navZones) +
+          CZONE_SAVE_SIZE * ARRAY_SIZE(infoZones) + sizeof(zoneInfos) +
+          sizeof(TotalNumberOfNavigationZones) +
+          sizeof(TotalNumberOfInfoZones) + sizeof(TotalNumberOfZoneInfos) +
+          sizeof(int16) // padding
+          + CZONE_SAVE_SIZE * ARRAY_SIZE(mapZones) + sizeof(audioZones) +
+          sizeof(TotalNumberOfMapZones) + sizeof(NumberOfAudioZones);
 #undef CZONE_SAVE_SIZE
 
   uint32 length = 0;
@@ -757,25 +733,25 @@ void CTheZones::SaveAllZones(uint8 *buffer, uint32 *size) {
   WriteSaveBuf(buffer, length, FindIndex);
   WriteSaveBuf(buffer, length, (int16)0); // padding
 
-  for (i = 0; i < ARRAY_SIZE(NavigationZoneArray); i++)
-    SaveOneZone(&NavigationZoneArray[i], &buffer, &length, ZONE_NAVIG);
+  for (i = 0; i < ARRAY_SIZE(navZones); i++)
+    SaveOneZone(&navZones[i], &buffer, &length, ZONE_NAVIG);
 
-  for (i = 0; i < ARRAY_SIZE(InfoZoneArray); i++)
-    SaveOneZone(&InfoZoneArray[i], &buffer, &length, ZONE_INFO);
+  for (i = 0; i < ARRAY_SIZE(infoZones); i++)
+    SaveOneZone(&infoZones[i], &buffer, &length, ZONE_INFO);
 
-  for (i = 0; i < ARRAY_SIZE(ZoneInfoArray); i++)
-    WriteSaveBuf(buffer, length, ZoneInfoArray[i]);
+  for (i = 0; i < ARRAY_SIZE(zoneInfos); i++)
+    WriteSaveBuf(buffer, length, zoneInfos[i]);
 
   WriteSaveBuf(buffer, length, TotalNumberOfNavigationZones);
   WriteSaveBuf(buffer, length, TotalNumberOfInfoZones);
   WriteSaveBuf(buffer, length, TotalNumberOfZoneInfos);
   WriteSaveBuf(buffer, length, (int16)0); // padding
 
-  for (i = 0; i < ARRAY_SIZE(MapZoneArray); i++)
-    SaveOneZone(&MapZoneArray[i], &buffer, &length, ZONE_MAPZONE);
+  for (i = 0; i < ARRAY_SIZE(mapZones); i++)
+    SaveOneZone(&mapZones[i], &buffer, &length, ZONE_MAPZONE);
 
-  for (i = 0; i < ARRAY_SIZE(AudioZoneArray); i++)
-    WriteSaveBuf(buffer, length, AudioZoneArray[i]);
+  for (i = 0; i < ARRAY_SIZE(audioZones); i++)
+    WriteSaveBuf(buffer, length, audioZones[i]);
 
   WriteSaveBuf(buffer, length, TotalNumberOfMapZones);
   WriteSaveBuf(buffer, length, NumberOfAudioZones);
@@ -813,6 +789,14 @@ void CTheZones::LoadAllZones(uint8 *buffer, uint32 size) {
   INITSAVEBUF
   int i;
 
+  // The same pointer-sized counts SaveAllZones uses, so a save on disk keeps
+  // being read exactly as it was written.
+  CZone *navZones = NavigationZoneArray.GetBase();
+  CZone *infoZones = InfoZoneArray.GetBase();
+  CZone *mapZones = MapZoneArray.GetBase();
+  CZoneInfo *zoneInfos = ZoneInfoArray.GetBase();
+  int16 *audioZones = AudioZoneArray.GetBase();
+
   uint32 length = 0;
   CheckSaveHeaderWithLength(buffer, length, 'Z', 'N', 'S', '\0',
                             size - SAVE_HEADER_SIZE);
@@ -821,25 +805,25 @@ void CTheZones::LoadAllZones(uint8 *buffer, uint32 size) {
   ReadSaveBuf(&FindIndex, buffer);
   SkipSaveBuf(buffer, 2);
 
-  for (i = 0; i < ARRAY_SIZE(NavigationZoneArray); i++)
-    LoadOneZone(&NavigationZoneArray[i], &buffer, &length, ZONE_NAVIG);
+  for (i = 0; i < ARRAY_SIZE(navZones); i++)
+    LoadOneZone(&navZones[i], &buffer, &length, ZONE_NAVIG);
 
-  for (i = 0; i < ARRAY_SIZE(InfoZoneArray); i++)
-    LoadOneZone(&InfoZoneArray[i], &buffer, &length, ZONE_INFO);
+  for (i = 0; i < ARRAY_SIZE(infoZones); i++)
+    LoadOneZone(&infoZones[i], &buffer, &length, ZONE_INFO);
 
-  for (i = 0; i < ARRAY_SIZE(ZoneInfoArray); i++)
-    ReadSaveBuf(&ZoneInfoArray[i], buffer);
+  for (i = 0; i < ARRAY_SIZE(zoneInfos); i++)
+    ReadSaveBuf(&zoneInfos[i], buffer);
 
   ReadSaveBuf(&TotalNumberOfNavigationZones, buffer);
   ReadSaveBuf(&TotalNumberOfInfoZones, buffer);
   ReadSaveBuf(&TotalNumberOfZoneInfos, buffer);
   SkipSaveBuf(buffer, 2);
 
-  for (i = 0; i < ARRAY_SIZE(MapZoneArray); i++)
-    LoadOneZone(&MapZoneArray[i], &buffer, &length, ZONE_MAPZONE);
+  for (i = 0; i < ARRAY_SIZE(mapZones); i++)
+    LoadOneZone(&mapZones[i], &buffer, &length, ZONE_MAPZONE);
 
-  for (i = 0; i < ARRAY_SIZE(AudioZoneArray); i++)
-    ReadSaveBuf(&AudioZoneArray[i], buffer);
+  for (i = 0; i < ARRAY_SIZE(audioZones); i++)
+    ReadSaveBuf(&audioZones[i], buffer);
 
   ReadSaveBuf(&TotalNumberOfMapZones, buffer);
   ReadSaveBuf(&NumberOfAudioZones, buffer);

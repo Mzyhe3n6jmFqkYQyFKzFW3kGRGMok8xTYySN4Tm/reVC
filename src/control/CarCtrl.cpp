@@ -2381,14 +2381,14 @@ void CCarCtrl::PickNextNodeToChaseCar(CVehicle *pVehicle, float targetX,
       }
     } else {
       nextLink = 0;
-      newNextNode = pTargetNode[1] - ThePaths.m_pathNodes;
+      newNextNode = pTargetNode[1] - ThePaths.m_pathNodes.GetBase();
       for (int i = pCurNode->firstLink;
            ThePaths.ConnectedNode(i) != newNextNode; i++, nextLink++)
         ;
     }
   } else {
     nextLink = 0;
-    newNextNode = pTargetNode[0] - ThePaths.m_pathNodes;
+    newNextNode = pTargetNode[0] - ThePaths.m_pathNodes.GetBase();
     for (int i = pCurNode->firstLink; ThePaths.ConnectedNode(i) != newNextNode;
          i++, nextLink++)
       ;
@@ -2524,7 +2524,8 @@ bool CCarCtrl::PickNextNodeToFollowPath(CVehicle *pVehicle) {
   pVehicle->AutoPilot.m_nCurrentRouteNode =
       pVehicle->AutoPilot.m_nNextRouteNode;
   pVehicle->AutoPilot.m_nNextRouteNode =
-      pVehicle->AutoPilot.m_aPathFindNodesInfo[0] - ThePaths.m_pathNodes;
+      pVehicle->AutoPilot.m_aPathFindNodesInfo[0] -
+      ThePaths.m_pathNodes.GetBase();
   pVehicle->AutoPilot.RemoveOnePathNode();
   pVehicle->AutoPilot.m_nTimeEnteredCurve +=
       pVehicle->AutoPilot.m_nTimeToSpendOnCurrentCurve;
@@ -3749,10 +3750,12 @@ bool CCarCtrl::JoinCarWithRoadSystemGotoCoors(CVehicle *pVehicle,
   }
   pVehicle->AutoPilot.m_nPrevRouteNode = 0;
   pVehicle->AutoPilot.m_nCurrentRouteNode =
-      pVehicle->AutoPilot.m_aPathFindNodesInfo[0] - ThePaths.m_pathNodes;
+      pVehicle->AutoPilot.m_aPathFindNodesInfo[0] -
+      ThePaths.m_pathNodes.GetBase();
   pVehicle->AutoPilot.RemoveOnePathNode();
   pVehicle->AutoPilot.m_nNextRouteNode =
-      pVehicle->AutoPilot.m_aPathFindNodesInfo[0] - ThePaths.m_pathNodes;
+      pVehicle->AutoPilot.m_aPathFindNodesInfo[0] -
+      ThePaths.m_pathNodes.GetBase();
   pVehicle->AutoPilot.RemoveOnePathNode();
   FindLinksToGoWithTheseNodes(pVehicle);
   pVehicle->AutoPilot.m_nNextLane = pVehicle->AutoPilot.m_nCurrentLane = 0;

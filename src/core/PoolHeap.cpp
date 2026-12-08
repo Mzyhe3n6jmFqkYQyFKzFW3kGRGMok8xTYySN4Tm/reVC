@@ -1,8 +1,8 @@
 #include "common.h"
 
-// Pool storage helpers declared in templates.h. They live in their own
-// translation unit so windows.h (and its GetObject/min/max macros) never
-// reaches the headers that define and use CPool.
+// Pool storage helpers declared in Pool.h. They live in their own translation
+// unit so windows.h (and its GetObject/min/max macros) never reaches the
+// headers that define and use CPool.
 
 #ifdef _WIN32
 #define NOMINMAX
@@ -13,14 +13,6 @@ static size_t s_budgetUsed;
 static size_t s_rwUsed;    // the part of s_budgetUsed that came from RenderWare
 static size_t s_videoUsed; // native D3D9 textures and buffers
 static size_t s_audioUsed; // sample banks and stream buffers the mixer holds
-
-// One address range every growable store is carved from. Reserving it once is
-// what makes the buffers share space instead of each reserving its own; the
-// pages are still committed per store, against the budget above.
-static uint8 *s_arenaBase;
-static size_t s_arenaSize;
-static size_t s_arenaUsed;
-static bool s_arenaInitDone;
 
 void PoolBudgetSetTotal(size_t bytes) { s_budgetTotal = bytes; }
 
@@ -129,71 +121,40 @@ bool PoolCommit(void *base, size_t offset, size_t bytes) {
   return true;
 }
 
-bool ReadSettingFromFile(const char *file, const char *cat, const char *key,
-                         uint32 *out);
-
-static void PoolArenaInit(void) {
-  if (s_arenaInitDone)
-    return;
-  s_arenaInitDone = true;
-
-  uint32 mb = 4096;
-  ReadSettingFromFile("revc.toml", "Budgets", "ReserveMB", &mb);
-  if (mb < 256)
-    mb = 256;
-  if (mb > 65536)
-    mb = 65536;
-
-  s_arenaSize = (size_t)mb * 1024 * 1024;
-  s_arenaBase =
-      (uint8 *)VirtualAlloc(0, s_arenaSize, MEM_RESERVE, PAGE_READWRITE);
-  if (s_arenaBase == nil) {
-    debug("pool arena: could not reserve %u MB, falling back to per-store "
-          "reserves\n",
-          mb);
-    s_arenaSize = 0;
-    return;
-  }
-  debug("pool arena: %u MB of address space\n", mb);
-}
-
-size_t PoolArenaTotal(void) { return s_arenaSize; }
-size_t PoolArenaUsed(void) { return s_arenaUsed; }
-
+// A pool reserves the range it may ever use; nothing is committed until the
+// game asks for it. Each store gets its own reservation rather than all of them
+// sharing one pre-reserved arena: a reserve is address space only, so on a
+// 64-bit build there is nothing to share, and on a 32-bit build a 4 GB arena
+// could never be reserved anyway (it then fell back to exactly this).
 void *PoolReserve(size_t bytes) {
-  PoolArenaInit();
-
-  if (s_arenaBase) {
-    const size_t align = 0x10000; // 64 KB
-    const size_t aligned = (bytes + align - 1) & ~(align - 1);
-    if (s_arenaUsed + aligned <= s_arenaSize) {
-      void *p = s_arenaBase + s_arenaUsed;
-      s_arenaUsed += aligned;
-      return p;
-    }
-    debug("pool arena: full, %u KB falls back to its own reserve\n",
-          (uint32)(bytes / 1024));
-  }
-
+  if (bytes == 0)
+    return nil;
+  // the pool reads and writes entries it has not committed yet only through
+  // the pages it commits, so the reserve itself is readable
   return VirtualAlloc(0, bytes, MEM_RESERVE, PAGE_READWRITE);
 }
 
-void PoolRelease(void *base, bool reserved) {
-  (void)reserved;
+void PoolRelease(void *base) {
   if (base == nil)
     return;
-  // arena blocks live until the process ends; they cannot be handed back
-  // individually
-  if (s_arenaBase && (uint8 *)base >= s_arenaBase &&
-      (uint8 *)base < s_arenaBase + s_arenaSize)
-    return;
+  // the budget was settled by the decommits that came before this
   VirtualFree(base, 0, MEM_RELEASE);
 }
 
 #else
 
-size_t PoolArenaTotal(void) { return 0; }
-size_t PoolArenaUsed(void) { return 0; }
+size_t PoolBudgetTotal(void) { return 0; }
+size_t PoolBudgetUsed(void) { return 0; }
+size_t PoolBudgetRwUsed(void) { return 0; }
+size_t PoolBudgetVideoUsed(void) { return 0; }
+size_t PoolBudgetAudioUsed(void) { return 0; }
+
+void PoolBudgetSetTotal(size_t bytes) { (void)bytes; }
+void PoolBudgetAccount(int64 delta) { (void)delta; }
+void PoolBudgetSetEvict(void (*fn)(size_t)) { (void)fn; }
+void PoolSuspendAutoTrim(bool suspend) { (void)suspend; }
+
+bool PoolAutoTrimAllowed(void) { return false; }
 
 void *PoolReserve(size_t bytes) { return new uint8[bytes]; }
 
@@ -204,9 +165,40 @@ bool PoolCommit(void *base, size_t offset, size_t bytes) {
   return true;
 }
 
-void PoolRelease(void *base, bool reserved) {
-  (void)reserved;
-  delete[] (uint8 *)base;
+bool PoolDecommit(void *base, size_t offset, size_t bytes) {
+  (void)base;
+  (void)offset;
+  (void)bytes;
+  return false;
 }
 
-#endif
+void PoolRelease(void *base) { delete[] (uint8 *)base; }
+
+#endif // _WIN32
+
+// A pool cannot move its entries once they are handed out, so the whole range
+// has to be reserved before the first allocation. On a 64-bit build that range
+// is address space and costs nothing, which makes the shared budget the only
+// limit worth having: a pool may commit what the budget could ever give it.
+// On a 32-bit build the reserve competes with everything else in a 2 GB space,
+// so it stays the room the caller asks for.
+int32 PoolAutoCapacity(size_t entrySize, int32 softCap, int32 base) {
+  const int32 fallback = softCap > 0 ? softCap * 4 : base;
+  if constexpr (sizeof(void *) >= 8) {
+    const size_t budget = PoolBudgetTotal();
+    if (budget == 0)
+      return fallback;
+    // one flag byte per entry, so the entries and the flags together cannot
+    // exceed the budget
+    size_t entries = budget / (entrySize + 1);
+    if (entries < (size_t)base)
+      entries = base;
+    // slots and page counters are int32
+    if (entries > 0x3fffffffu)
+      entries = 0x3fffffffu;
+    return (int32)entries;
+  } else {
+    (void)entrySize;
+    return fallback;
+  }
+}

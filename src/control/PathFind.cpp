@@ -274,9 +274,9 @@ void CPathFind::Init(void) {
     m_mapObjects = new CTreadable *[m_mapObjectsSize];
   }
 
-  // The path arrays are one allocation for the whole level; what it holds is
+  // The path arrays are one reserve for the whole level; what it holds is
   // [Limits] in revc.toml, with the Vice City counts as the defaults.
-  if (m_pathNodes == nil) {
+  if (m_pathNodes.GetBase() == nil) {
     uint32 nodes = NUM_PATHNODES;
     uint32 links = NUM_CARPATHLINKS;
     uint32 conns = NUM_PATHCONNECTIONS;
@@ -297,11 +297,17 @@ void CPathFind::Init(void) {
     m_carPathLinkCapacity = links;
     m_connectionCapacity = conns;
 
-    m_pathNodes = new CPathNode[m_pathNodeCapacity];
-    m_carPathLinks = new CCarPathLink[m_carPathLinkCapacity];
-    m_connections = new uint16[m_connectionCapacity];
-    m_distances = new uint8[m_connectionCapacity];
-    m_carPathConnections = new int16[m_connectionCapacity];
+    // The path data arrives in one go, so every reserve is committed whole:
+    // the chunk is the capacity itself.
+    if (!m_pathNodes.Reserve(m_pathNodeCapacity, m_pathNodeCapacity) ||
+        !m_carPathLinks.Reserve(m_carPathLinkCapacity, m_carPathLinkCapacity) ||
+        !m_connections.Reserve(m_connectionCapacity, m_connectionCapacity) ||
+        !m_distances.Reserve(m_connectionCapacity, m_connectionCapacity) ||
+        !m_carPathConnections.Reserve(m_connectionCapacity,
+                                      m_connectionCapacity)) {
+      debug("paths: no address space for the path arrays\n");
+      return;
+    }
     debug("paths: room for %d nodes, %d links, %d connections\n",
           m_pathNodeCapacity, m_carPathLinkCapacity, m_connectionCapacity);
   }
@@ -310,6 +316,17 @@ void CPathFind::Init(void) {
   m_numCarPathLinks = 0;
   unk = 0;
   NumTempExternalNodes = 0;
+
+  // Init sets every node's distance, so all of them have to be committed
+  // before that loop runs.
+  if (!m_pathNodes.Ensure(m_pathNodeCapacity) ||
+      !m_carPathLinks.Ensure(m_carPathLinkCapacity) ||
+      !m_connections.Ensure(m_connectionCapacity) ||
+      !m_distances.Ensure(m_connectionCapacity) ||
+      !m_carPathConnections.Ensure(m_connectionCapacity)) {
+    debug("paths: the budget has no room for the path arrays\n");
+    return;
+  }
 
   for (i = 0; i < m_pathNodeCapacity; i++)
     m_pathNodes[i].distance = MAX_DIST;
@@ -2140,5 +2157,6 @@ int16 CPathFind::GetIndex(CPathNode *node) {
       node < &ThePaths.m_searchNodes[ARRAY_SIZE(ThePaths.m_searchNodes)])
     return node - ThePaths.m_searchNodes;
   else
-    return (node - ThePaths.m_pathNodes) + ARRAY_SIZE(ThePaths.m_searchNodes);
+    return (node - ThePaths.m_pathNodes.GetBase()) +
+           ARRAY_SIZE(ThePaths.m_searchNodes);
 }

@@ -37,12 +37,12 @@ CColModelPool *CPools::ms_pColModelPool;
 bool ReadSettingFromFile(const char *file, const char *cat, const char *key,
                          uint32 *out);
 
-// A pool starts at the Vice City count, has room for a mod (a multiple of that
-// count) before it says once that it is past its soft cap, and may borrow up
-// to four times the soft cap from the shared budget. Only the budget is a
-// setting: the multiples describe the room the game gives itself, not a knob,
-// so they stay in code instead of being copied into revc.toml on every save.
-static int32 PoolCeiling(int32 softCap) { return softCap * 4; }
+// Every pool starts at the Vice City count and gets room for a mod (a multiple
+// of that count) before it says once that it is past its soft cap. Past that it
+// keeps growing while the shared budget has anything left, which is the only
+// ceiling worth having: a reserve is address space, and the tables below are
+// the shape of the game's own room, not a knob.
+static constexpr int32 SoftCap(int32 base, int32 room) { return base * room; }
 
 void CPools::Initialise(void) {
   PUSH_MEMID(MEMID_POOLS);
@@ -61,45 +61,44 @@ void CPools::Initialise(void) {
   debug("memory budget: %u MB\n", mb);
   // The [Budgets] total is the whole setting: it is what the pools, the
   // stores and RenderWare commit from, so a bigger map needs a bigger budget
-  // and no per-class number.
+  // and no per-class number. Each pool reserves whatever the budget could
+  // commit for it (see PoolAutoCapacity) and starts at the Vice City count.
   int32 s;
-  s = NUMPTRNODES * 16;
-  ms_pPtrNodePool =
-      new CCPtrNodePool(NUMPTRNODES, "PtrNode", PoolCeiling(s), 0, s);
+  s = SoftCap(NUMPTRNODES, 16);
+  ms_pPtrNodePool = new CCPtrNodePool(NUMPTRNODES, "PtrNode", 0, 0, s);
   CHECKMEM("after CPtrNodePool");
-  s = NUMENTRYINFOS * 16;
-  ms_pEntryInfoNodePool = new CEntryInfoNodePool(NUMENTRYINFOS, "EntryInfoNode",
-                                                 PoolCeiling(s), 0, s);
+  s = SoftCap(NUMENTRYINFOS, 16);
+  ms_pEntryInfoNodePool =
+      new CEntryInfoNodePool(NUMENTRYINFOS, "EntryInfoNode", 0, 0, s);
   CHECKMEM("after CEntryInfoNodePool");
-  s = NUMPEDS * 8;
-  ms_pPedPool = new CPedPool(NUMPEDS, "Peds", PoolCeiling(s), 0, s);
+  s = SoftCap(NUMPEDS, 8);
+  ms_pPedPool = new CPedPool(NUMPEDS, "Peds", 0, 0, s);
   CHECKMEM("after CPedPool");
-  s = NUMVEHICLES * 8;
-  ms_pVehiclePool =
-      new CVehiclePool(NUMVEHICLES, "Vehicles", PoolCeiling(s), 0, s);
+  s = SoftCap(NUMVEHICLES, 8);
+  ms_pVehiclePool = new CVehiclePool(NUMVEHICLES, "Vehicles", 0, 0, s);
   CHECKMEM("after CVehiclePool");
-  s = NUMBUILDINGS * 16;
-  ms_pBuildingPool =
-      new CBuildingPool(NUMBUILDINGS, "Buildings", PoolCeiling(s), 0, s);
+  s = SoftCap(NUMBUILDINGS, 16);
+  ms_pBuildingPool = new CBuildingPool(NUMBUILDINGS, "Buildings", 0, 0, s);
   CHECKMEM("after CBuildingPool");
   s = 128;
-  ms_pTreadablePool =
-      new CTreadablePool(NUMTREADABLES, "Treadables", PoolCeiling(s), 0, s);
+  ms_pTreadablePool = new CTreadablePool(NUMTREADABLES, "Treadables", 0, 0, s);
   CHECKMEM("after CTreadablePool");
-  s = NUMOBJECTS * 16;
-  ms_pObjectPool = new CObjectPool(NUMOBJECTS, "Objects", PoolCeiling(s), 0, s);
+  s = SoftCap(NUMOBJECTS, 16);
+  ms_pObjectPool = new CObjectPool(NUMOBJECTS, "Objects", 0, 0, s);
   CHECKMEM("after CObjectPool");
-  s = NUMDUMMIES * 16;
-  ms_pDummyPool = new CDummyPool(NUMDUMMIES, "Dummys", PoolCeiling(s), 0, s);
+  s = SoftCap(NUMDUMMIES, 16);
+  ms_pDummyPool = new CDummyPool(NUMDUMMIES, "Dummys", 0, 0, s);
   CHECKMEM("after CDummyPool");
-  s = NUMAUDIOSCRIPTOBJECTS * 8;
+  s = SoftCap(NUMAUDIOSCRIPTOBJECTS, 8);
   ms_pAudioScriptObjectPool = new CAudioScriptObjectPool(
-      NUMAUDIOSCRIPTOBJECTS, "AudioScriptObj", PoolCeiling(s), 0, s);
+      NUMAUDIOSCRIPTOBJECTS, "AudioScriptObj", 0, 0, s);
   CHECKMEM("after cAudioScriptObjectPool");
-  s = NUMCOLMODELS * 8;
-  ms_pColModelPool =
-      new CColModelPool(NUMCOLMODELS, "ColModel", PoolCeiling(s), 0, s);
+  s = SoftCap(NUMCOLMODELS, 8);
+  ms_pColModelPool = new CColModelPool(NUMCOLMODELS, "ColModel", 0, 0, s);
   CHECKMEM("after pools");
+  debug("pools: room for %d peds, %d vehicles, %d buildings\n",
+        ms_pPedPool->GetCapacity(), ms_pVehiclePool->GetCapacity(),
+        ms_pBuildingPool->GetCapacity());
   POP_MEMID();
 }
 
