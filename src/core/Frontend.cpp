@@ -776,11 +776,7 @@ void CMenuManager::CheckCodesForControls(int typeOfControl) {
     m_bWaitingForNewKeyBind = false;
     m_KeyPressedCode = -1;
     m_bStartWaitingForKeyBind = false;
-#ifdef LOAD_INI_SETTINGS
     SaveINIControllerSettings();
-#else
-    SaveSettings();
-#endif
   }
 }
 
@@ -3692,77 +3688,8 @@ void CMenuManager::LoadSettings() {
 }
 
 void CMenuManager::SaveSettings() {
-#ifndef LOAD_INI_SETTINGS
-  static char RubbishString[48] =
-      "stuffmorestuffevenmorestuff                 etc";
-#ifdef BIND_VEHICLE_FIREWEAPON
-  static int SomeVersion = 4;
-#else
-  static int SomeVersion = 3;
-#endif
-
-  CFileMgr::SetDirMyDocuments();
-
-  int fileHandle = CFileMgr::OpenFile("gta_vc.set", "w+");
-  if (fileHandle) {
-    CFileMgr::Write(fileHandle, (char *)&SomeVersion, sizeof(SomeVersion));
-    ControlsManager.SaveSettings(fileHandle);
-#ifdef IMPROVED_VIDEOMODE
-    CFileMgr::Write(fileHandle, (char *)&m_nPrefsWidth, sizeof(m_nPrefsWidth));
-    CFileMgr::Write(fileHandle, (char *)&m_nPrefsHeight,
-                    sizeof(m_nPrefsHeight));
-    CFileMgr::Write(fileHandle, (char *)&m_nPrefsDepth, sizeof(m_nPrefsDepth));
-    CFileMgr::Write(fileHandle, (char *)&m_nPrefsWindowed,
-                    sizeof(m_nPrefsWindowed));
-    CFileMgr::Write(fileHandle, (char *)&m_nPrefsSubsystem,
-                    sizeof(m_nPrefsSubsystem));
-#else
-    CFileMgr::Write(fileHandle, RubbishString, 20);
-#endif
-    CFileMgr::Write(fileHandle, RubbishString, 20);
-    CFileMgr::Write(fileHandle, RubbishString, 4);
-    CFileMgr::Write(fileHandle, RubbishString, 4);
-    CFileMgr::Write(fileHandle, RubbishString, 1);
-#ifdef LEGACY_MENU_OPTIONS
-    CFileMgr::Write(fileHandle, (char *)&m_PrefsVsyncDisp, 1);
-    CFileMgr::Write(fileHandle, (char *)&CMBlur::BlurOn, 1);
-#else
-    CFileMgr::Write(fileHandle, RubbishString, 1);
-    CFileMgr::Write(fileHandle, RubbishString, 1);
-#endif
-    CFileMgr::Write(fileHandle, (char *)&TheCamera.m_bHeadBob, 1);
-    CFileMgr::Write(fileHandle, (char *)&TheCamera.m_fMouseAccelHorzntl, 4);
-    CFileMgr::Write(fileHandle,
-                    (char *)&MousePointerStateHelper.bInvertVertically, 1);
-    CFileMgr::Write(fileHandle, (char *)&CVehicle::m_bDisableMouseSteering, 1);
-    CFileMgr::Write(fileHandle, (char *)&m_PrefsSfxVolume, 1);
-    CFileMgr::Write(fileHandle, (char *)&m_PrefsMusicVolume, 1);
-    CFileMgr::Write(fileHandle, (char *)&m_PrefsMP3BoostVolume, 1);
-    CFileMgr::Write(fileHandle, (char *)&m_PrefsRadioStation, 1);
-    CFileMgr::Write(fileHandle, (char *)&m_PrefsSpeakers, 1);
-    CFileMgr::Write(fileHandle, (char *)&m_nPrefsAudio3DProviderIndex, 1);
-    CFileMgr::Write(fileHandle, (char *)&m_PrefsDMA, 1);
-    CFileMgr::Write(fileHandle, (char *)&m_PrefsBrightness, 2);
-    CFileMgr::Write(fileHandle, (char *)&m_PrefsLOD, sizeof(m_PrefsLOD));
-    CFileMgr::Write(fileHandle, (char *)&m_PrefsShowSubtitles, 1);
-    CFileMgr::Write(fileHandle, (char *)&m_PrefsUseWideScreen, 1);
-    CFileMgr::Write(fileHandle, (char *)&m_nPrefsVideoMode, 1);
-    CFileMgr::Write(fileHandle, m_PrefsSkinFile, 256);
-    CFileMgr::Write(fileHandle, (char *)&m_ControlMethod, 1);
-    CFileMgr::Write(fileHandle, (char *)&m_PrefsLanguage, 1);
-    CFileMgr::Write(fileHandle, (char *)&m_PrefsShowHud, 1);
-    CFileMgr::Write(fileHandle, (char *)&m_PrefsRadarMode, 1);
-    CFileMgr::Write(fileHandle, (char *)&m_PrefsShowLegends, 1);
-  }
-  m_lastWorking3DAudioProvider = m_nPrefsAudio3DProviderIndex;
-
-  CFileMgr::CloseFile(fileHandle);
-  CFileMgr::SetDir("");
-
-#else
   m_lastWorking3DAudioProvider = m_nPrefsAudio3DProviderIndex;
   SaveINISettings();
-#endif
 }
 
 void CMenuManager::MessageScreen(const char *text, bool blackBg) {
@@ -5696,9 +5623,7 @@ void CMenuManager::ProcessUserInput(uint8 goDown, uint8 goUp,
         TheCamera.m_bUseMouse3rdPerson = false;
 #endif
         SaveSettings();
-#ifdef LOAD_INI_SETTINGS
         SaveINIControllerSettings();
-#endif
       }
       SetHelperText(2);
       break;
@@ -5733,8 +5658,7 @@ void CMenuManager::ProcessUserInput(uint8 goDown, uint8 goUp,
         *(int8 *)option.m_CFO->value = option.m_CFOSelect->lastSavedValue =
             option.m_CFOSelect->displayedValue;
 
-        // Now everything is saved in .ini, and LOAD_INI_SETTINGS is fundamental
-        // for CFO if (option.m_CFOSelect->save)
+        // the choice is written to revc.toml as soon as it is made
         SaveSettings();
 
         if (option.m_CFOSelect->displayedValue != oldValue &&
@@ -5916,8 +5840,7 @@ void CMenuManager::ProcessUserInput(uint8 goDown, uint8 goUp,
           *(int8 *)option.m_CFO->value = option.m_CFOSelect->lastSavedValue =
               option.m_CFOSelect->displayedValue;
 
-          // Now everything is saved in .ini, and LOAD_INI_SETTINGS is
-          // fundamental for CFO if (option.m_CFOSelect->save)
+          // the choice is written to revc.toml as soon as it is made
           SaveSettings();
 
           if (option.m_CFOSelect->displayedValue != oldValue &&
@@ -6379,9 +6302,7 @@ void CMenuManager::SwitchMenuOnAndOff() {
         ThingsToDoBeforeLeavingPage();
 #endif
         SaveSettings();
-#ifdef LOAD_INI_SETTINGS
         SaveINIControllerSettings();
-#endif
         pControlEdit = nil;
         pEditString = nil;
         DisplayComboButtonErrMsg = false;

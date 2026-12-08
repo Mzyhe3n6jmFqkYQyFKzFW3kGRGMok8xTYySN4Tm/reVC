@@ -249,7 +249,6 @@ StreamingBudget(void)
 {
 	const size_t MB = 1024 * 1024;
 
-#ifdef LOAD_INI_SETTINGS
 	{
 		// the file lives in the game root, and the streaming init can run with
 		// the working directory moved into a map folder
@@ -258,7 +257,6 @@ StreamingBudget(void)
 		if(ReadSettingFromFile("revc.toml", "Streaming", "MemoryMB", &mb) && mb >= 128 && mb <= 8192)
 			return mb * MB;
 	}
-#endif
 
 	extern size_t _dwMemAvailPhys;
 	size_t budget = _dwMemAvailPhys / 2;

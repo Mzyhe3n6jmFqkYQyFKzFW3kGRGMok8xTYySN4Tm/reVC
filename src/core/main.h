@@ -56,12 +56,10 @@ void ResetLoadingScreenBar(void);
 void TheModelViewer(void);
 #endif
 
-#ifdef LOAD_INI_SETTINGS
 bool LoadINISettings();
 void SaveINISettings();
 void LoadINIControllerSettings();
 void SaveINIControllerSettings();
-#endif
 
 #ifdef NEW_RENDERER
 extern bool gbNewRenderer;

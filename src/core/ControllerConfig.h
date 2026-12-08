@@ -143,9 +143,7 @@ public:
   float m_lStickSensX, m_lStickSensY, m_rStickSensX, m_rStickSensY;
   float m_lStickDeadzone, m_rStickDeadzone;
 
-#ifdef LOAD_INI_SETTINGS
   static uint32 ms_padButtonsInited;
-#endif
 
   CControllerConfigManager();
 
@@ -153,8 +151,6 @@ public:
 
   int32 GetJoyButtonJustDown();
 
-  void SaveSettings(int32 file);
-  void LoadSettings(int32 file);
 
   void InitDefaultControlConfiguration();
   void

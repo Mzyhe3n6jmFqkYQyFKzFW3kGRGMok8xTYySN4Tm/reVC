@@ -37,8 +37,6 @@ extern bool StillToFadeOut;
 extern uint32 TimeStartedCountingForFade;
 extern uint32 TimeToStayFadedBeforeFadeOut;
 
-const char TopLineEmptyFile[] = "THIS FILE IS NOT VALID YET";
-
 #ifdef MISSION_REPLAY
 
 bool SaveGameForPause(int);

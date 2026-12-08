@@ -381,13 +381,8 @@ wchar *DetectJoystickDraw(bool *disabled, bool userHovering) {
 
 void DetectJoystickGoBack() {
   if (cachedButtonNum != -1) {
-#ifdef LOAD_INI_SETTINGS
     ControlsManager.InitDefaultControlConfigJoyPad(cachedButtonNum);
     SaveINIControllerSettings();
-#else
-    // Otherwise no way to save gSelectedJoystickName or ms_padButtonsInited
-    // anyway :shrug: Why do you even use this config.??
-#endif
     cachedButtonNum = -1;
   }
 }

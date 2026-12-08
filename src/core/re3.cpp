@@ -205,12 +205,11 @@ void CustomFrontendOptionsPopulate(void) {
 }
 #endif
 
-#ifdef LOAD_INI_SETTINGS
 #include "toml.hpp"
 
-// The settings file is TOML, parsed with toml++. A file written before the
-// switch (reVC.ini) is read once by the small INI reader below and written
-// back out as TOML on the next save.
+// The settings file is TOML, parsed with toml++. It is the only settings file
+// this build reads: the retail gta_vc.set and the reVC.ini that replaced it for
+// a while are not looked at.
 #ifdef __APPLE__
 static const char *GetINIFilePath() {
   static char path[PATH_MAX];
@@ -222,7 +221,6 @@ static const char *GetINIFilePath() {
 static const char *kSettingsFile = nil; // filled in by the first call
 #else
 static const char kSettingsFile[] = "revc.toml";
-static const char kLegacySettingsFile[] = "reVC.ini";
 #endif
 
 toml::table cfg;
@@ -246,90 +244,6 @@ static toml::table &Section(const char *cat) {
   return *cfg.get(cat)->as_table();
 }
 
-// Puts a value read from the old INI into the document with the type the text
-// looks like. Keeping everything as a string would still work (the readers
-// convert from text) but it would write a file full of '640' strings.
-static void StoreLegacyValue(toml::table &section, const std::string &key,
-                             const std::string &value) {
-  if (value == "true" || value == "false") {
-    section.insert_or_assign(key, value == "true");
-    return;
-  }
-
-  if (!value.empty()) {
-    size_t i = (value[0] == '-' || value[0] == '+') ? 1 : 0;
-    bool digits = i < value.size();
-    for (; digits && i < value.size(); i++)
-      if (!isdigit((unsigned char)value[i]))
-        digits = false;
-    if (digits) {
-      section.insert_or_assign(key, (int64_t)strtoll(value.c_str(), nil, 10));
-      return;
-    }
-  }
-
-  char *end = nil;
-  double number = strtod(value.c_str(), &end);
-  if (end != nil && *end == '\0' &&
-      value.find_first_of(".eE") != std::string::npos) {
-    section.insert_or_assign(key, number);
-    return;
-  }
-
-  section.insert_or_assign(key, value);
-}
-
-// The old settings file was INI: the same sections and keys, but values were
-// written without quotes, which is not valid TOML. This reads it once so that
-// switching formats does not throw away bindings and window mode.
-#ifndef __APPLE__
-static bool ReadLegacyIni(const char *path) {
-  FILE *f = fopen(path, "r");
-  if (f == nil)
-    return false;
-
-  std::string section;
-  char buf[4096];
-  while (fgets(buf, sizeof(buf), f)) {
-    std::string line = buf;
-    while (!line.empty() &&
-           (line[line.size() - 1] == '\n' || line[line.size() - 1] == '\r'))
-      line.erase(line.size() - 1);
-
-    size_t first = line.find_first_not_of(" \t");
-    if (first == std::string::npos || line[first] == '#' || line[first] == ';')
-      continue;
-    size_t last = line.find_last_not_of(" \t");
-    line = line.substr(first, last - first + 1);
-
-    if (line[0] == '[') {
-      size_t close = line.find(']');
-      if (close == std::string::npos)
-        continue;
-      section = line.substr(1, close - 1);
-      continue;
-    }
-
-    size_t equals = line.find('=');
-    if (equals == std::string::npos)
-      continue;
-    std::string key = line.substr(0, equals);
-    std::string value = line.substr(equals + 1);
-    size_t end = key.find_last_not_of(" \t");
-    key = key.substr(0, end + 1);
-    size_t start = value.find_first_not_of(" \t");
-    value = start == std::string::npos ? "" : value.substr(start);
-    if (key.empty())
-      continue;
-
-    StoreLegacyValue(Section(section.c_str()), key, value);
-  }
-
-  fclose(f);
-  return true;
-}
-#endif
-
 // Reads the settings. Returns false when there is no settings file at all.
 static bool ReadSettings(void) {
   try {
@@ -338,11 +252,7 @@ static bool ReadSettings(void) {
   } catch (const toml::parse_error &error) {
     debug("settings: %s: %s\n", SettingsFile(), error.description().data());
   }
-#ifndef __APPLE__
-  return ReadLegacyIni(kLegacySettingsFile);
-#else
   return false;
-#endif
 }
 
 // One value straight from the file, for systems that start before the settings
@@ -1058,8 +968,6 @@ void SaveINISettings() {
     file << cfg;
   }
 }
-
-#endif
 
 #ifdef DEBUGMENU
 void WeaponCheat1();

@@ -1965,36 +1965,25 @@ int main(int argc, char *argv[]) {
   {
     CFileMgr::SetDirMyDocuments();
 
-#ifdef LOAD_INI_SETTINGS
     // At this point InitDefaultControlConfigJoyPad must have set all bindings
     // to default and ms_padButtonsInited to number of detected buttons. We will
     // load stored bindings below, but let's cache ms_padButtonsInited before
-    // LoadINIControllerSettings and LoadSettings clears it, so we can add new
-    // joy bindings **on top of** stored bindings.
+    // LoadINIControllerSettings clears it, so we can add new joy bindings
+    // **on top of** stored bindings.
     int connectedPadButtons = ControlsManager.ms_padButtonsInited;
-#endif
-
-    int32 gta3set = CFileMgr::OpenFile("gta_vc.set", "r");
-
-    if (gta3set) {
-      ControlsManager.LoadSettings(gta3set);
-      CFileMgr::CloseFile(gta3set);
-    }
 
     CFileMgr::SetDir("");
 
-#ifdef LOAD_INI_SETTINGS
     LoadINIControllerSettings();
     if (connectedPadButtons != 0)
       ControlsManager.InitDefaultControlConfigJoyPad(
           connectedPadButtons); // add (connected-saved) amount of new button
                                 // assignments on top of ours
 
-    // these have 2 purposes: creating .ini at the start, and adding newly
-    // introduced settings to old .ini at the start
+    // these have 2 purposes: creating the file at the start, and adding newly
+    // introduced settings to an old file at the start
     SaveINISettings();
     SaveINIControllerSettings();
-#endif
   }
 
 #ifdef _WIN32
@@ -2542,13 +2531,11 @@ void joysChangeCB(int jid, int event) {
 #ifdef DETECT_JOYSTICK_MENU
       strcpy(gSelectedJoystickName, glfwGetJoystickName(jid));
 #endif
-      // This is behind LOAD_INI_SETTINGS, because otherwise the Init call below
-      // will destroy/overwrite your bindings.
-#ifdef LOAD_INI_SETTINGS
+      // the bindings that are not in the settings file yet are added on top
+      // of the ones that are
       int count;
       glfwGetJoystickButtons(PSGLOBAL(joy1id), &count);
       ControlsManager.InitDefaultControlConfigJoyPad(count);
-#endif
     } else if (PSGLOBAL(joy2id) == -1)
       PSGLOBAL(joy2id) = jid;
 
