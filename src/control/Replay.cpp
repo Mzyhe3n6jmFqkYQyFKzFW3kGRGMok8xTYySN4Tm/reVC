@@ -1802,8 +1802,20 @@ void CReplay::MarkEverythingAsNew(void) {
   }
 }
 
+void _psCreateFolder(const char *path);
+
+// A recording is a game file like a save, so it lives with the saves: a
+// replay.rep next to the vsav files. The folder is the one the save module
+// writes, and it is made here too because a replay can be saved before the
+// first game save.
+static void SetDirSaves(void) {
+  CFileMgr::SetDir("");
+  _psCreateFolder("saves");
+  CFileMgr::SetDir("saves");
+}
+
 void CReplay::SaveReplayToHD(void) {
-  CFileMgr::SetDirMyDocuments();
+  SetDirSaves();
   int fw = CFileMgr::OpenFileForWriting("replay.rep");
 #ifdef FIX_REPLAY_BUGS
   if (fw == 0) {
@@ -1835,7 +1847,7 @@ void CReplay::SaveReplayToHD(void) {
 }
 
 void CReplay::PlayReplayFromHD(void) {
-  CFileMgr::SetDirMyDocuments();
+  SetDirSaves();
   int fr = CFileMgr::OpenFile("replay.rep", "rb");
   if (fr == 0) {
     printf("Couldn't open replay.rep for reading");

@@ -194,6 +194,9 @@ template <typename T, typename U = T> class CPool {
   // Rebuilds the page counters from the flags, after something replaced them.
   void RecomputePages(void) {
     m_freePages = 0;
+    // the used counter comes from the same flags, so a snapshot that was put
+    // back cannot leave it counting a different pool than the one it restored
+    int32 usedTotal = 0;
     for (int32 p = 0; p < m_numPages; p++) {
       int32 used = 0;
       int32 first = p * m_entriesPerPage;
@@ -203,11 +206,13 @@ template <typename T, typename U = T> class CPool {
       for (int32 i = first; i < last; i++)
         if (!GetIsFree(i))
           used++;
+      usedTotal += used;
       m_pageFree[p] = (uint16)((last - first) - used);
       if (p >= FirstPageAboveBase() && m_pageCommitted[p] &&
           m_pageFree[p] >= m_entriesPerPage)
         m_freePages++;
     }
+    m_used = usedTotal;
   }
 
   // Commit [from, to) so the extra slots can be used. Memory is reserved up
@@ -598,12 +603,54 @@ public:
     entries = nil;
   }
   uint32 GetMaxEntrySize() const { return sizeof(U); }
+  // The pages a pool hands back to the system are not readable or writable
+  // any more, and a snapshot taken by the replay spans them: copy a page only
+  // where it is committed. A page that is not is entirely free, so the flags
+  // that come back with the snapshot say free for it as well.
+  void CopyCommittedPages(U *to, const U *from, int32 count) {
+    if (m_entriesPerPage <= 0 || m_numPages <= 0) {
+      memcpy(to, from, sizeof(U) * count);
+      return;
+    }
+    for (int32 p = 0; p < m_numPages && p * m_entriesPerPage < count; p++) {
+      if (!m_pageCommitted[p])
+        continue;
+      int32 first = p * m_entriesPerPage;
+      int32 end = first + m_entriesPerPage;
+      if (end > count)
+        end = count;
+      memcpy(to + first, from + first, sizeof(U) * (end - first));
+    }
+  }
   void CopyBack(uint8 *&flags, U *&entries) {
     // the pool may have grown since the snapshot was taken, so only copy
     // what was stored and leave newer slots as they are
     int32 n = m_storedSize > 0 && m_storedSize < m_size ? m_storedSize : m_size;
     memcpy(m_flags, flags, sizeof(uint8) * n);
-    memcpy(m_entries, entries, sizeof(U) * n);
+    // a page the snapshot has used slots on may have been given back since
+    // it was taken (the replay empties the pools while it plays), so commit it
+    // again before its entries go back
+    if (m_entriesPerPage > 0 && m_numPages > 0) {
+      for (int32 p = 0; p < m_numPages && p * m_entriesPerPage < n; p++) {
+        if (m_pageCommitted[p])
+          continue;
+        int32 first = p * m_entriesPerPage;
+        int32 end = first + m_entriesPerPage;
+        if (end > n)
+          end = n;
+        bool used = false;
+        for (int32 i = first; i < end && !used; i++)
+          used = !GetIsFree(i);
+        if (!used)
+          continue;
+        int32 left = m_size - first;
+        int32 count = m_entriesPerPage < left ? m_entriesPerPage : left;
+        if (PoolCommit(m_entries, (size_t)first * sizeof(U),
+                       (size_t)count * sizeof(U)))
+          m_pageCommitted[p] = 1;
+      }
+    }
+    CopyCommittedPages(m_entries, entries, n);
     debug("Size copied:%d (%d of %d)\n", sizeof(U) * n, n, m_size);
     RecomputePages();
     m_allocPtr = 0;
@@ -616,7 +663,7 @@ public:
     flags = (uint8 *)new uint8[sizeof(uint8) * m_size];
     entries = (U *)new uint8[sizeof(U) * m_size];
     memcpy(flags, m_flags, sizeof(uint8) * m_size);
-    memcpy(entries, m_entries, sizeof(U) * m_size);
+    CopyCommittedPages(entries, m_entries, m_size);
     debug("Stored:%d (/%d)\n", GetNoOfUsedSpaces(),
           m_size); /* Assumed inlining */
   }
