@@ -3,6 +3,7 @@
 #include "CivilianPed.h"
 #include "CopPed.h"
 #include "EmergencyPed.h"
+#include "LuaModels.h"
 #include "ModelIndices.h"
 #include "ModelInfo.h"
 #include "ModelRegistry.h"
@@ -24,7 +25,7 @@ extern "C" {
 // Peds: creating a character by hand, and the state a mission sets on one, as
 // Lua.
 //
-//   local handle = Peds.create(pedType, model, x, y, z, heading?, health?)
+//   local handle = Peds.create(pedType, modelName, x, y, z, heading?, health?)
 //   Peds.remove(handle)
 //   Peds.release(handle)              -- no longer the script's
 //   if Peds.isDead(handle) then ... end
@@ -32,10 +33,12 @@ extern "C" {
 //   local list = Peds.list()
 //
 // The ped type decides the class (a cop, an emergency worker, a civilian), and
-// the model is the script's own id. The opcode has a few special cases where a
-// model means a particular kind of cop or worker; they are here as they were
-// there, because the classes depend on them. The heading and the health are
-// for a load, which puts a character back the way it was.
+// the model is its name: a converted script's model number is turned into a
+// name by scripts/core/cmd.lua before it gets here (LuaModelSlot). The opcode
+// has a few special cases where a model means a particular kind of cop or
+// worker; they are here as they were there, because the classes depend on them.
+// The heading and the health are for a load, which puts a character back the way
+// it was.
 //
 // The state calls are the opcode bodies: a handle that no longer names a
 // character is an error everywhere except isDead, which answers true (the one
@@ -48,10 +51,10 @@ extern "C" {
 
 static int l_peds_create(lua_State *L) {
   int32 pedType = (int32)luaL_checkinteger(L, 1);
-  int32 scriptModel = (int32)luaL_checkinteger(L, 2);
-  int32 model = CModelRegistry::ForScript(scriptModel);
+  int32 model = LuaModelSlot(L, 2, "peds.create");
   if (CModelInfo::GetModelInfo(model) == nil)
-    return luaL_error(L, "Peds.create: %d is not a model", scriptModel);
+    return luaL_error(L, "Peds.create: no model is called %s",
+                      lua_tostring(L, 2));
   int32 mi = model;
 
   if (mi == MI_COP && pedType == PEDTYPE_COP)
@@ -69,7 +72,8 @@ static int l_peds_create(lua_State *L) {
                                       STREAMFLAGS_SCRIPTOWNED);
   CStreaming::LoadAllRequestedModels(false);
   if (!CStreaming::HasModelLoaded(model))
-    return luaL_error(L, "Peds.create: model %d did not load", scriptModel);
+    return luaL_error(L, "Peds.create: model %s did not load",
+                      lua_tostring(L, 2));
 
   CPed *ped;
   if (pedType == PEDTYPE_COP)

@@ -41,6 +41,7 @@
 #include "Wanted.h"
 
 #include "LuaCmdExports.h"
+#include "LuaModels.h"
 
 extern "C" {
 #include "lua.h"
@@ -51,10 +52,10 @@ extern "C" {
 // modules. Each one is added with AddCmdExport; the opcode switch they were
 // cases of is gone.
 //
-// The arguments arrive in the order OpcodeTable.inc gives them: an int is
-// luaL_checkinteger, a float luaL_checknumber, and a text key is a string the
-// body looks up through CTheScripts::SetTextKey. The result is
-// returned instead of being left in a variable, and a question answers its
+// The arguments arrive in the order the command dictionary in utils/opcodes
+// gives them: an int is luaL_checkinteger, a float luaL_checknumber, and a text
+// key is a string the body looks up through CTheScripts::SetTextKey. The result
+// is returned instead of being left in a variable, and a question answers its
 // boolean.
 
 static int32
@@ -908,20 +909,22 @@ l_player_resetnumofmodelskilled(lua_State *L)
 }
 
 // GET_NUM_OF_MODELS_KILLED_BY_PLAYER: how many of that model the player killed.
+// The tally is kept per slot, so the name is resolved the way every other model
+// argument is.
 static int
 l_player_getnumofmodelskilled(lua_State *L)
 {
-	lua_pushinteger(L, CDarkel::QueryModelsKilledByPlayer(IntArg(L, 1)));
+	lua_pushinteger(L, CDarkel::QueryModelsKilledByPlayer(LuaModelSlot(L, 1, "player.getNumOfModelsKilled")));
 	return 1;
 }
 
 // CREATE_OBJECT_NO_OFFSET: an object at exactly the coordinate, without the
-// centre-of-mass offset the ordinary create adds.
+// centre-of-mass offset the ordinary create adds. The model is its name; the
+// script's number is translated by scripts/core/cmd.lua.
 static int
 l_objects_createnooffset(lua_State *L)
 {
-	int32 model = IntArg(L, 1);
-	int mi = model >= 0 ? CModelRegistry::ForScript(model) : CTheScripts::UsedObjectArray[-model].index;
+	int mi = LuaModelSlot(L, 1, "objects.createNoOffset");
 	CObject *pObj = new CObject(mi, false);
 	pObj->ObjectCreatedBy = MISSION_OBJECT;
 	CVector pos = GroundVectorArg(L, 2);
@@ -1505,12 +1508,13 @@ l_pickups_setcollectable1total(lua_State *L)
 	return 0;
 }
 
-// IS_CHAR_MODEL: the character is that model.
+// IS_CHAR_MODEL: whether the character's model is that model. The model is its
+// name, so a script's number goes through the same translation the creates use.
 static int
 l_peds_ismodel(lua_State *L)
 {
 	CPed *pPed = PedAt(L, 1);
-	lua_pushboolean(L, IntArg(L, 2) == pPed->GetModelIndex());
+	lua_pushboolean(L, LuaModelSlot(L, 2, "peds.isModel") == pPed->GetModelIndex());
 	return 1;
 }
 

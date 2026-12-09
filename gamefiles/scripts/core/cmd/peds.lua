@@ -4,6 +4,7 @@
 -- core/cmd/builtin.lua and is loaded after it.
 
 local common = require("core.cmd.common")
+local modelArg = require("core.cmd.model")
 local degrees, within2d, within3d, charPosition, carOf = common.degrees, common.within2d, common.within3d, common.charPosition, common.carOf
 local charPoint2d, charPoint3d, charChar2d, charChar3d, inArea2D = common.charPoint2d, common.charPoint3d, common.charChar2d, common.charChar3d, common.inArea2D
 local inArea3D, pedPosition = common.inArea3D, common.pedPosition
@@ -81,20 +82,12 @@ function cmd.DELETE_CHAR(handle)
     missions.untrack(handle, "ped")
 end
 
--- CREATE_CHAR stays on the generated table for now. peds.create is written
--- (src/script/LuaPeds.cpp) but every test crashed: the script model id goes
--- through CModelRegistry::ForScript, which expects the id the .scm used, and
--- with mods moving models a value that is already a slot does not survive it.
--- It needs a converted mission (which passes script ids) to verify.
---
--- What it does need here is its model in memory: the ped is built with the
--- model (its clump and animation frames), so an unloaded one built a ped with
--- nothing to animate. The cop types pick their model from the one the script
--- named, so the request is right for them too.
+-- CREATE_CHAR: peds.create, which is where the create belongs now. It requests
+-- and loads the model itself, because the ped is built with it (its clump and
+-- animation frames), and it takes the model's name - modelArg is what turns the
+-- converted script's number into one.
 function cmd.CREATE_CHAR(pedType, model, x, y, z)
-    streaming.request(model)
-    streaming.loadAll()
-    return peds.createChar(pedType, model, x, y, z)
+    return peds.create(pedType, modelArg.arg("CREATE_CHAR", model), x, y, z)
 end
 
 -- 163 IS_CHAR_IN_AREA_2D: the box, and the character's own body or the car it
@@ -128,13 +121,15 @@ function cmd.IS_CHAR_IN_CAR(handle, vehicle)
 end
 
 -- 221 IS_CHAR_IN_MODEL: the model of the car the character is sitting in. The
--- model is compared as the script gives it, which is what the opcode did.
+-- script names its model by the number the .scm used, and the car answers with
+-- the slot it lives in now, so the number is resolved before the two are
+-- compared.
 function cmd.IS_CHAR_IN_MODEL(handle, model)
     local ped = game.ped(handle)
     if not ped:isInVehicle() then
         return false
     end
-    return ped:getVehicle():model() == model
+    return ped:getVehicle():model() == modelArg.slot(model)
 end
 
 -- 223 IS_CHAR_IN_ANY_CAR

@@ -13,6 +13,7 @@
 #include "Garages.h"
 #include "General.h"
 #include "LuaCmdExports.h"
+#include "LuaModels.h"
 #include "LuaVM.h"
 #include "Messages.h"
 #include "ModelIndices.h"
@@ -53,12 +54,12 @@ extern "C" {
 // vehicles.createGenerator, peds.setObjWaitOnFoot, and so on. The opcode switch
 // is gone; a command with no method here is one the port does not reach.
 //
-// Arguments are read in the opcode table's order and type (OpcodeTable.inc:
-// OP_INT is an integer, OP_FLOAT a number, OP_STRING a text key), and results
-// are pushed in the order the command produced them, with the condition after
-// them when the command asks a question. The result slot the byte code spelled
-// as the first argument of the next command is not used here: the value is the
-// answer.
+// Arguments are read in the command dictionary's order and type (the table in
+// utils/opcodes: OP_INT is an integer, OP_FLOAT a number, OP_STRING a text key),
+// and results are pushed in the order the command produced them, with the
+// condition after them when the command asks a question. The result slot the
+// byte code spelled as the first argument of the next command is not used here:
+// the value is the answer.
 //
 // A handle that no longer names anything is a Lua error, which is what the
 // body's script_assert said; the bodies that answered a gone handle instead
@@ -643,7 +644,10 @@ l_vehicles_iscrushed(lua_State *L)
 // way the command would need.
 
 // 331 CREATE_CAR_GENERATOR: the generator put down, its index answered. A z
-// above the map floor is lifted by the same 0.015 the body added.
+// above the map floor is lifted by the same 0.015 the body added. The model is
+// its name (scripts/core/cmd.lua translates the converted script's number), and
+// no name at all is the byte code's -1: a generator that makes any car the zone
+// calls for.
 static int
 l_vehicles_creategenerator(lua_State *L)
 {
@@ -652,12 +656,12 @@ l_vehicles_creategenerator(lua_State *L)
 	if(pos.z > MAP_Z_LOW_LIMIT)
 		pos.z += 0.015f;
 	float angle = (float)luaL_checknumber(L, 4);
-	int32 model = (int32)luaL_checkinteger(L, 5);
+	int32 model = lua_isnoneornil(L, 5) ? -1 : LuaModelSlot(L, 5, "vehicles.createGenerator");
 	int32 p[7];
 	for(int i = 0; i < 7; i++)
 		p[i] = (int32)luaL_checkinteger(L, 6 + i);
 	int32 generator = CTheCarGenerators::CreateCarGenerator(pos.x, pos.y, pos.z, angle,
-		CModelRegistry::ForScript(model), (int16)p[0], (int16)p[1], (uint8)p[2],
+		model, (int16)p[0], (int16)p[1], (uint8)p[2],
 		(uint8)p[3], (uint8)p[4], (uint16)p[5], (uint16)p[6]);
 	lua_pushinteger(L, generator);
 	return 1;
@@ -2090,14 +2094,15 @@ l_objects_dontremove(lua_State *L)
 }
 
 // 456 CREATE_CHAR_AS_PASSENGER: the seat of an existing car, filled the way the
-// body did it. The ped type decides the class, the model has the same special
+// body did it. The ped type decides the class, the model is its name
+// (scripts/core/cmd.lua translates the script's number) with the same special
 // cases as CREATE_CHAR, and a seat below zero takes the first one free.
 static int
 l_peds_createaspassenger(lua_State *L)
 {
 	CVehicle *vehicle = VehicleAt(L, 1);
 	int32 pedType = (int32)luaL_checkinteger(L, 2);
-	int32 model = CModelRegistry::ForScript((int32)luaL_checkinteger(L, 3));
+	int32 model = LuaModelSlot(L, 3, "peds.createAsPassenger");
 	int32 seat = (int32)luaL_checkinteger(L, 4);
 
 	int32 mi = model;

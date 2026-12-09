@@ -37,6 +37,10 @@ public:
   static void Unload(void);
   static bool Reload(const char *name);
   static void ReloadAll(void);
+  // After a Lua panic (LuaVM.cpp): the state is unusable, and the thread and
+  // hook lists lived in it, so it is closed before anything is called on it and
+  // the scripts are started again from the files.
+  static void Recover(void);
 
   // Reloads one mod's scripts and leaves the game and the other mods alone:
   // its threads stop, its hooks and its modules go, and its entries run

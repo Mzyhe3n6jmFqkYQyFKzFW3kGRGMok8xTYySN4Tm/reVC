@@ -4,6 +4,7 @@
 
 #include "FileMgr.h"
 #include "LuaVM.h"
+#include "ScriptManager.h"
 #include "ScriptThreads.h"
 #include "Timer.h"
 
@@ -121,11 +122,34 @@ bool CScriptThreads::StartFunction(const char *name, int32 reference,
   return true;
 }
 
-void CScriptThreads::Process(void) {
+// The scheduler's step, inside the frame's panic guard.
+static bool StepScheduler(void *) {
   lua_State *L = CLuaVM::State();
   if (L == nil)
+    return true;
+  return CallScheduler(L, "step", 0, 0);
+}
+
+void CScriptThreads::Process(void) {
+  if (CLuaVM::State() == nil)
     return;
-  CallScheduler(L, "step", 0, 0);
+
+  // A panic does not abort the process; it comes back here (LuaVM.cpp). The
+  // state cannot be trusted after an error that no pcall caught, so the script
+  // system is rebuilt from the files instead of left half dead. The story that
+  // was running is not restarted: its state went with the scripts, and the next
+  // load or new game starts it, which is at least a world that agrees with
+  // itself.
+  if (CLuaVM::Broken()) {
+    debug("scripts: the Lua state was lost to a panic, reloading\n");
+    CScriptManager::Recover();
+    return;
+  }
+
+  if (!CLuaVM::Guard(StepScheduler, nil) && CLuaVM::Broken()) {
+    debug("scripts: the Lua state was lost to a panic, reloading\n");
+    CScriptManager::Recover();
+  }
 }
 
 void CScriptThreads::Stop(const char *name) {

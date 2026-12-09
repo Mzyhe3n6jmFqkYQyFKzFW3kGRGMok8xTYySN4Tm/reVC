@@ -391,8 +391,12 @@ end, function(data)
     restored.vehicle = {}
     removeListed(vehicles)
     for _, entry in ipairs(data.list or {}) do
-        local ok, handle = pcall(vehicles.create, entry.model, entry.x, entry.y, entry.z,
-                                  entry.heading, entry.health)
+        -- The list writes the slot a car had, and the create takes a name:
+        -- models.nameOf is the slot -> name lookup, and a record written with a
+        -- name already (a save from after the move to names) comes back as it
+        -- is.
+        local ok, handle = pcall(vehicles.create, models.nameOf(entry.model), entry.x,
+                                  entry.y, entry.z, entry.heading, entry.health)
         if ok and handle ~= nil and handle >= 0 then
             restored.vehicle[entry.handle] = handle
         else
@@ -407,8 +411,8 @@ end, function(data)
     restored.ped = {}
     removeListed(peds)
     for _, entry in ipairs(data.list or {}) do
-        local ok, handle = pcall(peds.create, entry.pedType, entry.model, entry.x, entry.y,
-                                  entry.z, entry.heading, entry.health)
+        local ok, handle = pcall(peds.create, entry.pedType, models.nameOf(entry.model),
+                                 entry.x, entry.y, entry.z, entry.heading, entry.health)
         if ok and handle ~= nil and handle >= 0 then
             restored.ped[entry.handle] = handle
         else
@@ -423,8 +427,8 @@ end, function(data)
     restored.object = {}
     removeListed(objects)
     for _, entry in ipairs(data.list or {}) do
-        local ok, handle = pcall(objects.create, entry.model, entry.x, entry.y, entry.z,
-                                  entry.heading)
+        local ok, handle = pcall(objects.create, models.nameOf(entry.model), entry.x,
+                                 entry.y, entry.z, entry.heading)
         if ok and handle ~= nil and handle >= 0 then
             restored.object[entry.handle] = handle
         else

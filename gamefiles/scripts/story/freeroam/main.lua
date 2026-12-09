@@ -1,5 +1,6 @@
 -- Free roam: the world of main.scm's freeroam_miami.scm
--- (data/freeroam_miami.scm), as the story entry of the Free roam campaign.
+-- (utils/scm/freeroam_miami.scm, the converter's input), as the story entry of
+-- the Free roam campaign.
 --
 -- It runs once when the campaign starts and is two blocks of world setup in
 -- the SCM's order: the main block's player, doors, pickups, phones, properties,
@@ -49,11 +50,17 @@ local function spriteBlip(x, y, z, icon, contact)
     return blip
 end
 
+-- The models below are the SCM's ids, and the engine's methods take a name, so
+-- every create runs its argument through this (core/cmd/model.lua is the one
+-- translation the converted opcodes use too).
+local modelArg = require("core.cmd.model")
+
 -- An object the SCM keeps for the whole game, with the optional settings that
 -- follow its create: a heading, a turn, an interior, collision and dynamic.
 local function placeObject(model, x, y, z, heading, turnTarget, turnBy,
     interior, collision, dynamic)
-    local object = objects.createNoOffset(model, x, y, z)
+    local object = objects.createNoOffset(modelArg.arg("CREATE_OBJECT_NO_OFFSET",
+        model), x, y, z)
     if heading ~= nil then objects.setHeading(object, heading) end
     if turnTarget ~= nil then
         objects.rotate(object, turnTarget, turnBy or turnTarget, 0)
@@ -81,7 +88,8 @@ end
 local function putGenerators(list)
     for _, g in ipairs(list) do
         local generator = vehicles.createGenerator(g[2], g[3], g[4], g[5],
-            g[1], g[6], g[7], g[8], g[9], g[10], g[11], g[12])
+            modelArg.arg("CREATE_CAR_GENERATOR", g[1]), g[6], g[7], g[8], g[9],
+            g[10], g[11], g[12])
         vehicles.switchGenerator(generator, g[13])
     end
 end
@@ -884,7 +892,8 @@ local INITIAL_PICKUPS = {
     { MODEL.ADRENALINE, 1, -839.0, 740.6, 11.3 },
 }
 for _, pickup in ipairs(INITIAL_PICKUPS) do
-    pickups.create(pickup[1], pickup[2], pickup[3], pickup[4], pickup[5])
+    pickups.create(modelArg.arg("CREATE_PICKUP", pickup[1]), pickup[2],
+        pickup[3], pickup[4], pickup[5])
 end
 
 -- lines 2373-2472: the 100 hidden packages, each at its place.
@@ -1035,7 +1044,8 @@ local BRIBES = {
     { MODEL.BRIBE, 15, -906.3, -834.0, 15.7 },
 }
 for _, bribe in ipairs(BRIBES) do
-    pickups.create(bribe[1], bribe[2], bribe[3], bribe[4], bribe[5])
+    pickups.create(modelArg.arg("CREATE_PICKUP", bribe[1]), bribe[2], bribe[3],
+        bribe[4], bribe[5])
 end
 
 -- lines 101-116: eight more car generators, same row as above.
@@ -1076,7 +1086,7 @@ for _, phone in ipairs(PHONES) do
     script.grabPhone(phone[1], phone[2])
 end
 
-scm.setFlagSlot(87)                          -- declare_mission_flag $87
+vars.setFlagSlot(87)                         -- declare_mission_flag $87
 
 -- lines 245-276: the sixteen contact blips. Each is made and removed at once,
 -- exactly as the SCM's two lines do. x, y, z, icon.
@@ -1110,7 +1120,8 @@ local INFO_PICKUPS = {
     { MODEL.INFO, 3, 398.8, -469.7, 11.7 },
 }
 for _, pickup in ipairs(INFO_PICKUPS) do
-    pickups.create(pickup[1], pickup[2], pickup[3], pickup[4], pickup[5])
+    pickups.create(modelArg.arg("CREATE_PICKUP", pickup[1]), pickup[2],
+        pickup[3], pickup[4], pickup[5])
 end
 
 -- lines 311-318: the eight locked property pickups (key, x, y, z).
@@ -1223,7 +1234,8 @@ end
 clock.releaseWeather()                       -- release_weather
 streaming.request(145)                       -- request_model 145
 streaming.loadAllModelsNow()                 -- load_all_models_now
-local startCar = vehicles.create(145, 72.0, -871.0625, 10.0625)
+local startCar = vehicles.create(modelArg.arg("CREATE_CAR", 145), 72.0,
+    -871.0625, 10.0625)
 
 -- The SCM's main thread ends its setup here. Lines 424-448 are its
 -- :Noname_1_4716 loop: wait a second, read the progress percentage, and once

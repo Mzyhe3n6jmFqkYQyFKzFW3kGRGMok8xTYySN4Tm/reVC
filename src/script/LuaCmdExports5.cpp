@@ -63,10 +63,10 @@ extern "C" {
 // peds.getWeaponInSlot, vehicles.setForwardSpeed, and so on. The opcode switch
 // is gone; a command with no method here is one the port does not reach.
 //
-// Arguments are read in the opcode table's order and type (OpcodeTable.inc:
-// OP_INT is an integer, OP_FLOAT a number, OP_STRING a text key), and results
-// are pushed in the order the command produced them, with the condition after
-// them when the command asks a question.
+// Arguments are read in the command dictionary's order and type (the table in
+// utils/opcodes: OP_INT is an integer, OP_FLOAT a number, OP_STRING a text key),
+// and results are pushed in the order the command produced them, with the
+// condition after them when the command asks a question.
 //
 // A handle that no longer names anything is a Lua error, which is what the
 // body's script_assert said. The four bodies that answered a gone handle

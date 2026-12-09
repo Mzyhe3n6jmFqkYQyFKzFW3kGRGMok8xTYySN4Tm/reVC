@@ -67,7 +67,7 @@
 -- playback.fade) is a plain call and the next statement happens after it.
 
 local missions = require("core.missions")
-local scm = require("core.scm")
+local vars = require("core.vars")
 local save = require("core.save")
 
 local mission = {}
@@ -269,8 +269,8 @@ function mission.run(def)
     }, ctx)
 
     current = ctx
-    scm.setFlagSlot(mission.flagSlot)
-    scm.setInt(mission.flagSlot, 1)
+    vars.setFlagSlot(mission.flagSlot)
+    vars.setInt(mission.flagSlot, 1)
     -- the mission id is in missions.running() while its thread runs, which is
     -- only the thread's own answer; the save's story section says it for
     -- everyone else, so a save made during a mission names the mission
@@ -337,7 +337,7 @@ function mission.run(def)
     save.story.phase = "free"
     game.emit("missionEnd")
     ctx:clearBlip()
-    scm.setInt(mission.flagSlot, 0)
+    vars.setInt(mission.flagSlot, 0)
     current = nil
     -- MISSION_HAS_FINISHED: the mission's entities are released, then the
     -- engine's own teardown, which is what the command did

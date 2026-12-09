@@ -1,5 +1,10 @@
 1459 opcode bodies, 71 classes, 350 methods, 1277 class calls
 
+This is the analysis of the opcode switch as it was: utils/opcode_api.py reads the
+`case COMMAND_x:` bodies in src/control/Script*.cpp, and there are none left
+(each body is a module method now), so the numbers here are the record of what
+the byte code called, not a picture of the tree.
+
 CPools  (4 methods, 443 calls)
     GetPedPool                         211 opcodes
     GetVehiclePool                     166 opcodes
@@ -261,9 +266,6 @@ CPacManPickups  (9 methods, 9 calls)
     ResetPowerPillsCarriedByPlayer       1 opcodes
     ResetPowerPillsEatenInRace           1 opcodes
     GenerateOnePMPickUp                  1 opcodes
-
-CModelRegistry  (1 methods, 8 calls)
-    ForScript                            8 opcodes
 
 CTxdStore  (7 methods, 8 calls)
     FindTxdSlot                          2 opcodes

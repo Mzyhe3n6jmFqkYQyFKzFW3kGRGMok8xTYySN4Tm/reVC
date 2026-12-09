@@ -12,6 +12,7 @@
 #include "General.h"
 #include "HandlingMgr.h"
 #include "LuaCmdExports.h"
+#include "LuaModels.h"
 #include "Messages.h"
 #include "ModelIndices.h"
 #include "ModelRegistry.h"
@@ -39,11 +40,11 @@ extern "C" {
 // modules. Each one is added with AddCmdExport; the opcode switch they were
 // cases of is gone.
 //
-// The argument order and the returned values are the opcode table's
-// (OpcodeTable.inc): an OP_FLOAT argument is a number, a text key is a string,
-// and the results come back with the call, a condition last. The result slot
-// the byte code spelled as the first argument of the next command is not used
-// here: the value is the answer.
+// The argument order and the returned values are the opcode table's (the
+// command dictionary in utils/opcodes, which the converter reads): an OP_FLOAT
+// argument is a number, a text key is a string, and the results come back with
+// the call, a condition last. The result slot the byte code spelled as the first
+// argument of the next command is not used here: the value is the answer.
 
 // --------------------------------------------------------------------- handles
 
@@ -437,11 +438,12 @@ static int l_player_hascharspotted(lua_State *L) {
 
 // 154 CREATE_CHAR: the ped type decides the class, the model keeps the special
 // cases a cop, an emergency worker and the mission models need, and the
-// character is put one unit above the ground. The model is already requested
-// and loaded by the caller (core/cmd.lua does it before this call).
+// character is put one unit above the ground. The model is its name: the
+// compatibility layer (scripts/core/cmd.lua) turns a converted script's number
+// into one, and the model is requested there before this is called.
 static int l_peds_createchar(lua_State *L) {
   int32 pedType = (int32)luaL_checkinteger(L, 1);
-  int32 model = CModelRegistry::ForScript((int32)luaL_checkinteger(L, 2));
+  int32 model = LuaModelSlot(L, 2, "peds.createChar");
   CVector pos((float)luaL_checknumber(L, 3), (float)luaL_checknumber(L, 4),
               (float)luaL_checknumber(L, 5));
 
@@ -791,12 +793,13 @@ static int l_peds_isobjectivepassed(lua_State *L) {
 }
 
 // 297 CREATE_CHAR_INSIDE_CAR: the driver's seat, filled the way the body did
-// it. The ped type decides the class, the model has the same special cases as
-// CREATE_CHAR, and the car is left with the character's anims and a driver.
+// it. The ped type decides the class, the model is its name (translated by
+// scripts/core/cmd.lua) with the same special cases as CREATE_CHAR, and the car
+// is left with the character's anims and a driver.
 static int l_peds_createinsidecar(lua_State *L) {
   int32 vehicleHandle = (int32)luaL_checkinteger(L, 1);
   int32 pedType = (int32)luaL_checkinteger(L, 2);
-  int32 model = CModelRegistry::ForScript((int32)luaL_checkinteger(L, 3));
+  int32 model = LuaModelSlot(L, 3, "peds.createInsideCar");
   CVehicle *pVehicle = VehicleAt(L, 1);
 
   int32 mi = model;

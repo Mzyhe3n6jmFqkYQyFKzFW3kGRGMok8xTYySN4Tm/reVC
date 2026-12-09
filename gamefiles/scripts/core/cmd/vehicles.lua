@@ -4,6 +4,7 @@
 -- core/cmd/builtin.lua and is loaded after it.
 
 local common = require("core.cmd.common")
+local modelArg = require("core.cmd.model")
 local degrees, within2d, within3d = common.degrees, common.within2d, common.within3d
 local vehiclechecks = require("core.vehiclechecks")
 
@@ -42,9 +43,11 @@ function cmd.SET_CAR_HEALTH(handle, health)
 end
 
 -- vehicles: create is the opcode's own setup (abandoned, locked, autopilot
--- cleared), and it returns the handle the byte code would have stored.
+-- cleared), and it returns the handle the byte code would have stored. The
+-- model is a name by the time it gets there: modelArg is the translation of the
+-- number the converted script passes.
 function cmd.CREATE_CAR(model, x, y, z)
-    return vehicles.create(model, x, y, z)
+    return vehicles.create(modelArg.arg("CREATE_CAR", model), x, y, z)
 end
 
 function cmd.DELETE_CAR(handle)
@@ -94,12 +97,13 @@ function cmd.IS_CAR_IN_AREA_3D(handle, x1, y1, z1, x2, y2, z2, debug)
     return within3d(p.x, p.y, p.z, x1, y1, z1, x2, y2, z2)
 end
 
--- 312 IS_CAR_MODEL: the car's model index against the id the script named. The
--- command does not convert the id (CREATE_CAR does), so neither does this.
+-- 312 IS_CAR_MODEL: the car's model against the model the script named. The car
+-- answers with the slot it lives in now, so the script's number is resolved
+-- first (modelArg.slot) and the two are compared as slots.
 function cmd.IS_CAR_MODEL(handle, model)
     local car = game.vehicle(handle)
     if car == nil then return false end
-    return car:model() == model
+    return car:model() == modelArg.slot(model)
 end
 
 -- 390 IS_CAR_HEALTH_GREATER: the same question about a car.

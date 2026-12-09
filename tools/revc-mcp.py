@@ -76,7 +76,7 @@ TOOLS = [
     },
     {
         "name": "freemode",
-        "description": "Start in free play: loads data/freeroam_miami.scm instead of main.scm, like holding R on the start menu, so there is no intro to sit through.",
+        "description": "Start in free play: runs the Free roam campaign (the converted freeroam_miami.scm world) instead of main.scm, like holding R on the start menu, so there is no intro to sit through.",
         "inputSchema": {"type": "object", "properties": {}},
     },
     {

@@ -26,7 +26,7 @@
 # The output is straight-line Lua with labels and goto, not a reconstruction of
 # the original if/while: an scm jump becomes a jump, a condition becomes
 # `if not (cond) then goto L end`. Locals become a Lua table (l); a global is a
-# slot in the game's variable space (core/scm.lua), because a mission has to see
+# slot in the game's variable space (core/vars.lua), because a mission has to see
 # what the main script put there.
 #
 # --sections writes every script in the file into one folder: the main script,
@@ -209,7 +209,7 @@ def arg_text(arg, expected):
         return '"%s"' % value.replace("\\", "\\\\").replace('"', '\\"')
     if kind == "global":
         # a slot is an int or the bits of a float, and the opcode says which
-        return "scm.%s(%d)" % ("float" if expected == OP_FLOAT else "int", value)
+        return "vars.%s(%d)" % ("float" if expected == OP_FLOAT else "int", value)
     if kind == "local":
         return "l[%d]" % value
     if kind == "float" or expected == OP_FLOAT:
@@ -221,46 +221,46 @@ def arg_text(arg, expected):
 # writes a variable, does arithmetic or compares. A Lua script writes those
 # directly, so they never reach cmd.*.
 ASSIGN = {
-    "SET_VAR_INT": "scm.setInt(%d, %s)",
-    "SET_VAR_FLOAT": "scm.setFloat(%d, %s)",
+    "SET_VAR_INT": "vars.setInt(%d, %s)",
+    "SET_VAR_FLOAT": "vars.setFloat(%d, %s)",
     "SET_LVAR_INT": "l[%d] = %s",
     "SET_LVAR_FLOAT": "l[%d] = %s",
     # the same assignment, with the slot spelled as a variable argument
-    "SET_VAR_INT_TO_CONSTANT": "scm.setInt(%d, %s)",
-    "SET_VAR_FLOAT_TO_CONSTANT": "scm.setFloat(%d, %s)",
+    "SET_VAR_INT_TO_CONSTANT": "vars.setInt(%d, %s)",
+    "SET_VAR_FLOAT_TO_CONSTANT": "vars.setFloat(%d, %s)",
     "SET_LVAR_INT_TO_CONSTANT": "l[%d] = %s",
     "SET_LVAR_FLOAT_TO_CONSTANT": "l[%d] = %s",
-    "ADD_VAL_TO_INT_VAR": "scm.setInt(%d, scm.int(%d) + %s)",
-    "ADD_VAL_TO_FLOAT_VAR": "scm.setFloat(%d, scm.float(%d) + %s)",
+    "ADD_VAL_TO_INT_VAR": "vars.setInt(%d, vars.int(%d) + %s)",
+    "ADD_VAL_TO_FLOAT_VAR": "vars.setFloat(%d, vars.float(%d) + %s)",
     "ADD_VAL_TO_INT_LVAR": "l[%d] = l[%d] + %s",
     "ADD_VAL_TO_FLOAT_LVAR": "l[%d] = l[%d] + %s",
-    "ADD_INT_VAR_TO_INT_VAR": "scm.setInt(%d, scm.int(%d) + %s)",
-    "ADD_FLOAT_VAR_TO_FLOAT_VAR": "scm.setFloat(%d, scm.float(%d) + %s)",
-    "ADD_TIMED_VAL_TO_FLOAT_VAR": "scm.setFloat(%d, scm.float(%d) + %s * game.timeStep())",
-    "SUB_VAL_FROM_INT_VAR": "scm.setInt(%d, scm.int(%d) - %s)",
-    "SUB_VAL_FROM_FLOAT_VAR": "scm.setFloat(%d, scm.float(%d) - %s)",
+    "ADD_INT_VAR_TO_INT_VAR": "vars.setInt(%d, vars.int(%d) + %s)",
+    "ADD_FLOAT_VAR_TO_FLOAT_VAR": "vars.setFloat(%d, vars.float(%d) + %s)",
+    "ADD_TIMED_VAL_TO_FLOAT_VAR": "vars.setFloat(%d, vars.float(%d) + %s * game.timeStep())",
+    "SUB_VAL_FROM_INT_VAR": "vars.setInt(%d, vars.int(%d) - %s)",
+    "SUB_VAL_FROM_FLOAT_VAR": "vars.setFloat(%d, vars.float(%d) - %s)",
     "SUB_VAL_FROM_INT_LVAR": "l[%d] = l[%d] - %s",
     "SUB_VAL_FROM_FLOAT_LVAR": "l[%d] = l[%d] - %s",
-    "SUB_INT_VAR_FROM_INT_VAR": "scm.setInt(%d, scm.int(%d) - %s)",
-    "SUB_FLOAT_VAR_FROM_FLOAT_VAR": "scm.setFloat(%d, scm.float(%d) - %s)",
-    "SUB_FLOAT_LVAR_FROM_FLOAT_VAR": "scm.setFloat(%d, scm.float(%d) - %s)",
-    "SUB_TIMED_VAL_FROM_FLOAT_VAR": "scm.setFloat(%d, scm.float(%d) - %s * game.timeStep())",
-    "MULT_INT_VAR_BY_VAL": "scm.setInt(%d, scm.int(%d) * %s)",
-    "MULT_FLOAT_VAR_BY_VAL": "scm.setFloat(%d, scm.float(%d) * %s)",
+    "SUB_INT_VAR_FROM_INT_VAR": "vars.setInt(%d, vars.int(%d) - %s)",
+    "SUB_FLOAT_VAR_FROM_FLOAT_VAR": "vars.setFloat(%d, vars.float(%d) - %s)",
+    "SUB_FLOAT_LVAR_FROM_FLOAT_VAR": "vars.setFloat(%d, vars.float(%d) - %s)",
+    "SUB_TIMED_VAL_FROM_FLOAT_VAR": "vars.setFloat(%d, vars.float(%d) - %s * game.timeStep())",
+    "MULT_INT_VAR_BY_VAL": "vars.setInt(%d, vars.int(%d) * %s)",
+    "MULT_FLOAT_VAR_BY_VAL": "vars.setFloat(%d, vars.float(%d) * %s)",
     "MULT_INT_LVAR_BY_VAL": "l[%d] = l[%d] * %s",
     "MULT_FLOAT_LVAR_BY_VAL": "l[%d] = l[%d] * %s",
-    "MULT_INT_VAR_BY_INT_VAR": "scm.setInt(%d, scm.int(%d) * %s)",
-    "MULT_FLOAT_VAR_BY_FLOAT_VAR": "scm.setFloat(%d, scm.float(%d) * %s)",
-    "DIV_INT_VAR_BY_VAL": "scm.setInt(%d, scm.int(%d) / %s)",
-    "DIV_FLOAT_VAR_BY_VAL": "scm.setFloat(%d, scm.float(%d) / %s)",
+    "MULT_INT_VAR_BY_INT_VAR": "vars.setInt(%d, vars.int(%d) * %s)",
+    "MULT_FLOAT_VAR_BY_FLOAT_VAR": "vars.setFloat(%d, vars.float(%d) * %s)",
+    "DIV_INT_VAR_BY_VAL": "vars.setInt(%d, vars.int(%d) / %s)",
+    "DIV_FLOAT_VAR_BY_VAL": "vars.setFloat(%d, vars.float(%d) / %s)",
     "DIV_INT_LVAR_BY_VAL": "l[%d] = l[%d] / %s",
     "DIV_FLOAT_LVAR_BY_VAL": "l[%d] = l[%d] / %s",
-    "DIV_INT_VAR_BY_INT_VAR": "scm.setInt(%d, scm.int(%d) / %s)",
-    "DIV_FLOAT_VAR_BY_FLOAT_VAR": "scm.setFloat(%d, scm.float(%d) / %s)",
+    "DIV_INT_VAR_BY_INT_VAR": "vars.setInt(%d, vars.int(%d) / %s)",
+    "DIV_FLOAT_VAR_BY_FLOAT_VAR": "vars.setFloat(%d, vars.float(%d) / %s)",
     "DIV_FLOAT_LVAR_BY_FLOAT_VAR": "l[%d] = l[%d] / %s",
     # cset: the value changes type on the way into the slot
-    "CSET_VAR_INT_TO_VAR_FLOAT": "scm.setInt(%d, %s)",
-    "CSET_VAR_FLOAT_TO_VAR_INT": "scm.setFloat(%d, %s)",
+    "CSET_VAR_INT_TO_VAR_FLOAT": "vars.setInt(%d, %s)",
+    "CSET_VAR_FLOAT_TO_VAR_INT": "vars.setFloat(%d, %s)",
 }
 
 COMPARE = {
@@ -305,21 +305,21 @@ def variable(kind, value, is_float=False):
     """Read a variable slot: the game space for a global, a Lua table locally."""
     if kind == "local":
         return "l[%d]" % value
-    return "scm.%s(%d)" % ("float" if is_float else "int", value)
+    return "vars.%s(%d)" % ("float" if is_float else "int", value)
 
 
 def variable_set(kind, value, is_float=False):
     """Start of a write to a slot; the caller adds the value and the bracket."""
     if kind == "local":
         return "l[%d] = " % value
-    return "scm.%s(%d, " % ("setFloat" if is_float else "setInt", value) + "%s)"
+    return "vars.%s(%d, " % ("setFloat" if is_float else "setInt", value) + "%s)"
 
 
 def write_slot(kind, index, is_float, value):
     """A command's result going into its slot: a local, or the shared space."""
     if kind == "local":
         return "l[%d] = %s" % (index, value)
-    return "scm.%s(%d, %s)" % ("setFloat" if is_float else "setInt", index, value)
+    return "vars.%s(%d, %s)" % ("setFloat" if is_float else "setInt", index, value)
 
 
 def compare(info, args):
@@ -640,7 +640,7 @@ def emit_block(commands, index_of, start, end, out, name,
             if dest[0] == "local":
                 out.append("l[%d] = %s" % (dest[1], src))
             else:
-                out.append("scm.%s(%d, %s)" % (
+                out.append("vars.%s(%d, %s)" % (
                     "setFloat" if is_float else "setInt", dest[1], src))
             continue
 
@@ -700,11 +700,11 @@ _missions = []	# the mission table (an index, not an offset), in order
 
 def emit(commands, index_of, start, end, name, sections=None, missions=None):
     out = []
-    out.append("-- %s, converted from a .scm by Utils/scm2lua.py" % name)
+    out.append("-- %s, converted from a .scm by utils/scm2lua.py" % name)
     out.append("-- every command is a cmd.* call; labels are the original jumps")
-    out.append("-- scm is the variable space shared by every converted script")
-    out.append("-- (scripts/core/scm.lua); locals stay private to this file")
-    out.append("local scm = require(\"core.scm\")")
+    out.append("-- vars is the variable space shared by every converted script")
+    out.append("-- (scripts/core/vars.lua); locals stay private to this file")
+    out.append("local vars = require(\"core.vars\")")
     out.append("local l = require(\"core.locals\").new()   -- script locals, 16/17 are TIMERA/TIMERB")
     out.append("")
     out.append("::Lstart::")

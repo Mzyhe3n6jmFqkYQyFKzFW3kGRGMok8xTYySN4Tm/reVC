@@ -7,7 +7,6 @@
 #include "LuaHooks.h"
 #include "LuaVM.h"
 #include "ScriptThreads.h"
-#include "luaconsole.h"
 
 extern "C" {
 #include "lauxlib.h"
@@ -134,7 +133,7 @@ static void ReportSyncError(lua_State *L, const char *event) {
 
   if (!s_reported.insert(text).second)
     return;
-  CLuaConsole::AddError("hook", text);
+  CLuaVM::ReportError("hook", text);
 }
 
 // One hook of a synchronous event, called now: the function gets the event name
@@ -147,7 +146,7 @@ static void RunSyncHook(lua_State *L, const Hook &hook) {
     return;
   }
   lua_pushstring(L, hook.event.c_str());
-  if (lua_pcall(L, 1, 0, 0) != LUA_OK) {
+  if (CLuaVM::ProtectedCall(L, 1, 0) != LUA_OK) {
     ReportSyncError(L, hook.event.c_str());
     lua_pop(L, 1);
   }

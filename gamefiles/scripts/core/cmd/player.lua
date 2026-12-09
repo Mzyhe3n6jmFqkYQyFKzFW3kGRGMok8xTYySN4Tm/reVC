@@ -4,6 +4,7 @@
 -- core/cmd/builtin.lua and is loaded after it.
 
 local common = require("core.cmd.common")
+local modelArg = require("core.cmd.model")
 local carOf, playerPoint2d, playerPoint3d, playerChar2d, playerChar3d = common.carOf, common.playerPoint2d, common.playerPoint3d, common.playerChar2d, common.playerChar3d
 
 function cmd.MAKE_PLAYER_FIRE_PROOF(index, on)
@@ -29,13 +30,14 @@ function cmd.IS_PLAYER_IN_CAR(index, vehicle)
     return car ~= nil and car == vehicle
 end
 
--- 222 IS_PLAYER_IN_MODEL
+-- 222 IS_PLAYER_IN_MODEL: the model of the car he is in, and the script's
+-- model number resolved to the slot it lives in now.
 function cmd.IS_PLAYER_IN_MODEL(index, model)
     local ped = game.player()
     if not ped:isInVehicle() then
         return false
     end
-    return ped:getVehicle():model() == model
+    return ped:getVehicle():model() == modelArg.slot(model)
 end
 
 -- 224 IS_PLAYER_IN_ANY_CAR

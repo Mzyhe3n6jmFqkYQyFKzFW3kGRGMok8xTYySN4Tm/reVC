@@ -61,8 +61,7 @@ end
 -- car's forward divided by its own 2D length: reconstructing it from the
 -- heading would answer a number where the opcode divides by zero), 763
 -- CHANGE_GARAGE_TYPE, 749
--- CREATE_COLLECTABLE1 (pickups.create sends its model through
--- CModelRegistry::ForScript, and MI_COLLECTABLE1 is the runtime variable, not
+-- CREATE_COLLECTABLE1 (the model is MI_COLLECTABLE1, the runtime variable, not
 -- an id a script passes), 756 LOAD_SPECIAL_MODEL
 -- (CStreaming::RequestSpecialModel into a scripted slot), and 741..747 with
 -- 757/758 the cutscene group: core/cutscene.lua is the Lua side of exactly

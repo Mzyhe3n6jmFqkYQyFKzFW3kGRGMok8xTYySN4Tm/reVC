@@ -1,14 +1,14 @@
-# Compares the command table in src/control/ScriptDebug.cpp with what the
+# Compares the command dictionary in utils/opcodes/OpcodeTable.def with what the
 # command bodies actually read.
 #
-# The table is what the debug output prints and what Utils/scm2lua.py decodes a
-# script with, so a wrong entry there is a wrong conversion and a wrong Cmd.*
-# call. Each body starts with CollectParameters(&m_nIp, N), and a text argument
-# is read separately (GetTextByKeyFromScript), so:
+# The dictionary is what utils/scm2lua.py decodes a script with, so a wrong
+# entry there is a wrong conversion and a wrong Cmd.* call. Each body starts
+# with CollectParameters(&m_nIp, N), and a text argument is read separately
+# (GetTextByKeyFromScript), so:
 #
 #   table inputs == N + number of string inputs
 #
-#   python Utils/check_opcodes.py
+#   python utils/check_opcodes.py
 #
 # Prints the commands where the two disagree.
 
@@ -19,7 +19,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SOURCES = os.path.join(ROOT, "src", "control", "Script*.cpp")
-TABLE = os.path.join(ROOT, "src", "script", "OpcodeTable.def")
+TABLE = os.path.join(ROOT, "utils", "opcodes", "OpcodeTable.def")
 
 CASE = re.compile(r"case\s+(COMMAND_\w+)\s*:")
 COLLECT = re.compile(r"CollectParameters\s*\(\s*&m_nIp\s*,\s*(\d+)\s*\)")

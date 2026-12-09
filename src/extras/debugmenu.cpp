@@ -1354,7 +1354,8 @@ void DebugMenuRender(void) {
   // No frame, and therefore no ImGui cursor, unless something of ours is on
   // screen.
   if (!menuInitialized ||
-      (!menuOn && !gbShowMemoryInfo && !gbShowDebugInfo && !gbShowPlayerInfo))
+      (!menuOn && !gbShowMemoryInfo && !gbShowDebugInfo && !gbShowPlayerInfo &&
+       !CLuaConsole::HasToast()))
     return;
 
   RwCamera *cam = RwCameraGetCurrentCamera();
@@ -1382,6 +1383,7 @@ void DebugMenuRender(void) {
   if (gbShowPlayerInfo)
     RenderPlayerInfo();
   CLuaConsole::Render();
+  CLuaConsole::RenderToast();
 
   if (menuOn) {
     char title[128];

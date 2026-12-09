@@ -4,6 +4,7 @@
 #include "Bike.h"
 #include "Boat.h"
 #include "CarCtrl.h"
+#include "LuaModels.h"
 #include "LuaVM.h"
 #include "ModelInfo.h"
 #include "ModelRegistry.h"
@@ -22,7 +23,7 @@ extern "C" {
 
 // Vehicles: creating, removing and reading one by handle, as Lua.
 //
-//   local handle = Vehicles.create(model, x, y, z, heading?, health?)
+//   local handle = Vehicles.create(modelName, x, y, z, heading?, health?)
 //   Vehicles.remove(handle)
 //   Vehicles.release(handle)          -- hand it back to the traffic
 //   if Vehicles.exists(handle) then ... end
@@ -58,9 +59,10 @@ static CVector Placement(lua_State *L, int first, CPhysical *thing) {
 }
 
 static int l_vehicles_create(lua_State *L) {
-  int32 model = CModelRegistry::ForScript((int32)luaL_checkinteger(L, 1));
+  int32 model = LuaModelSlot(L, 1, "vehicles.create");
   if (CModelInfo::GetModelInfo(model) == nil)
-    return luaL_error(L, "Vehicles.create: %d is not a model", model);
+    return luaL_error(L, "Vehicles.create: no model is called %s",
+                      lua_tostring(L, 1));
 
   // The vehicle is built with its model right away (the clump is cloned into
   // it), so the model has to be there first. The byte code asked for it with
@@ -71,7 +73,8 @@ static int l_vehicles_create(lua_State *L) {
                                       STREAMFLAGS_SCRIPTOWNED);
   CStreaming::LoadAllRequestedModels(false);
   if (!CStreaming::HasModelLoaded(model))
-    return luaL_error(L, "Vehicles.create: model %d did not load", model);
+    return luaL_error(L, "Vehicles.create: model %s did not load",
+                      lua_tostring(L, 1));
 
   int32 handle;
   CVector placed;
@@ -103,7 +106,8 @@ static int l_vehicles_create(lua_State *L) {
              !CModelInfo::IsBikeModel(model)) {
     // a model that is neither a car nor a bike would be built as the wrong
     // class and crash on its model info; say which one instead
-    return luaL_error(L, "Vehicles.create: %d is not a vehicle model", model);
+    return luaL_error(L, "Vehicles.create: %s is not a vehicle model",
+                      lua_tostring(L, 1));
   } else {
     CVehicle *car;
     // A Lua script runs with the world already loaded, so the vehicle is

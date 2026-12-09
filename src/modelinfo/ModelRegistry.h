@@ -41,10 +41,11 @@ public:
   // has nothing but the number it was written with: this is where a mod's file
   // finds a base model it places by number, the same way the vanilla files do.
   static int32 BaseSlotFor(int32 declared);
-  // A model number that comes from a script. The scripts were written against
-  // the numbers the base game gave its models, so a vanilla model that the
-  // data moved would leave every script spawning the wrong model.
-  static int32 ForScript(int32 id);
+  // The name the base game's data gives the model with this number, or nil.
+  // It is what a converted script's model id means, and the compatibility
+  // layer (scripts/core/cmd.lua) turns the id into this name before it reaches
+  // the engine: the engine's own entry points take names, never numbers.
+  static const char *BaseName(int32 declared);
   static const char *NameOf(int32 slot);
   // Which mod (or "base") a definition came from.
   static const char *OwnerOfSlot(int32 slot);

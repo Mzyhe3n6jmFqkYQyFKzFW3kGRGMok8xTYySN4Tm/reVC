@@ -100,6 +100,24 @@ public:
   static bool CallMethod(lua_State *L, const char *table, const char *name,
                          int nargs, int nresults);
 
+  // Runs a body with the panic handler's guard live: a Lua error that nothing
+  // caught comes back from here as false instead of aborting the process, and
+  // the state is then unusable (see Broken). Only the outermost guard sets the
+  // jump; a nested one runs the body inside it, because a panic cannot return
+  // to a frame that has Lua calls above it.
+  static bool Guard(bool (*body)(void *), void *data);
+  // True once a panic came back: Lua's own stack and call frames are where the
+  // raise left them, so the state has to be thrown away before it is used
+  // again. Cleared by Shutdown, and acted on by the frame loop.
+  static bool Broken(void);
+  // One Lua error, wherever it came from: the log, the console and the error
+  // toast get it once, with a xN counter while the same one keeps happening.
+  static void ReportError(const char *where, const char *message);
+
+  // pcall with the traceback message handler under the function. `nargs` and the
+  // function are on the stack; the results replace them, as with lua_pcall.
+  static int ProtectedCall(lua_State *L, int nargs, int nresults);
+
   static int32 MemoryUsed(void);
   static const char *LastError(void);
 

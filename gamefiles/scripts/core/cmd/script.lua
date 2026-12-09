@@ -7,14 +7,14 @@ local common = require("core.cmd.common")
 local METRES_IN_FOOT, FEET_IN_METRE = common.METRES_IN_FOOT, common.FEET_IN_METRE
 local missionsApi = require("core.missions")
 local rects = require("core.rects")
-local scm = require("core.scm")
+local vars = require("core.vars")
 local spheres = require("core.spheres")
 
 -- The mission flag is the Lua side's now. The opcode used to name a slot in
 -- the byte code's variable space; here it records the slot, and writing that
 -- slot tells the engine (missions.setFlag) that a mission is running.
 function cmd.DECLARE_MISSION_FLAG(slot)
-    scm.setFlagSlot(slot)
+    vars.setFlagSlot(slot)
 end
 
 function cmd.MISSION_HAS_FINISHED()
@@ -87,8 +87,8 @@ end
 -- The rest of the block has no body in ProcessCommands0To99: the jumps and
 -- calls (2 GOTO, 76 GOTO_IF_TRUE, 77 GOTO_IF_FALSE, 78 TERMINATE_THIS_SCRIPT,
 -- 79 START_NEW_SCRIPT, 80 GOSUB, 81 RETURN) and the variables and comparisons
--- (4..75, 88..89) are written out by utils/scm2lua.py as goto, scm.setInt /
--- scm.setFloat on a slot and Lua operators, so nothing calls those opcodes.
+-- (4..75, 88..89) are written out by utils/scm2lua.py as goto, vars.setInt /
+-- vars.setFloat on a slot and Lua operators, so nothing calls those opcodes.
 -- Two holes belong to that converter and not to this file:
 --
 --   * 76 GOTO_IF_TRUE is not recognised there, so it is emitted as

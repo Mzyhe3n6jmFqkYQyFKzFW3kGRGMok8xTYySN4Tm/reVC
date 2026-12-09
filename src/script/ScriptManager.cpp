@@ -581,6 +581,17 @@ void CScriptManager::ReloadAll(void) {
   Load();
 }
 
+void CScriptManager::Recover(void) {
+  // Nothing may be called on the state a panic came out of, not even the
+  // scheduler's stop: the thread and hook lists are Lua's, so they go with it.
+  // Shutdown first, then the scripts start again from the files.
+  CLuaVM::Shutdown();
+  s_loaded = false;
+  for (size_t i = 0; i < s_scripts.size(); i++)
+    s_scripts[i].loaded = false;
+  Load();
+}
+
 int32 CScriptManager::Count(void) { return (int32)s_scripts.size(); }
 
 const char *CScriptManager::NameAt(int32 index) {

@@ -1,6 +1,7 @@
 #include "common.h"
 
 #include "LuaCmdExports.h"
+#include "LuaModels.h"
 #include "ScriptThreads.h"
 
 #include "ModelRegistry.h"
@@ -2192,11 +2193,14 @@ static int l_streaming_setthreatreactionrangemultiplier(lua_State *L) {
   return 0;
 }
 
-// 1160 IS_MODEL_AVAILABLE: the script's model id resolved through the registry,
-// then whether the game has a model info for it.
+// 1160 IS_MODEL_AVAILABLE: whether this install has a model with that name. The
+// name is what the converted script's number was turned into by
+// scripts/core/cmd.lua; a name that is not there is the answer false, not an
+// error.
 static int l_streaming_isavailable(lua_State *L) {
-  int32 model = CModelRegistry::ForScript((int32)luaL_checkinteger(L, 1));
-  lua_pushboolean(L, CModelInfo::GetModelInfo(model) != nil);
+  int32 model = -1;
+  lua_pushboolean(L, LuaModelLookup(L, 1, "streaming.isAvailable", &model) &&
+                         CModelInfo::GetModelInfo(model) != nil);
   return 1;
 }
 

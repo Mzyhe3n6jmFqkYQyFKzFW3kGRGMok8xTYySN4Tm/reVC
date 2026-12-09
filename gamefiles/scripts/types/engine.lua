@@ -561,7 +561,7 @@ function player:coords() end
 peds = {}
 
 ---@param pedType integer
----@param model integer script model id
+---@param model string model name (scripts/core/cmd.lua turns a script's number into one)
 ---@param x number
 ---@param y number
 ---@param z number
@@ -654,7 +654,7 @@ function peds.list() end
 ---@class vehicles
 vehicles = {}
 
----@param model integer script model id
+---@param model string model name (scripts/core/cmd.lua turns a script's number into one)
 ---@param x number
 ---@param y number
 ---@param z number
@@ -750,7 +750,7 @@ function vehicles.list() end
 ---@class objects
 objects = {}
 
----@param model integer script model id
+---@param model string model name (scripts/core/cmd.lua turns a script's number into one)
 ---@param x number
 ---@param y number
 ---@param z number
@@ -974,6 +974,45 @@ function game.world.groundZ(x, y) end
 ---@param off boolean
 function game.world.switchRoads(area, off) end
 
+--- A script error the Lua layer caught itself: the log, the console (in red) and
+--- the error toast get it, the way an error the engine caught does.
+---@param where string what was running
+---@param message string the error
+function game.luaError(where, message) end
+
+--[[--------------------------------------------------------------------------
+    models: the numbers a converted script knows, as names
+--------------------------------------------------------------------------]]
+
+--- The engine's model table. The engine's own methods take a model's name; a
+--- converted script passes the number the .scm was compiled with, and
+--- scripts/core/cmd.lua turns one into the other through here.
+---@class models
+models = {}
+
+--- The name the base game's data gives the model with this number, or nil when
+--- no base model has it.
+---@param id integer
+---@return string|nil
+function models.baseName(id) end
+
+--- The model a script's LOAD_SPECIAL_MODEL slot holds, which is what the
+--- negative model id -index means, or nil.
+---@param index integer
+---@return string|nil
+function models.usedName(index) end
+
+--- The name of the model in a slot. A name is given back unchanged, so a record
+--- written either way reads back.
+---@param value integer|string
+---@return string|nil
+function models.nameOf(value) end
+
+--- The slot the model called name lives in now, or nil.
+---@param name string
+---@return integer|nil
+function models.slotOf(name) end
+
 --[[--------------------------------------------------------------------------
     streaming: models and the scene
 --------------------------------------------------------------------------]]
@@ -988,6 +1027,12 @@ function streaming.request(model) end
 ---@param model integer
 ---@return boolean
 function streaming.isLoaded(model) end
+
+--- IS_MODEL_AVAILABLE: whether this install has a model with that name. A name
+--- that is not there answers false, not an error.
+---@param model string
+---@return boolean
+function streaming.isAvailable(model) end
 
 --- LOAD_SPECIAL_CHARACTER: streams one of the special character models into a
 --- slot the script names it in. The slot is the engine's, 0-based; the opcode's

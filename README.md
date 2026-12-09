@@ -52,7 +52,7 @@ to `logs\revc_<date>_<time>.log` and `dmps\`.
 
 | key | action |
 | --- | --- |
-| `R` (main menu) | free roam script, `data/freeroam_miami.scm` |
+| `R` (main menu) | free roam campaign, `story/freeroam` (from `utils/scm/freeroam_miami.scm`) |
 | `Ctrl-M` | debug menu (Dear ImGui, mouse driven) |
 | `Ctrl-B` | debug camera |
 

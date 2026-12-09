@@ -14,9 +14,9 @@
 #include "Weather.h"
 #include "World.h"
 
-#ifndef _WIN32
-#include <float.h>
-#endif
+// FLT_MAX: <float.h> on Windows, and under a MinGW host the guard below would
+// have skipped it, so the standard header is the one that is always there.
+#include <cfloat>
 
 CCivilianPed::CCivilianPed(ePedType pedtype, uint32 mi) : CPed(pedtype) {
   SetModelIndex(mi);

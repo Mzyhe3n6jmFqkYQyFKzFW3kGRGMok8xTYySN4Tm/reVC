@@ -7,6 +7,7 @@
 #include "Clock.h"
 #include "General.h"
 #include "LuaCmdExports.h"
+#include "LuaModels.h"
 #include "LuaVM.h"
 #include "ModelInfo.h"
 #include "ModelRegistry.h"
@@ -784,7 +785,7 @@ static int l_game_eval(lua_State *L) {
     status = luaL_loadbuffer(L, code, length, "eval");
   }
   if (status == LUA_OK)
-    status = lua_pcall(L, 0, LUA_MULTRET, 0);
+    status = CLuaVM::ProtectedCall(L, 0, LUA_MULTRET);
   if (status != LUA_OK) {
     const char *message = lua_tostring(L, -1);
     char text[600];
@@ -1022,6 +1023,16 @@ static int l_input_isaffectedbycontroller(lua_State *L) {
   return 1;
 }
 
+// LUA_ERROR: a script error the Lua layer caught itself - a thread that raised
+// while the scheduler was resuming it. It takes the same road as an error the
+// engine caught: the log, the console in red, and the toast.
+static int l_game_luaerror(lua_State *L) {
+  const char *where = luaL_checkstring(L, 1);
+  const char *message = luaL_checkstring(L, 2);
+  CLuaVM::ReportError(where, message);
+  return 0;
+}
+
 void OpenGameAPI(lua_State *L) {
   static const luaL_Reg vehicle[] = {{"__gc", l_veh_gc},
                                      {"name", l_veh_name},
@@ -1116,6 +1127,7 @@ void OpenGameAPI(lua_State *L) {
   REG("timeStep", l_game_timestep);
   REG("atanOfXY", l_game_atanofxy);
   REG("setDebugDraw", l_game_setdebugdraw);
+  REG("luaError", l_game_luaerror);
   REG("eval", l_game_eval);
   REG("clearConsole", l_game_clearconsole);
   REG("reloadScripts", l_game_reloadscripts);
@@ -1168,6 +1180,11 @@ void OpenGameAPI(lua_State *L) {
   lua_pushcfunction(L, l_input_isaffectedbycontroller);
   lua_setfield(L, -2, "isAffectedByController");
   lua_setglobal(L, "input");
+
+  // The model table the compatibility layer reads: the base game's numbers, as
+  // names (scripts/core/cmd.lua). Everything the engine makes takes a name, so
+  // this is the only place a script's model number becomes one.
+  OpenModelsAPI(L);
 
   // the engine modules, which is what the opcodes are made of
   OpenRadarAPI(L);

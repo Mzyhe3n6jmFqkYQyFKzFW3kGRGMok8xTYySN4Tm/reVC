@@ -91,7 +91,10 @@ local function resume(thread, at)
     currentSource = previousSource
 
     if not ok then
-        print("scripts: " .. thread.name .. ": " .. tostring(delay))
+        -- A thread that raised dies here. It goes the way every error does:
+        -- the log, the console in red and the toast, so a mission that failed
+        -- is not one grey line among the prints.
+        game.luaError("scripts: " .. thread.name, tostring(delay))
         thread.dead = true
     elseif coroutine.status(thread.co) == "dead" then
         thread.dead = true

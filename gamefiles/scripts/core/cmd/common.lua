@@ -40,7 +40,7 @@ end
 --             engine any more: they read the variable slots the interpreter
 --             walked (GetPointerToScriptVariable), and that pointer was deleted
 --             with the rest of the byte code. utils/scm2lua.py writes the
---             variable access as scm.int/setInt and Lua locals, so a converted
+--             variable access as vars.int/setInt and Lua locals, so a converted
 --             script reaches the engine for none of them; the generated name is
 --             left alone rather than reimplemented with a guessed calling
 --             convention. Note that the ones that do not name both sides
@@ -152,7 +152,7 @@ end
 --             IF, IFNOT, ELSE, ENDIF, WHILE, WHILENOT, ENDWHILE,
 --             LAUNCH_MISSION: the byte code's own control flow and variables,
 --             which utils/scm2lua.py writes as Lua's if/while/repeat, as
---             core/scm.lua's variables and as script.startMission, so no
+--             core/vars.lua's variables and as script.startMission, so no
 --             converted script calls them. The C++ switch has no body for them
 --             anyway (they hit script_assert), so there is nothing to write.
 --   214       ANDOR: how many conditions follow and how they join. The

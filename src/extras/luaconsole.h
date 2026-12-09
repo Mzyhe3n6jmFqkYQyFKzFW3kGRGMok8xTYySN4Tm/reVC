@@ -12,6 +12,17 @@ public:
   static void Clear(void);
   static void AddError(const char *where, const char *message);
 
+  // The error toast: the summary of a Lua error in the corner of the screen for
+  // a few seconds, and the whole message - the traceback with it - while the
+  // pointer is over it, which also stops the countdown. `repeats` is what the
+  // xN counter shows when the same error keeps coming back.
+  //
+  // It is a display: the window takes no input, never captures the mouse and
+  // never takes the focus, so the game stays controllable while it is up.
+  static void ToastError(const char *message, int32 repeats);
+  static bool HasToast(void);
+  static void RenderToast(void);
+
   static bool IsOpen(void);
   static void SetOpen(bool open);
   static void Toggle(void);

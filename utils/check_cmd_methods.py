@@ -32,6 +32,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "src")
 CONTROL = os.path.join(SRC, "control")
 SCRIPT = os.path.join(SRC, "script")
+OPCODES = os.path.join(ROOT, "utils", "opcodes")
 
 CASE = re.compile(r'^\s*case\s+(COMMAND_[A-Z0-9_]+)\s*:', re.M)
 EXPORT = re.compile(r'AddCmdExport\s*\(\s*L\s*,\s*"([A-Za-z0-9_]+)"\s*,\s*"([A-Za-z0-9_]+)"')
@@ -66,14 +67,18 @@ def git_show(path):
 
 
 def main():
-    table = read(os.path.join(SCRIPT, "OpcodeTable.inc"))
-    modules = read(os.path.join(SCRIPT, "OpcodeModules.inc"))
-    names = re.findall(r'\{ COMMAND_[A-Z0-9_]+,\s*"([A-Z0-9_]+)"', table)
-    pairs = re.findall(r'\{\s*"([A-Za-z0-9_]+)"\s*,\s*"([A-Za-z0-9_]+)"\s*\}', modules)
+    # The dictionary is data (utils/opcodes); the module-method pairs are the
+    # generated Lua table the cmd layer reads (core/cmd/builtin.lua).
+    table = read(os.path.join(OPCODES, "OpcodeTable.inc"))
+    builtin = read(os.path.join(ROOT, "gamefiles", "scripts", "core", "cmd",
+                                "builtin.lua"))
+    names = re.findall(r'\{\s*COMMAND_[A-Z0-9_]+,\s*"([A-Z0-9_]+)"', table)
+    pairs = re.findall(r'\{\s*"([A-Z0-9_]+)",\s*"([A-Za-z0-9_]+)",\s*"([A-Za-z0-9_]+)"\s*\}',
+                       builtin)
     if len(names) != len(pairs):
-        raise SystemExit("OpcodeTable and OpcodeModules have %d and %d entries"
+        raise SystemExit("the opcode table and builtin.lua have %d and %d entries"
                          % (len(names), len(pairs)))
-    named = dict(zip(names, pairs))
+    named = {name: (module, method) for name, module, method in pairs}
 
     live_now = set()
     live_before = set()

@@ -1,6 +1,7 @@
 #include "common.h"
 
 #include "ModelIndices.h"
+#include "LuaModels.h"
 #include "ModelInfo.h"
 #include "ModelRegistry.h"
 #include "Pickups.h"
@@ -15,13 +16,15 @@ extern "C" {
 // Pickups: what a script drops in the world, as Lua.
 //
 //   Pickups.money(x, y, z, quantity)          -> handle
-//   Pickups.create(model, type, x, y, z, quantity)
+//   Pickups.create(modelName, type, x, y, z, quantity)
 //   Pickups.remove(handle)
 //   if Pickups.isCollected(handle) then ... end
 //   if Pickups.anyAt(x, y, z) then ... end
 //
-// A z below the map floor means "on the ground here", the same rule the
-// opcodes use, so a pickup dropped at a 2D position still lands on the street.
+// The model is its name: a converted script's model number (or the negative
+// LOAD_SPECIAL_MODEL slot it uses) is turned into one by scripts/core/cmd.lua.
+// A z below the map floor means "on the ground here", the same rule the opcodes
+// use, so a pickup dropped at a 2D position still lands on the street.
 
 static CVector Position(lua_State *L, int first) {
   CVector pos;
@@ -33,22 +36,8 @@ static CVector Position(lua_State *L, int first) {
   return pos;
 }
 
-// A script gives a model id, or a negative index into the used objects table,
-// the way the opcodes did. The registry may have moved the model since the
-// script was compiled, so a positive id goes through it; an index is read from
-// the table the .scm was compiled against.
-static int32 ModelForScript(int32 model) {
-  if (model < 0) {
-    int32 index = -model;
-    if (index >= MAX_NUM_USED_OBJECTS)
-      return -1;
-    return CTheScripts::UsedObjectArray[index].index;
-  }
-  return CModelRegistry::ForScript(model);
-}
-
 static int l_pickups_create(lua_State *L) {
-  int32 model = ModelForScript((int32)luaL_checkinteger(L, 1));
+  int32 model = LuaModelSlot(L, 1, "pickups.create");
   int32 type = (int32)luaL_checkinteger(L, 2);
   CVector pos = Position(L, 3);
   uint32 quantity = (uint32)luaL_optinteger(L, 6, 0);

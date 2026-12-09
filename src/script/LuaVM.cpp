@@ -6,6 +6,7 @@
 #include "ModLoader.h"
 #include "luaconsole.h"
 
+#include <csetjmp>
 #include <map>
 #include <string>
 #include <vector>
@@ -26,7 +27,128 @@ extern "C" {
 #define LUA_INSTRUCTION_BUDGET (32000000)
 
 lua_State *CLuaVM::ms_state;
-static char s_lastError[512];
+// Room for an error with its traceback: the whole text is what the console and
+// the log show, not the first line of it.
+static char s_lastError[2048];
+
+// ---------------------------------------------------------------- errors
+//
+// A Lua error must never be the end of the game. Every way in - a chunk, a
+// require, the per-frame step, a hook, the console - goes through a pcall with
+// a message handler that appends the stack (LuaMessageHandler, below), and the
+// one entry Lua cannot be talked out of (an error nothing caught) is a panic:
+// LuaPanic records it and jumps back to the frame instead of aborting.
+//
+// The same error every frame is one line, not sixty: s_errorMessage is the last
+// one reported and s_errorCount how many times it happened in a row.
+
+static char s_errorMessage[2048];
+static int32 s_errorCount;
+
+// The frame a panic comes back to. Only the outermost guard arms it: a nested
+// entry has Lua calls above it, and a jump would skip them.
+static std::jmp_buf s_panicJump;
+static bool s_panicArmed;
+static bool s_broken;
+
+// What the last run of the same error produced, so the log says how often it
+// happened once something else follows it.
+static void CloseRepeat(void) {
+  if (s_errorCount > 1)
+    debug("lua error (x%d): %s\n", s_errorCount, s_errorMessage);
+  s_errorMessage[0] = '\0';
+  s_errorCount = 0;
+}
+
+void CLuaVM::ReportError(const char *where, const char *message) {
+  snprintf(s_lastError, sizeof(s_lastError), "%s",
+           message ? message : "unknown error");
+
+  if (s_errorCount > 0 && strcmp(s_errorMessage, s_lastError) == 0) {
+    // the same one again: the toast's counter is the only thing that changes
+    s_errorCount++;
+    CLuaConsole::ToastError(s_lastError, s_errorCount);
+    return;
+  }
+
+  CloseRepeat();
+  snprintf(s_errorMessage, sizeof(s_errorMessage), "%s", s_lastError);
+  s_errorCount = 1;
+  CLuaConsole::AddError(where, s_lastError);
+  CLuaConsole::ToastError(s_lastError, 1);
+}
+
+bool CLuaVM::Broken(void) { return s_broken; }
+
+// The message handler of every pcall here: the error as it was raised, with the
+// Lua stack behind it, so the log and the console say where and not only what.
+static int LuaMessageHandler(lua_State *L) {
+  const char *message = lua_tostring(L, 1);
+  if (message == nil) {
+    if (luaL_callmeta(L, 1, "__tostring") && lua_type(L, -1) == LUA_TSTRING)
+      message = lua_tostring(L, -1);
+    else
+      message = lua_pushfstring(L, "(error object is a %s value)",
+                                luaL_typename(L, 1));
+  }
+  luaL_traceback(L, L, message, 1);
+  return 1;
+}
+
+int CLuaVM::ProtectedCall(lua_State *L, int nargs, int nresults) {
+  if (L == nil)
+    return LUA_ERRRUN;
+  int base = lua_gettop(L) - nargs; // the function
+  if (base < 1)
+    return LUA_ERRRUN; // nothing to call; the caller's stack is left alone
+  lua_pushcfunction(L, LuaMessageHandler);
+  lua_insert(L, base);
+  int status = lua_pcall(L, nargs, nresults, base);
+  lua_remove(L, base); // the handler, below the results
+  return status;
+}
+
+// Lua's panic: an error raised where nothing catches it. Its own answer is to
+// abort the process, which would let one bad script take the game down; here the
+// message is recorded and the frame is abandoned instead, and the engine carries
+// on with a rebuilt script system (CScriptThreads::Process sees Broken()).
+//
+// Coming out of Lua this way leaves its stack and its call info where the raise
+// happened, so the state is thrown away rather than used again. The jump itself
+// is safe: the game is single threaded, and every C++ frame between the setjmp
+// and here is a Lua C function or an engine entry that holds nothing to unwind
+// (no lock, no object whose destructor matters), while the scripts' own live
+// state is in the Lua registry that is about to be rebuilt.
+static int LuaPanic(lua_State *L) {
+  const char *message = lua_tostring(L, -1);
+  CLuaVM::ReportError("panic", message ? message : "unknown error");
+
+  if (s_panicArmed) {
+    s_panicArmed = false;
+    s_broken = true;
+    std::longjmp(s_panicJump, 1);
+  }
+
+  // Nothing armed, so there is no frame to return to. Everything that enters
+  // Lua arms a guard first, which is why this is not reached.
+  return 0;
+}
+
+bool CLuaVM::Guard(bool (*body)(void *), void *data) {
+  if (body == nil)
+    return true;
+  if (s_panicArmed)
+    return body(data); // nested: the frame's guard is the net
+
+  s_panicArmed = true;
+  if (setjmp(s_panicJump) != 0) {
+    s_panicArmed = false;
+    return false; // from LuaPanic: the error is already reported
+  }
+  bool ok = body(data);
+  s_panicArmed = false;
+  return ok;
+}
 
 struct LuaArena {
   size_t used;
@@ -407,7 +529,7 @@ static int LoadScriptEnvironment(lua_State *L, const char *source,
   }
   free(text);
   CLuaVM::SetEnvironment(L, -1, source);
-  if (lua_pcall(L, 0, 1, 0) != LUA_OK)
+  if (CLuaVM::ProtectedCall(L, 0, 1) != LUA_OK)
     return lua_error(L);
 
   // store it: a module that returns nothing is true, as in Lua
@@ -428,22 +550,28 @@ static int LoadScriptEnvironment(lua_State *L, const char *source,
 // One core module, through the same require the scripts use, so the module is
 // in the cache and a later require of it returns this copy instead of running
 // the file a second time.
-static void RequireModule(const char *name) {
+static bool RequireModuleBody(void *data) {
+  const char *name = (const char *)data;
   lua_State *L = CLuaVM::State();
   if (L == nil)
-    return;
+    return true;
   lua_getglobal(L, "require");
   if (!lua_isfunction(L, -1)) {
     lua_pop(L, 1);
-    return;
+    return true;
   }
   lua_pushstring(L, name);
-  if (lua_pcall(L, 1, 1, 0) != LUA_OK) {
-    debug("lua: require %s: %s\n", name, lua_tostring(L, -1));
+  if (CLuaVM::ProtectedCall(L, 1, 1) != LUA_OK) {
+    CLuaVM::ReportError("require", lua_tostring(L, -1));
     lua_pop(L, 1);
-    return;
+    return false;
   }
   lua_pop(L, 1);
+  return true;
+}
+
+static void RequireModule(const char *name) {
+  CLuaVM::Guard(RequireModuleBody, (void *)name);
 }
 
 // The environment a source's scripts run in: a sandbox that reads through to
@@ -714,6 +842,10 @@ bool CLuaVM::Init(void) {
     return false;
   }
 
+  // An error nothing catches comes back to the frame instead of aborting.
+  lua_atpanic(ms_state, LuaPanic);
+  s_broken = false;
+
   // The game's own scripts are a source like a mod's: their environment is
   // where the core modules live, and what they export with mod.export is what
   // a mod's scripts see. The manifest scan already registered it when there is
@@ -754,12 +886,39 @@ void CLuaVM::Shutdown(void) {
   if (ms_state == nil)
     return;
   ClearHooks();
+  // lua_close unwinds the call info itself (close_state resets it before it
+  // walks the stack), so it is the way out of a state a panic left behind too.
   lua_close(ms_state);
   ms_state = nil;
+  s_panicArmed = false;
+  s_broken = false;
+  s_errorMessage[0] = '\0';
+  s_errorCount = 0;
   ResetSources();
 }
 
 lua_State *CLuaVM::State(void) { return ms_state; }
+
+// A chunk of the engine's own: the console, `lua run`, game.eval. It runs where
+// the core scripts run, so it sees what they exported (scheduler, wait,
+// console) and nothing else's sandbox.
+struct RunStringArgs {
+  const char *chunk;
+  const char *chunkName;
+  int status;
+};
+
+static bool RunStringBody(void *data) {
+  RunStringArgs *args = (RunStringArgs *)data;
+  lua_State *L = CLuaVM::State();
+  args->status = luaL_loadbuffer(L, args->chunk, strlen(args->chunk),
+                                 args->chunkName ? args->chunkName : "chunk");
+  if (args->status == LUA_OK) {
+    CLuaVM::SetEnvironment(L, -1, "game");
+    args->status = CLuaVM::ProtectedCall(L, 0, 0);
+  }
+  return args->status == LUA_OK;
+}
 
 bool CLuaVM::RunString(const char *chunk, const char *chunkName,
                        const char *logTag) {
@@ -767,21 +926,19 @@ bool CLuaVM::RunString(const char *chunk, const char *chunkName,
     return false;
 
   s_lastError[0] = '\0';
-  int status = luaL_loadbuffer(ms_state, chunk, strlen(chunk),
-                               chunkName ? chunkName : "chunk");
-  if (status == LUA_OK) {
-    // one-off code runs where the core scripts run, so it sees what they
-    // exported (scheduler, wait, console) and nothing else's sandbox
-    SetEnvironment(ms_state, -1, "game");
-    status = lua_pcall(ms_state, 0, 0, 0);
-  }
+  RunStringArgs args;
+  args.chunk = chunk ? chunk : "";
+  args.chunkName = chunkName;
+  args.status = LUA_OK;
 
-  if (status != LUA_OK) {
+  bool ok = Guard(RunStringBody, &args);
+  if (Broken() || ms_state == nil)
+    return false; // the panic was reported where it happened
+
+  if (!ok || args.status != LUA_OK) {
     const char *message = lua_tostring(ms_state, -1);
-    snprintf(s_lastError, sizeof(s_lastError), "%s",
-             message ? message : "unknown error");
-    debug("lua: %s: %s\n", logTag ? logTag : "error", s_lastError);
-    CLuaConsole::AddError(logTag, s_lastError);
+    ReportError(logTag ? logTag : "error",
+                message ? message : "unknown error");
     lua_pop(ms_state, 1);
     return false;
   }
@@ -807,7 +964,7 @@ int32 CLuaVM::RunCommand(const char *line, char *out, int outSize) {
     return 0;
   }
   lua_pushstring(ms_state, line);
-  if (lua_pcall(ms_state, 1, 1, 0) != LUA_OK) {
+  if (ProtectedCall(ms_state, 1, 1) != LUA_OK) {
     const char *message = lua_tostring(ms_state, -1);
     snprintf(out, outSize, "%s", message ? message : "unknown error");
     lua_pop(ms_state, 2);
@@ -839,7 +996,7 @@ bool CLuaVM::Complete(const char *line, char *out, int outSize, char *matches,
     return false;
   }
   lua_pushstring(ms_state, line);
-  if (lua_pcall(ms_state, 1, 2, 0) != LUA_OK) {
+  if (ProtectedCall(ms_state, 1, 2) != LUA_OK) {
     const char *message = lua_tostring(ms_state, -1);
     if (message != nil)
       debug("lua: complete: %s\n", message);
@@ -894,12 +1051,13 @@ bool CLuaVM::RunConsole(const char *code, char *out, int outSize) {
     // the console runs in the core scripts' environment: it is their
     // commands it calls, and it should see what they see
     SetEnvironment(ms_state, -1, "game");
-    status = lua_pcall(ms_state, 0, LUA_MULTRET, 0);
+    status = ProtectedCall(ms_state, 0, LUA_MULTRET);
   }
 
   if (status != LUA_OK) {
     const char *message = lua_tostring(ms_state, -1);
     snprintf(out, outSize, "%s", message ? message : "unknown error");
+    ReportError("console", out);
     lua_settop(ms_state, 0);
     return false;
   }
@@ -945,8 +1103,11 @@ bool CLuaVM::CallMethod(lua_State *L, const char *table, const char *name,
     return false;
   }
   lua_insert(L, -(nargs + 1)); // function below the arguments
-  if (lua_pcall(L, nargs, nresults, 0) != LUA_OK) {
-    debug("scripts: %s.%s: %s\n", table, name, lua_tostring(L, -1));
+  if (ProtectedCall(L, nargs, nresults) != LUA_OK) {
+    char where[96];
+    snprintf(where, sizeof(where), "%s.%s", table ? table : "?",
+             name ? name : "?");
+    ReportError(where, lua_tostring(L, -1));
     lua_pop(L, 1);
     return false;
   }

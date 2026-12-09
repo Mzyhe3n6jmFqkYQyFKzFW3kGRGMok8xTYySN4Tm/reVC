@@ -1,7 +1,7 @@
 -- The core modules, loaded once at boot.
 --
 -- Each of them exports its table into the shared layer (mod.export) as it
--- loads, so a script of any source can use `mission`, `campaign`, `scm`, ...
+-- loads, so a script of any source can use `mission`, `campaign`, `vars`, ...
 -- without requiring it. Loading them here instead of on first use is what
 -- makes the shared layer complete before the first script of the game or of a
 -- mod runs; a module is only tables and functions, so nothing happens until
@@ -17,7 +17,7 @@ require("core.cutscene")
 require("core.dialogue")
 require("core.serialize")
 
--- core.text, core.scm, core.spheres, core.rects and core.vehiclechecks are
+-- core.text, core.vars, core.spheres, core.rects and core.vehiclechecks are
 -- loaded by core.cmd, which is required before this file
 
 return true

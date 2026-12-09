@@ -4,12 +4,15 @@
 -- core/cmd/builtin.lua and is loaded after it.
 
 local common = require("core.cmd.common")
+local modelArg = require("core.cmd.model")
 local GROUND_Z, pedPosition, inBox2D, inBox3D, highlightArea = common.GROUND_Z, common.pedPosition, common.inBox2D, common.inBox3D, common.highlightArea
 
 -- objects: created in the world and identified by a pool handle, exactly like
--- the byte code did.
+-- the byte code did. The model is a name: modelArg turns the number the
+-- converted script passes into one, the negative LOAD_SPECIAL_MODEL slots
+-- included.
 function cmd.CREATE_OBJECT(model, x, y, z)
-    return objects.create(model, x, y, z)
+    return objects.create(modelArg.arg("CREATE_OBJECT", model), x, y, z)
 end
 
 function cmd.DELETE_OBJECT(handle)

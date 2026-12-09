@@ -200,14 +200,9 @@ int32 CModelRegistry::Reserve(const char *name, int32 declared, int32 type) {
   return slot;
 }
 
-int32 CModelRegistry::ForScript(int32 id) {
-  if (id < 0)
-    return id;
-  std::map<int32, std::string>::const_iterator it = s_baseDeclared.find(id);
-  if (it == s_baseDeclared.end())
-    return id;
-  int32 slot = Find(it->second.c_str());
-  return slot < 0 ? id : slot;
+const char *CModelRegistry::BaseName(int32 declared) {
+  std::map<int32, std::string>::const_iterator it = s_baseDeclared.find(declared);
+  return it == s_baseDeclared.end() ? nil : it->second.c_str();
 }
 
 int32 CModelRegistry::SlotFor(int32 declared) {

@@ -54,6 +54,18 @@ int32 s_historyAt = -1;
 int32 s_x = 420, s_y = 130;
 int32 s_width = 760, s_height = 460;
 
+// The error toast, bottom right: the summary of the last Lua error, and the
+// whole message while the pointer is over it. It takes no input of its own
+// (ImGuiWindowFlags_NoInputs), so the pointer is read from the mouse position
+// against the window rectangle instead: no capture, no focus, nothing to click,
+// which is what makes it safe to show during play.
+#define TOAST_SECONDS 6.0f
+#define TOAST_WIDTH 360.0f
+std::string s_toastSummary;
+std::string s_toastText;
+int32 s_toastCount;
+float s_toastLeft;
+
 void Push(const char *text, bool error) {
   Line line;
   line.text = text ? text : "";
@@ -74,16 +86,102 @@ void CLuaConsole::Clear(void) {
 }
 
 void CLuaConsole::AddError(const char *where, const char *message) {
-  char text[600];
-  snprintf(text, sizeof(text), "%s%s%s", where ? where : "",
-           where && where[0] ? ": " : "", message ? message : "");
+  // A whole error, traceback and all: the console is where it is read in full,
+  // so it is not cut to a fixed buffer on the way in.
+  std::string text;
+  if (where != nil && where[0] != '\0') {
+    text += where;
+    text += ": ";
+  }
+  text += message ? message : "";
   // the console window is not the only reader: what happens in a test run
   // has to reach the log as well
-  debug("lua error: %s\n", text);
-  Push(text, true);
+  debug("lua error: %s\n", text.c_str());
+  Push(text.c_str(), true);
 }
 
 bool CLuaConsole::IsOpen(void) { return s_open; }
+
+void CLuaConsole::ToastError(const char *message, int32 repeats) {
+  const char *text = message ? message : "";
+  size_t length = strcspn(text, "\n\r");
+  s_toastSummary.assign(text, length);
+  s_toastText = text;
+  s_toastCount = repeats < 1 ? 1 : repeats;
+  s_toastLeft = TOAST_SECONDS;
+}
+
+bool CLuaConsole::HasToast(void) { return s_toastLeft > 0.0f; }
+
+void CLuaConsole::RenderToast(void) {
+  if (!HasToast())
+    return;
+
+  // Running out of time is the only way it goes away by itself; the countdown
+  // is held while the pointer is over the window (below), so what is being read
+  // stays up.
+  ImGuiViewport *viewport = ImGui::GetMainViewport();
+  ImGui::SetNextWindowPos(
+      ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - 12.0f,
+             viewport->WorkPos.y + viewport->WorkSize.y - 12.0f),
+      ImGuiCond_Always, ImVec2(1.0f, 1.0f));
+  // A fixed width and a height that follows the text: AlwaysAutoResize does the
+  // height, and the constraint keeps the summary from running across the screen.
+  ImGui::SetNextWindowSizeConstraints(ImVec2(TOAST_WIDTH, 0.0f),
+                                      ImVec2(TOAST_WIDTH, FLT_MAX));
+
+  // A panel of its own, not a see-through label: the debug windows sit in the
+  // same corner, and an error that cannot be read over the Memory window is no
+  // better than no message at all.
+  ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.07f, 0.08f, 0.11f, 1.0f));
+  ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.75f, 0.30f, 0.28f, 1.0f));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 6.0f));
+
+  // NoFocusOnAppearing, NoNav, NoNavFocus and NoInputs together are what keeps
+  // the display out of the way: no capture, no focus, no key or button ever
+  // read. Nothing here sets MouseDrawCursor.
+  ImGui::Begin("Lua error", nil,
+               ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav |
+                   ImGuiWindowFlags_NoNavFocus | ImGuiWindowFlags_NoInputs |
+                   ImGuiWindowFlags_NoDecoration |
+                   ImGuiWindowFlags_NoSavedSettings |
+                   ImGuiWindowFlags_AlwaysAutoResize);
+
+  ImVec2 corner = ImGui::GetWindowPos();
+  ImVec2 size = ImGui::GetWindowSize();
+  ImVec2 mouse = ImGui::GetIO().MousePos;
+  bool hovered = mouse.x >= corner.x && mouse.y >= corner.y &&
+                 mouse.x < corner.x + size.x && mouse.y < corner.y + size.y;
+
+  ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.55f, 0.50f, 1.0f));
+  ImGui::TextUnformatted("Lua error");
+  ImGui::PopStyleColor();
+  if (s_toastCount > 1)
+    ImGui::TextWrapped("%s  (x%d)", s_toastSummary.c_str(), s_toastCount);
+  else
+    ImGui::TextWrapped("%s", s_toastSummary.c_str());
+
+  // The whole message - the traceback with it - while the pointer is over it.
+  // The window is anchored by its bottom right corner, so growing upward to
+  // show it cannot push the pointer out of the box it is expanding.
+  if (hovered && s_toastText.size() > s_toastSummary.size()) {
+    ImGui::Separator();
+    float room = viewport->WorkSize.y * 0.45f;
+    ImGui::BeginChild("traceback", ImVec2(0.0f, room), false);
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.85f, 0.85f, 0.85f, 1.0f));
+    ImGui::TextUnformatted(s_toastText.c_str());
+    ImGui::PopStyleColor();
+    ImGui::EndChild();
+  }
+
+  ImGui::End();
+  ImGui::PopStyleVar(2);
+  ImGui::PopStyleColor(2);
+
+  if (!hovered)
+    s_toastLeft -= ImGui::GetIO().DeltaTime;
+}
 
 void CLuaConsole::SetOpen(bool open) {
   s_open = open;

@@ -1,6 +1,7 @@
 #include "common.h"
 
 #include "ModelIndices.h"
+#include "LuaModels.h"
 #include "ModelInfo.h"
 #include "ModelRegistry.h"
 #include "Object.h"
@@ -18,15 +19,15 @@ extern "C" {
 // Objects: the things a script puts in the world that are not characters or
 // vehicles, as Lua.
 //
-//   local handle = Objects.create(model, x, y, z, heading?)
+//   local handle = Objects.create(modelName, x, y, z, heading?)
 //   Objects.remove(handle)
 //   Objects.release(handle)          -- leave it to the engine's debris cleanup
 //   local list = Objects.list()
 //
-// The model is the script's own id, so the same value CREATE_OBJECT took works
-// here. The y/z placement is the opcode's: a z at or below the map floor means
-// the ground, and the model's own base offset is added so it sits on it. The
-// heading is for a load, which puts an object back the way it was.
+// The model is its name (scripts/core/cmd.lua turns a converted script's model
+// number into one). The y/z placement is the opcode's: a z at or below the map
+// floor means the ground, and the model's own base offset is added so it sits
+// on it. The heading is for a load, which puts an object back the way it was.
 //
 // The object itself, once a script has one, is game.object(handle): position,
 // heading, velocity, collision and visibility are its own methods, the way a
@@ -39,13 +40,12 @@ extern "C" {
 // pickup at all, so they are left out.
 
 static int l_objects_create(lua_State *L) {
-  int32 model = (int32)luaL_checkinteger(L, 1);
-  int32 mi = model >= 0 ? CModelRegistry::ForScript(model)
-                        : CTheScripts::UsedObjectArray[-model].index;
+  int32 mi = LuaModelSlot(L, 1, "objects.create");
 
   CBaseModelInfo *info = CModelInfo::GetModelInfo(mi);
   if (info == nil)
-    return luaL_error(L, "Objects.create: %d is not a model", model);
+    return luaL_error(L, "Objects.create: no model is called %s",
+                      lua_tostring(L, 1));
 
   // The object is built with its model (its colmodel and clump), so the model
   // has to be loaded before the constructor runs.
@@ -53,7 +53,8 @@ static int l_objects_create(lua_State *L) {
                                    STREAMFLAGS_SCRIPTOWNED);
   CStreaming::LoadAllRequestedModels(false);
   if (!CStreaming::HasModelLoaded(mi))
-    return luaL_error(L, "Objects.create: model %d did not load", model);
+    return luaL_error(L, "Objects.create: model %s did not load",
+                      lua_tostring(L, 1));
 
   CObject *obj = new CObject(mi, false);
   obj->ObjectCreatedBy = MISSION_OBJECT;
