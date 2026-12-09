@@ -92,8 +92,12 @@
 #define NUM_BLOCK_SLOTS (BLOCK_CELLS * BLOCK_CELLS)
 
 namespace LodGen {
-int8 ModeIndex = LOD_MODE_GENERATED;
-int8 ActiveMode = LOD_MODE_GENERATED;
+// The shipped default is the map's own stand-ins: the generated mode is still
+// being worked on and its far field does not read as the city yet, so the
+// authored LODs are what a fresh install gets. The mode switch stays live, and
+// the generated path is one [Lod] Mode = "generated" away.
+int8 ModeIndex = LOD_MODE_ORIGINAL;
+int8 ActiveMode = LOD_MODE_ORIGINAL;
 bool Started = false;
 
 bool Enabled = true;
