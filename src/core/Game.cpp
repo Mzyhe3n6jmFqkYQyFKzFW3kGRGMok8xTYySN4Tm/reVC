@@ -40,6 +40,7 @@
 #include "Hud.h"
 #include "IniFile.h"
 #include "Lights.h"
+#include "LodGen.h"
 #include "MBlur.h"
 #include "MemoryHeap.h"
 #include "Messages.h"
@@ -562,6 +563,10 @@ bool CGame::Initialise(const char *datFile) {
     if (FindPlayerPed() != nil)
       TheCamera.Process();
   }
+  // The whole map's proxies are queued here, nearest to the player first. They
+  // are generated a couple per tick while the game runs, and the cache makes
+  // the next start immediate.
+  LodGen::SeedAtLevelLoad();
   LoadPhase("start script");
 
   LoadingScreen("Loading the Game", "Load scene", nil);
@@ -829,6 +834,11 @@ void CGame::Process(void) {
   uint32 startTime =
       CTimer::GetCurrentTimeInCycles() / CTimer::GetCyclesPerMillisecond();
   CStreaming::Update();
+
+  // Proxy generation: a couple of models per tick, never while a frame is
+  // being drawn.
+  LodGen::Update();
+
   uint32 processTime =
       CTimer::GetCurrentTimeInCycles() / CTimer::GetCyclesPerMillisecond() -
       startTime;

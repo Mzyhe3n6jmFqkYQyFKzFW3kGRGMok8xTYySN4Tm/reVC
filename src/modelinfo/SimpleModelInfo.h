@@ -3,10 +3,16 @@
 
 #include "BaseModelInfo.h"
 
+struct CLodProxy;
+
 class CSimpleModelInfo : public CBaseModelInfo {
 public:
   // atomics[2] is often a pointer to the non-LOD modelinfo
   RpAtomic *m_atomics[3];
+  // Generated distant stand-ins, L1 (Detail) and L2 (CoarseDetail). Shared by
+  // every entity of this model and kept for the whole session; they outlive
+  // the streamed model. Nil until LodGen has made them.
+  CLodProxy *m_lodProxy[2];
   // m_lodDistances[2] holds the near distance for LODs
   float m_lodDistances[3];
   uint8 m_numAtomics;
@@ -18,6 +24,9 @@ public:
   uint16 m_isDamaged : 1;
 
   uint16 m_isBigBuilding : 1;
+  // This model exists only as another model's authored distant stand-in.
+  // Decided at IDE load, independent of the [Lod] settings.
+  uint16 m_isLodModel : 1;
   uint16 m_noFade : 1;
   uint16 m_drawLast : 1;
   uint16 m_additive : 1;
@@ -49,6 +58,7 @@ public:
   float GetLargestLodDistance(void);
   RpAtomic *GetAtomicFromDistance(float dist);
   RpAtomic *GetFirstAtomicFromDistance(float dist);
+  CSimpleModelInfo *FindPairedModel(const int32 *slots, int32 count);
   void FindRelatedModel(const int32 *slots, int32 count);
   void SetupBigBuilding(const int32 *slots, int32 count);
 

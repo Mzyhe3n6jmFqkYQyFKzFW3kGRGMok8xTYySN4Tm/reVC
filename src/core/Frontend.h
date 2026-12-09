@@ -609,13 +609,15 @@ extern CMenuScreenCustom aScreens[MENUPAGES];
 // the screens in MenuScreensCustom.cpp, called before the menu is processed.
 void ModsMenuRefresh(void);
 
+// Adds the LOD row labels to the custom keys: the game's text table has none.
+void LodMenuTextInit(void);
+
 // The same for the New Game page, whose Save Game row is only there when the
 // setting offers it.
 void NewGameMenuRefresh(void);
 
 // The same for the story page: its rows are the story entries of the manifest.
 void StoryMenuRefresh(void);
-
 // The Load Game page asks which story first: the same story rows, but a press
 // only remembers the pick and goes on to that story's slots.
 void LoadStoryMenuRefresh(void);

@@ -16,6 +16,7 @@
 #include "Gps.h"
 #include "LuaHooks.h"
 #include "LuaSave.h"
+#include "LodGen.h"
 #include "MBlur.h"
 #include "Messages.h"
 #include "Pad.h"
@@ -646,6 +647,7 @@ bool PauseSaveEnabled(void) {
 void CMenuManager::Initialise(void) {
   DoRWStuffStartOfFrame(0, 0, 0, 0, 0, 0, 255);
   DoRWStuffEndOfFrame();
+  LodMenuTextInit();
   m_AllowNavigation = false;
   m_firstStartCounter = -50; // to start from black
   m_nMenuFadeAlpha = 0;
@@ -801,6 +803,8 @@ void CMenuManager::CheckSliderMovement(int value) {
       m_PrefsLOD -= ((1.8f - 0.925f) / MENUSLIDER_LOGICAL_BARS);
     m_PrefsLOD = Clamp(m_PrefsLOD, 0.925f, 1.8f);
     CRenderer::ms_lodDistScale = m_PrefsLOD;
+    // The detailed range may not reach past the world draw distance.
+    LodGen::ClampDistances();
     break;
 
   // I wonder the idea behind clamping those max to 65

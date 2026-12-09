@@ -3,12 +3,21 @@
 
 class CEntity;
 
-#ifdef FIX_BUGS
-#define LOD_DISTANCE (300.0f * TheCamera.LODDistMultiplier)
-#else
-#define LOD_DISTANCE 300.0f
-#endif
-#define FADE_DISTANCE 20.0f
+#include "LodGen.h"
+
+// The distance at which a model stops being drawn in full and its generated
+// proxy takes over. In generated mode it is a setting, and the camera still
+// scales it the way it always did; in original mode it is the constant the map
+// was authored for.
+#define LOD_DISTANCE                                                           \
+  ((LodGen::Generated() ? LodGen::SwitchDistance() : 300.0f) *                 \
+   TheCamera.LODDistMultiplier)
+// Where the fine proxy (L1) gives way to the coarse one (L2).
+#define LOD_FAR_DISTANCE                                                       \
+  (LodGen::Generated() ? LodGen::FarDistanceClamped() *                        \
+                             TheCamera.LODDistMultiplier                       \
+                       : LOD_DISTANCE)
+#define FADE_DISTANCE (LodGen::Generated() ? LodGen::Fade : 20.0f)
 #define STREAM_DISTANCE 30.0f
 
 extern bool gbShowPedRoadGroups;
@@ -56,6 +65,9 @@ class CRenderer {
 public:
   static float ms_lodDistScale;
   static bool m_loadingPriority;
+
+  // How far sectors are scanned and proxies may be drawn, in metres.
+  static float GetWorldDrawDistance(void) { return LodGen::WorldDrawDistance(); }
 
   static void Init(void);
   static void Shutdown(void);

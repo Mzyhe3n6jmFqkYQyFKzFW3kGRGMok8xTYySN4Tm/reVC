@@ -31,6 +31,7 @@
 #include "ZoneCull.h"
 #include "CdStream.h"
 #include "FileLoader.h"
+#include "LodGen.h"
 #include "MemoryHeap.h"
 #include "Streaming.h"
 #include "ColStore.h"
@@ -1519,6 +1520,10 @@ static void RemoveSceneEntities(SceneRecord &scene) {
 void CFileLoader::ReloadModScenes(bool reloadDefinitions) {
   debug("mods: scenes reload, definitions=%d, %d IDE paths known\n",
         (int)reloadDefinitions, (int)s_runtimeIdes.size());
+  // The proxies were made from the models the definitions describe, and those
+  // are about to change; the cache files are keyed by geometry, so the ones
+  // that are still valid come back without being made again.
+  LodGen::Invalidate();
   int unloaded = 0;
   int rebuilt = 0;
   int added = 0;
@@ -1852,6 +1857,15 @@ void CFileLoader::LoadObjectInstance(const char *line) {
     return;
   if (!mi->IsSimple())
     return;
+
+  // Authored LOD models are dead: a model paired with a full-detail model by
+  // name exists only to be that model's distant stand-in, and the renderer
+  // draws a generated proxy instead. Its IDE entry still parses, but no
+  // instance of it is created, so it is never streamed or drawn.
+  if (LodGen::Generated() && mi->m_isLodModel) {
+    LodGen::SkippedStandIns++;
+    return;
+  }
 
   // IslandLOD models are the whole-map silhouette stand-ins. They exist once
   // per world and only make sense for the vanilla map; with a bigger world the

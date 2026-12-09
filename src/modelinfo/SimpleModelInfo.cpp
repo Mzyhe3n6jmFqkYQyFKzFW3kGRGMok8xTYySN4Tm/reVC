@@ -5,6 +5,7 @@
 #include "General.h"
 #include "ModelInfo.h"
 #include "Renderer.h"
+#include "LodGen.h"
 #include "custompipes.h"
 
 void CSimpleModelInfo::DeleteRwObject(void) {
@@ -24,9 +25,15 @@ void CSimpleModelInfo::DeleteRwObject(void) {
 
 RwObject *CSimpleModelInfo::CreateInstance(void) {
   RpAtomic *atomic;
-  if (m_atomics[0] == nil)
+  if (m_atomics[0] != nil) {
+    atomic = RpAtomicClone(m_atomics[0]);
+  } else if (m_lodProxy[0] != nil || m_lodProxy[1] != nil) {
+    // The model has been streamed out but a generated stand-in is still here,
+    // and the entity is drawn with that.
+    CLodProxy *proxy = m_lodProxy[0] ? m_lodProxy[0] : m_lodProxy[1];
+    atomic = RpAtomicClone(proxy->atomic);
+  } else
     return nil;
-  atomic = RpAtomicClone(m_atomics[0]);
   RpAtomicSetFrame(atomic, RwFrameCreate());
   return (RwObject *)atomic;
 }
@@ -35,9 +42,13 @@ RwObject *CSimpleModelInfo::CreateInstance(RwMatrix *matrix) {
   RpAtomic *atomic;
   RwFrame *frame;
 
-  if (m_atomics[0] == nil)
+  if (m_atomics[0] != nil) {
+    atomic = RpAtomicClone(m_atomics[0]);
+  } else if (m_lodProxy[0] != nil || m_lodProxy[1] != nil) {
+    CLodProxy *proxy = m_lodProxy[0] ? m_lodProxy[0] : m_lodProxy[1];
+    atomic = RpAtomicClone(proxy->atomic);
+  } else
     return nil;
-  atomic = RpAtomicClone(m_atomics[0]);
   frame = RwFrameCreate();
   *RwFrameGetMatrix(frame) = *matrix;
   RpAtomicSetFrame(atomic, frame);
@@ -48,11 +59,14 @@ void CSimpleModelInfo::Init(void) {
   m_atomics[0] = nil;
   m_atomics[1] = nil;
   m_atomics[2] = nil;
+  m_lodProxy[0] = nil;
+  m_lodProxy[1] = nil;
   m_numAtomics = 0;
   m_firstDamaged = 0;
   m_wetRoadReflection = 0;
   m_isDamaged = 0;
   m_isBigBuilding = 0;
+  m_isLodModel = 0;
   m_noFade = 0;
   m_drawLast = 0;
   m_additive = 0;
@@ -132,35 +146,51 @@ RpAtomic *CSimpleModelInfo::GetFirstAtomicFromDistance(float dist) {
   return nil;
 }
 
-void CSimpleModelInfo::FindRelatedModel(const int32 *slots, int32 count) {
-  CBaseModelInfo *mi;
+// The model another one is paired with by name: a map model and its authored
+// stand-in share everything after the first three characters of the name.
+// It does not set anything, so the caller can decide which of the two is the
+// stand-in before committing.
+CSimpleModelInfo *CSimpleModelInfo::FindPairedModel(const int32 *slots,
+                                                    int32 count) {
   for (int32 i = 0; i < count; i++) {
-    mi = CModelInfo::GetModelInfo(slots[i]);
-    if (mi && mi != this &&
-        !CGeneral::faststrcmp(GetModelName() + 3, mi->GetModelName() + 3)) {
-      assert(mi->IsSimple());
-      this->SetRelatedModel((CSimpleModelInfo *)mi);
-      return;
-    }
+    CBaseModelInfo *mi = CModelInfo::GetModelInfo(slots[i]);
+    if (mi && mi != this && mi->IsSimple() &&
+        !CGeneral::faststrcmp(GetModelName() + 3, mi->GetModelName() + 3))
+      return (CSimpleModelInfo *)mi;
   }
+  return nil;
+}
+
+void CSimpleModelInfo::FindRelatedModel(const int32 *slots, int32 count) {
+  CSimpleModelInfo *mi = FindPairedModel(slots, count);
+  if (mi != nil)
+    SetRelatedModel(mi);
 }
 
 #define NEAR_DRAW_DIST 0.0f // 100.0f in liberty city
 
 void CSimpleModelInfo::SetupBigBuilding(const int32 *slots, int32 count) {
-  CSimpleModelInfo *related;
-  if (m_lodDistances[0] > LOD_DISTANCE && GetRelatedModel() == nil) {
+  // Of the two models with the same name, the one authored with the longer
+  // draw distance is the distant stand-in. This is decided from the IDE data
+  // alone, so it does not move when the [Lod] settings change.
+  CSimpleModelInfo *paired =
+      (m_numAtomics <= 2) ? FindPairedModel(slots, count) : nil;
+  if (paired != nil && m_lodDistances[0] > paired->m_lodDistances[0]) {
+    m_isLodModel = 1;
     m_isBigBuilding = 1;
-    FindRelatedModel(slots, count);
-    related = GetRelatedModel();
-    if (related) {
-      m_lodDistances[2] =
-          related->GetLargestLodDistance() / TheCamera.LODDistMultiplier;
-      if (m_drawLast) {
-        m_drawLast = false;
-        debug("%s was draw last\n", GetModelName());
-      }
-    } else
+    SetRelatedModel(paired);
+    m_lodDistances[2] =
+        paired->GetLargestLodDistance() / TheCamera.LODDistMultiplier;
+    if (m_drawLast) {
+      m_drawLast = false;
+      debug("%s was draw last\n", GetModelName());
+    }
+    return;
+  }
+
+  if (m_lodDistances[0] > LOD_DISTANCE) {
+    m_isBigBuilding = 1;
+    if (GetRelatedModel() == nil)
       m_lodDistances[2] = NEAR_DRAW_DIST;
   }
 }

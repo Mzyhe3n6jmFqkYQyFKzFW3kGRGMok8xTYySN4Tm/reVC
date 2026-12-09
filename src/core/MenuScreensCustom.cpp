@@ -18,6 +18,7 @@
 #include "Frontend.h"
 #include "GenericGameStorage.h"
 #include "IniFile.h"
+#include "LodGen.h"
 #include "MBlur.h"
 #include "ModLoader.h"
 #include "ModelInfo.h"
@@ -206,6 +207,61 @@ void CarDensityChange(float before, float after) {
   CCarCtrl::MaxNumberOfCarsInUse = DEFAULT_MAX_NUMBER_OF_CARS * after;
 }
 #endif
+
+// A new detail level makes new proxies: the cache key includes it, so the ones
+// already in memory are for the old setting and are thrown away.
+void LodDetailChange(float before, float after) { LodGen::Invalidate(); }
+
+// The detailed range may never reach past the far distance or the world draw
+// distance.
+void LodDistanceChange(float before, float after) { LodGen::ClampDistances(); }
+
+// The far distance has to stay between the detailed range and the world draw
+// distance.
+void LodFarDistanceChange(float before, float after) {
+  LodGen::ClampDistances();
+}
+
+// One level means the coarse proxy is the only one; two is the full chain.
+void LodLevelChange(int8 before, int8 after) {
+  LodGen::Levels = after == 0 ? 1 : 2;
+  LodGen::ClampDistances();
+  LodGen::Invalidate();
+}
+
+// Whether the world draws the map's own LOD models or the generated proxies.
+// The mode is one or the other for a whole session, so this only writes what
+// the next start will use.
+void LodModeChange(int8 before, int8 after) {
+  debug("lod: mode %s is saved; it takes effect after a restart\n",
+        after == LOD_MODE_ORIGINAL ? "original" : "generated");
+}
+
+const char *lodModeNames[] = {"FED_LDG", "FED_LDO"};
+const char *lodLevelNames[] = {"FED_LV1", "FED_LV2"};
+
+// LOD (on/off), the mode, the number of levels, the detail of both levels, the
+// detailed range and the far distance.
+#define LOD_SETTINGS_ROWS                                                      \
+  MENUACTION_CFO_SELECT, "FED_LOD",                                            \
+      {new CCFOSelect((int8 *)&LodGen::Enabled, "Lod", "Enabled", off_on, 2,    \
+                      false)},                                                 \
+      0, 0, MENUALIGN_LEFT, MENUACTION_CFO_SELECT, "FED_LDM",                  \
+      {new CCFOSelect((int8 *)&LodGen::ModeIndex, nil, nil, lodModeNames, 2,    \
+                      false, LodModeChange)},                                  \
+      0, 0, MENUALIGN_LEFT, MENUACTION_CFO_SELECT, "FED_LVL",                  \
+      {new CCFOSelect((int8 *)&LodGen::LevelsShown, nil, nil, lodLevelNames, 2, \
+                      false, LodLevelChange)},                                 \
+      0, 0, MENUALIGN_LEFT, MENUACTION_CFO_SLIDER, "FED_LDD",                  \
+      {new CCFOSlider(&LodGen::Detail, "Lod", "Detail", 0.5f, 3.0f,            \
+                      LodDetailChange)},                                       \
+      0, 0, MENUALIGN_LEFT, MENUACTION_CFO_SLIDER, "FED_LDL",                  \
+      {new CCFOSlider(&LodGen::Distance, "Lod", "Distance", 150.0f, 1500.0f,   \
+                      LodDistanceChange)},                                     \
+      0, 0, MENUALIGN_LEFT, MENUACTION_CFO_SLIDER, "FED_LDF",                  \
+      {new CCFOSlider(&LodGen::FarDistance, "Lod", "FarDistance", 300.0f,      \
+                      3000.0f, LodFarDistanceChange)},                         \
+      0, 0, MENUALIGN_LEFT,
 
 #ifndef MULTISAMPLING
 void GraphicsGoBack() {}
@@ -429,6 +485,38 @@ static void PageText(const char *key, const char *ascii) {
     wide[i] = (unsigned char)ascii[i];
   wide[i] = '\0';
   TheText.AddCustomKey(key, wide);
+}
+
+// The three LOD rows on the Display page. The game's text table has no words
+// for them, so they are added here; the distance row says what it measures.
+void LodMenuTextInit(void) {
+  PageText("FED_LOD", "LOD");
+  PageText("FED_LDM", "LOD MODE");
+  PageText("FED_LDG", "GENERATED");
+  PageText("FED_LDO", "ORIGINAL");
+  PageText("FED_LVL", "LOD LEVELS");
+  PageText("FED_LV1", "1 LEVEL");
+  PageText("FED_LV2", "2 LEVELS");
+  PageText("FED_LDD", "LOD DETAIL");
+  PageText("FED_LDL", "LOD DETAIL DISTANCE");
+  PageText("FED_LDF", "LOD FAR DISTANCE");
+
+  // The mode and level count come from the settings file, and
+  // CMenuManager::LoadSettings has already read them by now.
+  CMenuScreenCustom &page = aScreens[MENUPAGE_DISPLAY_SETTINGS];
+  for (int i = 0;
+       i < NUM_MENUROWS && page.m_aEntries[i].m_Action != MENUACTION_NOTHING;
+       i++) {
+    CMenuScreenCustom::CMenuEntry &entry = page.m_aEntries[i];
+    if (entry.m_Action != MENUACTION_CFO_SELECT)
+      continue;
+    if (strncmp(entry.m_EntryName, "FED_LDM", 7) == 0)
+      entry.m_CFOSelect->displayedValue = entry.m_CFOSelect->lastSavedValue =
+          LodGen::ModeIndex;
+    else if (strncmp(entry.m_EntryName, "FED_LVL", 7) == 0)
+      entry.m_CFOSelect->displayedValue = entry.m_CFOSelect->lastSavedValue =
+          LodGen::LevelsShown;
+  }
 }
 
 // The right side of a page row: the direction the page has in front of it.
@@ -1547,6 +1635,7 @@ CMenuScreenCustom aScreens[] = {
         0,
         0,
         MENUALIGN_LEFT,
+        LOD_SETTINGS_ROWS
         DENSITY_SLIDERS
 #ifdef LEGACY_MENU_OPTIONS
             MENUACTION_FRAMESYNC,
@@ -1635,6 +1724,7 @@ CMenuScreenCustom aScreens[] = {
         0,
         0,
         MENUALIGN_LEFT,
+        LOD_SETTINGS_ROWS
         DENSITY_SLIDERS CUTSCENE_BORDERS_TOGGLE FREE_CAM_TOGGLE
             MENUACTION_LEGENDS,
         "MAP_LEG",

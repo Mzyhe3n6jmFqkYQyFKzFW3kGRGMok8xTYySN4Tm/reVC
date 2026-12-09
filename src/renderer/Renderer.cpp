@@ -628,6 +628,98 @@ enum Visbility { VIS_INVISIBLE, VIS_VISIBLE, VIS_OFFSCREEN, VIS_STREAMME };
   (other != -1 && CModelInfo::GetModelInfo(other)->GetRwObject() == nil)
 #define CANTIMECULL (!OTHERUNAVAILABLE)
 
+// The atomic a building is drawn with while it is inside the switch distance.
+// Its own distance list is not used there any more: one distance decides now,
+// and the generated proxy covers everything past it.
+static RpAtomic *FullDetailAtomic(CSimpleModelInfo *mi) {
+  int i = 0;
+  if (mi->m_isDamaged)
+    i = mi->m_firstDamaged;
+  // m_atomics[2] can be the related model of a big building, never geometry
+  // to draw at this point.
+  if (i >= mi->m_numAtomics || i > 1)
+    i = 0;
+  return mi->m_atomics[i];
+}
+
+static int32 SetupFullDetailVisibility(CEntity *ent, CSimpleModelInfo *mi,
+                                       float dist, bool request) {
+  RpAtomic *a = FullDetailAtomic(mi);
+  mi->m_isDamaged = false;
+
+  if (a != nil) {
+    if (ent->m_rwObject == nil)
+      ent->CreateRwObject();
+    if (ent->m_rwObject == nil || !ent->bIsVisible)
+      return VIS_INVISIBLE;
+
+    RpAtomic *rwobj = (RpAtomic *)ent->m_rwObject;
+    if (RpAtomicGetGeometry(a) != RpAtomicGetGeometry(rwobj))
+      RpAtomicSetGeometry(rwobj, RpAtomicGetGeometry(a),
+                          rpATOMICSAMEBOUNDINGSPHERE);
+
+    mi->IncreaseAlpha();
+    if (!ent->GetIsOnScreen() || ent->IsEntityOccluded()) {
+      mi->m_alpha = 255;
+      return VIS_OFFSCREEN;
+    }
+
+    // A model that is still inside its own distance fades in after loading the
+    // way it always did. Further out it is drawn opaque: there is no authored
+    // LOD atomic to blend with any more.
+    if (mi->m_alpha != 255 && dist < mi->GetLargestLodDistance()) {
+      CVisibilityPlugins::InsertEntityIntoSortedList(ent, dist);
+      ent->bDistanceFade = true;
+      return VIS_INVISIBLE;
+    }
+    mi->m_alpha = 255;
+
+    if (mi->m_drawLast || ent->bDrawLast) {
+      if (CVisibilityPlugins::InsertEntityIntoSortedList(ent, dist)) {
+        ent->bDistanceFade = false;
+        return VIS_INVISIBLE;
+      }
+    }
+    return VIS_VISIBLE;
+  }
+
+  // Not loaded. The switch distance is the range it is streamed for now.
+  if (dist - STREAM_DISTANCE < LOD_DISTANCE && request)
+    return VIS_STREAMME;
+  return VIS_INVISIBLE;
+}
+
+// The proxy stands in for a model that is beyond the switch distance, even
+// after its own model has been streamed out.
+static int32 SetupLodProxyVisibility(CEntity *ent, CSimpleModelInfo *mi,
+                                     CLodProxy *proxy, float dist) {
+  if (dist > LodGen::WorldDrawDistance() * TheCamera.LODDistMultiplier)
+    return VIS_INVISIBLE;
+
+  if (ent->m_rwObject == nil)
+    ent->CreateRwObject();
+  if (ent->m_rwObject == nil || RwObjectGetType(ent->m_rwObject) != rpATOMIC ||
+      !ent->bIsVisible)
+    return VIS_INVISIBLE;
+
+  RpAtomic *atomic = (RpAtomic *)ent->m_rwObject;
+  if (RpAtomicGetGeometry(atomic) != proxy->geometry)
+    RpAtomicSetGeometry(atomic, proxy->geometry, rpATOMICSAMEBOUNDINGSPHERE);
+
+  // Cull on the proxy's own sphere: a mod model without collision would give
+  // the entity empty bounds, and the far city would disappear.
+  RwSphere *sphere = RpAtomicGetBoundingSphere(atomic);
+  CVector centre = ent->GetMatrix() * sphere->center;
+  if (!TheCamera.IsSphereVisible(centre, sphere->radius) ||
+      ent->IsEntityOccluded()) {
+    mi->m_alpha = 255;
+    return VIS_OFFSCREEN;
+  }
+
+  mi->m_alpha = 255;
+  return VIS_VISIBLE;
+}
+
 int32 CRenderer::SetupEntityVisibility(CEntity *ent) {
   CSimpleModelInfo *mi =
       (CSimpleModelInfo *)CModelInfo::GetModelInfo(ent->m_modelIndex);
@@ -717,19 +809,37 @@ int32 CRenderer::SetupEntityVisibility(CEntity *ent) {
 
   dist = (ent->GetPosition() - ms_vecCameraPosition).Magnitude();
 
-#ifndef FIX_BUGS
-  // Whatever this is supposed to do, it breaks fading for objects
-  // whose draw dist is > LOD_DISTANCE-FADE_DISTANCE, i.e. 280
-  // because decreasing dist here makes the object visible above LOD_DISTANCE
-  // before fading normally once below LOD_DISTANCE.
-  // aha! this must be a workaround for the fact that we're not taking
-  // the LOD multiplier into account here anywhere
-  if (LOD_DISTANCE < dist && dist < mi->GetLargestLodDistance() + FADE_DISTANCE)
-    dist += mi->GetLargestLodDistance() - LOD_DISTANCE;
-#endif
-
   if (ent->IsObject() && ent->bRenderDamaged)
     mi->m_isDamaged = true;
+
+  // The generated chain: the real model within the switch distance, then the
+  // fine proxy (L1), then the coarse one (L2). A level that is not ready yet
+  // falls back to the next one up, and the model itself is the last resort, so
+  // nothing is ever a hole.
+  if (LodGen::Wanted() && mi->IsBuilding() && LodGen::Eligible(mi)) {
+    int id = ent->GetModelIndex();
+    float farDist = LOD_FAR_DISTANCE;
+    bool detailBand = LodGen::Levels >= 2 && dist < farDist;
+
+    if (dist < LOD_DISTANCE)
+      return SetupFullDetailVisibility(ent, mi, dist, request);
+
+    if (detailBand) {
+      if (mi->m_lodProxy[LodGen::LEVEL_L1])
+        return SetupLodProxyVisibility(ent, mi, mi->m_lodProxy[0], dist);
+      LodGen::RequestProxy(id, LodGen::LEVEL_L1);
+      LodGen::RequestProxy(id, LodGen::LEVEL_L2);
+      if (mi->m_lodProxy[LodGen::LEVEL_L2])
+        return SetupLodProxyVisibility(ent, mi, mi->m_lodProxy[1], dist);
+    } else {
+      if (mi->m_lodProxy[LodGen::LEVEL_L2])
+        return SetupLodProxyVisibility(ent, mi, mi->m_lodProxy[1], dist);
+      LodGen::RequestProxy(id, LodGen::LEVEL_L2);
+    }
+
+    // Nothing to stand in with: draw the model itself while it lasts.
+    return SetupFullDetailVisibility(ent, mi, dist, request);
+  }
 
   RpAtomic *a = mi->GetAtomicFromDistance(dist);
   if (a) {
@@ -843,6 +953,18 @@ int32 CRenderer::SetupBigBuildingVisibility(CEntity *ent) {
 
   float dist = (ms_vecCameraPosition - ent->GetPosition()).Magnitude();
   CSimpleModelInfo *nonLOD = mi->GetRelatedModel();
+
+  // Past the switch distance a real big building uses the generated chain too.
+  if (LodGen::Wanted() && LodGen::Eligible(mi) && dist >= LOD_DISTANCE) {
+    int id = ent->GetModelIndex();
+    bool detailBand = LodGen::Levels >= 2 && dist < LOD_FAR_DISTANCE;
+    if (detailBand && mi->m_lodProxy[LodGen::LEVEL_L1])
+      return SetupLodProxyVisibility(ent, mi, mi->m_lodProxy[0], dist);
+    if (mi->m_lodProxy[LodGen::LEVEL_L2])
+      return SetupLodProxyVisibility(ent, mi, mi->m_lodProxy[1], dist);
+    LodGen::RequestProxy(id, detailBand ? LodGen::LEVEL_L1 : LodGen::LEVEL_L2);
+    LodGen::RequestProxy(id, LodGen::LEVEL_L2);
+  }
 
   // Find out whether to draw below near distance.
   // This is only the case if there is a non-LOD which is either not
@@ -1008,6 +1130,13 @@ void CRenderer::ScanWorld(void) {
 
   cammatrix = RwFrameGetMatrix(RwCameraGetFrame(TheCamera.m_pRwCamera));
 
+  // The sectors are scanned out to the world draw distance now, not just to
+  // the switch distance: what is beyond the switch distance is the proxies.
+  // In original mode the authored LOD models are drawn as far as they always
+  // were, so the scan keeps the old radius.
+  float lodDist =
+      LodGen::Generated() ? GetWorldDrawDistance() : LOD_DISTANCE;
+
   m_pFirstPersonVehicle = nil;
   CVisibilityPlugins::InitAlphaEntityList();
   CWorld::AdvanceCurrentScanCode();
@@ -1024,18 +1153,21 @@ void CRenderer::ScanWorld(void) {
 
   if (cammatrix->at.z > 0.0f) {
     // looking up, bottom corners are further away
-    vectors[CORNER_LOD_LEFT] = vectors[CORNER_FAR_BOTLEFT] * LOD_DISTANCE / f;
-    vectors[CORNER_LOD_RIGHT] = vectors[CORNER_FAR_BOTRIGHT] * LOD_DISTANCE / f;
+    vectors[CORNER_LOD_LEFT] = vectors[CORNER_FAR_BOTLEFT] * lodDist / f;
+    vectors[CORNER_LOD_RIGHT] = vectors[CORNER_FAR_BOTRIGHT] * lodDist / f;
   } else {
     // looking down, top corners are further away
-    vectors[CORNER_LOD_LEFT] = vectors[CORNER_FAR_TOPLEFT] * LOD_DISTANCE / f;
-    vectors[CORNER_LOD_RIGHT] = vectors[CORNER_FAR_TOPRIGHT] * LOD_DISTANCE / f;
+    vectors[CORNER_LOD_LEFT] = vectors[CORNER_FAR_TOPLEFT] * lodDist / f;
+    vectors[CORNER_LOD_RIGHT] = vectors[CORNER_FAR_TOPRIGHT] * lodDist / f;
   }
-  vectors[CORNER_PRIO_LEFT].x = vectors[CORNER_LOD_LEFT].x * 0.2f;
-  vectors[CORNER_PRIO_LEFT].y = vectors[CORNER_LOD_LEFT].y * 0.2f;
+  // The priority area stays the small one around the camera: it is what makes
+  // the player's own surroundings load first.
+  float prio = LOD_DISTANCE * 0.2f / lodDist;
+  vectors[CORNER_PRIO_LEFT].x = vectors[CORNER_LOD_LEFT].x * prio;
+  vectors[CORNER_PRIO_LEFT].y = vectors[CORNER_LOD_LEFT].y * prio;
   vectors[CORNER_PRIO_LEFT].z = vectors[CORNER_LOD_LEFT].z;
-  vectors[CORNER_PRIO_RIGHT].x = vectors[CORNER_LOD_RIGHT].x * 0.2f;
-  vectors[CORNER_PRIO_RIGHT].y = vectors[CORNER_LOD_RIGHT].y * 0.2f;
+  vectors[CORNER_PRIO_RIGHT].x = vectors[CORNER_LOD_RIGHT].x * prio;
+  vectors[CORNER_PRIO_RIGHT].y = vectors[CORNER_LOD_RIGHT].y * prio;
   vectors[CORNER_PRIO_RIGHT].z = vectors[CORNER_LOD_RIGHT].z;
   RwV3dTransformPoints(vectors, vectors, 9, cammatrix);
 
@@ -1086,7 +1218,7 @@ void CRenderer::ScanWorld(void) {
     } else
 #endif
     {
-      if (f > LOD_DISTANCE) {
+      if (f > lodDist) {
         // priority
         poly[0].x = CWorld::GetSectorX(vectors[CORNER_CAM].x);
         poly[0].y = CWorld::GetSectorY(vectors[CORNER_CAM].y);
@@ -1155,23 +1287,29 @@ void CRenderer::RequestObjectsInFrustum(void) {
 
   cammatrix = RwFrameGetMatrix(RwCameraGetFrame(TheCamera.m_pRwCamera));
 
+  // Only the detail range is requested here: a proxy does not need its model
+  // loaded, and asking for the whole world draw distance at once would drown
+  // the streaming budget.
+  float lodDist = LOD_DISTANCE;
+
   CWorld::AdvanceCurrentScanCode();
   ms_vecCameraPosition = TheCamera.GetPosition();
 
   if (cammatrix->at.z > 0.0f) {
     // looking up, bottom corners are further away
-    vectors[CORNER_LOD_LEFT] = vectors[CORNER_FAR_BOTLEFT] * LOD_DISTANCE / f;
-    vectors[CORNER_LOD_RIGHT] = vectors[CORNER_FAR_BOTRIGHT] * LOD_DISTANCE / f;
+    vectors[CORNER_LOD_LEFT] = vectors[CORNER_FAR_BOTLEFT] * lodDist / f;
+    vectors[CORNER_LOD_RIGHT] = vectors[CORNER_FAR_BOTRIGHT] * lodDist / f;
   } else {
     // looking down, top corners are further away
-    vectors[CORNER_LOD_LEFT] = vectors[CORNER_FAR_TOPLEFT] * LOD_DISTANCE / f;
-    vectors[CORNER_LOD_RIGHT] = vectors[CORNER_FAR_TOPRIGHT] * LOD_DISTANCE / f;
+    vectors[CORNER_LOD_LEFT] = vectors[CORNER_FAR_TOPLEFT] * lodDist / f;
+    vectors[CORNER_LOD_RIGHT] = vectors[CORNER_FAR_TOPRIGHT] * lodDist / f;
   }
-  vectors[CORNER_PRIO_LEFT].x = vectors[CORNER_LOD_LEFT].x * 0.2f;
-  vectors[CORNER_PRIO_LEFT].y = vectors[CORNER_LOD_LEFT].y * 0.2f;
+  float prio = LOD_DISTANCE * 0.2f / lodDist;
+  vectors[CORNER_PRIO_LEFT].x = vectors[CORNER_LOD_LEFT].x * prio;
+  vectors[CORNER_PRIO_LEFT].y = vectors[CORNER_LOD_LEFT].y * prio;
   vectors[CORNER_PRIO_LEFT].z = vectors[CORNER_LOD_LEFT].z;
-  vectors[CORNER_PRIO_RIGHT].x = vectors[CORNER_LOD_RIGHT].x * 0.2f;
-  vectors[CORNER_PRIO_RIGHT].y = vectors[CORNER_LOD_RIGHT].y * 0.2f;
+  vectors[CORNER_PRIO_RIGHT].x = vectors[CORNER_LOD_RIGHT].x * prio;
+  vectors[CORNER_PRIO_RIGHT].y = vectors[CORNER_LOD_RIGHT].y * prio;
   vectors[CORNER_PRIO_RIGHT].z = vectors[CORNER_LOD_RIGHT].z;
   RwV3dTransformPoints(vectors, vectors, 9, cammatrix);
 
@@ -1633,10 +1771,15 @@ bool CRenderer::ShouldModelBeStreamed(CEntity *ent, const CVector &campos) {
     if (!CClock::GetIsTimeInRange(mi->GetTimeOn(), mi->GetTimeOff()))
       return false;
   float dist = (ent->GetPosition() - campos).Magnitude();
+  // A building worth a proxy is streamed for the whole detailed range, not for
+  // the distance its IDE entry was authored with.
+  float range = mi->GetLargestLodDistance();
+  if (LodGen::Wanted() && LodGen::Eligible((CSimpleModelInfo *)mi))
+    range = LOD_DISTANCE;
   if (mi->m_noFade)
-    return dist - STREAM_DISTANCE < mi->GetLargestLodDistance();
+    return dist - STREAM_DISTANCE < range;
   else
-    return dist - FADE_DISTANCE - STREAM_DISTANCE < mi->GetLargestLodDistance();
+    return dist - FADE_DISTANCE - STREAM_DISTANCE < range;
 }
 
 void CRenderer::RemoveVehiclePedLights(CEntity *ent, bool reset) {

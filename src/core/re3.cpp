@@ -28,6 +28,7 @@
 #include "Heli.h"
 #include "Hud.h"
 #include "IniFile.h"
+#include "LodGen.h"
 #include "MBlur.h"
 #include "MemoryHeap.h"
 #include "ModelIndices.h"
@@ -743,6 +744,26 @@ bool LoadINISettings() {
 #ifdef NEW_RENDERER
   ReadIniIfExists("Rendering", "NewRenderer", &gbNewRenderer);
 #endif
+  ReadIniIfExists("Lod", "Enabled", &LodGen::Enabled);
+  ReadIniIfExists("Lod", "Levels", &LodGen::Levels);
+  ReadIniIfExists("Lod", "Detail", &LodGen::Detail);
+  ReadIniIfExists("Lod", "CoarseDetail", &LodGen::CoarseDetail);
+  ReadIniIfExists("Lod", "Distance", &LodGen::Distance);
+  ReadIniIfExists("Lod", "FarDistance", &LodGen::FarDistance);
+  ReadIniIfExists("Lod", "Fade", &LodGen::Fade);
+  LodGen::ClampDistances();
+  {
+    char mode[16];
+    if (ReadIniIfExists("Lod", "Mode", mode, sizeof(mode)))
+      LodGen::ModeIndex = _stricmp(mode, "original") == 0 ? LOD_MODE_ORIGINAL
+                                                          : LOD_MODE_GENERATED;
+  }
+  // One mode or the other for the whole session: the map either has entities
+  // for its authored LOD models or it has not, and that is decided here.
+  if (!LodGen::Started) {
+    LodGen::ActiveMode = LodGen::ModeIndex;
+    LodGen::Started = true;
+  }
 
 #ifdef PROPER_SCALING
   ReadIniIfExists("Draw", "ProperScaling", &CDraw::ms_bProperScaling);
@@ -879,7 +900,20 @@ void SaveINISettings() {
 #ifdef NEW_RENDERER
   StoreIni("Rendering", "NewRenderer", gbNewRenderer);
 #endif
-
+  StoreIni("Lod", "Enabled", (int32)LodGen::Enabled);
+  StoreIni("Lod", "Levels", (int32)LodGen::Levels);
+  StoreIni("Lod", "Detail", LodGen::Detail);
+  StoreIni("Lod", "CoarseDetail", LodGen::CoarseDetail);
+  LodGen::ClampDistances();
+  StoreIni("Lod", "Distance", LodGen::Distance);
+  StoreIni("Lod", "FarDistance", LodGen::FarDistance);
+  StoreIni("Lod", "Fade", LodGen::Fade);
+  {
+    char modeName[16];
+    strcpy(modeName, LodGen::ModeIndex == LOD_MODE_ORIGINAL ? "original"
+                                                            : "generated");
+    StoreIni("Lod", "Mode", modeName, sizeof(modeName));
+  }
 #ifdef PROPER_SCALING
   StoreIni("Draw", "ProperScaling", CDraw::ms_bProperScaling);
 #endif

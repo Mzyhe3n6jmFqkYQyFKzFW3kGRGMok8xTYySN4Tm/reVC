@@ -400,6 +400,50 @@ The game rewrites it, so hand-written comments are lost.
     [Physics]
     Hz = 120
 
+    [Lod]
+    Mode = "generated"
+    Enabled = 1
+    Levels = 2
+    Detail = 1.0
+    CoarseDetail = 0.35
+    Distance = 700.0
+    FarDistance = 1200.0
+    Fade = 40.0
+
+`[Lod] Mode` decides what the map looks like beyond the detailed range, and it
+is one or the other for a whole session (a change is applied on the next
+start). `original` is the map's own LOD models, exactly as the game always drew
+them, and no proxies are made or read. `generated` is the default: the engine
+makes low-detail stand-ins by clustering a model's vertices, and the map's
+authored LOD models are not placed, streamed or drawn at all.
+
+In `generated` mode the world is drawn as a chain of levels:
+
+    L0  the real model                  up to Distance
+    L1  a proxy at Detail               from Distance to FarDistance
+    L2  a proxy at CoarseDetail         beyond FarDistance
+
+`Levels = 1` drops L1 and draws L2 from `Distance` on. `Detail` and
+`CoarseDetail` are the number of clustering cells across the model's
+bounding-box diagonal divided by 32 (32 * Detail cells): 1.0 is medium and the
+default, 0.35 is very coarse, 2.0-3.0 keeps much more of the shape. `Distance`
+and `FarDistance` are clamped below the `[Display]` `DrawDistance`, so every
+level always has a range to be drawn in, and `Fade` is the fade band at the
+switch.
+
+L2 is made for every model the map places when a level loads, so the far map is
+covered straight away; L1 follows in the background, nearest to the player
+first, a couple of milliseconds per frame, and L2 stands in until it is ready.
+A level that has no proxy yet falls back to the next one up, and the real model
+is the last resort, so nothing is ever a hole. A level whose proxy would not be
+smaller than the model is skipped and the next level is used instead.
+
+Proxies are written to `cache/lod/<model>-l1-<hash>.lod` and
+`<model>-l2-<hash>.lod`, keyed by the model's geometry and that level's detail,
+so a changed model or setting makes a new entry; the folder can be deleted at
+any time and is built again. A first start spends a few seconds covering the
+map; later starts read the far level back in about a second.
+
     [Radar]
     RouteColour = 0xFF69B4
     DirectRouteColour = 0xFFBE5A
