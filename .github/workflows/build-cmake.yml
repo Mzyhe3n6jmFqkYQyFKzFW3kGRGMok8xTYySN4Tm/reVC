@@ -15,8 +15,28 @@
 name: reVC cmake
 
 on:
+  # A change that cannot reach the build (markdown, docs, the licence, the local
+  # git ignore files, the python converter tools under utils/) does not need a
+  # runner, so both triggers below skip those paths. Do not add src, gamefiles,
+  # premake5.lua, CMakeLists.txt, vendor or .github to these lists: the first
+  # four are the build, and a workflow edit has to run to prove itself. A
+  # published release always builds, so release has no path filter.
   pull_request:
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "LICENSE*"
+      - ".gitignore"
+      - ".gitattributes"
+      - "utils/**"
   push:
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "LICENSE*"
+      - ".gitignore"
+      - ".gitattributes"
+      - "utils/**"
   release:
     types: [published]
 
@@ -59,9 +79,13 @@ jobs:
 
   linux:
     name: Linux x64 (GL3 + GLFW)
-    # 26.04 is the first GitHub image whose GCC has -std=c++26 and whose CMake
-    # knows CXX_STANDARD 26; 24.04 has GCC 13.3 and CMake 3.28.
-    runs-on: ubuntu-26.04
+    # ubuntu-latest is Ubuntu 26.04 today, and that is what this job needs: a GCC
+    # that takes -std=c++26 (15.2) and a CMake of at least 3.30 (4.1.2), because
+    # 24.04 has GCC 13.3 and CMake 3.28, neither of which can do C++26. The image
+    # is deliberately not pinned, so one that regresses fails here instead of
+    # quietly building something else: CMakeLists.txt requires CMake 3.30, and
+    # the Configure step compiles a C++26 probe with the image's g++.
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -77,11 +101,17 @@ jobs:
             cmake libgl1-mesa-dev libglfw3-dev libopenal-dev libmpg123-dev \
             libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
 
+      # The version line is for the log; the compile probe is the cheap proof that
+      # the image still has the toolchain this job needs (see the comment on
+      # runs-on above). An older CMake fails on the 3.30 minimum in CMakeLists.txt
+      # instead, and an older g++ fails on the probe.
       - name: Configure
-        run: >
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
-          -DLIBRW_PLATFORM=GL3 -DLIBRW_GL3_GFXLIB=GLFW -DREVC_AUDIO=OAL
-          -DREVC_INSTALL=ON
+        run: |
+          cmake --version
+          echo 'int main() {}' | g++ -std=c++26 -x c++ - -o /dev/null
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DLIBRW_PLATFORM=GL3 -DLIBRW_GL3_GFXLIB=GLFW -DREVC_AUDIO=OAL \
+            -DREVC_INSTALL=ON
 
       - name: Build
         run: cmake --build build --parallel

@@ -5,8 +5,28 @@
 name: reVC premake amd64
 
 on:
+  # A change that cannot reach the build (markdown, docs, the licence, the local
+  # git ignore files, the python converter tools under utils/) does not need a
+  # runner, so both triggers below skip those paths. Do not add src, gamefiles,
+  # premake5.lua, CMakeLists.txt, vendor or .github to these lists: the first
+  # four are the build, and a workflow edit has to run to prove itself. A
+  # published release always builds, so release has no path filter.
   pull_request:
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "LICENSE*"
+      - ".gitignore"
+      - ".gitattributes"
+      - "utils/**"
   push:
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "LICENSE*"
+      - ".gitignore"
+      - ".gitattributes"
+      - "utils/**"
   release:
     types: [published]
 
