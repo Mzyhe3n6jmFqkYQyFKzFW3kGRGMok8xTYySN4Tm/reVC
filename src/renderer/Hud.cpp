@@ -108,7 +108,7 @@ bool CHud::TimerOnLastFrame;
 int16 CHud::OddJob2On;
 uint16 CHud::TimerFlashTimer;
 int16 CHud::PagerSoundPlayed;
-int32 CHud::SpriteBrightness;
+float CHud::SpriteBrightness;
 float CHud::PagerXOffset;
 int16 CHud::PagerTimer;
 int16 CHud::PagerOn;
@@ -272,12 +272,21 @@ void CHud::Draw() {
     if (DrawCrossHair || DrawCrossHairPC) {
       RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void *)rwFILTERLINEAR);
 
-      SpriteBrightness = Min(SpriteBrightness + 1, 30);
+      // 30 per second of real time: it used to add one per drawn frame, and a
+      // drawn frame was a 30 Hz tick, so it reached full brightness in a second.
+      SpriteBrightness = Min(SpriteBrightness + 30.0f * CTimer::GetFrameDelta(), 30.0f);
 
       RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)FALSE);
 
-      float fStep =
-          Sin((CTimer::GetTimeInMilliseconds() & 1023) / 1024.0f * 6.28f);
+      // The crosshair pulse used to read the millisecond clock, which only
+      // moves once a tick, so at a high frame rate it stepped instead of
+      // glowing. Accumulate the frame time and wrap it at the same 1024 ms.
+      static float SpritePulseMs = 0.0f;
+      SpritePulseMs += CTimer::GetFrameDeltaInMilliseconds();
+      if (SpritePulseMs >= 1024.0f)
+        SpritePulseMs -= 1024.0f;
+
+      float fStep = Sin(SpritePulseMs / 1024.0f * 6.28f);
       float fMultBright = SpriteBrightness * 0.03f * (0.25f * fStep + 0.75f);
       CRect rect;
       if (DrawCrossHairPC &&
@@ -729,13 +738,15 @@ void CHud::Draw() {
       }
     }
 
-    static int32 nMediaLevelCounter = 0;
+    // Time the media level line stays up after the level changes, in ms: it was
+    // 100 drawn frames, and a frame is a 30 Hz tick, so 100 * 33.3 ms.
+    static float nMediaLevelCounter = 0.0f;
     if (CStats::ShowChaseStatOnScreen != 0) {
       float fCurAttentionLevel =
           CWorld::Players[CWorld::PlayerInFocus].m_fMediaAttention;
       if (0.7f * CStats::HighestChaseValue > fCurAttentionLevel ||
           fCurAttentionLevel <= 40.0f || CTheScripts::IsPlayerOnAMission()) {
-        nMediaLevelCounter = 0;
+        nMediaLevelCounter = 0.0f;
       } else {
         if (fCurAttentionLevel == CStats::HighestChaseValue) {
           sprintf(gString, "%s %d", UnicodeToAscii(TheText.Get("CHSE")),
@@ -771,11 +782,11 @@ void CHud::Draw() {
 
         if (CStats::FindChaseString(fCurAttentionLevel) != prevChaseString) {
           prevChaseString = CStats::FindChaseString(fCurAttentionLevel);
-          nMediaLevelCounter = 100;
+          nMediaLevelCounter = 100.0f * (1000.0f / 30.0f);
         }
 
-        if (nMediaLevelCounter != 0) {
-          nMediaLevelCounter--;
+        if (nMediaLevelCounter > 0.0f) {
+          nMediaLevelCounter -= CTimer::GetFrameDeltaInMilliseconds();
           UnicodeMakeUpperCase(gUString,
                                CStats::FindChaseString(fCurAttentionLevel));
           CFont::PrintString(SCREEN_SCALE_FROM_RIGHT(110.0f),
@@ -1048,7 +1059,9 @@ void CHud::Draw() {
         TimerOnLastFrame = true;
 
         if (TimerFlashTimer != 0) {
-          if (++TimerFlashTimer > 50)
+          // 50 frames of the 30 Hz game; the counter moves once per tick.
+          TimerFlashTimer += (uint16)CTimer::GetLogicalFramesPassed();
+          if (TimerFlashTimer > 50)
             TimerFlashTimer = 0;
         }
 
@@ -1094,7 +1107,8 @@ void CHud::Draw() {
           CounterOnLastFrame[i] = true;
 
           if (CounterFlashTimer[i] != 0) {
-            if (++CounterFlashTimer[i] > 50)
+            CounterFlashTimer[i] += (uint16)CTimer::GetLogicalFramesPassed();
+            if (CounterFlashTimer[i] > 50)
               CounterFlashTimer[i] = 0;
           }
 
@@ -1438,7 +1452,7 @@ void CHud::Draw() {
         // text is centered now.
 
         if (BigMessageX[0] >= SCALE_AND_CENTER_X(620.0f)) {
-          BigMessageInUse[0] += CTimer::GetFrameDeltaInTimeSteps();
+          BigMessageInUse[0] += CTimer::GetFrameDeltaInTicks();
 
           if (BigMessageInUse[0] >= 120.0f) {
             BigMessageInUse[0] = 120.0f;
@@ -1578,7 +1592,9 @@ void CHud::DrawAfterFade() {
         OddJob2Timer = 0;
         OddJob2On = 2;
       } else {
-        fStep = Min(40.0f, OddJob2XOffset / 6.0f);
+        // The step was written for a frame at 30 fps; scale it by the frame
+        // time so the message slides in at the same speed at any frame rate.
+        fStep = Min(40.0f, OddJob2XOffset / 6.0f) * CTimer::GetFrameDeltaInTicks();
         OddJob2XOffset = OddJob2XOffset - fStep;
       }
       break;
@@ -1589,7 +1605,7 @@ void CHud::DrawAfterFade() {
       }
       break;
     case 3:
-      fStep = Max(30.0f, OddJob2XOffset / 5.0f);
+      fStep = Max(30.0f, OddJob2XOffset / 5.0f) * CTimer::GetFrameDeltaInTicks();
 
       OddJob2XOffset = OddJob2XOffset - fStep;
 
@@ -1644,7 +1660,7 @@ void CHud::DrawAfterFade() {
                       SCREEN_SCALE_Y(1.8f));
 
       if (BigMessageX[1] >= SCREEN_SCALE_FROM_RIGHT(20.0f)) {
-        BigMessageInUse[1] += CTimer::GetFrameDeltaInTimeSteps();
+        BigMessageInUse[1] += CTimer::GetFrameDeltaInTicks();
 
         if (BigMessageInUse[1] >= 120.0f) {
           BigMessageInUse[1] = 120.0f;

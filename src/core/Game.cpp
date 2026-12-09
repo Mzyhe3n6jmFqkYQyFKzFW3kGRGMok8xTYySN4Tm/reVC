@@ -937,15 +937,14 @@ void CGame::Process(void) {
   }
 
   // Frame time, so a hitch can be told apart from a slow phase: one line
-  // every 300 frames with the average and the worst frame of the window.
+  // every 300 frames with the average and the worst frame of the window. The
+  // frame's own delta is the measurement; GetTimeInMilliseconds only moves in
+  // whole ticks, so it reported 33 ms for every frame at 30 fps or above.
   {
-    static uint32 lastMs;
     static uint32 worstMs;
     static uint32 sumMs;
     static int32 frames;
-    uint32 now = CTimer::GetTimeInMilliseconds();
-    uint32 dt = now - lastMs;
-    lastMs = now;
+    uint32 dt = (uint32)CTimer::GetFrameDeltaInMilliseconds();
     if (frames > 0) {
       sumMs += dt;
       if (dt > worstMs)

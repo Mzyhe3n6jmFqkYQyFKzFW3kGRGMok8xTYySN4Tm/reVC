@@ -47,7 +47,7 @@ CVector ScreenDroplets::ms_screenMoveDelta;
 float ScreenDroplets::ms_screenMoveDist;
 float ScreenDroplets::ms_camUpAngle;
 
-int ScreenDroplets::ms_splashDuration;
+float ScreenDroplets::ms_splashDuration;
 CParticleObject *ScreenDroplets::ms_splashObject;
 
 struct Im2DVertexUV2 : rw::RWDEVICE::Im2DVertex {
@@ -74,7 +74,7 @@ static Im2DVertexUV2 VertexBuffer[TEMPBUFFERVERTSIZE];
 
 void ScreenDroplets::Initialise(void) {
   Clear();
-  ms_splashDuration = -1;
+  ms_splashDuration = -1.0f;
   ms_splashObject = nil;
 }
 
@@ -367,7 +367,7 @@ void ScreenDroplets::FillScreenMoving(float amount, bool isBlood) {
 void ScreenDroplets::RegisterSplash(CParticleObject *pobj) {
   CVector dist = pobj->GetPosition() - ms_prevCamPos;
   if (dist.MagnitudeSqr() < 50.0f) { // 20 originally
-    ms_splashDuration = 14;
+    ms_splashDuration = 14.0f;
     ms_splashObject = pobj;
   }
 }
@@ -426,7 +426,14 @@ void ScreenDroplets::SprayDrops(void) {
 
   static int ndrops[] = {125, 250, 500, 1000, 1000, 0, 0, 0,
                          0,   0,   0,   0,    0,    0, 0};
-  if (ms_splashDuration >= 0) {
+  if (ms_splashDuration >= 0.0f) {
+    // The table is per 30 Hz frame, so the countdown runs on the frame's time
+    // and the entry is the integer part of what is left. The count is per 30 Hz
+    // frame too: an entry is visible for several rendered frames now, and
+    // spawning the whole amount each time would make the splash eight times
+    // heavier at 240 fps.
+    float ticks = CTimer::GetFrameDeltaInTicks();
+    int stage = Min((int)ms_splashDuration, (int)ARRAY_SIZE(ndrops) - 1);
     if (ms_numDrops < MAXDROPS) {
       float numDropMult = 1.0f;
       if (ms_splashObject) {
@@ -436,7 +443,7 @@ void ScreenDroplets::SprayDrops(void) {
         if (numDropMult < 0)
           numDropMult = 0.0f; // fix
       }
-      int n = ndrops[ms_splashDuration] * numDropMult;
+      int n = int(ndrops[stage] * numDropMult * ticks + 0.5f);
       while (n--)
         if (ms_numDrops < MAXDROPS) {
           float x = CGeneral::GetRandomNumber() % (int)SCREEN_WIDTH;
@@ -445,7 +452,7 @@ void ScreenDroplets::SprayDrops(void) {
           NewDrop(x, y, size, 10000.0f, false);
         }
     }
-    ms_splashDuration--;
+    ms_splashDuration -= ticks;
   }
 }
 

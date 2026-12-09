@@ -45,7 +45,9 @@ public:
   static float ms_screenMoveDist;
   static float ms_camUpAngle;
 
-  static int ms_splashDuration;
+  // Counts down in 30 Hz frames, the unit the table is written in, so it has
+  // to be fractional: a rendered frame is a fraction of one.
+  static float ms_splashDuration;
   static CParticleObject *ms_splashObject;
 
   static void Initialise(void);

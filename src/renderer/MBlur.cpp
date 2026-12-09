@@ -321,6 +321,9 @@ void CMBlur::MotionBlurRender(RwCamera *cam, uint32 red, uint32 green,
 static uint8 DrunkBlurRed = 128;
 static uint8 DrunkBlurGreen = 128;
 static uint8 DrunkBlurBlue = 128;
+// The red level is kept as a float so the pulse can step by a fraction of a
+// level per frame; it used to step one level per drawn frame, a 30 Hz unit.
+static float DrunkBlurLevel = 128.0f;
 static int32 DrunkBlurIncrement = 1;
 
 void CMBlur::OverlayRender(RwCamera *cam, RwRaster *raster, RwRGBA color,
@@ -451,25 +454,18 @@ void CMBlur::OverlayRender(RwCamera *cam, RwRaster *raster, RwRGBA color,
                              DrunkBlurBlue, DrunkBlurAlpha);
       RwIm2DVertexSetIntRGBA(&Vertex[3], DrunkBlurRed, DrunkBlurGreen,
                              DrunkBlurBlue, DrunkBlurAlpha);
-      if (DrunkBlurIncrement) {
-        if (DrunkBlurRed < 255)
-          DrunkBlurRed++;
-        if (DrunkBlurGreen < 255)
-          DrunkBlurGreen++;
-        if (DrunkBlurBlue < 255)
-          DrunkBlurBlue++;
-        if (DrunkBlurRed == 255)
-          DrunkBlurIncrement = 0;
-      } else {
-        if (DrunkBlurRed > 128)
-          DrunkBlurRed--;
-        if (DrunkBlurGreen > 128)
-          DrunkBlurGreen--;
-        if (DrunkBlurBlue > 128)
-          DrunkBlurBlue--;
-        if (DrunkBlurRed == 128)
-          DrunkBlurIncrement = 1;
+      // One level per frame in the 30 fps game: step by the frame's time so the
+      // pulse breathes at the same speed whatever the frame rate is.
+      DrunkBlurLevel +=
+          (DrunkBlurIncrement ? 1.0f : -1.0f) * CTimer::GetFrameDeltaInTicks();
+      if (DrunkBlurLevel >= 255.0f) {
+        DrunkBlurLevel = 255.0f;
+        DrunkBlurIncrement = 0;
+      } else if (DrunkBlurLevel <= 128.0f) {
+        DrunkBlurLevel = 128.0f;
+        DrunkBlurIncrement = 1;
       }
+      DrunkBlurRed = DrunkBlurGreen = DrunkBlurBlue = (uint8)DrunkBlurLevel;
     }
     RwIm2DRenderIndexedPrimitive(rwPRIMTYPETRILIST, Vertex, 4, Index, 6);
   }

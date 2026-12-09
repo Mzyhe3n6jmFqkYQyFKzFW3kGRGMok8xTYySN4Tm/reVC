@@ -263,14 +263,18 @@ DoFade(void)
 		if(CTimer::GetTimeInMilliseconds() - TimeStartedCountingForFade > TimeToStayFadedBeforeFadeOut){
 			StillToFadeOut = false;
 			TheCamera.Fade(3.0f, FADE_IN);
-			TheCamera.ProcessFade();
-			TheCamera.ProcessMusicFade();
 		}else{
 			TheCamera.SetFadeColour(0, 0, 0);
 			TheCamera.Fade(0.0f, FADE_OUT);
-			TheCamera.ProcessFade();
 		}
 	}
+
+	// Advanced once per rendered frame, on the frame's real time, for every
+	// fade the game starts (the splash, a script or a mission). CCamera::Process
+	// used to do it as well, once per logic tick, so a fade ran faster than its
+	// own duration on a high frame rate.
+	TheCamera.ProcessFade();
+	TheCamera.ProcessMusicFade();
 
 	if(CDraw::FadeValue != 0 || FrontEndMenuManager.m_PrefsBrightness < 256){
 		CSprite2d *splash = LoadSplash(nil);
@@ -1406,6 +1410,10 @@ FrontendIdle(void)
 	CFont::InitPerFrame();
 	CPad::UpdatePads();
 	FrontEndMenuManager.Process();
+	// The frontend has no Idle() of its own, so its audio is serviced here, once
+	// per rendered frame. CMenuManager::Process no longer does it: that one also
+	// runs once per logic tick when the menu is opened over a running game.
+	DMAudio.Service();
 
 	if(RsGlobal.quit)
 		return;

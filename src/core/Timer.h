@@ -8,6 +8,12 @@ class CTimer {
   static uint32 m_snTimeInMillisecondsNonClipped;
   static uint32 m_snPreviousTimeInMilliseconds;
   static uint32 m_FrameCounter;
+  // Counts rendered frames, one per CTimer::Update. m_FrameCounter counts
+  // logic ticks, which is what gameplay code wants, but rendering runs every
+  // frame: a render pass that splits its work over N frames by the tick
+  // counter would do the same split N times in a row. Render-side
+  // amortisations use this one.
+  static uint32 m_RenderFrameCounter;
   static float ms_fTimeScale;
   static float ms_fTimeStep;
   static float ms_fTimeStepNonClipped;
@@ -51,6 +57,11 @@ public:
   // The same, in the units GetTimeStep uses (a 30 Hz tick is 1.6667), for the
   // per-frame counters that were written against a tick count.
   static float GetFrameDeltaInTimeSteps(void) { return m_fFrameDelta * 50.0f; }
+  // How many 30 Hz logic ticks the last frame took: 1 at 30 fps, 0.125 at
+  // 240 fps. A counter that stepped once per drawn frame in the 30 fps game
+  // has to step this much, and not GetFrameDeltaInTimeSteps(), which is 5/3 of
+  // it because a time step is 1/50 s and a tick is 1/30 s.
+  static float GetFrameDeltaInTicks(void) { return m_fFrameDelta * 30.0f; }
   static const float &GetTimeStepNonClipped(void) {
     return ms_fTimeStepNonClipped;
   }
@@ -63,6 +74,9 @@ public:
   static void SetTimeStepNonClipped(float ts) { ms_fTimeStepNonClipped = ts; }
   static const uint32 &GetFrameCounter(void) { return m_FrameCounter; }
   static void SetFrameCounter(uint32 fc) { m_FrameCounter = fc; }
+  static const uint32 &GetRenderFrameCounter(void) {
+    return m_RenderFrameCounter;
+  }
   static const uint32 &GetTimeInMilliseconds(void) {
     return m_snTimeInMilliseconds;
   }

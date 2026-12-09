@@ -166,6 +166,14 @@ void CSpecialFX::Render(void) {
 }
 
 void CSpecialFX::Render2DFXs(void) {
+  // The scanline of the viewfinder used to be the millisecond clock taken mod
+  // 2048, and that clock only moves once a tick, so the line hopped down the
+  // screen at 30 Hz. Accumulating the frame time makes it sweep smoothly.
+  static float ScanlineMs = 0.0f;
+  ScanlineMs += CTimer::GetFrameDeltaInMilliseconds();
+  if (ScanlineMs >= 2048.0f)
+    ScanlineMs -= 2048.0f;
+
   if (CSpecialFX::bVideoCam) {
     CFont::SetScale(SCREEN_SCALE_X(1.5f), SCREEN_SCALE_Y(1.5f));
     CFont::SetJustifyOff();
@@ -188,9 +196,7 @@ void CSpecialFX::Render2DFXs(void) {
       CSprite2d::Draw2DPolygon(0.0f, i + 2, SCREEN_WIDTH, i + 2, 0.0f, i + 3,
                                SCREEN_WIDTH, i + 3, CRGBA(0, 0, 0, 150));
     }
-    int32 tmp = (CTimer::GetTimeInMilliseconds() & 0x7ff) *
-                    (SCREEN_HEIGHT + 70.0f) / 2048 -
-                70.0f; // mb % 2048
+    int32 tmp = int32(ScanlineMs * (SCREEN_HEIGHT + 70.0f) / 2048.0f - 70.0f);
     RwRenderStateSet(rwRENDERSTATESRCBLEND, (void *)rwBLENDSRCALPHA);
     RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)rwBLENDINVSRCALPHA);
     CSprite2d::Draw2DPolygon(0.0, tmp, SCREEN_WIDTH, tmp, 0.0, tmp + 70.0f,
@@ -215,9 +221,7 @@ void CSpecialFX::Render2DFXs(void) {
       CSprite2d::Draw2DPolygon(0.0f, i + 2, SCREEN_WIDTH, i + 2, 0.0f, i + 3,
                                SCREEN_WIDTH, i + 3, CRGBA(0, 0, 0, 150));
     }
-    int32 tmp = (CTimer::GetTimeInMilliseconds() & 0x7ff) *
-                    (SCREEN_HEIGHT + 70.0f) / 2048 -
-                70.0f; // mb % 2048
+    int32 tmp = int32(ScanlineMs * (SCREEN_HEIGHT + 70.0f) / 2048.0f - 70.0f);
     RwRenderStateSet(rwRENDERSTATESRCBLEND, (void *)rwBLENDSRCALPHA);
     RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)rwBLENDINVSRCALPHA);
     CSprite2d::Draw2DPolygon(0.0, tmp, SCREEN_WIDTH, tmp, 0.0, tmp + 70.0f,

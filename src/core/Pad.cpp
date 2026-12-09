@@ -1778,12 +1778,17 @@ void CPad::AffectFromXinput(uint32 pad) {
     uint16 iLeftMotor = (uint16)((float)ShakeFreq / 255.0f * (float)0xffff);
     uint16 iRightMotor = (uint16)((float)ShakeFreq / 255.0f * (float)0xffff);
 
-    if (ShakeDur < CTimer::GetTimeStepInMilliseconds())
-      ShakeDur = 0;
-    else
-      ShakeDur -= CTimer::GetTimeStepInMilliseconds();
-    if (ShakeDur == 0)
-      ShakeFreq = 0;
+    // UpdatePads also runs once per rendered frame (from the frontend), so the
+    // drain has to wait for a logic tick; GetTimeStepInMilliseconds is a tick's
+    // time, and subtracting it per frame emptied the rumble 8x too fast.
+    if (CTimer::GetLogicalFramesPassed() != 0) {
+      if (ShakeDur < CTimer::GetTimeStepInMilliseconds())
+        ShakeDur = 0;
+      else
+        ShakeDur -= CTimer::GetTimeStepInMilliseconds();
+      if (ShakeDur == 0)
+        ShakeFreq = 0;
+    }
 
     VibrationState.wLeftMotorSpeed = iLeftMotor;
     VibrationState.wRightMotorSpeed = iRightMotor;

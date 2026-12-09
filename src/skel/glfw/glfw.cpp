@@ -358,12 +358,16 @@ static void _psHandleVibration() {
     SwitchVibrationValues[0].freq_high =
         pad->ShakeFreq == 0.0 ? 320.0f : (float)pad->ShakeFreq * 1.26f;
 
-    if (pad->ShakeDur < CTimer::GetTimeStepInMilliseconds())
-      pad->ShakeDur = 0;
-    else
-      pad->ShakeDur -= CTimer::GetTimeStepInMilliseconds();
-    if (pad->ShakeDur == 0)
-      pad->ShakeFreq = 0;
+    // Called once per rendered frame; ShakeDur is in ticks, so only a tick
+    // moves it.
+    if (CTimer::GetLogicalFramesPassed() != 0) {
+      if (pad->ShakeDur < CTimer::GetTimeStepInMilliseconds())
+        pad->ShakeDur = 0;
+      else
+        pad->ShakeDur -= CTimer::GetTimeStepInMilliseconds();
+      if (pad->ShakeDur == 0)
+        pad->ShakeFreq = 0;
+    }
 
     if (target_device == 1 && R_SUCCEEDED(HidInitializationGCResult)) {
       // gamecube rumble

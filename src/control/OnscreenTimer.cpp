@@ -113,10 +113,12 @@ void COnscreenTimerEntry::Process() {
   if (m_nClockOffset == 0)
     return;
 
+  // One tick's worth of time: this runs from CGame::Process, once per logic
+  // tick. The frame delta belongs to the code that draws it, not to the clock.
   int32 *timerPtr = CTheScripts::VariableSlot(m_nClockOffset);
   int32 oldTime = *timerPtr;
   if (m_bClockGoingDown) {
-    int32 newTime = oldTime - int32(CTimer::GetFrameDeltaInMilliseconds());
+    int32 newTime = oldTime - int32(CTimer::GetTimeStepInMilliseconds());
     *timerPtr = newTime;
     if (newTime < 0) {
       *timerPtr = 0;
@@ -131,7 +133,7 @@ void COnscreenTimerEntry::Process() {
       }
     }
   } else
-    *timerPtr = oldTime + int32(CTimer::GetFrameDeltaInMilliseconds());
+    *timerPtr = oldTime + int32(CTimer::GetTimeStepInMilliseconds());
 }
 
 void COnscreenTimerEntry::ProcessForDisplayClock() {

@@ -2022,11 +2022,12 @@ size_t CReplay::FindSizeOfPacket(uint8 type) {
 }
 
 void CReplay::Display() {
-  static int TimeCount = 0;
   if (Mode == MODE_RECORD)
     return;
-  TimeCount = (TimeCount + 1) % UINT16_MAX;
-  if ((TimeCount & 0x20) == 0)
+  // The label blinks on the frame counter, which counts logic ticks: a tick is
+  // the right unit for a one-line blink that used to be counted per drawn
+  // frame in a 30 fps game.
+  if ((CTimer::GetFrameCounter() & 0x20) == 0)
     return;
 
   CFont::SetScale(SCREEN_SCALE_X(1.5f), SCREEN_SCALE_Y(1.5f));

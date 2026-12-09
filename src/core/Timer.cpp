@@ -13,6 +13,7 @@ uint32 CTimer::m_snTimeInMillisecondsPauseMode = 1;
 uint32 CTimer::m_snTimeInMillisecondsNonClipped;
 uint32 CTimer::m_snPreviousTimeInMilliseconds;
 uint32 CTimer::m_FrameCounter;
+uint32 CTimer::m_RenderFrameCounter;
 float CTimer::ms_fTimeScale;
 float CTimer::ms_fTimeStep;
 float CTimer::ms_fTimeStepNonClipped;
@@ -85,6 +86,7 @@ void CTimer::Initialise(void)
 	m_snTimeInMilliseconds = m_snPreviousTimeInMilliseconds;
 	
 	m_FrameCounter = 0;
+	m_RenderFrameCounter = 0;
 
 	// Physics runs at a fixed rate, 30 * steps Hz. The setting is a rate so it
 	// reads the same way Unity's fixedDeltaTime does; a rate that is not a
@@ -217,6 +219,11 @@ void CTimer::Update(void)
 	// work (the counter advances by 8, and 8 % 6 == 2, so half of the pickup
 	// groups were never updated). Advance with the simulation instead.
 	m_FrameCounter += m_LogicalFramesPassed;
+
+	// Rendering still happens once per Update, so it gets its own counter: a
+	// render pass that takes a quarter of its work each frame would otherwise
+	// take the same quarter for several frames running.
+	m_RenderFrameCounter++;
 }
 #else
 void CTimer::Update(void)
@@ -291,6 +298,7 @@ void CTimer::Update(void)
 	}
   
 	m_FrameCounter++;
+	m_RenderFrameCounter++;
 }
 #endif
 

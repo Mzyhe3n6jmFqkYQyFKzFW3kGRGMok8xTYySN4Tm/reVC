@@ -2,6 +2,7 @@
 
 #include "PlayerPed.h"
 #include "Sprite.h"
+#include "Timer.h"
 #include "TxdStore.h"
 #include "WeaponEffects.h"
 #include "WeaponType.h"
@@ -87,7 +88,8 @@ void CWeaponEffects::Render(void) {
           pos.x, pos.y, pos.z, size * w, size * h, 107, 134, 247, 158, recipz2,
           TWOPI - gCrossHair.m_fRotation, gCrossHair.m_nAlpha);
 
-      gCrossHair.m_fRotation += 0.02f;
+      // 0.02 rad per drawn frame in the 30 fps game: 0.6 rad per second.
+      gCrossHair.m_fRotation += 0.6f * CTimer::GetFrameDelta();
       if (gCrossHair.m_fRotation > TWOPI)
         gCrossHair.m_fRotation = 0.0;
 

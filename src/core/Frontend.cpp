@@ -3925,7 +3925,9 @@ void CMenuManager::Process(void) {
   if (m_bMenuActive) {
     UserInput();
     ProcessFileActions();
-    DMAudio.Service();
+    // No audio service here: this runs from CGame::Process, once per logic
+    // tick, on top of the once-per-frame service in Idle/FrontendIdle, which
+    // made the menu audio run at 30 Hz plus the frame rate.
 #ifdef USE_TEXTURE_POOL
     // TODO
 #endif

@@ -1016,6 +1016,10 @@ void cAudioManager::AddReleasingSounds() {
 #ifdef FIX_BUGS
         if (sample.m_nFramesToPlay <= 0)
           continue;
+        // This runs from Service(), once per rendered frame, so the counter and
+        // the ramps step by the frame's time in 30 Hz frames. GetTimeStepFix()
+        // was one tick per frame: at 240 fps sounds lasted an eighth as long.
+        float frames = CTimer::GetFrameDeltaInTicks();
         if (sample.m_nLoopCount == 0) {
           if (sample.m_nVolumeChange == -1) {
             sample.m_nVolumeChange = sample.m_nVolume / sample.m_nFramesToPlay;
@@ -1028,23 +1032,21 @@ void cAudioManager::AddReleasingSounds() {
               sample.m_nEmittingVolumeChange = 1;
 #endif
           }
-          if (sample.m_nVolume <=
-              sample.m_nVolumeChange * CTimer::GetTimeStepFix()) {
+          if (sample.m_nVolume <= sample.m_nVolumeChange * frames) {
             sample.m_nFramesToPlay = 0;
             continue;
           }
-          sample.m_nVolume -= sample.m_nVolumeChange * CTimer::GetTimeStepFix();
+          sample.m_nVolume -= sample.m_nVolumeChange * frames;
 #ifdef EXTERNAL_3D_SOUND
           if (sample.m_nEmittingVolume <=
-              sample.m_nEmittingVolumeChange * CTimer::GetTimeStepFix()) {
+              sample.m_nEmittingVolumeChange * frames) {
             sample.m_nFramesToPlay = 0;
             continue;
           }
-          sample.m_nEmittingVolume -=
-              sample.m_nEmittingVolumeChange * CTimer::GetTimeStepFix();
+          sample.m_nEmittingVolume -= sample.m_nEmittingVolumeChange * frames;
 #endif
         }
-        sample.m_nFramesToPlay -= CTimer::GetTimeStepFix();
+        sample.m_nFramesToPlay -= frames;
         if (sample.m_nFramesToPlay < 0)
           sample.m_nFramesToPlay = 0;
 #else

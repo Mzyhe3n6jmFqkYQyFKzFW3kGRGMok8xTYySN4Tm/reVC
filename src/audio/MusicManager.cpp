@@ -507,11 +507,14 @@ cMusicManager::ServiceFrontEndMode()
 			default: break;
 			}
 		} else {
-			if (m_nVolumeLatency > 0)
-				m_nVolumeLatency--;
-			else {
+			// Service() runs once per rendered frame, so the latency and the
+			// ramp count in 30 Hz frames: step them by the ticks that passed.
+			if (m_nVolumeLatency > 0) {
+				uint32 passed = CTimer::GetLogicalFramesPassed();
+				m_nVolumeLatency = (uint8)(passed >= m_nVolumeLatency ? 0 : m_nVolumeLatency - passed);
+			} else {
 				if (m_nCurrentVolume < m_nMaxVolume)
-					m_nCurrentVolume = Min(m_nMaxVolume, m_nCurrentVolume + 6);
+					m_nCurrentVolume = Min(m_nMaxVolume, m_nCurrentVolume + 6 * (int32)CTimer::GetLogicalFramesPassed());
 				SampleManager.SetStreamedVolumeAndPan(m_nCurrentVolume, SURROUND_PAN(63, 30), FALSE);
 			}
 		} 
@@ -1106,12 +1109,15 @@ cMusicManager::ServiceTrack(CVehicle *veh, CPed *ped)
 				nFramesSinceCutsceneEnded = 0;
 			} else {
 				if (nFramesSinceCutsceneEnded != -1) {
+					// Counted in 30 Hz frames, so the service's per-frame call
+					// only moves it when a tick ran.
+					uint32 passed = CTimer::GetLogicalFramesPassed();
 					if (nFramesSinceCutsceneEnded < 20) {
 						volume = Min(m_nCurrentVolume, (MAX_RADIO_VOLUME >> 2));
-						nFramesSinceCutsceneEnded++;
+						nFramesSinceCutsceneEnded += (int8)passed;
 					} else if (nFramesSinceCutsceneEnded < 40) {
 						volume = Min(m_nCurrentVolume, 3 * (nFramesSinceCutsceneEnded - 20) + (MAX_RADIO_VOLUME >> 2));
-						nFramesSinceCutsceneEnded++;
+						nFramesSinceCutsceneEnded += (int8)passed;
 					} else {
 						nFramesSinceCutsceneEnded = -1;
 						volume = m_nCurrentVolume;
@@ -1123,10 +1129,11 @@ cMusicManager::ServiceTrack(CVehicle *veh, CPed *ped)
 				SampleManager.SetStreamedVolumeAndPan(volume, SURROUND_PAN(63, 30), FALSE);
 			}
 		}
-		if (m_nVolumeLatency > 0)
-			m_nVolumeLatency--;
-		else if (m_nCurrentVolume < m_nMaxVolume)
-			m_nCurrentVolume = Min(m_nMaxVolume, m_nCurrentVolume + 6);
+		if (m_nVolumeLatency > 0) {
+			uint32 passed = CTimer::GetLogicalFramesPassed();
+			m_nVolumeLatency = (uint8)(passed >= m_nVolumeLatency ? 0 : m_nVolumeLatency - passed);
+		} else if (m_nCurrentVolume < m_nMaxVolume)
+			m_nCurrentVolume = Min(m_nMaxVolume, m_nCurrentVolume + 6 * (int32)CTimer::GetLogicalFramesPassed());
 	}
 }
 

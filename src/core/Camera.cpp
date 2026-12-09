@@ -266,10 +266,8 @@ void CCamera::Process(void) {
     Cams[(ActiveCam + 1) % 2].CamTargetEntity = pTargetEntity;
 
   CamControl();
-  if (m_bFading)
-    ProcessFade();
-  if (m_bMusicFading)
-    ProcessMusicFade();
+  // The fades are advanced by DoFade(), once per rendered frame: doing it here
+  // as well made them run on a tick's time 30 times a second on top of that.
   if (m_WideScreenOn)
     ProcessWideScreenOn();
 
@@ -4112,11 +4110,14 @@ void CCamera::SetNearClipScript(float clip) {
 }
 
 void CCamera::ProcessFade(void) {
+  // One step per rendered frame, on the frame's real time (DoFade). It used to
+  // run from CCamera::Process as well, once per logic tick and on a tick's
+  // time, so a fade advanced at 30 Hz plus the frame rate at the same time.
   if (m_bFading) {
     if (m_iFadingDirection == FADE_IN) {
       if (m_fTimeToFadeOut != 0.0f)
         m_fFLOATingFade -=
-            CTimer::GetTimeStepInSeconds() * 255.0f / m_fTimeToFadeOut;
+            CTimer::GetFrameDelta() * 255.0f / m_fTimeToFadeOut;
       else
         m_fFLOATingFade = 0.0f;
       if (m_fFLOATingFade <= 0.0f) {
@@ -4126,7 +4127,7 @@ void CCamera::ProcessFade(void) {
     } else if (m_iFadingDirection == FADE_OUT) {
       if (m_fTimeToFadeOut != 0.0f)
         m_fFLOATingFade +=
-            CTimer::GetTimeStepInSeconds() * 255.0f / m_fTimeToFadeOut;
+            CTimer::GetFrameDelta() * 255.0f / m_fTimeToFadeOut;
       else
         m_fFLOATingFade = 255.0f;
       if (m_fFLOATingFade >= 255.0f) {
@@ -4145,7 +4146,7 @@ void CCamera::ProcessMusicFade(void) {
         m_fFLOATingFadeMusic = 0.0f;
       else
         m_fFLOATingFadeMusic -=
-            255.0f * CTimer::GetTimeStepInSeconds() / m_fTimeToFadeMusic;
+            255.0f * CTimer::GetFrameDelta() / m_fTimeToFadeMusic;
       if (m_fFLOATingFadeMusic <= 0.0f) {
         m_bMusicFading = false;
         m_fFLOATingFadeMusic = 0.0f;
@@ -4155,7 +4156,7 @@ void CCamera::ProcessMusicFade(void) {
         m_fFLOATingFadeMusic = 255.0f;
       else
         m_fFLOATingFadeMusic +=
-            255.0f * CTimer::GetTimeStepInSeconds() / m_fTimeToFadeMusic;
+            255.0f * CTimer::GetFrameDelta() / m_fTimeToFadeMusic;
       if (m_fFLOATingFadeMusic >= 255.0f) {
         m_bMusicFading = false;
         m_fFLOATingFadeMusic = 255.0f;

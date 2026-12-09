@@ -1437,7 +1437,7 @@ void CRenderer::ScanBigBuildingList(CPtrList &list) {
   CEntity *ent;
   int vis;
 
-  int f = CTimer::GetFrameCounter() & 3;
+  int f = CTimer::GetRenderFrameCounter() & 3;
   for (node = list.first; node; node = node->next) {
     ent = (CEntity *)node->item;
     if (ent->bOffscreen || (ent->m_randomSeed & 3) != f) {

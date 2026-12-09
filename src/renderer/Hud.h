@@ -90,7 +90,7 @@ public:
   static int16 OddJob2On;
   static uint16 TimerFlashTimer;
   static int16 PagerSoundPlayed;
-  static int32 SpriteBrightness;
+  static float SpriteBrightness;
   static float PagerXOffset;
   static int16 PagerTimer;
   static int16 PagerOn;

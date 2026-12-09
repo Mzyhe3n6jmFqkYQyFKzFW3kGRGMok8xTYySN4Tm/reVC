@@ -461,7 +461,7 @@ void CCoronas::RenderReflections(void) {
 
       // check if we want a reflection on this corona
       if (aCoronas[i].renderReflection) {
-        if (((CTimer::GetFrameCounter() + i) & 0xF) == 0 &&
+        if (((CTimer::GetRenderFrameCounter() + i) & 0xF) == 0 &&
             CWorld::ProcessVerticalLine(aCoronas[i].coors, -1000.0f, point,
                                         entity, true, false, false, false, true,
                                         false, nil))
