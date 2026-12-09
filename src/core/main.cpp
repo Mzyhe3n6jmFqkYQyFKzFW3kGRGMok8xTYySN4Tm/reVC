@@ -1046,6 +1046,12 @@ RenderScene(void)
 	PUSH_RENDERGROUP("RenderScene");
 	CClouds::Render();
 	DoRWRenderHorizon();
+	// The generated far scenery goes first: it is opaque, it is farther away
+	// than everything else, and drawing it before the world bodies means a real
+	// building always wins the depth test over the coarser stand-in that covers
+	// the same place. Within the detail distance that is what keeps the two
+	// apart without having to clip the stand-ins.
+	LodGen::Render();
 	CRenderer::RenderRoads();
 	CCoronas::RenderReflections();
 	CRenderer::RenderEverythingBarRoads();
@@ -1306,8 +1312,8 @@ Idle(void *arg)
 #ifdef FIX_BUGS
 		RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)FALSE); // TODO: temp? this fixes OpenGL render but there should be a better place for this
 		// This has to be done BEFORE RwCameraBeginUpdate
-		RwCameraSetFarClipPlane(Scene.camera, CTimeCycle::GetFarClip() * FARCLIP_SCALE);
-		RwCameraSetFogDistance(Scene.camera, CTimeCycle::GetFogStart() * FARCLIP_SCALE);
+		RwCameraSetFarClipPlane(Scene.camera, CTimeCycle::GetFarClip() * CDraw::GetFarClipScale());
+		RwCameraSetFogDistance(Scene.camera, CTimeCycle::GetFogStart() * CDraw::GetFarClipScale());
 #endif
 
 		if(CWeather::LightningFlash && !CCullZones::CamNoRain()){
@@ -1323,8 +1329,8 @@ Idle(void *arg)
 		DefinedState();
 
 #ifndef FIX_BUGS
-		RwCameraSetFarClipPlane(Scene.camera, CTimeCycle::GetFarClip() * FARCLIP_SCALE);
-		RwCameraSetFogDistance(Scene.camera, CTimeCycle::GetFogStart() * FARCLIP_SCALE);
+		RwCameraSetFarClipPlane(Scene.camera, CTimeCycle::GetFarClip() * CDraw::GetFarClipScale());
+		RwCameraSetFogDistance(Scene.camera, CTimeCycle::GetFogStart() * CDraw::GetFarClipScale());
 #endif
 
 		tbStartTimer(0, "RenderScene");

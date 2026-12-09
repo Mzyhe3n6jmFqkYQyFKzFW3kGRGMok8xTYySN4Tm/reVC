@@ -27,11 +27,6 @@ RwObject *CSimpleModelInfo::CreateInstance(void) {
   RpAtomic *atomic;
   if (m_atomics[0] != nil) {
     atomic = RpAtomicClone(m_atomics[0]);
-  } else if (m_lodProxy[0] != nil || m_lodProxy[1] != nil) {
-    // The model has been streamed out but a generated stand-in is still here,
-    // and the entity is drawn with that.
-    CLodProxy *proxy = m_lodProxy[0] ? m_lodProxy[0] : m_lodProxy[1];
-    atomic = RpAtomicClone(proxy->atomic);
   } else
     return nil;
   RpAtomicSetFrame(atomic, RwFrameCreate());
@@ -44,9 +39,6 @@ RwObject *CSimpleModelInfo::CreateInstance(RwMatrix *matrix) {
 
   if (m_atomics[0] != nil) {
     atomic = RpAtomicClone(m_atomics[0]);
-  } else if (m_lodProxy[0] != nil || m_lodProxy[1] != nil) {
-    CLodProxy *proxy = m_lodProxy[0] ? m_lodProxy[0] : m_lodProxy[1];
-    atomic = RpAtomicClone(proxy->atomic);
   } else
     return nil;
   frame = RwFrameCreate();
@@ -59,8 +51,6 @@ void CSimpleModelInfo::Init(void) {
   m_atomics[0] = nil;
   m_atomics[1] = nil;
   m_atomics[2] = nil;
-  m_lodProxy[0] = nil;
-  m_lodProxy[1] = nil;
   m_numAtomics = 0;
   m_firstDamaged = 0;
   m_wetRoadReflection = 0;

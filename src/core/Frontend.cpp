@@ -5433,7 +5433,7 @@ void CMenuManager::ProcessUserInput(uint8 goDown, uint8 goUp,
         SaveSettings();
       } else if (m_nCurrScreen == MENUPAGE_DISPLAY_SETTINGS) {
         m_PrefsBrightness = 256;
-        m_PrefsLOD = 1.2f;
+        m_PrefsLOD = 1.5f;
 #ifdef LEGACY_MENU_OPTIONS
         m_PrefsVsync = true;
 #endif

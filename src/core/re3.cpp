@@ -708,6 +708,17 @@ bool LoadINISettings() {
   ReadIniIfExists("Display", "Brightness",
                   &FrontEndMenuManager.m_PrefsBrightness);
   ReadIniIfExists("Display", "DrawDistance", &FrontEndMenuManager.m_PrefsLOD);
+  {
+    float farClipScale = CDraw::GetFarClipScale();
+    ReadIniIfExists("Display", "FarClipScale", &farClipScale);
+    if (!(farClipScale > 0.0f))
+      farClipScale = 1.0f;
+    if (farClipScale < FARCLIP_MIN)
+      farClipScale = FARCLIP_MIN;
+    if (farClipScale > FARCLIP_MAX)
+      farClipScale = FARCLIP_MAX;
+    CDraw::SetFarClipScale(farClipScale);
+  }
   ReadIniIfExists("Display", "Subtitles",
                   &FrontEndMenuManager.m_PrefsShowSubtitles);
   ReadIniIfExists("Graphics", "AspectRatio",
@@ -745,11 +756,13 @@ bool LoadINISettings() {
   ReadIniIfExists("Rendering", "NewRenderer", &gbNewRenderer);
 #endif
   ReadIniIfExists("Lod", "Enabled", &LodGen::Enabled);
-  ReadIniIfExists("Lod", "Levels", &LodGen::Levels);
-  ReadIniIfExists("Lod", "Detail", &LodGen::Detail);
-  ReadIniIfExists("Lod", "CoarseDetail", &LodGen::CoarseDetail);
   ReadIniIfExists("Lod", "Distance", &LodGen::Distance);
   ReadIniIfExists("Lod", "FarDistance", &LodGen::FarDistance);
+  ReadIniIfExists("Lod", "CoarseDistance", &LodGen::CoarseDistance);
+  ReadIniIfExists("Lod", "Detail1", &LodGen::Detail[LodGen::LEVEL_L1]);
+  ReadIniIfExists("Lod", "Detail2", &LodGen::Detail[LodGen::LEVEL_L2]);
+  ReadIniIfExists("Lod", "Detail3", &LodGen::Detail[LodGen::LEVEL_L3]);
+  ReadIniIfExists("Lod", "Detail4", &LodGen::Detail[LodGen::LEVEL_L4]);
   ReadIniIfExists("Lod", "Fade", &LodGen::Fade);
   LodGen::ClampDistances();
   {
@@ -758,12 +771,9 @@ bool LoadINISettings() {
       LodGen::ModeIndex = _stricmp(mode, "original") == 0 ? LOD_MODE_ORIGINAL
                                                           : LOD_MODE_GENERATED;
   }
-  // One mode or the other for the whole session: the map either has entities
-  // for its authored LOD models or it has not, and that is decided here.
-  if (!LodGen::Started) {
-    LodGen::ActiveMode = LodGen::ModeIndex;
-    LodGen::Started = true;
-  }
+  // The mode is switchable in game, so the stored one is the one this start
+  // begins with; LodGen::Started only tells a first start from a reload.
+  LodGen::ActiveMode = LodGen::ModeIndex;
 
 #ifdef PROPER_SCALING
   ReadIniIfExists("Draw", "ProperScaling", &CDraw::ms_bProperScaling);
@@ -869,6 +879,7 @@ void SaveINISettings() {
   StoreIni("Audio", "DynamicAcoustics", FrontEndMenuManager.m_PrefsDMA);
   StoreIni("Display", "Brightness", FrontEndMenuManager.m_PrefsBrightness);
   StoreIni("Display", "DrawDistance", FrontEndMenuManager.m_PrefsLOD);
+  StoreIni("Display", "FarClipScale", CDraw::GetFarClipScale());
   StoreIni("Display", "Subtitles", FrontEndMenuManager.m_PrefsShowSubtitles);
   StoreIni("Graphics", "AspectRatio", FrontEndMenuManager.m_PrefsUseWideScreen);
 #ifdef LEGACY_MENU_OPTIONS
@@ -901,12 +912,16 @@ void SaveINISettings() {
   StoreIni("Rendering", "NewRenderer", gbNewRenderer);
 #endif
   StoreIni("Lod", "Enabled", (int32)LodGen::Enabled);
-  StoreIni("Lod", "Levels", (int32)LodGen::Levels);
-  StoreIni("Lod", "Detail", LodGen::Detail);
-  StoreIni("Lod", "CoarseDetail", LodGen::CoarseDetail);
-  LodGen::ClampDistances();
+  // The chosen distances and details are stored as they are: the hard ceiling
+  // is large on purpose (the chain covers the whole map), so nothing the slider
+  // can reach is silently rewritten.
   StoreIni("Lod", "Distance", LodGen::Distance);
   StoreIni("Lod", "FarDistance", LodGen::FarDistance);
+  StoreIni("Lod", "CoarseDistance", LodGen::CoarseDistance);
+  StoreIni("Lod", "Detail1", LodGen::Detail[LodGen::LEVEL_L1]);
+  StoreIni("Lod", "Detail2", LodGen::Detail[LodGen::LEVEL_L2]);
+  StoreIni("Lod", "Detail3", LodGen::Detail[LodGen::LEVEL_L3]);
+  StoreIni("Lod", "Detail4", LodGen::Detail[LodGen::LEVEL_L4]);
   StoreIni("Lod", "Fade", LodGen::Fade);
   {
     char modeName[16];

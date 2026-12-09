@@ -1,4 +1,5 @@
 #include "common.h"
+
 #include <algorithm>
 #include <chrono>
 #include <errno.h>
@@ -15,8 +16,10 @@
 
 #include "Building.h"
 #include "Camera.h"
+#include "Draw.h"
 #include "DummyObject.h"
 #include "FileMgr.h"
+#include "Lights.h"
 #include "LodGen.h"
 #include "ModelInfo.h"
 #include "PlayerInfo.h"
@@ -29,40 +32,42 @@
 #include "TxdStore.h"
 #include "custompipes.h"
 
-// The radius the world is drawn to, scaled by [Display] DrawDistance. Every far
-// model is its own draw call now, so the base is below the reach the authored
-// LOD models had (they covered whole city blocks with one model); the slider
-// can still push it past that when a machine has the room.
-#define WORLD_DRAW_DISTANCE_BASE 1200.0f
+// How far the world is drawn at all, before [Display] DrawDistance scales it.
+// The chain has to reach across a map several times bigger than Vice City, so
+// this is far past the authored range; [Display] FarClipScale decides how much
+// of it the camera actually shows.
+#define WORLD_DRAW_DISTANCE_BASE 3000.0f
 
 // A model smaller than this is a prop, not scenery: it keeps its own draw
-// distance and never gets a proxy. 10 m of radius is a 20 m wide object.
+// distance and never gets a stand-in. 10 m of radius is a 20 m wide object.
 #define MIN_LOD_RADIUS 10.0f
-
-// Clustering cells across the diagonal per detail unit. Detail 1.0 gives 32
-// cells, the medium setting the menu offers by default.
-#define CELLS_PER_DETAIL 32.0f
 
 // Bump when the clusterer or the file format changes. It is part of the cache
 // hash, so old files are ignored instead of misread.
-#define LOD_GENERATOR_VERSION 2u
+#define LOD_GENERATOR_VERSION 3u
 
-// The background pass: at most this many proxies per tick and this much wall
+// The background pass: at most this many blocks per tick and this much wall
 // clock time (whichever runs out first). The game keeps its frame time.
-#define MAX_FRAME_GENERATIONS 1
-#define FRAME_BUDGET_MS 2.0f
+#define MAX_FRAME_BUILDS 2
+#define FRAME_BUDGET_MS 3.0f
 
-// How many extra models may be in the streamer because a proxy needs them.
-#define MAX_PROXY_LOADS_IN_FLIGHT 3
-#define MAX_PROXY_REQUESTS_PER_TICK 2
+// How many models a block may ask for in one tick.
+#define MAX_PROXY_REQUESTS_PER_TICK 4
 
-// The loading-time L2 sweep may push harder, because nothing is being drawn,
-// but never so hard that a broken model keeps the loading screen forever.
-#define LOAD_SWEEP_BATCH 32
-#define LOAD_SWEEP_CAP_MS 30000
+// A block that cannot get its models is retried this many times and then built
+// with what it has, so nothing stays a hole.
+#define MAX_BLOCK_RETRIES 240
 
-// Give up on a model that will not load within this many ticks.
-#define MAX_LOAD_RETRIES 600
+// The loading-time sweep may push harder, because nothing is being drawn, but
+// never so hard that a broken model keeps the loading screen forever.
+#define LOAD_SWEEP_BATCH 64
+#define LOAD_SWEEP_CAP_MS 60000
+
+// Blocks per axis of the map, counted from the world origin in both directions.
+// 32 blocks of 250 m is 8 km either way, which covers any map that fits.
+#define BLOCK_RANGE 32
+#define BLOCK_CELLS (2 * BLOCK_RANGE)
+#define NUM_BLOCK_SLOTS (BLOCK_CELLS * BLOCK_CELLS)
 
 namespace LodGen {
 int8 ModeIndex = LOD_MODE_GENERATED;
@@ -70,53 +75,22 @@ int8 ActiveMode = LOD_MODE_GENERATED;
 bool Started = false;
 
 bool Enabled = true;
-int32 Levels = 2;
-int8 LevelsShown = 1;
-float Detail = 1.0f;
-float CoarseDetail = 0.35f;
-float Distance = 700.0f;
+// Descending detail: L1 keeps nearly the whole model, L4 is a silhouette. The
+// distances are the start of each band; the coarsest has no upper bound. The
+// detail distance is the one that costs frame time (it is full models drawn per
+// entity), so it is the one that decides the frame rate.
+float Detail[LEVELS] = {1.0f, 0.6f, 0.35f, 0.2f};
+float Distance = 500.0f;
 float FarDistance = 1200.0f;
+float CoarseDistance = 2000.0f;
 float Fade = 40.0f;
 int SkippedStandIns = 0;
+float LastFrameMs = 0.0f;
+int LastFrameDraws = 0;
 
 bool Generated(void) { return ActiveMode == LOD_MODE_GENERATED; }
 
 bool Wanted(void) { return Generated() && Enabled; }
-
-struct Slot {
-  CLodProxy *proxy[2];
-  // Per level: queued, gave up, waiting for the model to load.
-  uint8 queued;
-  uint8 gaveUp;
-  uint8 awaiting;
-  uint16 retries[2];
-};
-
-struct QueueItem {
-  int32 id;
-  uint8 level;
-};
-
-static std::vector<Slot> s_slots;
-static std::vector<QueueItem> s_queue;
-
-// The per-frame generation budget is spent across all the logic ticks of one
-// rendered frame, not per tick: a frame that catches up on ticks must not do
-// two or three budgets worth of work.
-static uint32 s_budgetFrame;
-static float s_budgetSpent;
-
-// The seed pass and its numbers: how long the far map took to cover, and how
-// much of the background pass ran.
-static bool s_seedPending = false;
-static uint32 s_seedStart;
-static int s_seedPlaced;
-static int s_seedQueued[2];
-static int s_seedGenerated[2];
-static int s_seedCached[2];
-static int s_seedSkipped[2];
-static float s_seedFarthest;
-static uint32 s_proxyBytes;
 
 float WorldDrawDistance(void) {
   float scale = CRenderer::ms_lodDistScale;
@@ -127,96 +101,282 @@ float WorldDrawDistance(void) {
 
 float SwitchDistance(void) {
   float d = Distance;
-  float ceiling = WorldDrawDistance() - Fade;
-  if (d > ceiling)
-    d = ceiling;
   if (d < 50.0f)
     d = 50.0f;
+  if (d > 2000.0f)
+    d = 2000.0f;
   return d;
 }
 
 float FarDistanceClamped(void) {
   float far = FarDistance;
-  float ceiling = WorldDrawDistance();
   float floor = SwitchDistance() + 50.0f;
-  if (far > ceiling)
-    far = ceiling;
   if (far < floor)
     far = floor;
+  if (far > 5000.0f)
+    far = 5000.0f;
   return far;
 }
 
+float CoarseDistanceClamped(void) {
+  float d = CoarseDistance;
+  float floor = FarDistanceClamped() + 50.0f;
+  if (d < floor)
+    d = floor;
+  if (d > 5000.0f)
+    d = 5000.0f;
+  return d;
+}
+
 void ClampDistances(void) {
-  float ceiling = WorldDrawDistance() - Fade;
-  if (Distance > ceiling)
-    Distance = ceiling;
-  if (Distance < 50.0f)
-    Distance = 50.0f;
-  if (FarDistance > WorldDrawDistance())
-    FarDistance = WorldDrawDistance();
-  if (FarDistance < Distance + 50.0f)
-    FarDistance = Distance + 50.0f;
-  if (Levels < 1)
-    Levels = 1;
-  if (Levels > 2)
-    Levels = 2;
-  LevelsShown = Levels >= 2 ? 1 : 0;
+  Distance = SwitchDistance();
+  FarDistance = FarDistanceClamped();
+  CoarseDistance = CoarseDistanceClamped();
 }
 
-static void EnsureTables(void) {
-  if ((int)s_slots.size() != MODELINFOSIZE) {
-    s_slots.assign(MODELINFOSIZE, Slot());
-    s_queue.clear();
+void BandOf(int level, float *start, float *end) {
+  float l1 = SwitchDistance();
+  float l2 = FarDistanceClamped();
+  float l3 = CoarseDistanceClamped();
+  float edge = WorldDrawDistance();
+  if (edge <= l3)
+    edge = l3 + 1.0f;
+  switch (level) {
+  case LEVEL_L1:
+    *start = l1;
+    *end = l2;
+    break;
+  case LEVEL_L2:
+    *start = l2;
+    *end = l3;
+    break;
+  case LEVEL_L3:
+    *start = l3;
+    *end = edge;
+    break;
+  default:
+    *start = edge;
+    *end = 0.0f; // no upper bound
+    break;
   }
 }
 
-static void SetProxy(CSimpleModelInfo *mi, int level, CLodProxy *proxy) {
-  if (mi != nil)
-    mi->m_lodProxy[level] = proxy;
-}
-
-CLodProxy *GetProxy(int modelIndex, int level) {
-  if (modelIndex < 0 || modelIndex >= (int)s_slots.size() || level < 0 ||
-      level > 1)
-    return nil;
-  return s_slots[modelIndex].proxy[level];
-}
-
-bool Eligible(CSimpleModelInfo *mi) {
-  if (!Generated() || mi == nil || !mi->IsBuilding())
-    return false;
-  // The authored stand-ins are not drawn at all any more; nothing to proxy.
-  if (mi->m_isLodModel)
-    return false;
-
-  CColModel *col = mi->GetColModel();
-  if (col != nil)
-    return col->boundingSphere.radius >= MIN_LOD_RADIUS;
-
-  // A mod model without collision: the loaded geometry is the only size there
-  // is, and while it is not loaded there is nothing to build a proxy from.
-  if (mi->m_atomics[0] != nil) {
-    RwSphere *sphere = RpAtomicGetBoundingSphere(mi->m_atomics[0]);
-    return sphere != nil && sphere->radius >= MIN_LOD_RADIUS;
+int LevelAt(float dist) {
+  for (int level = 0; level < LEVELS; level++) {
+    float start, end;
+    BandOf(level, &start, &end);
+    if (dist >= start && (end <= start || dist < end))
+      return level;
   }
-  return false;
+  return LEVEL_L4;
 }
 
 /*
- * Clustering
+ * Data
  */
 
-struct Cluster {
-  CVector posSum;
-  CVector nrmSum;
-  uint32 r, g, b, a;
-  float u, v, u2, v2;
-  uint32 count;
+// One model's stand-in at one level. Only the source the block batches are
+// merged from; nothing draws it directly, and it is dropped as soon as the
+// level it belongs to has no blocks left to build.
+struct CLodProxy {
+  RpGeometry *geometry;
+  uint32 numTriangles;
+  uint32 numVertices;
+  CVector bmin, bmax;   // model space
+  CVector avgPrelit;    // 0..1, the source's baked lighting and tint
+  uint8 level;
 };
 
-struct OutTri {
-  uint16 v[3];
-  uint16 mat;
+// Takes the model space box of a proxy, for the levels that are drawn as one
+// box per building.
+static void CalcProxyBox(CLodProxy *proxy) {
+  proxy->bmin = CVector(1e30f, 1e30f, 1e30f);
+  proxy->bmax = CVector(-1e30f, -1e30f, -1e30f);
+  proxy->avgPrelit = CVector(1.0f, 1.0f, 1.0f);
+  RpGeometry *geo = proxy->geometry;
+  RpMorphTarget *morph = RpGeometryGetMorphTarget(geo, 0);
+  RwV3d *verts = morph ? RpMorphTargetGetVertices(morph) : nil;
+  int nv = RpGeometryGetNumVertices(geo);
+  if (verts == nil)
+    return;
+  RwRGBA *colours = RpGeometryGetPreLightColors(geo);
+  float sr = 0.0f, sg = 0.0f, sb = 0.0f;
+  for (int v = 0; v < nv; v++) {
+    if (colours) {
+      sr += (float)colours[v].red;
+      sg += (float)colours[v].green;
+      sb += (float)colours[v].blue;
+    }
+    const RwV3d &p = verts[v];
+    if (p.x < proxy->bmin.x)
+      proxy->bmin.x = p.x;
+    if (p.y < proxy->bmin.y)
+      proxy->bmin.y = p.y;
+    if (p.z < proxy->bmin.z)
+      proxy->bmin.z = p.z;
+    if (p.x > proxy->bmax.x)
+      proxy->bmax.x = p.x;
+    if (p.y > proxy->bmax.y)
+      proxy->bmax.y = p.y;
+    if (p.z > proxy->bmax.z)
+      proxy->bmax.z = p.z;
+  }
+  if (colours && nv > 0)
+    proxy->avgPrelit = CVector(sr / (255.0f * nv), sg / (255.0f * nv),
+                               sb / (255.0f * nv));
+}
+
+// One placed building: what the merge needs, taken once at level load.
+struct Instance {
+  int32 model;
+  uint8 area; // CEntity::m_area: an interior is only visible from inside it
+  CVector right, forward, up, pos;
+};
+
+struct Batch {
+  uint8 state; // BATCH_*
+  uint8 retries;
+  uint16 missing; // models it could not get last time
+  uint32 tris;
+  uint32 draws;
+  RpAtomic *atomic;
+  RpGeometry *geometry;
+  CVector centre;
+  float radius;
+  std::vector<int32> pending;
+};
+
+enum {
+  BATCH_EMPTY = 0, // nothing to draw here
+  BATCH_WANTED,    // a frame asked for it
+  BATCH_WORKING,   // building, waiting for models
+  BATCH_BUILT,
+  BATCH_GAVEUP,
+};
+
+// One grid for the whole chain: every level is a set of the same 500 m tiles,
+// so a tile of the map is drawn at exactly one level and never twice - the
+// level its distance selects, or the next coarser one that exists. The tiles
+// also keep the merge cheap and the geometry cullable.
+// 250 m, so that the tile the camera stands in is always smaller than the
+// detail distance (its diagonal is 354 m): that whole tile is drawn by the real
+// models and never by a stand-in, and a stand-in is a little fatter than the
+// model it stands for, which at arm's length would cover it.
+static const float BLOCK_SIZE = 250.0f;
+// The cell a tile's triangles are clustered into, in metres, per level. It
+// follows the band: the farther a level is drawn, the more a cell is worth on
+// screen.
+static const float s_cellSize[LEVELS] = {1.5f, 4.0f, 8.0f, 16.0f};
+// The levels that are drawn as one box per building instead of its geometry.
+// A box is twelve triangles and costs nothing to merge, and at the far bands a
+// building is a handful of pixels: this is what makes the whole map affordable
+// to draw. Level 0 (the real model, within the detail distance) and L1 keep
+// their surfaces.
+static inline bool BoxLevel(int level) { return level >= LEVEL_L2; }
+
+// No level keeps its textures. A texture per material is a draw call per
+// texture per tile, and a city tile has about a hundred of them: measured at
+// 100 draws and 1.2-2.3 ms for the tiles on screen, which is the whole frame
+// budget. Every surface is drawn in the average colour of its material and its
+// texture instead, sixteen times cheaper, and at these distances a facade is
+// a few pixels anyway.
+static inline bool TexturedLevel(int level) {
+  return false;
+}
+
+static std::vector<Instance> s_instances;
+static std::vector<Batch> s_batches[LEVELS];
+static uint16 s_blockInstances[NUM_BLOCK_SLOTS];
+
+// Per model, per level: the merge source, kept only while that level builds.
+static std::vector<CLodProxy *> s_proxy[LEVELS];
+static std::vector<uint8> s_gaveUp;
+
+// Shared materials, so a batch never carries a copy of anything: one white
+// material for the untextured levels and one per texture for the textured one.
+static RpMaterial *s_whiteMaterial;
+static std::unordered_map<RwTexture *, RpMaterial *> s_materialByTexture;
+static std::unordered_map<RwTexture *, CVector> s_averageColour;
+static std::vector<RpMaterial *> s_ownedMaterials;
+
+// Authored stand-ins whose models still have to be streamed after a switch to
+// original mode, so the far map fills in without waiting for the round robin.
+static std::vector<int32> s_warmup;
+
+static uint32 s_budgetFrame;
+static float s_budgetSpent;
+static bool s_seedPending;
+static uint32 s_seedStart;
+static int s_seedInstances;
+static int s_seedBlocks[LEVELS];
+static int s_builtBlocks[LEVELS];
+static int s_builtTris[LEVELS];
+static int s_builtDraws[LEVELS];
+
+static int s_interiorInstances;
+
+static float NowMs(void) {
+  using namespace std::chrono;
+  static steady_clock::time_point base = steady_clock::now();
+  return duration_cast<microseconds>(steady_clock::now() - base).count() /
+         1000.0f;
+}
+
+static inline int BlockCoord(float v) {
+  return (int)floorf(v / BLOCK_SIZE);
+}
+
+static inline int SlotIndex(int bx, int by) {
+  return (by + BLOCK_RANGE) * BLOCK_CELLS + (bx + BLOCK_RANGE);
+}
+
+static inline bool SlotInRange(int bx, int by) {
+  return bx >= -BLOCK_RANGE && bx < BLOCK_RANGE && by >= -BLOCK_RANGE &&
+         by < BLOCK_RANGE;
+}
+
+static Batch *FindBatch(int level, int bx, int by) {
+  if (!SlotInRange(bx, by))
+    return nil;
+  return &s_batches[level][SlotIndex(bx, by)];
+}
+
+/*
+ * Cache. One file per model per level, hashed on the source geometry, the
+ * level's detail and the generator version, so a model or a setting change
+ * regenerates and nothing stale is ever read.
+ */
+
+static std::string CacheDir(void) {
+  std::string root = CFileMgr::GetRootDirName();
+  if (!root.empty() && root.back() != '\\' && root.back() != '/')
+    root += '\\';
+  return root + "cache\\lod";
+}
+
+static bool EnsureCacheDir(void) {
+  std::string dir = CacheDir();
+  std::string parent = dir.substr(0, dir.find_last_of("\\/"));
+#ifdef _WIN32
+  _mkdir(parent.c_str());
+  return _mkdir(dir.c_str()) == 0 || errno == EEXIST;
+#else
+  mkdir(parent.c_str(), 0755);
+  return mkdir(dir.c_str(), 0755) == 0 || errno == EEXIST;
+#endif
+}
+
+static std::string CachePath(const char *model, int level, uint32 hash) {
+  char name[96];
+  snprintf(name, sizeof(name), "%s-l%d-%08x.lod", model, level + 1, hash);
+  return CacheDir() + "\\" + name;
+}
+
+struct SourceStats {
+  CVector min, max;
+  uint32 numVertices;
+  uint32 numTriangles;
+  uint64 hash;
 };
 
 static uint64 HashBytes(const void *data, size_t len, uint64 h) {
@@ -230,13 +390,14 @@ static uint64 HashBytes(const void *data, size_t len, uint64 h) {
 
 static uint64 HashFloat(float f, uint64 h) { return HashBytes(&f, 4, h); }
 
-struct SourceStats {
-  CVector min, max;
-  uint32 numVertices;
-  uint32 numTriangles;
-  uint64 hash;
-  uint32 hash32;
-};
+static int AtomicsOf(CSimpleModelInfo *mi) {
+  int atomics = mi->m_numAtomics;
+  // atomics[2] is where a big building keeps the pointer to its related model
+  // instead of a third atomic, so never read it as geometry there.
+  if (mi->m_isBigBuilding && atomics > 2)
+    atomics = 2;
+  return atomics;
+}
 
 // Walks every atomic's geometry once. The hash covers the bounds, the counts
 // and a checksum of the vertices and triangles; the level's detail is added by
@@ -250,12 +411,7 @@ static bool CollectSource(CSimpleModelInfo *mi, SourceStats &stats) {
   uint64 h = 1469598103934665603ull;
   h = HashBytes("revc-lod", 8, h);
 
-  int atomics = mi->m_numAtomics;
-  // atomics[2] is where a big building keeps the pointer to its related model
-  // instead of a third atomic, so never read it as geometry there.
-  if (mi->m_isBigBuilding && atomics > 2)
-    atomics = 2;
-
+  int atomics = AtomicsOf(mi);
   for (int i = 0; i < atomics; i++) {
     RpAtomic *atomic = mi->m_atomics[i];
     if (atomic == nil)
@@ -326,6 +482,25 @@ static uint32 LevelHash(const SourceStats &stats, float detail) {
   return (uint32)(h ^ (h >> 32));
 }
 
+/*
+ * Clustering: a triangle whose three vertices fall into the same cell
+ * disappears, everything else keeps the cell's average position, its averaged
+ * and normalised normal, its average prelight colour and its material.
+ */
+
+struct Cluster {
+  CVector posSum;
+  CVector nrmSum;
+  uint32 r, g, b, a;
+  float u, v;
+  uint32 count;
+};
+
+struct OutTri {
+  uint16 v[3];
+  uint16 mat;
+};
+
 static inline int UvBucket(float f) {
   int b = (int)floorf(f * 8.0f);
   return b & 0x7F;
@@ -336,12 +511,87 @@ static inline uint64 ClusterKey(int32 x, int32 y, int32 z, float u, float v,
   uint64 key = (uint64)(x & 0x3FF);
   key |= (uint64)(y & 0x3FF) << 10;
   key |= (uint64)(z & 0x3FF) << 20;
-  key |= (uint64)UvBucket(u) << 30;
-  key |= (uint64)UvBucket(v) << 37;
-  key |= (uint64)(mat & 0xFFFF) << 44;
+  key |= (uint64)(mat & 0x3FFF) << 30;
+  key |= (uint64)UvBucket(u) << 44;
+  key |= (uint64)UvBucket(v) << 51;
   return key;
 }
 
+// The average colour of a texture, weighted by opacity: the untextured far
+// levels are drawn with it in the vertex colour, so a red roof stays red
+// instead of becoming the flat white a textureless material would give.
+static CVector TextureAverage(RwTexture *tex) {
+  std::unordered_map<RwTexture *, CVector>::iterator found =
+      s_averageColour.find(tex);
+  if (found != s_averageColour.end())
+    return found->second;
+
+  CVector col(1.0f, 1.0f, 1.0f);
+  RwRaster *ras = tex->raster;
+  if (ras != nil && ras->width > 0 && ras->height > 0 &&
+      (ras->format & 0xF00) == 0x500) {
+    uint8 *pixels = RwRasterLock(ras, 0, rwRASTERLOCKREAD);
+    if (pixels != nil) {
+      uint32 r = 0, g = 0, b = 0, n = 0;
+      int stepX = ras->width > 32 ? ras->width / 32 : 1;
+      int stepY = ras->height > 32 ? ras->height / 32 : 1;
+      for (int y = 0; y < ras->height; y += stepY)
+        for (int x = 0; x < ras->width; x += stepX) {
+          uint8 *p = pixels + y * ras->stride + x * 4;
+          if (p[3] < 128)
+            continue;
+          r += p[0];
+          g += p[1];
+          b += p[2];
+          n++;
+        }
+      RwRasterUnlock(ras);
+      if (n > 0) {
+        col.x = (float)r / (255.0f * (float)n);
+        col.y = (float)g / (255.0f * (float)n);
+        col.z = (float)b / (255.0f * (float)n);
+      }
+    }
+  }
+  s_averageColour[tex] = col;
+  return col;
+}
+
+static RpMaterial *WhiteMaterial(void) {
+  if (s_whiteMaterial == nil) {
+    s_whiteMaterial = RpMaterialCreate();
+    s_whiteMaterial->color.red = 255;
+    s_whiteMaterial->color.green = 255;
+    s_whiteMaterial->color.blue = 255;
+    s_whiteMaterial->color.alpha = 255;
+    s_ownedMaterials.push_back(s_whiteMaterial);
+  }
+  return s_whiteMaterial;
+}
+
+// One material per texture for the whole session: the batches share them, so a
+// batch never carries a copy and never forces a new pipeline state.
+static RpMaterial *MaterialForTexture(RwTexture *tex) {
+  if (tex == nil)
+    return WhiteMaterial();
+  std::unordered_map<RwTexture *, RpMaterial *>::iterator found =
+      s_materialByTexture.find(tex);
+  if (found != s_materialByTexture.end())
+    return found->second;
+  RpMaterial *mat = RpMaterialCreate();
+  RpMaterialSetTexture(mat, tex);
+  s_materialByTexture[tex] = mat;
+  s_ownedMaterials.push_back(mat);
+  return mat;
+}
+
+static inline uint8 ClampByte(float v) {
+  int i = (int)(v + 0.5f);
+  return (uint8)(i < 0 ? 0 : (i > 255 ? 255 : i));
+}
+
+// One model's stand-in at one level, clustered on its own. This is the cached
+// article; the block merge below is what the map is drawn from.
 static CLodProxy *BuildFromModel(CSimpleModelInfo *mi, const SourceStats &stats,
                                  float detail, int level) {
   CVector size = stats.max - stats.min;
@@ -353,16 +603,12 @@ static CLodProxy *BuildFromModel(CSimpleModelInfo *mi, const SourceStats &stats,
     detail = 0.05f;
   if (detail > 3.0f)
     detail = 3.0f;
-  float cellSize = diagonal / (CELLS_PER_DETAIL * detail);
+  float cellSize = diagonal / (32.0f * detail);
   if (cellSize < 0.01f)
     return nil;
 
-  int atomics = mi->m_numAtomics;
-  if (mi->m_isBigBuilding && atomics > 2)
-    atomics = 2;
+  int atomics = AtomicsOf(mi);
 
-  // The material lists of all atomics are merged into one, because the output
-  // geometry has a single list and every triangle keeps its texture.
   std::vector<RpMaterial *> materials;
   std::vector<std::vector<int>> matMap(atomics);
 
@@ -383,9 +629,8 @@ static CLodProxy *BuildFromModel(CSimpleModelInfo *mi, const SourceStats &stats,
       srcNormals = true;
     if (flags & rpGEOMETRYPRELIT)
       srcPrelit = true;
-    int sets = RpGeometryGetNumTexCoordSets(geo);
-    if (sets > texCoordSets)
-      texCoordSets = sets;
+    if (RpGeometryGetNumTexCoordSets(geo) > 0)
+      texCoordSets = 1;
 
     int numMats = geo->matList.materials ? geo->matList.numMaterials : 0;
     matMap[i].assign(numMats > 0 ? numMats : 1, 0);
@@ -436,11 +681,9 @@ static CLodProxy *BuildFromModel(CSimpleModelInfo *mi, const SourceStats &stats,
         (flags & rpGEOMETRYNORMALS) ? RpMorphTargetGetVertexNormals(morph) : nil;
     RwRGBA *colours =
         (flags & rpGEOMETRYPRELIT) ? RpGeometryGetPreLightColors(geo) : nil;
-    RwTexCoords *uv0 = nil, *uv1 = nil;
+    RwTexCoords *uv0 = nil;
     if (texCoordSets > 0)
       uv0 = RpGeometryGetVertexTexCoords(geo, rwTEXTURECOORDINATEINDEX0);
-    if (texCoordSets > 1)
-      uv1 = RpGeometryGetVertexTexCoords(geo, rwTEXTURECOORDINATEINDEX1);
 
     RpTriangle *tris = RpGeometryGetTriangles(geo);
     if (tris == nil)
@@ -482,19 +725,21 @@ static CLodProxy *BuildFromModel(CSimpleModelInfo *mi, const SourceStats &stats,
 
         uint64 key = ClusterKey(cx, cy, cz, u, v, (uint32)mat);
         uint32 id;
-        auto it = lookup.find(key);
-        if (it == lookup.end()) {
+        std::unordered_map<uint64, uint32>::iterator found = lookup.find(key);
+        if (found == lookup.end()) {
           id = (uint32)clusters.size();
+          if (id >= 0xFFFF) {
+            valid = false;
+            break;
+          }
           Cluster cluster;
           memset(&cluster, 0, sizeof(cluster));
           cluster.u = u;
           cluster.v = v;
-          cluster.u2 = uv1 ? uv1[vi].u : 0.0f;
-          cluster.v2 = uv1 ? uv1[vi].v : 0.0f;
           clusters.push_back(cluster);
           lookup.insert(std::make_pair(key, id));
         } else
-          id = it->second;
+          id = found->second;
         ids[c] = id;
 
         Cluster &cluster = clusters[id];
@@ -528,25 +773,26 @@ static CLodProxy *BuildFromModel(CSimpleModelInfo *mi, const SourceStats &stats,
 
   if (clusters.empty() || triangles.empty() || clusters.size() > 0xFFFF ||
       materials.size() > 0xFFFF) {
-    debug("lod: %s: clustering left nothing usable\n", mi->GetModelName());
+    debug("lod: %s L%d: clustering left nothing usable\n", mi->GetModelName(),
+          level + 1);
     return nil;
   }
 
-  bool ownedWhite = false;
-  RpMaterial *white = nil;
-  if (materials.empty()) {
-    white = RpMaterialCreate();
-    materials.push_back(white);
-    ownedWhite = true;
+  // Both the prelit colour and the normals are part of the vertex format: the
+  // world pipeline multiplies by one and lights by the other, so a geometry
+  // that carries neither is drawn black. Where the source has none, white and
+  // up, never zero.
+  uint32 flags = rpGEOMETRYNORMALS | rpGEOMETRYPRELIT | rpGEOMETRYTEXTURED |
+                 (1 << 16);
+  // The lighting flag decides whether the shader lights by the normals; take it
+  // from the source so the stand-in shades like the model it stands for.
+  for (int i = 0; i < atomics; i++) {
+    RpAtomic *atomic = mi->m_atomics[i];
+    if (atomic == nil || RpAtomicGetGeometry(atomic) == nil)
+      continue;
+    if (RpGeometryGetFlags(RpAtomicGetGeometry(atomic)) & rpGEOMETRYLIGHT)
+      flags |= rpGEOMETRYLIGHT;
   }
-
-  // The world pipeline reads both the prelit colour and the normals from the
-  // vertex format, and a geometry that carries neither is drawn black. A mod
-  // model can be missing them, so the proxy always supplies both: white where
-  // the source had no prelit, straight up where it had no normals.
-  uint32 flags = rpGEOMETRYTEXTURED | rpGEOMETRYNORMALS | rpGEOMETRYPRELIT;
-  int sets = texCoordSets < 1 ? 1 : (texCoordSets > 1 ? 2 : texCoordSets);
-  flags |= (uint32)(sets << 16);
 
   RpGeometry *geo =
       RpGeometryCreate((int32)clusters.size(), (int32)triangles.size(), flags);
@@ -563,9 +809,6 @@ static CLodProxy *BuildFromModel(CSimpleModelInfo *mi, const SourceStats &stats,
   RwRGBA *outColours = RpGeometryGetPreLightColors(geo);
   RwTexCoords *outUv0 =
       RpGeometryGetVertexTexCoords(geo, rwTEXTURECOORDINATEINDEX0);
-  RwTexCoords *outUv1 =
-      sets > 1 ? RpGeometryGetVertexTexCoords(geo, rwTEXTURECOORDINATEINDEX1)
-               : nil;
 
   for (size_t v = 0; v < clusters.size(); v++) {
     const Cluster &cluster = clusters[v];
@@ -574,21 +817,17 @@ static CLodProxy *BuildFromModel(CSimpleModelInfo *mi, const SourceStats &stats,
     outVerts[v].x = p.x;
     outVerts[v].y = p.y;
     outVerts[v].z = p.z;
-    if (srcNormals) {
-      CVector n = cluster.nrmSum * inv;
-      float len = n.Magnitude();
-      if (len > 1e-4f)
-        n *= 1.0f / len;
-      else
-        n = CVector(0.0f, 0.0f, 1.0f);
-      outNormals[v].x = n.x;
-      outNormals[v].y = n.y;
-      outNormals[v].z = n.z;
-    } else {
-      outNormals[v].x = 0.0f;
-      outNormals[v].y = 0.0f;
-      outNormals[v].z = 1.0f;
-    }
+
+    CVector n = cluster.nrmSum * inv;
+    float len = n.Magnitude();
+    if (len > 1e-4f)
+      n *= 1.0f / len;
+    else
+      n = CVector(0.0f, 0.0f, 1.0f);
+    outNormals[v].x = n.x;
+    outNormals[v].y = n.y;
+    outNormals[v].z = n.z;
+
     if (srcPrelit) {
       outColours[v].red = (uint8)(cluster.r / cluster.count);
       outColours[v].green = (uint8)(cluster.g / cluster.count);
@@ -600,12 +839,9 @@ static CLodProxy *BuildFromModel(CSimpleModelInfo *mi, const SourceStats &stats,
       outColours[v].blue = 255;
       outColours[v].alpha = 255;
     }
+
     outUv0[v].u = cluster.u;
     outUv0[v].v = cluster.v;
-    if (outUv1 != nil) {
-      outUv1[v].u = cluster.u2;
-      outUv1[v].v = cluster.v2;
-    }
   }
 
   RpTriangle *outTris = RpGeometryGetTriangles(geo);
@@ -618,66 +854,24 @@ static CLodProxy *BuildFromModel(CSimpleModelInfo *mi, const SourceStats &stats,
 
   for (size_t m = 0; m < materials.size(); m++)
     geo->matList.appendMaterial(materials[m]);
-  if (ownedWhite)
-    RpMaterialDestroy(white);
 
   geo->calculateBoundingSphere();
   RpGeometryUnlock(geo);
 
-  RpAtomic *atomic = RpAtomicCreate();
-  if (atomic == nil) {
-    RpGeometryDestroy(geo);
-    return nil;
-  }
-  RpAtomicSetGeometry(atomic, geo, 0);
-  RpAtomicSetFrame(atomic, RwFrameCreate());
-#ifdef EXTENDED_PIPELINES
-  CustomPipes::AttachWorldPipe(atomic);
-#endif
-
   CLodProxy *proxy = new CLodProxy;
   proxy->geometry = geo;
-  proxy->atomic = atomic;
   proxy->numTriangles = (uint32)triangles.size();
   proxy->numVertices = (uint32)clusters.size();
   proxy->level = (uint8)level;
+  CalcProxyBox(proxy);
   return proxy;
 }
 
-/*
- * Cache
- */
-
-static std::string CacheDir(void) {
-  std::string root = CFileMgr::GetRootDirName();
-  if (!root.empty() && root.back() != '\\' && root.back() != '/')
-    root += '\\';
-  return root + "cache\\lod";
-}
-
-static bool EnsureCacheDir(void) {
-  std::string dir = CacheDir();
-  std::string parent = dir.substr(0, dir.find_last_of("\\/"));
-#ifdef _WIN32
-  _mkdir(parent.c_str());
-  return _mkdir(dir.c_str()) == 0 || errno == EEXIST;
-#else
-  mkdir(parent.c_str(), 0755);
-  return mkdir(dir.c_str(), 0755) == 0 || errno == EEXIST;
-#endif
-}
-
-static std::string CachePath(const char *model, int level, uint32 hash) {
-  char name[96];
-  snprintf(name, sizeof(name), "%s-l%d-%08x.lod", model, level + 1, hash);
-  return CacheDir() + "\\" + name;
-}
-
-// File layout, little endian, only what the geometry needs:
+// File layout, little endian, only what the merge needs:
 //   u32 magic, u32 version, u32 hash, u32 level, u32 flags
 //   u32 numVerts, u32 numTris, u32 numMaterials
 //   per material:  u8 length, bytes of the texture name
-//   per vertex:    f32 pos[3], f32 normal[3], f32 uv[2], f32 uv2[2], u8 rgba[4]
+//   per vertex:    f32 pos[3], f32 normal[3], f32 uv[2], u8 rgba[4]
 //   per triangle:  u16 v[3], u16 material
 #define LOD_CACHE_MAGIC 0x4C4F4431u // "LOD1"
 
@@ -727,10 +921,6 @@ static bool WriteCache(CSimpleModelInfo *mi, const CLodProxy *proxy,
   RwRGBA *colours = RpGeometryGetPreLightColors(geo);
   RwTexCoords *uv0 =
       RpGeometryGetVertexTexCoords(geo, rwTEXTURECOORDINATEINDEX0);
-  RwTexCoords *uv1 =
-      RpGeometryGetNumTexCoordSets(geo) > 1
-          ? RpGeometryGetVertexTexCoords(geo, rwTEXTURECOORDINATEINDEX1)
-          : nil;
 
   for (uint32 v = 0; ok && v < nv; v++) {
     float p[3] = {verts[v].x, verts[v].y, verts[v].z};
@@ -741,7 +931,6 @@ static bool WriteCache(CSimpleModelInfo *mi, const CLodProxy *proxy,
       n[2] = normals[v].z;
     }
     float uv[2] = {uv0 ? uv0[v].u : 0.0f, uv0 ? uv0[v].v : 0.0f};
-    float uv2[2] = {uv1 ? uv1[v].u : 0.0f, uv1 ? uv1[v].v : 0.0f};
     uint8 rgba[4] = {255, 255, 255, 255};
     if (colours) {
       rgba[0] = colours[v].red;
@@ -752,7 +941,6 @@ static bool WriteCache(CSimpleModelInfo *mi, const CLodProxy *proxy,
     ok = ok && fwrite(p, 4, 3, file) == 3;
     ok = ok && fwrite(n, 4, 3, file) == 3;
     ok = ok && fwrite(uv, 4, 2, file) == 2;
-    ok = ok && fwrite(uv2, 4, 2, file) == 2;
     ok = ok && fwrite(rgba, 1, 4, file) == 4;
   }
 
@@ -846,27 +1034,19 @@ static CLodProxy *LoadCache(CSimpleModelInfo *mi, int level, uint32 hash) {
                           rpGEOMETRYLOCKPRELIGHT | rpGEOMETRYLOCKPOLYGONS |
                           rpGEOMETRYLOCKTEXCOORDS);
 
-  int sets = RpGeometryGetNumTexCoordSets(geo);
   RpMorphTarget *morph = RpGeometryGetMorphTarget(geo, 0);
   RwV3d *verts = RpMorphTargetGetVertices(morph);
   RwV3d *normals = RpMorphTargetGetVertexNormals(morph);
   RwRGBA *colours = RpGeometryGetPreLightColors(geo);
-  RwTexCoords *uv0 = sets > 0
-                         ? RpGeometryGetVertexTexCoords(
-                               geo, rwTEXTURECOORDINATEINDEX0)
-                         : nil;
-  RwTexCoords *uv1 = sets > 1
-                         ? RpGeometryGetVertexTexCoords(
-                               geo, rwTEXTURECOORDINATEINDEX1)
-                         : nil;
+  RwTexCoords *uv0 =
+      RpGeometryGetVertexTexCoords(geo, rwTEXTURECOORDINATEINDEX0);
 
   for (uint32 v = 0; ok && v < nv; v++) {
-    float p[3], n[3], uv[2], uv2[2];
+    float p[3], n[3], uv[2];
     uint8 rgba[4];
     ok = ok && fread(p, 4, 3, file) == 3;
     ok = ok && fread(n, 4, 3, file) == 3;
     ok = ok && fread(uv, 4, 2, file) == 2;
-    ok = ok && fread(uv2, 4, 2, file) == 2;
     ok = ok && fread(rgba, 1, 4, file) == 4;
     if (!ok)
       break;
@@ -881,10 +1061,6 @@ static CLodProxy *LoadCache(CSimpleModelInfo *mi, int level, uint32 hash) {
     if (uv0) {
       uv0[v].u = uv[0];
       uv0[v].v = uv[1];
-    }
-    if (uv1) {
-      uv1[v].u = uv2[0];
-      uv1[v].v = uv2[1];
     }
     if (colours) {
       colours[v].red = rgba[0];
@@ -935,234 +1111,733 @@ static CLodProxy *LoadCache(CSimpleModelInfo *mi, int level, uint32 hash) {
   geo->calculateBoundingSphere();
   RpGeometryUnlock(geo);
 
-  RpAtomic *atomic = RpAtomicCreate();
-  if (atomic == nil) {
-    RpGeometryDestroy(geo);
-    return nil;
-  }
-  RpAtomicSetGeometry(atomic, geo, 0);
-  RpAtomicSetFrame(atomic, RwFrameCreate());
-#ifdef EXTENDED_PIPELINES
-  CustomPipes::AttachWorldPipe(atomic);
-#endif
-
   CLodProxy *proxy = new CLodProxy;
   proxy->geometry = geo;
-  proxy->atomic = atomic;
   proxy->numTriangles = nt;
   proxy->numVertices = nv;
   proxy->level = (uint8)level;
+  CalcProxyBox(proxy);
   return proxy;
 }
-
-/*
- * Queue and generation
- */
 
 static void DestroyProxy(CLodProxy *proxy) {
   if (proxy == nil)
     return;
-  if (proxy->atomic)
-    RpAtomicDestroy(proxy->atomic);
   if (proxy->geometry)
     RpGeometryDestroy(proxy->geometry);
   delete proxy;
 }
 
-static uint32 ProxyBytes(const CLodProxy *proxy) {
-  return proxy->numVertices * (12 + 12 + 8 + 8 + 4) +
-         proxy->numTriangles * 8 + proxy->geometry->matList.numMaterials * 64;
-}
-
-static float LevelDetailOf(int level) {
-  return level == LEVEL_L2 ? CoarseDetail : Detail;
-}
-
-// Reads the cache or builds the proxy for one level. Nil means there is
-// nothing worth drawing at that level (too many triangles, or no cache and no
-// geometry), and the caller marks the level as given up.
-static CLodProxy *MakeProxy(CSimpleModelInfo *mi, const SourceStats &stats,
-                            int level, bool *fromCache) {
-  uint32 hash = LevelHash(stats, LevelDetailOf(level));
-  CLodProxy *proxy = LoadCache(mi, level, hash);
-  *fromCache = proxy != nil;
-  if (proxy == nil)
-    proxy = BuildFromModel(mi, stats, LevelDetailOf(level), level);
-
-  if (proxy != nil && proxy->numTriangles > stats.numTriangles) {
-    // A stand-in that is not smaller is not a stand-in at all; the next level
-    // up is used instead.
-    debug("lod: %s L%d: %u tris is not less than the model's %u, skipped\n",
-          mi->GetModelName(), level + 1, proxy->numTriangles,
-          stats.numTriangles);
-    DestroyProxy(proxy);
-    return nil;
+static void EnsureTables(void) {
+  if ((int)s_proxy[LEVEL_L1].size() != MODELINFOSIZE) {
+    for (int level = 0; level < LEVELS; level++)
+      s_proxy[level].assign(MODELINFOSIZE, (CLodProxy *)nil);
+    s_gaveUp.assign(MODELINFOSIZE, 0);
   }
-  if (proxy == nil) {
-    debug("lod: %s L%d: no proxy, the next level is used\n",
-          mi->GetModelName(), level + 1);
-    return nil;
+  if (s_batches[LEVEL_L1].empty()) {
+    for (int level = 0; level < LEVELS; level++)
+      s_batches[level].assign(NUM_BLOCK_SLOTS, Batch());
   }
-
-  if (!*fromCache)
-    WriteCache(mi, proxy, hash);
-  return proxy;
 }
 
-void RequestProxy(int modelIndex, int level) {
-  if (!Wanted() || modelIndex < 0 || modelIndex >= MODELINFOSIZE ||
-      level < 0 || level > 1)
+// Drops the merge sources of one level: the memory is only needed while the
+// level's blocks are being built.
+static void FreeLevelProxies(int level) {
+  if (level < 0 || level >= LEVELS)
     return;
-  EnsureTables();
-  Slot &slot = s_slots[modelIndex];
-  uint8 bit = 1 << level;
-  if (slot.proxy[level] != nil || (slot.queued & bit) ||
-      (slot.gaveUp & bit))
-    return;
-  slot.queued |= bit;
-  slot.retries[level] = 0;
-  QueueItem item;
-  item.id = modelIndex;
-  item.level = (uint8)level;
-  s_queue.push_back(item);
+  for (size_t i = 0; i < s_proxy[level].size(); i++) {
+    if (s_proxy[level][i] != nil) {
+      DestroyProxy(s_proxy[level][i]);
+      s_proxy[level][i] = nil;
+    }
+  }
 }
 
-// Generates one queued item whose model is loaded. Returns false when the item
-// was not taken (still waiting for the streamer).
-static bool GenerateLoaded(int index, int level) {
-  Slot &slot = s_slots[index];
-  uint8 bit = 1 << level;
-  CSimpleModelInfo *mi = (CSimpleModelInfo *)CModelInfo::GetModelInfo(index);
-  if (mi == nil || !mi->IsBuilding()) {
-    slot.queued &= ~bit;
-    slot.gaveUp |= bit;
-    return true;
+bool Eligible(CSimpleModelInfo *mi) {
+  if (!Generated() || mi == nil || !mi->IsBuilding())
+    return false;
+  // The authored stand-ins are not drawn at all in this mode; nothing to build.
+  if (mi->m_isLodModel)
+    return false;
+
+  CColModel *col = mi->GetColModel();
+  if (col != nil)
+    return col->boundingSphere.radius >= MIN_LOD_RADIUS;
+
+  // A mod model without collision: the loaded geometry is the only size there
+  // is, and while it is not loaded there is nothing to build a stand-in from.
+  if (mi->m_atomics[0] != nil) {
+    RwSphere *sphere = RpAtomicGetBoundingSphere(mi->m_atomics[0]);
+    return sphere != nil && sphere->radius >= MIN_LOD_RADIUS;
+  }
+  return false;
+}
+
+/*
+ * The merge: the model's stand-in, at the placement, clustered into the block's
+ * cells.
+ */
+
+struct BatchBuild {
+  int level;
+  CVector origin;
+  float cell;
+  bool textured;
+  std::unordered_map<uint64, uint32> lookup;
+  std::vector<Cluster> clusters;
+  std::vector<OutTri> triangles;
+  std::vector<RpMaterial *> materials;
+  std::unordered_map<RpMaterial *, uint32> materialIndex;
+};
+
+// One material per batch, whatever the source models do: the untextured levels
+// share one white material, and the textured level one per texture. Without
+// this a batch would carry every instance's copy of every material and cost one
+// draw call each.
+static uint32 BatchMaterial(BatchBuild &bb, RpMaterial *material) {
+  std::unordered_map<RpMaterial *, uint32>::iterator found =
+      bb.materialIndex.find(material);
+  if (found != bb.materialIndex.end())
+    return found->second;
+  uint32 id = (uint32)bb.materials.size();
+  bb.materials.push_back(material);
+  bb.materialIndex[material] = id;
+  return id;
+}
+
+// Appends one instance as a box: the model's bounds at its placement, in one
+// colour, merged through the same cells as everything else.
+static void MergeBoxInstance(BatchBuild &bb, const Instance &inst,
+                             CLodProxy *proxy) {
+  RpGeometry *geo = proxy->geometry;
+  int numMats = geo->matList.numMaterials;
+
+  // The colour of the box: what its materials and their textures average to.
+  CVector avg(0.0f, 0.0f, 0.0f);
+  int counted = 0;
+  for (int m = 0; m < numMats; m++) {
+    RpMaterial *mat = RpGeometryGetMaterial(geo, m);
+    RwTexture *tex = mat ? RpMaterialGetTexture(mat) : nil;
+    // A material without a texture (a model whose dictionary is not there)
+    // falls back to the baked lighting of the source, never to flat white.
+    CVector col = tex ? TextureAverage(tex) : proxy->avgPrelit;
+    if (mat != nil) {
+      col.x *= mat->color.red / 255.0f;
+      col.y *= mat->color.green / 255.0f;
+      col.z *= mat->color.blue / 255.0f;
+    }
+    avg += col;
+    counted++;
+  }
+  if (counted > 0)
+    avg *= 1.0f / (float)counted;
+  else
+    avg = proxy->avgPrelit;
+
+  uint32 matId = BatchMaterial(bb, WhiteMaterial());
+
+  // The eight corners in world space, then the world axis aligned box around
+  // them: a rotated building is still one box, which is all it is worth.
+  CVector boxMin(1e30f, 1e30f, 1e30f);
+  CVector boxMax(-1e30f, -1e30f, -1e30f);
+  for (int c = 0; c < 8; c++) {
+    CVector p((c & 1) ? proxy->bmax.x : proxy->bmin.x,
+              (c & 2) ? proxy->bmax.y : proxy->bmin.y,
+              (c & 4) ? proxy->bmax.z : proxy->bmin.z);
+    CVector world(inst.pos.x + inst.right.x * p.x + inst.forward.x * p.y +
+                      inst.up.x * p.z,
+                  inst.pos.y + inst.right.y * p.x + inst.forward.y * p.y +
+                      inst.up.y * p.z,
+                  inst.pos.z + inst.right.z * p.x + inst.forward.z * p.y +
+                      inst.up.z * p.z);
+    if (world.x < boxMin.x)
+      boxMin.x = world.x;
+    if (world.y < boxMin.y)
+      boxMin.y = world.y;
+    if (world.z < boxMin.z)
+      boxMin.z = world.z;
+    if (world.x > boxMax.x)
+      boxMax.x = world.x;
+    if (world.y > boxMax.y)
+      boxMax.y = world.y;
+    if (world.z > boxMax.z)
+      boxMax.z = world.z;
   }
 
-  SourceStats stats;
-  if (!CollectSource(mi, stats)) {
-    slot.queued &= ~bit;
-    slot.gaveUp |= bit;
-    if (s_seedPending)
-      s_seedSkipped[level]++;
-    return true;
+  uint8 r = ClampByte(avg.x * 255.0f);
+  uint8 g = ClampByte(avg.y * 255.0f);
+  uint8 b = ClampByte(avg.z * 255.0f);
+  if (r == 0 && g == 0 && b == 0) {
+    r = 32;
+    g = 32;
+    b = 32;
   }
 
-  bool fromCache = false;
-  uint32 startCycles = CTimer::GetCurrentTimeInCycles();
-  CLodProxy *proxy = MakeProxy(mi, stats, level, &fromCache);
-  if (proxy == nil) {
-    slot.queued &= ~bit;
-    slot.gaveUp |= bit;
-    if (s_seedPending)
-      s_seedSkipped[level]++;
-    return true;
+  float invCell = 1.0f / bb.cell;
+  uint32 corner[8];
+  for (int c = 0; c < 8; c++) {
+    CVector world((c & 1) ? boxMax.x : boxMin.x, (c & 2) ? boxMax.y : boxMin.y,
+                  (c & 4) ? boxMax.z : boxMin.z);
+    CVector local = world - bb.origin;
+    int32 cx = (int32)floorf((local.x + 512.0f) * invCell);
+    int32 cy = (int32)floorf((local.y + 512.0f) * invCell);
+    int32 cz = (int32)floorf((local.z + 256.0f) * invCell);
+    if (cx < 0)
+      cx = 0;
+    if (cy < 0)
+      cy = 0;
+    if (cz < 0)
+      cz = 0;
+    if (cx > 1023)
+      cx = 1023;
+    if (cy > 1023)
+      cy = 1023;
+    if (cz > 1023)
+      cz = 1023;
+    uint64 key = ClusterKey(cx, cy, cz, 0.0f, 0.0f, matId);
+    uint32 id;
+    std::unordered_map<uint64, uint32>::iterator found = bb.lookup.find(key);
+    if (found == bb.lookup.end()) {
+      id = (uint32)bb.clusters.size();
+      if (id >= 0xFFFF)
+        return;
+      Cluster cluster;
+      memset(&cluster, 0, sizeof(cluster));
+      bb.clusters.push_back(cluster);
+      bb.lookup.insert(std::make_pair(key, id));
+    } else
+      id = found->second;
+    corner[c] = id;
+
+    Cluster &cluster = bb.clusters[id];
+    cluster.count++;
+    cluster.posSum += world;
+    // Box faces are lit by their own normal; the corner gets the box's.
+    CVector n(world.x - (boxMin.x + boxMax.x) * 0.5f,
+              world.y - (boxMin.y + boxMax.y) * 0.5f,
+              world.z - (boxMin.z + boxMax.z) * 0.5f);
+    cluster.nrmSum += n;
+    cluster.r += r;
+    cluster.g += g;
+    cluster.b += b;
+    cluster.a += 255;
   }
 
-  slot.proxy[level] = proxy;
-  slot.queued &= ~bit;
-  slot.awaiting &= ~bit;
-  SetProxy(mi, level, proxy);
-  s_proxyBytes += ProxyBytes(proxy);
-  if (s_seedPending) {
-    if (fromCache)
-      s_seedCached[level]++;
+  // Six faces, two triangles each. A face whose corners collapsed into fewer
+  // than three cells is dropped by the same rule as everywhere else.
+  static const int faces[6][4] = {{0, 1, 3, 2}, {4, 6, 7, 5}, {0, 4, 5, 1},
+                                  {2, 3, 7, 6}, {0, 2, 6, 4}, {1, 5, 7, 3}};
+  for (int f = 0; f < 6; f++) {
+    uint32 a = corner[faces[f][0]], b2 = corner[faces[f][1]];
+    uint32 c = corner[faces[f][2]], d = corner[faces[f][3]];
+    if (a != b2 && b2 != c && a != c) {
+      OutTri tri;
+      tri.v[0] = (uint16)a;
+      tri.v[1] = (uint16)b2;
+      tri.v[2] = (uint16)c;
+      tri.mat = (uint16)matId;
+      bb.triangles.push_back(tri);
+    }
+    if (a != c && c != d && a != d) {
+      OutTri tri;
+      tri.v[0] = (uint16)a;
+      tri.v[1] = (uint16)c;
+      tri.v[2] = (uint16)d;
+      tri.mat = (uint16)matId;
+      bb.triangles.push_back(tri);
+    }
+  }
+}
+
+// Appends one instance's stand-in to the batch, in block-local cluster space.
+static void MergeInstance(BatchBuild &bb, const Instance &inst,
+                          CLodProxy *proxy) {
+  // A model the size of a district is not a building: one box for it would be
+  // a wall of colour across the map. Those keep their own shape at every level.
+  CVector size = proxy->bmax - proxy->bmin;
+  bool fits = size.x < 200.0f && size.y < 200.0f && size.z < 200.0f;
+  if (BoxLevel(bb.level) && fits) {
+    MergeBoxInstance(bb, inst, proxy);
+    return;
+  }
+  RpGeometry *geo = proxy->geometry;
+  int nv = RpGeometryGetNumVertices(geo);
+  int nt = RpGeometryGetNumTriangles(geo);
+  if (nv <= 0 || nt <= 0)
+    return;
+
+  uint32 flags = RpGeometryGetFlags(geo);
+  RpMorphTarget *morph = RpGeometryGetMorphTarget(geo, 0);
+  RwV3d *verts = morph ? RpMorphTargetGetVertices(morph) : nil;
+  RwV3d *normals =
+      (flags & rpGEOMETRYNORMALS) ? RpMorphTargetGetVertexNormals(morph) : nil;
+  RwRGBA *colours =
+      (flags & rpGEOMETRYPRELIT) ? RpGeometryGetPreLightColors(geo) : nil;
+  RwTexCoords *uv0 = (flags & rpGEOMETRYTEXTURED)
+                         ? RpGeometryGetVertexTexCoords(
+                               geo, rwTEXTURECOORDINATEINDEX0)
+                         : nil;
+  RpTriangle *tris = RpGeometryGetTriangles(geo);
+  if (verts == nil || tris == nil)
+    return;
+
+  // What each of this model's materials adds on top of the vertex colour. The
+  // textured level keeps its textures, so only the material tint is baked; the
+  // untextured levels bake the average colour of the texture as well, which is
+  // what stands in for it there.
+  int numMats = geo->matList.numMaterials;
+  std::vector<CVector> factor(numMats > 0 ? numMats : 1);
+  std::vector<uint32> matId(numMats > 0 ? numMats : 1);
+  for (int m = 0; m < numMats; m++) {
+    RpMaterial *mat = RpGeometryGetMaterial(geo, m);
+    RwTexture *tex = mat ? RpMaterialGetTexture(mat) : nil;
+    matId[m] = BatchMaterial(bb, bb.textured ? MaterialForTexture(tex)
+                                             : WhiteMaterial());
+    CVector f(1.0f, 1.0f, 1.0f);
+    if (mat != nil) {
+      f.x *= mat->color.red / 255.0f;
+      f.y *= mat->color.green / 255.0f;
+      f.z *= mat->color.blue / 255.0f;
+    }
+    if (!bb.textured) {
+      CVector avg = tex ? TextureAverage(tex) : CVector(1.0f, 1.0f, 1.0f);
+      f.x *= avg.x;
+      f.y *= avg.y;
+      f.z *= avg.z;
+    }
+    factor[m] = f;
+  }
+
+  float invCell = 1.0f / bb.cell;
+  for (int t = 0; t < nt; t++) {
+    int mat = (int)tris[t].matId < numMats ? (int)tris[t].matId : 0;
+    CVector f = factor[mat];
+    uint32 ids[3];
+    bool valid = true;
+    for (int c = 0; c < 3; c++) {
+      uint16 vi = tris[t].v[c];
+      if (vi >= nv) {
+        valid = false;
+        break;
+      }
+      const RwV3d &p = verts[vi];
+      CVector world(inst.pos.x + inst.right.x * p.x + inst.forward.x * p.y +
+                        inst.up.x * p.z,
+                    inst.pos.y + inst.right.y * p.x + inst.forward.y * p.y +
+                        inst.up.y * p.z,
+                    inst.pos.z + inst.right.z * p.x + inst.forward.z * p.y +
+                        inst.up.z * p.z);
+      CVector local = world - bb.origin;
+
+      int32 cx = (int32)floorf((local.x + 512.0f) * invCell);
+      int32 cy = (int32)floorf((local.y + 512.0f) * invCell);
+      int32 cz = (int32)floorf((local.z + 256.0f) * invCell);
+      if (cx < 0)
+        cx = 0;
+      if (cy < 0)
+        cy = 0;
+      if (cz < 0)
+        cz = 0;
+      if (cx > 1023)
+        cx = 1023;
+      if (cy > 1023)
+        cy = 1023;
+      if (cz > 1023)
+        cz = 1023;
+
+      float u = bb.textured && uv0 ? uv0[vi].u : 0.0f;
+      float v = bb.textured && uv0 ? uv0[vi].v : 0.0f;
+      uint64 key = ClusterKey(cx, cy, cz, u, v, matId[mat]);
+      uint32 id;
+      std::unordered_map<uint64, uint32>::iterator found = bb.lookup.find(key);
+      if (found == bb.lookup.end()) {
+        id = (uint32)bb.clusters.size();
+        if (id >= 0xFFFF) {
+          valid = false;
+          break;
+        }
+        Cluster cluster;
+        memset(&cluster, 0, sizeof(cluster));
+        cluster.u = u;
+        cluster.v = v;
+        bb.clusters.push_back(cluster);
+        bb.lookup.insert(std::make_pair(key, id));
+      } else
+        id = found->second;
+      ids[c] = id;
+
+      Cluster &cluster = bb.clusters[id];
+      cluster.count++;
+      cluster.posSum += world;
+      if (normals) {
+        CVector n(normals[vi].x, normals[vi].y, normals[vi].z);
+        cluster.nrmSum +=
+            CVector(inst.right.x * n.x + inst.forward.x * n.y + inst.up.x * n.z,
+                    inst.right.y * n.x + inst.forward.y * n.y + inst.up.y * n.z,
+                    inst.right.z * n.x + inst.forward.z * n.y +
+                        inst.up.z * n.z);
+      }
+      float cr = colours ? (float)colours[vi].red : 255.0f;
+      float cg = colours ? (float)colours[vi].green : 255.0f;
+      float cb = colours ? (float)colours[vi].blue : 255.0f;
+      float ca = colours ? (float)colours[vi].alpha : 255.0f;
+      cluster.r += ClampByte(cr * f.x);
+      cluster.g += ClampByte(cg * f.y);
+      cluster.b += ClampByte(cb * f.z);
+      cluster.a += ClampByte(ca);
+    }
+
+    if (!valid)
+      continue;
+    if (ids[0] == ids[1] || ids[1] == ids[2] || ids[0] == ids[2])
+      continue;
+
+    OutTri tri;
+    tri.v[0] = (uint16)ids[0];
+    tri.v[1] = (uint16)ids[1];
+    tri.v[2] = (uint16)ids[2];
+    tri.mat = (uint16)matId[mat];
+    bb.triangles.push_back(tri);
+  }
+}
+
+static void DestroyBatch(Batch &batch) {
+  if (batch.atomic != nil) {
+    RwFrame *frame = RpAtomicGetFrame(batch.atomic);
+    RpAtomicDestroy(batch.atomic);
+    if (frame)
+      RwFrameDestroy(frame);
+    batch.atomic = nil;
+  }
+  batch.geometry = nil; // owned by the atomic
+  batch.tris = 0;
+  batch.draws = 0;
+  batch.centre = CVector(0.0f, 0.0f, 0.0f);
+  batch.radius = 0.0f;
+  batch.pending.clear();
+}
+
+// Turns the merged clusters into one atomic in world space. Textured levels
+// keep a material per texture (deduplicated, shared for the session); the rest
+// are a single white material and carry their colour in the vertices.
+static bool FinishBatch(Batch &batch, BatchBuild &bb) {
+  if (bb.clusters.empty() || bb.triangles.empty()) {
+    batch.state = BATCH_GAVEUP;
+    return false;
+  }
+
+  // One draw call per material, in material order, so a batch changes state
+  // once per texture and never in the middle of a building.
+  std::sort(bb.triangles.begin(), bb.triangles.end(),
+            [](const OutTri &a, const OutTri &b) { return a.mat < b.mat; });
+
+  std::vector<RpMaterial *> used;
+  std::vector<int> remap(bb.materials.size(), -1);
+  for (size_t t = 0; t < bb.triangles.size(); t++) {
+    uint16 m = bb.triangles[t].mat;
+    if (m >= remap.size())
+      return false;
+    if (remap[m] < 0) {
+      remap[m] = (int)used.size();
+      used.push_back(bb.materials[m]);
+    }
+  }
+
+  uint32 flags = rpGEOMETRYNORMALS | rpGEOMETRYPRELIT;
+  if (bb.textured)
+    flags |= rpGEOMETRYTEXTURED | (1 << 16);
+
+  RpGeometry *geo =
+      RpGeometryCreate((int32)bb.clusters.size(), (int32)bb.triangles.size(),
+                       flags);
+  if (geo == nil)
+    return false;
+
+  RpGeometryLock(geo, rpGEOMETRYLOCKVERTICES | rpGEOMETRYLOCKNORMALS |
+                          rpGEOMETRYLOCKPRELIGHT | rpGEOMETRYLOCKPOLYGONS |
+                          rpGEOMETRYLOCKTEXCOORDS);
+
+  RpMorphTarget *morph = RpGeometryGetMorphTarget(geo, 0);
+  RwV3d *outVerts = RpMorphTargetGetVertices(morph);
+  RwV3d *outNormals = RpMorphTargetGetVertexNormals(morph);
+  RwRGBA *outColours = RpGeometryGetPreLightColors(geo);
+  RwTexCoords *outUv0 =
+      bb.textured
+          ? RpGeometryGetVertexTexCoords(geo, rwTEXTURECOORDINATEINDEX0)
+          : nil;
+
+  CVector centre(0.0f, 0.0f, 0.0f);
+  for (size_t v = 0; v < bb.clusters.size(); v++) {
+    const Cluster &cluster = bb.clusters[v];
+    float inv = cluster.count > 0 ? 1.0f / (float)cluster.count : 0.0f;
+    CVector p = cluster.posSum * inv;
+    outVerts[v].x = p.x;
+    outVerts[v].y = p.y;
+    outVerts[v].z = p.z;
+    centre += p;
+
+    CVector n = cluster.nrmSum * inv;
+    float len = n.Magnitude();
+    if (len > 1e-4f)
+      n *= 1.0f / len;
     else
-      s_seedGenerated[level]++;
+      n = CVector(0.0f, 0.0f, 1.0f);
+    outNormals[v].x = n.x;
+    outNormals[v].y = n.y;
+    outNormals[v].z = n.z;
+
+    outColours[v].red = (uint8)(cluster.r / cluster.count);
+    outColours[v].green = (uint8)(cluster.g / cluster.count);
+    outColours[v].blue = (uint8)(cluster.b / cluster.count);
+    outColours[v].alpha = (uint8)(cluster.a / cluster.count);
+    if (outColours[v].red == 0 && outColours[v].green == 0 &&
+        outColours[v].blue == 0) {
+      // A pitch black vertex is never right; the darkest a surface can be is
+      // dark. This is the last line of defence against a black stand-in.
+      outColours[v].red = 32;
+      outColours[v].green = 32;
+      outColours[v].blue = 32;
+    }
+
+    if (outUv0) {
+      outUv0[v].u = cluster.u;
+      outUv0[v].v = cluster.v;
+    }
+  }
+  centre *= 1.0f / (float)bb.clusters.size();
+
+  RpTriangle *outTris = RpGeometryGetTriangles(geo);
+  for (size_t t = 0; t < bb.triangles.size(); t++) {
+    outTris[t].v[0] = bb.triangles[t].v[0];
+    outTris[t].v[1] = bb.triangles[t].v[1];
+    outTris[t].v[2] = bb.triangles[t].v[2];
+    outTris[t].matId = (uint16)remap[bb.triangles[t].mat];
   }
 
-  float ratio = stats.numTriangles > 0
-                    ? 100.0f * (float)proxy->numTriangles /
-                          (float)stats.numTriangles
-                    : 0.0f;
-  float millis = (CTimer::GetCurrentTimeInCycles() - startCycles) /
-                 (float)CTimer::GetCyclesPerMillisecond();
-  debug("lod: %s L%d: %u -> %u tris (%.1f%%), %.1f ms, %s\n",
-        mi->GetModelName(), level + 1, stats.numTriangles,
-        proxy->numTriangles, ratio, millis, fromCache ? "cache" : "generated");
+  for (size_t m = 0; m < used.size(); m++)
+    geo->matList.appendMaterial(used[m]);
+
+  geo->calculateBoundingSphere();
+  RpGeometryUnlock(geo);
+
+  RpAtomic *atomic = RpAtomicCreate();
+  if (atomic == nil) {
+    RpGeometryDestroy(geo);
+    return false;
+  }
+  RpAtomicSetGeometry(atomic, geo, 0);
+
+  // The geometry is already in world space, so the frame has to be a real
+  // identity matrix with its local-to-world cache brought up to date: a fresh
+  // frame's LTM is not valid until the frame is updated, and the pipeline reads
+  // it for every draw.
+  RwFrame *frame = RwFrameCreate();
+  RwMatrix *matrix = RwFrameGetMatrix(frame);
+  RwMatrixSetIdentity(matrix);
+  RwFrameUpdateObjects(frame);
+  RpAtomicSetFrame(atomic, frame);
+#ifdef EXTENDED_PIPELINES
+  CustomPipes::AttachWorldPipe(atomic);
+#endif
+
+  DestroyBatch(batch);
+  batch.atomic = atomic;
+  batch.geometry = geo;
+  batch.tris = (uint32)bb.triangles.size();
+  batch.draws = (uint32)used.size();
+  batch.centre = centre;
+  batch.radius = RpAtomicGetBoundingSphere(atomic)->radius;
+  batch.state = BATCH_BUILT;
+  batch.pending.clear();
+  batch.retries = 0;
+
+  s_builtBlocks[bb.level]++;
+  s_builtTris[bb.level] += (int)batch.tris;
+  s_builtDraws[bb.level] += (int)batch.draws;
   return true;
 }
 
-static void DropQueueItem(size_t k) { s_queue.erase(s_queue.begin() + k); }
-
-// The loading-time pass: the far map is covered before the player sees it.
-// Models are requested in batches and loaded back to back, so this does not
-// pay the per-frame streaming delay.
-static float NowMs(void) {
-  using namespace std::chrono;
-  static steady_clock::time_point base = steady_clock::now();
-  return duration_cast<microseconds>(steady_clock::now() - base).count() /
-         1000.0f;
+// A tile needs the model *and* its texture dictionary: the colour of every
+// surface is read from its texture, and a model can be streamed without it.
+static void RequestBlockModel(int32 id) {
+  CBaseModelInfo *base = CModelInfo::GetModelInfo(id);
+  if (base != nil && base->IsSimple()) {
+    int txd = ((CSimpleModelInfo *)base)->GetTxdSlot();
+    if (txd >= 0 && !CStreaming::HasTxdLoaded(txd))
+      CStreaming::RequestTxd(txd, STREAMFLAGS_PRIORITY);
+  }
+  if (!CStreaming::HasModelLoaded(id))
+    CStreaming::RequestModel(id, STREAMFLAGS_PRIORITY);
 }
 
-static void LoadSweep(void) {
-  float start = NowMs();
-  int done = 0;
-  while (!s_queue.empty() && s_queue.front().level == LEVEL_L2) {
-    if (NowMs() - start > LOAD_SWEEP_CAP_MS) {
-      debug("lod: L2 sweep stopped at the %d ms cap with %d models left\n",
-            LOAD_SWEEP_CAP_MS, (int)s_queue.size());
-      break;
-    }
+static bool HasTxdForModel(int32 id) {
+  CBaseModelInfo *base = CModelInfo::GetModelInfo(id);
+  if (base == nil || !base->IsSimple())
+    return true;
+  int txd = ((CSimpleModelInfo *)base)->GetTxdSlot();
+  return txd < 0 || CStreaming::HasTxdLoaded(txd);
+}
 
-    size_t limit = Min(s_queue.size(), (size_t)LOAD_SWEEP_BATCH);
-    for (size_t k = 0; k < limit; k++) {
-      int id = s_queue[k].id;
-      if (!CStreaming::HasModelLoaded(id))
-        CStreaming::RequestModel(id, STREAMFLAGS_PRIORITY);
-    }
-    CStreaming::LoadAllRequestedModels(false);
+// Builds (or finishes building) one block. Returns true when the batch is done.
+static bool BuildBatchOnce(int level, int bx, int by) {
+  Batch *batch = FindBatch(level, bx, by);
+  if (batch == nil)
+    return false;
+  int slot = SlotIndex(bx, by);
+  if (s_blockInstances[slot] == 0) {
+    batch->state = BATCH_EMPTY;
+    return true;
+  }
+  if (batch->state == BATCH_BUILT || batch->state == BATCH_GAVEUP)
+    return true;
 
-    int taken = 0;
-    for (size_t k = 0; k < limit && k < s_queue.size();) {
-      QueueItem item = s_queue[k];
-      if (item.level != LEVEL_L2)
-        break;
-      if (!CStreaming::HasModelLoaded(item.id)) {
-        // Could not be brought in; leave it for the background pass.
-        k += 1;
+  BatchBuild bb;
+  bb.level = level;
+  bb.origin = CVector((float)bx * BLOCK_SIZE, (float)by * BLOCK_SIZE, 0.0f);
+  bb.cell = s_cellSize[level];
+  bb.textured = TexturedLevel(level);
+
+  batch->pending.clear();
+  int missing = 0;
+  int requested = 0;
+
+  for (size_t i = 0; i < s_instances.size(); i++) {
+    const Instance &inst = s_instances[i];
+    if (BlockCoord(inst.pos.x) != bx || BlockCoord(inst.pos.y) != by)
+      continue;
+
+    CSimpleModelInfo *mi =
+        (CSimpleModelInfo *)CModelInfo::GetModelInfo(inst.model);
+    if (mi == nil) {
+      missing++;
+      continue;
+    }
+    CLodProxy *proxy = s_proxy[level][inst.model];
+    if (proxy == nil) {
+      if (s_gaveUp[inst.model]) {
+        missing++;
         continue;
       }
-      GenerateLoaded(item.id, item.level);
-      DropQueueItem(k);
-      taken++;
-      done++;
+      if (!CStreaming::HasModelLoaded(inst.model) ||
+          !HasTxdForModel(inst.model)) {
+        batch->pending.push_back(inst.model);
+        requested++;
+        missing++;
+        continue;
+      }
+      SourceStats stats;
+      if (!CollectSource(mi, stats)) {
+        s_gaveUp[inst.model] = 1;
+        missing++;
+        continue;
+      }
+      uint32 hash = LevelHash(stats, Detail[level]);
+      proxy = LoadCache(mi, level, hash);
+      bool fromCache = proxy != nil;
+      if (proxy == nil)
+        proxy = BuildFromModel(mi, stats, Detail[level], level);
+      if (proxy == nil) {
+        s_gaveUp[inst.model] = 1;
+        missing++;
+        continue;
+      }
+      if (proxy->numTriangles > stats.numTriangles) {
+        // A stand-in that is not smaller is not a stand-in at all.
+        DestroyProxy(proxy);
+        s_gaveUp[inst.model] = 1;
+        missing++;
+        continue;
+      }
+      if (!fromCache)
+        WriteCache(mi, proxy, hash);
+      s_proxy[level][inst.model] = proxy;
     }
-    if (taken == 0) {
-      // Nothing in this batch would load; stop hammering this batch and let
-      // the background pass retry with its own give-up counter.
-      debug("lod: L2 sweep: a batch would not load, leaving the rest\n");
-      break;
-    }
+    MergeInstance(bb, inst, proxy);
   }
-  debug("lod: L2 sweep: %d models, %.0f ms\n", done, NowMs() - start);
+
+  // Only a model that is still loading is worth waiting for: a model that has
+  // no usable stand-in is skipped and the block is built without it, or nothing
+  // would ever be built on a map with one such model in it.
+  if (!batch->pending.empty() && batch->retries < MAX_BLOCK_RETRIES) {
+    batch->retries++;
+    batch->missing = (uint16)Min(missing, 65535);
+    batch->state = BATCH_WORKING;
+    return false;
+  }
+
+  batch->retries = 0;
+  batch->missing = 0;
+  if (!FinishBatch(*batch, bb))
+    batch->state = BATCH_GAVEUP;
+  return true;
 }
 
-void SeedAtLevelLoad(void) {
-  if (!Wanted())
-    return;
-  EnsureTables();
+/*
+ * Seed and update
+ */
 
-  CPlayerPed *player = FindPlayerPed();
-  CVector pos = player ? player->GetPosition() : CVector(0.0f, 0.0f, 0.0f);
-
-  std::vector<float> nearest(MODELINFOSIZE, 1e30f);
-  std::vector<uint8> seen(MODELINFOSIZE, 0);
+static void CollectInstances(void) {
+  s_instances.clear();
+  for (int i = 0; i < NUM_BLOCK_SLOTS; i++)
+    s_blockInstances[i] = 0;
+  for (int level = 0; level < LEVELS; level++) {
+    if ((int)s_batches[level].size() != NUM_BLOCK_SLOTS)
+      continue;
+    for (int i = 0; i < NUM_BLOCK_SLOTS; i++) {
+      Batch &b = s_batches[level][i];
+      if (b.geometry != nil || b.atomic != nil)
+        DestroyBatch(b);
+      b.state = BATCH_EMPTY;
+      b.retries = 0;
+      b.pending.clear();
+    }
+  }
 
   auto consider = [&](CEntity *e) {
     int id = e->GetModelIndex();
     if (id < 0 || id >= MODELINFOSIZE)
       return;
-    seen[id] = 1;
-    float d = (e->GetPosition() - pos).MagnitudeSqr();
-    if (d < nearest[id])
-      nearest[id] = d;
+    CSimpleModelInfo *mi = (CSimpleModelInfo *)CModelInfo::GetModelInfo(id);
+    if (!Eligible(mi))
+      return;
+
+    // Interior geometry (the mall, the hotel, the bank, ...) is placed in the
+    // world where the building stands, but it is only visible to a player who
+    // is inside that area. The far scenery is drawn from every side of the
+    // building, so an interior must never be part of it: it would stick out of
+    // the walls. Nothing is lost - an interior that is visible is also within
+    // the detail distance, where the entities themselves are drawn.
+    if (e->m_area != AREA_MAIN_MAP && e->m_area != AREA_EVERYWHERE) {
+      s_interiorInstances++;
+      return;
+    }
+
+    Instance inst;
+    inst.model = id;
+    inst.area = e->m_area;
+    CMatrix &m = e->GetMatrix();
+    inst.right = m.GetRight();
+    inst.forward = m.GetForward();
+    inst.up = m.GetUp();
+    inst.pos = m.GetPosition();
+    s_instances.push_back(inst);
+
+    for (int level = 0; level < LEVELS; level++) {
+      int bx = BlockCoord(inst.pos.x);
+      int by = BlockCoord(inst.pos.y);
+      if (!SlotInRange(bx, by))
+        continue;
+      int slot = SlotIndex(bx, by);
+      if (s_blockInstances[slot] < 65535)
+        s_blockInstances[slot]++;
+    }
   };
 
   CPool<CBuilding> *buildings = CPools::GetBuildingPool();
-  for (int i = 0; i < buildings->GetSize(); i++)
-    if (CBuilding *b = buildings->GetSlot(i))
-      consider(b);
+  if (buildings)
+    for (int i = 0; i < buildings->GetSize(); i++)
+      if (CBuilding *b = buildings->GetSlot(i))
+        consider(b);
   CPool<CTreadable> *treadables = CPools::GetTreadablePool();
   if (treadables)
     for (int i = 0; i < treadables->GetSize(); i++)
@@ -1173,208 +1848,450 @@ void SeedAtLevelLoad(void) {
     for (int i = 0; i < dummies->GetSize(); i++)
       if (CDummy *d = dummies->GetSlot(i))
         consider(d);
+}
 
-  struct Placed {
-    int id;
-    float distSq;
-    bool eligible;
-  };
-  std::vector<Placed> placed;
-  int placedModels = 0;
-  for (int id = 0; id < MODELINFOSIZE; id++) {
-    if (!seen[id])
-      continue;
-    placedModels++;
-    CSimpleModelInfo *mi = (CSimpleModelInfo *)CModelInfo::GetModelInfo(id);
-    Placed p;
-    p.id = id;
-    p.distSq = nearest[id];
-    p.eligible = (mi != nil && Eligible(mi));
-    placed.push_back(p);
-  }
+static int CountBlocks(void) {
+  int n = 0;
+  for (int i = 0; i < NUM_BLOCK_SLOTS; i++)
+    if (s_blockInstances[i] > 0)
+      n++;
+  return n;
+}
 
-  std::sort(placed.begin(), placed.end(),
-            [](const Placed &a, const Placed &b) { return a.distSq < b.distSq; });
+// The map has to be covered before the first frame is drawn: the coarsest level
+// is built for every block of the map, loading the models it needs in batches
+// instead of waiting for the streamer frame by frame.
+static void SweepCoarsest(void) {
+  float start = NowMs();
+  const int level = LEVEL_L4;
+  int built = 0;
 
-  // Raw metres here: the camera multiplier at load time is whatever the
-  // frontend left behind, and the seed is about what is near the player.
-  float far = FarDistanceClamped();
-
-  // L2 for everything the map places: the far map is covered by tiny proxies
-  // before anything else is made.
-  for (size_t i = 0; i < placed.size(); i++) {
-    if (!placed[i].eligible)
-      continue;
-    Slot &slot = s_slots[placed[i].id];
-    if (slot.proxy[LEVEL_L2] != nil || (slot.gaveUp & (1 << LEVEL_L2)))
-      continue;
-    slot.queued |= 1 << LEVEL_L2;
-    slot.retries[LEVEL_L2] = 0;
-    QueueItem item;
-    item.id = placed[i].id;
-    item.level = LEVEL_L2;
-    s_queue.push_back(item);
-  }
-  int l2Queued = (int)s_queue.size();
-
-  // L1 for what is close enough to be seen in detail first, nearest first.
-  int l1Queued = 0;
-  if (Levels >= 2) {
-    for (size_t i = 0; i < placed.size(); i++) {
-      if (!placed[i].eligible || placed[i].distSq > far * far)
+  // Every model the coarsest blocks are made of, once each.
+  std::vector<int32> need;
+  need.reserve(s_instances.size());
+  {
+    std::vector<uint8> seen(MODELINFOSIZE, 0);
+    for (size_t i = 0; i < s_instances.size(); i++) {
+      int32 id = s_instances[i].model;
+      if (id < 0 || id >= MODELINFOSIZE || seen[id])
         continue;
-      Slot &slot = s_slots[placed[i].id];
-      if (slot.proxy[LEVEL_L1] != nil || (slot.gaveUp & (1 << LEVEL_L1)))
-        continue;
-      slot.queued |= 1 << LEVEL_L1;
-      slot.retries[LEVEL_L1] = 0;
-      QueueItem item;
-      item.id = placed[i].id;
-      item.level = LEVEL_L1;
-      s_queue.push_back(item);
-      l1Queued++;
+      seen[id] = 1;
+      need.push_back(id);
     }
   }
 
-  s_seedPlaced = placedModels;
-  s_seedQueued[LEVEL_L1] = l1Queued;
-  s_seedQueued[LEVEL_L2] = l2Queued;
-  s_seedGenerated[0] = s_seedGenerated[1] = 0;
-  s_seedCached[0] = s_seedCached[1] = 0;
-  s_seedSkipped[0] = s_seedSkipped[1] = 0;
-  s_seedFarthest = placed.empty() ? 0.0f : sqrtf(placed.back().distSq);
-  s_seedStart = (uint32)NowMs();
-  s_seedPending = !s_queue.empty();
+  // Stream them in bounded batches: nothing is drawn yet, so the streamer may
+  // work flat out, but a model that will not load must not hold the game.
+  int streamed = 0;
+  for (int round = 0; round < 4096; round++) {
+    int requested = 0;
+    for (size_t k = 0; k < need.size() && requested < LOAD_SWEEP_BATCH; k++)
+      if (!CStreaming::HasModelLoaded(need[k])) {
+        RequestBlockModel(need[k]);
+        requested++;
+        streamed++;
+      }
+    if (requested == 0)
+      break;
+    CStreaming::LoadAllRequestedModels(false);
+    if (NowMs() - start > LOAD_SWEEP_CAP_MS) {
+      debug("lod: the coarsest sweep stopped streaming at the %d ms cap, %d "
+            "models asked for\n",
+            (int)LOAD_SWEEP_CAP_MS, streamed);
+      break;
+    }
+  }
 
-  debug("lod: seed: %d model ids placed, %d L2 and %d L1 queued, "
-        "budget %d/frame and %.1f ms, farthest %.0f m, player %.0f %.0f\n",
-        placedModels, l2Queued, l1Queued, MAX_FRAME_GENERATIONS,
-        FRAME_BUDGET_MS, s_seedFarthest, pos.x, pos.y);
-  debug("lod: %d instances of the map's authored stand-in models were not "
-        "placed\n",
+  // Now build the blocks, one at a time, asking again for whatever the block
+  // still needs: the streamer cannot hold the whole map at once, but it can
+  // hold one block's models for long enough to merge them.
+  for (int by = -BLOCK_RANGE; by < BLOCK_RANGE; by++)
+    for (int bx = -BLOCK_RANGE; bx < BLOCK_RANGE; bx++) {
+      if (s_blockInstances[SlotIndex(bx, by)] == 0)
+        continue;
+      for (int round = 0; round < 64; round++) {
+        if (BuildBatchOnce(level, bx, by)) {
+          built++;
+          break;
+        }
+        Batch *block = FindBatch(level, bx, by);
+        if (block == nil || block->pending.empty())
+          break;
+        for (size_t k = 0; k < block->pending.size(); k++)
+          RequestBlockModel(block->pending[k]);
+        block->pending.clear();
+        CStreaming::LoadAllRequestedModels(false);
+        if (NowMs() - start > LOAD_SWEEP_CAP_MS) {
+          debug("lod: the coarsest sweep gave up at the %d ms cap\n",
+                (int)LOAD_SWEEP_CAP_MS);
+          return;
+        }
+      }
+    }
+
+  debug("lod: coarsest sweep: %d models, %d blocks, %d triangles, %d draw "
+        "calls, %.0f ms\n",
+        (int)need.size(), built, s_builtTris[level], s_builtDraws[level],
+        NowMs() - start);
+}
+
+// Asks the streamer for the map's authored stand-ins, a few at a time: after a
+// switch to original mode they are the far scenery and should not wait for the
+// round robin of the big building lists to reach them.
+static void QueueAuthoredStandIns(void) {
+  s_warmup.clear();
+  for (int id = 0; id < MODELINFOSIZE; id++) {
+    CBaseModelInfo *base = CModelInfo::GetModelInfo(id);
+    if (base == nil || !base->IsSimple())
+      continue;
+    CSimpleModelInfo *mi = (CSimpleModelInfo *)base;
+    if (!mi->m_isLodModel)
+      continue;
+    if (!CStreaming::HasModelLoaded(id))
+      s_warmup.push_back(id);
+  }
+  debug("lod: mode original: %d authored stand-ins to stream\n",
+        (int)s_warmup.size());
+}
+
+void SwitchMode(int8 mode) {
+  mode = mode == LOD_MODE_ORIGINAL ? LOD_MODE_ORIGINAL : LOD_MODE_GENERATED;
+  ModeIndex = mode;
+  if (mode == ActiveMode)
+    return;
+
+  // Everything on screen belongs to the mode being left: drop it, and let the
+  // other one take over from the next frame. Nothing is reloaded and the game
+  // is not restarted - the map's own stand-in entities are always in the world,
+  // and the generated chain rebuilds from its cache.
+  Invalidate();
+  ActiveMode = mode;
+  if (Wanted()) {
+    SeedAtLevelLoad();
+  } else {
+    QueueAuthoredStandIns();
+  }
+  debug("lod: mode %s, live\n",
+        ActiveMode == LOD_MODE_ORIGINAL ? "original" : "generated");
+}
+
+void SeedAtLevelLoad(void) {
+  if (!Wanted())
+    return;
+  EnsureTables();
+  ClampDistances();
+
+  for (int i = 0; i < MODELINFOSIZE; i++)
+    s_gaveUp[i] = 0;
+  for (int level = 0; level < LEVELS; level++) {
+    FreeLevelProxies(level);
+    s_builtBlocks[level] = 0;
+    s_builtTris[level] = 0;
+    s_builtDraws[level] = 0;
+  }
+
+  s_interiorInstances = 0;
+  CollectInstances();
+
+  // An authored stand-in that is not a big building is only drawn where the
+  // sector scan reaches, so it is worth knowing whether the map has any.
+  int standIns = 0, looseStandIns = 0;
+  for (int id = 0; id < MODELINFOSIZE; id++) {
+    CBaseModelInfo *base = CModelInfo::GetModelInfo(id);
+    if (base == nil || !base->IsSimple())
+      continue;
+    CSimpleModelInfo *mi = (CSimpleModelInfo *)base;
+    if (!mi->m_isLodModel)
+      continue;
+    standIns++;
+    if (!mi->m_isBigBuilding)
+      looseStandIns++;
+  }
+  debug("lod: %d authored stand-in models, %d of them not big buildings\n",
+        standIns, looseStandIns);
+
+  s_seedInstances = (int)s_instances.size();
+  s_seedBlocks[0] = CountBlocks();
+  debug("lod: %d interior instances are not part of the far scenery (their "
+        "area is only visible from inside)\n",
+        s_interiorInstances);
+
+  s_seedStart = (uint32)NowMs();
+  s_seedPending = true;
+
+  debug("lod: %d instances in %d blocks: L1 %.0f+ (detail %.2f), L2 %.0f+ "
+        "(%.2f), L3 %.0f+ (%.2f), L4 %.0f+ (%.2f), world draw %.0f m\n",
+        s_seedInstances, s_seedBlocks[0], SwitchDistance(),
+        Detail[LEVEL_L1], FarDistanceClamped(), Detail[LEVEL_L2],
+        CoarseDistanceClamped(), Detail[LEVEL_L3], WorldDrawDistance(),
+        Detail[LEVEL_L4], WorldDrawDistance());
+  debug("lod: %d instances of the map's authored stand-in models are placed "
+        "and not drawn in this mode\n",
         SkippedStandIns);
 
   // The far map first, while the level is still loading.
-  LoadSweep();
+  SweepCoarsest();
+  FreeLevelProxies(LEVEL_L4);
 }
 
 void Update(void) {
+  // Original mode after a switch: the authored stand-ins stream in over the
+  // next few ticks instead of all at once.
+  if (!s_warmup.empty()) {
+    int asked = 0;
+    while (!s_warmup.empty() && asked < 16) {
+      int32 id = s_warmup.back();
+      if (CStreaming::HasModelLoaded(id)) {
+        s_warmup.pop_back();
+        continue;
+      }
+      CStreaming::RequestModel(id, STREAMFLAGS_PRIORITY);
+      s_warmup.pop_back();
+      asked++;
+    }
+  }
+
   if (!Wanted())
     return;
-
-  if (s_queue.empty()) {
-    if (s_seedPending) {
-      s_seedPending = false;
-      debug("lod: chain done: L1 %d queued/%d generated/%d cached/%d skipped, "
-            "L2 %d/%d/%d/%d, %.1f MB of proxies, %u ms since the seed\n",
-            s_seedQueued[LEVEL_L1], s_seedGenerated[LEVEL_L1],
-            s_seedCached[LEVEL_L1], s_seedSkipped[LEVEL_L1],
-            s_seedQueued[LEVEL_L2], s_seedGenerated[LEVEL_L2],
-            s_seedCached[LEVEL_L2], s_seedSkipped[LEVEL_L2],
-            s_proxyBytes / (1024.0f * 1024.0f),
-            (uint32)NowMs() - s_seedStart);
-    }
+  if (s_batches[LEVEL_L1].empty())
     return;
-  }
 
   uint32 frame = CTimer::GetFrameCounter();
   if (frame != s_budgetFrame) {
     s_budgetFrame = frame;
     s_budgetSpent = 0.0f;
   }
-  uint32 startCycles = CTimer::GetCurrentTimeInCycles();
-  int generated = 0;
+
+  // The frame's draws marked what they wanted. Build those, and only those: no
+  // tick ever walks every block of the map on its own.
+  int built = 0;
   int requested = 0;
-  int inFlight = 0;
-  for (size_t k = 0; k < s_queue.size(); k++)
-    inFlight += !!(s_slots[s_queue[k].id].awaiting &
-                   (1 << s_queue[k].level));
+  uint32 startCycles = CTimer::GetCurrentTimeInCycles();
+  for (int level = 0; level < LEVELS && built < MAX_FRAME_BUILDS; level++) {
+    for (int i = 0; i < NUM_BLOCK_SLOTS && built < MAX_FRAME_BUILDS; i++) {
+      Batch &batch = s_batches[level][i];
+      if (batch.state != BATCH_WANTED && batch.state != BATCH_WORKING)
+        continue;
 
-  size_t k = 0;
-  int scanned = 0;
-  while (k < s_queue.size() && scanned < 32 &&
-         generated < MAX_FRAME_GENERATIONS) {
-    float elapsed = (CTimer::GetCurrentTimeInCycles() - startCycles) /
-                    (float)CTimer::GetCyclesPerMillisecond();
-    if (s_budgetSpent + elapsed > FRAME_BUDGET_MS)
-      break;
+      float elapsed = (CTimer::GetCurrentTimeInCycles() - startCycles) /
+                      (float)CTimer::GetCyclesPerMillisecond();
+      if (s_budgetSpent + elapsed > FRAME_BUDGET_MS)
+        return;
+      startCycles = CTimer::GetCurrentTimeInCycles();
 
-    QueueItem item = s_queue[k];
-    int index = item.id;
-    int level = item.level;
-    uint8 bit = 1 << level;
-    scanned++;
-
-    Slot &slot = s_slots[index];
-    CSimpleModelInfo *mi = (CSimpleModelInfo *)CModelInfo::GetModelInfo(index);
-    if (mi == nil || !mi->IsBuilding()) {
-      slot.queued &= ~bit;
-      slot.gaveUp |= bit;
-      DropQueueItem(k);
-      continue;
-    }
-
-    if (!CStreaming::HasModelLoaded(index)) {
-      if (!(slot.awaiting & bit)) {
-        if (requested >= MAX_PROXY_REQUESTS_PER_TICK ||
-            inFlight >= MAX_PROXY_LOADS_IN_FLIGHT) {
-          k++;
-          continue;
+      if (!batch.pending.empty() && requested < MAX_PROXY_REQUESTS_PER_TICK) {
+        for (size_t k = 0; k < batch.pending.size() &&
+                           requested < MAX_PROXY_REQUESTS_PER_TICK;
+             k++) {
+          RequestBlockModel(batch.pending[k]);
+          requested++;
         }
-        slot.awaiting |= bit;
-        slot.retries[level] = 0;
-        inFlight++;
-        requested++;
-        // A plain request is thrown away at the end of the streaming update
-        // when it did not load in that frame; a priority one survives.
-        CStreaming::RequestModel(index, STREAMFLAGS_PRIORITY);
-        k++;
+        // Clear the list: the next attempt finds out what arrived.
+        batch.pending.clear();
+        s_budgetSpent += (CTimer::GetCurrentTimeInCycles() - startCycles) /
+                         (float)CTimer::GetCyclesPerMillisecond();
         continue;
       }
-      if (++slot.retries[level] > MAX_LOAD_RETRIES) {
-        debug("lod: %s L%d never loaded, no proxy for it\n",
-              mi->GetModelName(), level + 1);
-        slot.awaiting &= ~bit;
-        slot.queued &= ~bit;
-        slot.gaveUp |= bit;
-        s_seedSkipped[level]++;
-        DropQueueItem(k);
-        continue;
-      }
-      k++;
-      continue;
-    }
 
-    GenerateLoaded(index, level);
-    DropQueueItem(k);
-    generated++;
-    s_budgetSpent += (CTimer::GetCurrentTimeInCycles() - startCycles) /
-                     (float)CTimer::GetCyclesPerMillisecond();
-    startCycles = CTimer::GetCurrentTimeInCycles();
+      int by = i / BLOCK_CELLS - BLOCK_RANGE;
+      int bx = i % BLOCK_CELLS - BLOCK_RANGE;
+      if (BuildBatchOnce(level, bx, by))
+        built++;
+      s_budgetSpent += (CTimer::GetCurrentTimeInCycles() - startCycles) /
+                       (float)CTimer::GetCyclesPerMillisecond();
+    }
+  }
+
+  // A level with nothing left to build gives its merge sources back.
+  if (built == 0) {
+    for (int level = 0; level < LEVELS; level++) {
+      bool busy = false;
+      for (int i = 0; i < NUM_BLOCK_SLOTS && !busy; i++)
+        busy = s_batches[level][i].state == BATCH_WANTED ||
+               s_batches[level][i].state == BATCH_WORKING;
+      if (!busy)
+        FreeLevelProxies(level);
+    }
+  }
+
+  if (s_seedPending) {
+    bool any = false;
+    for (int level = 0; level < LEVELS && !any; level++)
+      for (int i = 0; i < NUM_BLOCK_SLOTS && !any; i++)
+        any = s_batches[level][i].state == BATCH_WANTED ||
+              s_batches[level][i].state == BATCH_WORKING;
+    if (!any) {
+      s_seedPending = false;
+      debug("lod: chain done in %u ms: L1 %d blocks/%d tris/%d draws, L2 "
+            "%d/%d/%d, L3 %d/%d/%d, L4 %d/%d/%d\n",
+            (uint32)NowMs() - s_seedStart, s_builtBlocks[LEVEL_L1],
+            s_builtTris[LEVEL_L1], s_builtDraws[LEVEL_L1],
+            s_builtBlocks[LEVEL_L2], s_builtTris[LEVEL_L2],
+            s_builtDraws[LEVEL_L2], s_builtBlocks[LEVEL_L3],
+            s_builtTris[LEVEL_L3], s_builtDraws[LEVEL_L3],
+            s_builtBlocks[LEVEL_L4], s_builtTris[LEVEL_L4],
+            s_builtDraws[LEVEL_L4]);
+    }
+  }
+}
+
+/*
+ * Drawing
+ */
+
+// The distance from the camera to a tile's box in the ground plane, so a tile
+// the camera stands in is at 0 and one far away is at its real distance.
+static float BlockDistance(int bx, int by, const CVector &cam) {
+  float originX = (float)bx * BLOCK_SIZE;
+  float originY = (float)by * BLOCK_SIZE;
+  float dx = 0.0f, dy = 0.0f;
+  if (cam.x < originX)
+    dx = originX - cam.x;
+  else if (cam.x > originX + BLOCK_SIZE)
+    dx = cam.x - (originX + BLOCK_SIZE);
+  if (cam.y < originY)
+    dy = originY - cam.y;
+  else if (cam.y > originY + BLOCK_SIZE)
+    dy = cam.y - (originY + BLOCK_SIZE);
+  return sqrtf(dx * dx + dy * dy);
+}
+
+void Render(void) {
+  LastFrameMs = 0.0f;
+  LastFrameDraws = 0;
+  if (!Wanted() || s_instances.empty())
+    return;
+  if (s_batches[LEVEL_L1].empty())
+    return;
+
+  uint32 startCycles = CTimer::GetCurrentTimeInCycles();
+
+  CVector cam = TheCamera.GetPosition();
+
+  RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void *)TRUE);
+  RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void *)TRUE);
+  RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)TRUE);
+  RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)FALSE);
+  SetCullMode(rwCULLMODECULLBACK);
+  SetAmbientColours();
+  DeActivateDirectional();
+
+  int drew = 0;
+  for (int i = 0; i < NUM_BLOCK_SLOTS; i++) {
+    if (s_blockInstances[i] == 0)
+      continue;
+    int by = i / BLOCK_CELLS - BLOCK_RANGE;
+    int bx = i % BLOCK_CELLS - BLOCK_RANGE;
+
+    // The tile the camera stands in is the detail models' business: it is
+    // smaller than the detail distance, so drawing it here would put coarse
+    // surfaces on top of the walls they stand for.
+    float d = BlockDistance(bx, by, cam);
+    float farCorner = sqrtf(SQR(fmaxf(Abs(cam.x - (bx * BLOCK_SIZE)),
+                                    Abs(cam.x - (bx * BLOCK_SIZE + BLOCK_SIZE))))
+                            + SQR(fmaxf(Abs(cam.y - (by * BLOCK_SIZE)),
+                                        Abs(cam.y - (by * BLOCK_SIZE + BLOCK_SIZE)))));
+    if (farCorner <= SwitchDistance())
+      continue;
+
+    // The level this tile's distance asks for.
+    int want = LevelAt(d < SwitchDistance() ? SwitchDistance() : d);
+
+    // Draw the finest level that exists for this tile. A level that is not
+    // built yet falls through to the coarser one, so the map is covered from
+    // the first frame and never has a hole in it.
+    bool drawn = false;
+    for (int level = want; level < LEVELS && !drawn; level++) {
+      Batch &batch = s_batches[level][i];
+      if (batch.state != BATCH_BUILT)
+        continue;
+      if (!TheCamera.IsSphereVisible(batch.centre, batch.radius))
+        continue;
+      RpAtomicRender(batch.atomic);
+      drew++;
+      drawn = true;
+    }
+    // Whether the tile was drawn by a coarser level standing in or not, the
+    // level its distance asks for is requested: the chain has to refine.
+    Batch &wantBatch = s_batches[want][i];
+    if (wantBatch.state == BATCH_EMPTY || wantBatch.state == BATCH_GAVEUP) {
+      float half = BLOCK_SIZE * 0.7072f;
+      CVector centre((float)bx * BLOCK_SIZE + half,
+                     (float)by * BLOCK_SIZE + half, 100.0f);
+      if (TheCamera.IsSphereVisible(centre, half + 300.0f)) {
+        wantBatch.state = BATCH_WANTED;
+        wantBatch.retries = 0;
+      }
+    }
+  }
+  LastFrameDraws = drew;
+  LastFrameMs = (CTimer::GetCurrentTimeInCycles() - startCycles) /
+                (float)CTimer::GetCyclesPerMillisecond();
+
+  // What the chain costs, once in a while, and only when it changed.
+  static int reported;
+  static uint32 lastFrame;
+  uint32 frame = CTimer::GetRenderFrameCounter();
+  if (frame - lastFrame > 256) {
+    lastFrame = frame;
+    int builtBlocks = 0, tris = 0, draws = 0;
+    for (int level = 0; level < LEVELS; level++)
+      for (int i = 0; i < NUM_BLOCK_SLOTS; i++)
+        if (s_batches[level][i].state == BATCH_BUILT) {
+          builtBlocks++;
+          tris += (int)s_batches[level][i].tris;
+          draws += (int)s_batches[level][i].draws;
+        }
+    int wanted = 0, working = 0, pending = 0, gaveUp = 0;
+    for (int level = 0; level < LEVELS; level++)
+      for (int i = 0; i < NUM_BLOCK_SLOTS; i++) {
+        const Batch &b = s_batches[level][i];
+        if (b.state == BATCH_WANTED)
+          wanted++;
+        else if (b.state == BATCH_WORKING) {
+          working++;
+          pending += (int)b.pending.size();
+        } else if (b.state == BATCH_GAVEUP)
+          gaveUp++;
+      }
+    if (builtBlocks != reported) {
+      reported = builtBlocks;
+      debug("lod: %d blocks built (%d triangles, %d draw calls), %d drawn this "
+            "frame, %d wanted, %d working (%d models), %d gave up\n",
+            builtBlocks, tris, draws, drew, wanted, working, pending, gaveUp);
+    }
   }
 }
 
 void Invalidate(void) {
-  for (size_t i = 0; i < s_slots.size(); i++) {
-    CBaseModelInfo *mi = CModelInfo::GetModelInfo((int)i);
-    for (int level = 0; level < 2; level++) {
-      CLodProxy *proxy = s_slots[i].proxy[level];
-      if (proxy == nil)
-        continue;
-      if (mi != nil && mi->IsSimple())
-        ((CSimpleModelInfo *)mi)->m_lodProxy[level] = nil;
-      DestroyProxy(proxy);
-      s_slots[i].proxy[level] = nil;
+  for (int level = 0; level < LEVELS; level++) {
+    if ((int)s_batches[level].size() != NUM_BLOCK_SLOTS)
+      continue;
+    for (int i = 0; i < NUM_BLOCK_SLOTS; i++) {
+      Batch &batch = s_batches[level][i];
+      if (batch.atomic != nil || batch.geometry != nil)
+        DestroyBatch(batch);
+      batch.state = BATCH_EMPTY;
+      batch.retries = 0;
+      batch.pending.clear();
     }
-    s_slots[i].queued = 0;
-    s_slots[i].gaveUp = 0;
-    s_slots[i].awaiting = 0;
-    s_slots[i].retries[0] = s_slots[i].retries[1] = 0;
+    FreeLevelProxies(level);
   }
-  s_queue.clear();
+  s_instances.clear();
   s_seedPending = false;
-  s_proxyBytes = 0;
 }
 
-void Shutdown(void) { Invalidate(); }
+void Shutdown(void) {
+  Invalidate();
+  for (size_t i = 0; i < s_ownedMaterials.size(); i++) {
+    if (s_ownedMaterials[i] == s_whiteMaterial)
+      s_whiteMaterial = nil;
+    RpMaterialSetTexture(s_ownedMaterials[i], nil);
+    RpMaterialDestroy(s_ownedMaterials[i]);
+  }
+  s_ownedMaterials.clear();
+  s_materialByTexture.clear();
+  s_averageColour.clear();
+  s_whiteMaterial = nil;
+}
 } // namespace LodGen

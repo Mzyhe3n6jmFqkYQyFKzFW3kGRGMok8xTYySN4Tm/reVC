@@ -67,6 +67,116 @@ CVehicle *CRenderer::m_pFirstPersonVehicle;
 bool CRenderer::m_loadingPriority;
 float CRenderer::ms_lodDistScale = 1.2f;
 
+/*
+ * Frame profile.
+ *
+ * The far scenery is draw calls, so "why is this frame slow" is answered by
+ * how many draws each stage did and what they cost. A counter read is not free
+ * (it is a performance counter syscall), so only every eighth draw is timed and
+ * the average is scaled back up: a few hundred samples per frame is enough for
+ * a millisecond figure, and the profiling must not become the cost it measures.
+ */
+namespace RenderProfile {
+enum { STAGE_DETAIL = 0, STAGE_PROXY0 = 1, STAGE_PROXY1 = 2, STAGE_PROXY2 = 3,
+       STAGE_PROXY3 = 4, STAGE_OTHER = 5, STAGE_COUNT = 6 };
+
+#define PROFILE_SAMPLE 8
+
+static int64 s_cycles[STAGE_COUNT];
+static int s_draws[STAGE_COUNT];
+static int s_samples[STAGE_COUNT];
+static int64 s_scanCycles;
+static int s_tested, s_visible, s_streamed, s_visibleEntities;
+static int64 s_submitCycles;
+static int s_submitDraws;
+static int s_frames;
+static int s_sampleCounter;
+
+static inline int64 Now(void) { return CTimer::GetCurrentTimeInCycles(); }
+
+static inline float Ms(int64 cycles) {
+  float perMs = (float)CTimer::GetCyclesPerMillisecond();
+  return perMs > 0.0f ? (float)cycles / perMs : 0.0f;
+}
+
+// Does this draw get timed?
+bool Sample(void) { return (++s_sampleCounter & (PROFILE_SAMPLE - 1)) == 0; }
+
+void AddDraw(int stage, bool sampled, int64 cycles) {
+  s_draws[stage]++;
+  if (sampled) {
+    s_cycles[stage] += cycles;
+    s_samples[stage]++;
+  }
+}
+
+// The milliseconds one stage of draws cost, from its sampled average.
+static float StageMs(int stage) {
+  if (s_samples[stage] == 0)
+    return 0.0f;
+  float perDraw = (float)s_cycles[stage] / (float)s_samples[stage];
+  return perDraw * (float)s_draws[stage] /
+         (float)CTimer::GetCyclesPerMillisecond();
+}
+
+// The stage a visible building is drawn at: its own model, or a proxy level.
+int StageOf(CEntity *ent) {
+  if (ent->IsBuilding()) {
+    CBaseModelInfo *base = CModelInfo::GetModelInfo(ent->GetModelIndex());
+    if (base != nil && base->IsSimple()) {
+      CSimpleModelInfo *mi = (CSimpleModelInfo *)base;
+      RpAtomic *atomic = (RpAtomic *)ent->m_rwObject;
+      if (atomic != nil && RwObjectGetType((RwObject *)atomic) == rpATOMIC) {
+        (void)atomic;
+      }
+      return STAGE_DETAIL;
+    }
+  }
+  return STAGE_OTHER;
+}
+
+void Frame(void) {
+  s_submitCycles = 0;
+  s_submitDraws = 0;
+  for (int i = 0; i < STAGE_COUNT; i++) {
+    s_cycles[i] = 0;
+    s_draws[i] = 0;
+    s_samples[i] = 0;
+  }
+  s_tested = s_visible = s_streamed = s_visibleEntities = 0;
+  s_scanCycles = 0;
+}
+
+// One line every 256 frames, and only when the frame time has moved: a steady
+// frame does not need to repeat itself in the log.
+void Report(void) {
+  if (++s_frames < 256)
+    return;
+  s_frames = 0;
+  static float lastMs;
+  float frameMs = CTimer::GetFrameDelta() * 1000.0f;
+  if (lastMs > 0.0f && Abs(frameMs - lastMs) < 0.05f)
+    return;
+  lastMs = frameMs;
+  debug("profile: frame %.1f ms | cull %.2f ms (%d tested, %d visible, %d "
+        "stream) | world %.2f ms (%d draws) | lod %.2f ms (%d batches) | "
+        "detail %d d %.2f ms | misc %d d %.2f ms\n",
+        frameMs, Ms(s_scanCycles), s_tested, s_visible, s_streamed,
+        Ms(s_submitCycles), s_visibleEntities, LodGen::LastFrameMs,
+        LodGen::LastFrameDraws, s_draws[STAGE_DETAIL], StageMs(STAGE_DETAIL),
+        s_draws[STAGE_OTHER], StageMs(STAGE_OTHER));
+}
+
+void BeginScan(void) { s_scanCycles -= Now(); }
+void EndScan(void) { s_scanCycles += Now(); }
+void BeginSubmit(void) { s_submitCycles -= Now(); }
+void EndSubmit(void) { s_submitCycles += Now(); }
+void Tested(void) { s_tested++; }
+void Visible(void) { s_visible++; }
+void Streamed(void) { s_streamed++; }
+void VisibleEntity(void) { s_visibleEntities++; }
+} // namespace RenderProfile
+
 // unused
 BlockedRange CRenderer::aBlockedRanges[16];
 BlockedRange *CRenderer::pFullBlockedRanges;
@@ -209,7 +319,16 @@ void CRenderer::RenderOneNonRoad(CEntity *e) {
         veh->pPassengers[i]->Render();
     SetCullMode(rwCULLMODECULLNONE);
   }
-  e->Render();
+  {
+    // Only the draw itself is timed: the light setup above is work every mode
+    // does, and the level a building is drawn at is what varies.
+    bool sampled = RenderProfile::Sample();
+    int stage = RenderProfile::StageOf(e);
+    int64 start = sampled ? RenderProfile::Now() : 0;
+    e->Render();
+    RenderProfile::AddDraw(stage, sampled,
+                           sampled ? RenderProfile::Now() - start : 0);
+  }
 
   if (e->IsVehicle()) {
     e->bImBeingRendered = true;
@@ -285,6 +404,7 @@ void CRenderer::RenderEverythingBarRoads(void) {
   RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)TRUE);
   SetCullMode(rwCULLMODECULLBACK);
   gSortedVehiclesAndPeds.Clear();
+  RenderProfile::BeginSubmit();
 
   for (i = 0; i < ms_nNoOfVisibleEntities; i++) {
     e = ms_aVisibleEntityPtrs[i];
@@ -313,6 +433,7 @@ void CRenderer::RenderEverythingBarRoads(void) {
     } else
       RenderOneNonRoad(e);
   }
+  RenderProfile::EndSubmit();
   POP_RENDERGROUP();
 }
 
@@ -689,37 +810,6 @@ static int32 SetupFullDetailVisibility(CEntity *ent, CSimpleModelInfo *mi,
   return VIS_INVISIBLE;
 }
 
-// The proxy stands in for a model that is beyond the switch distance, even
-// after its own model has been streamed out.
-static int32 SetupLodProxyVisibility(CEntity *ent, CSimpleModelInfo *mi,
-                                     CLodProxy *proxy, float dist) {
-  if (dist > LodGen::WorldDrawDistance() * TheCamera.LODDistMultiplier)
-    return VIS_INVISIBLE;
-
-  if (ent->m_rwObject == nil)
-    ent->CreateRwObject();
-  if (ent->m_rwObject == nil || RwObjectGetType(ent->m_rwObject) != rpATOMIC ||
-      !ent->bIsVisible)
-    return VIS_INVISIBLE;
-
-  RpAtomic *atomic = (RpAtomic *)ent->m_rwObject;
-  if (RpAtomicGetGeometry(atomic) != proxy->geometry)
-    RpAtomicSetGeometry(atomic, proxy->geometry, rpATOMICSAMEBOUNDINGSPHERE);
-
-  // Cull on the proxy's own sphere: a mod model without collision would give
-  // the entity empty bounds, and the far city would disappear.
-  RwSphere *sphere = RpAtomicGetBoundingSphere(atomic);
-  CVector centre = ent->GetMatrix() * sphere->center;
-  if (!TheCamera.IsSphereVisible(centre, sphere->radius) ||
-      ent->IsEntityOccluded()) {
-    mi->m_alpha = 255;
-    return VIS_OFFSCREEN;
-  }
-
-  mi->m_alpha = 255;
-  return VIS_VISIBLE;
-}
-
 int32 CRenderer::SetupEntityVisibility(CEntity *ent) {
   CSimpleModelInfo *mi =
       (CSimpleModelInfo *)CModelInfo::GetModelInfo(ent->m_modelIndex);
@@ -812,34 +902,23 @@ int32 CRenderer::SetupEntityVisibility(CEntity *ent) {
   if (ent->IsObject() && ent->bRenderDamaged)
     mi->m_isDamaged = true;
 
-  // The generated chain: the real model within the switch distance, then the
-  // fine proxy (L1), then the coarse one (L2). A level that is not ready yet
-  // falls back to the next one up, and the model itself is the last resort, so
-  // nothing is ever a hole.
-  if (LodGen::Wanted() && mi->IsBuilding() && LodGen::Eligible(mi)) {
-    int id = ent->GetModelIndex();
-    float farDist = LOD_FAR_DISTANCE;
-    bool detailBand = LodGen::Levels >= 2 && dist < farDist;
-
-    if (dist < LOD_DISTANCE)
-      return SetupFullDetailVisibility(ent, mi, dist, request);
-
-    if (detailBand) {
-      if (mi->m_lodProxy[LodGen::LEVEL_L1])
-        return SetupLodProxyVisibility(ent, mi, mi->m_lodProxy[0], dist);
-      LodGen::RequestProxy(id, LodGen::LEVEL_L1);
-      LodGen::RequestProxy(id, LodGen::LEVEL_L2);
-      if (mi->m_lodProxy[LodGen::LEVEL_L2])
-        return SetupLodProxyVisibility(ent, mi, mi->m_lodProxy[1], dist);
-    } else {
-      if (mi->m_lodProxy[LodGen::LEVEL_L2])
-        return SetupLodProxyVisibility(ent, mi, mi->m_lodProxy[1], dist);
-      LodGen::RequestProxy(id, LodGen::LEVEL_L2);
-    }
-
-    // Nothing to stand in with: draw the model itself while it lasts.
-    return SetupFullDetailVisibility(ent, mi, dist, request);
+  // Generated mode: the real model inside the switch distance, and nothing
+  // else. Everything past it is the merged stand-ins, which the renderer draws
+  // on their own (LodGen::Render); an entity out there is not drawn at all, so
+  // a level is never drawn twice and the far field costs nothing per entity.
+  if (LodGen::Wanted() && mi->IsBuilding()) {
+    if (mi->m_isLodModel)
+      return VIS_INVISIBLE;
+    if (LodGen::Eligible(mi))
+      return dist < LOD_DISTANCE
+                 ? SetupFullDetailVisibility(ent, mi, dist, request)
+                 : VIS_INVISIBLE;
   }
+
+  // Original mode: an authored stand-in is the far scenery and is drawn
+  // wherever it is, at any distance; everything else is drawn as authored.
+  if (LodGen::Generated() && mi->m_isLodModel)
+    return VIS_INVISIBLE;
 
   RpAtomic *a = mi->GetAtomicFromDistance(dist);
   if (a) {
@@ -954,16 +1033,38 @@ int32 CRenderer::SetupBigBuildingVisibility(CEntity *ent) {
   float dist = (ms_vecCameraPosition - ent->GetPosition()).Magnitude();
   CSimpleModelInfo *nonLOD = mi->GetRelatedModel();
 
-  // Past the switch distance a real big building uses the generated chain too.
-  if (LodGen::Wanted() && LodGen::Eligible(mi) && dist >= LOD_DISTANCE) {
-    int id = ent->GetModelIndex();
-    bool detailBand = LodGen::Levels >= 2 && dist < LOD_FAR_DISTANCE;
-    if (detailBand && mi->m_lodProxy[LodGen::LEVEL_L1])
-      return SetupLodProxyVisibility(ent, mi, mi->m_lodProxy[0], dist);
-    if (mi->m_lodProxy[LodGen::LEVEL_L2])
-      return SetupLodProxyVisibility(ent, mi, mi->m_lodProxy[1], dist);
-    LodGen::RequestProxy(id, detailBand ? LodGen::LEVEL_L1 : LodGen::LEVEL_L2);
-    LodGen::RequestProxy(id, LodGen::LEVEL_L2);
+  // Generated mode: past the switch distance the merged stand-ins of the whole
+  // map draw this big building, so the entity itself stops here.
+  if (LodGen::Wanted() && mi->m_isLodModel)
+    return VIS_INVISIBLE;
+  if (LodGen::Wanted() && LodGen::Eligible(mi) && dist >= LOD_DISTANCE)
+    return VIS_INVISIBLE;
+
+  // Original mode: an authored stand-in is drawn wherever it is, without the
+  // distance test its IDE entry was authored with. That is how the game's own
+  // far scenery covers the map.
+  if (mi->m_isLodModel) {
+    RpAtomic *lod = mi->m_atomics[0];
+    if (lod == nil) {
+      if (request)
+        return VIS_STREAMME;
+      return VIS_INVISIBLE;
+    }
+    if (ent->m_rwObject == nil)
+      ent->CreateRwObject();
+    if (ent->m_rwObject == nil)
+      return VIS_INVISIBLE;
+    RpAtomic *rwobj = (RpAtomic *)ent->m_rwObject;
+    if (RpAtomicGetGeometry(lod) != RpAtomicGetGeometry(rwobj))
+      RpAtomicSetGeometry(rwobj, RpAtomicGetGeometry(lod),
+                          rpATOMICSAMEBOUNDINGSPHERE);
+    mi->m_alpha = 255;
+    if (!ent->IsVisible() || !ent->GetIsOnScreenComplex() ||
+        ent->IsEntityOccluded()) {
+      mi->m_alpha = 255;
+      return VIS_INVISIBLE;
+    }
+    return VIS_VISIBLE;
   }
 
   // Find out whether to draw below near distance.
@@ -1068,6 +1169,11 @@ void CRenderer::ConstructRenderList(void) {
     ms_nNoOfVisibleEntities = 0;
     ms_nNoOfInVisibleEntities = 0;
   }
+  // The counters are read before they are reset: they belong to the frame that
+  // was just drawn, and reporting them after the reset would always read zero.
+  RenderProfile::Report();
+  RenderProfile::Frame();
+  RenderProfile::BeginScan();
   ms_vecCameraPosition = TheCamera.GetPosition();
 
   // unused
@@ -1085,6 +1191,7 @@ void CRenderer::ConstructRenderList(void) {
   TestBigThings = 0;
 
   ScanWorld();
+  RenderProfile::EndScan();
 }
 
 void LimitFrustumVector(CVector &vec1, const CVector &vec2, float l) {
@@ -1130,12 +1237,12 @@ void CRenderer::ScanWorld(void) {
 
   cammatrix = RwFrameGetMatrix(RwCameraGetFrame(TheCamera.m_pRwCamera));
 
-  // The sectors are scanned out to the world draw distance now, not just to
-  // the switch distance: what is beyond the switch distance is the proxies.
-  // In original mode the authored LOD models are drawn as far as they always
-  // were, so the scan keeps the old radius.
-  float lodDist =
-      LodGen::Generated() ? GetWorldDrawDistance() : LOD_DISTANCE;
+  // Only the detail range is scanned for entities now: the far scenery is not
+  // entities in this mode (it is the merged stand-ins), and in original mode
+  // the authored stand-ins come from the big building lists, which are drawn
+  // wherever they are. Scanning out to the world edge here would cost a couple
+  // of thousand visibility tests per frame for nothing.
+  float lodDist = LOD_DISTANCE;
 
   m_pFirstPersonVehicle = nil;
   CVisibilityPlugins::InitAlphaEntityList();
@@ -1554,6 +1661,7 @@ void CRenderer::ScanSectorPoly(RwV2d *poly, int32 numVertices,
 }
 
 void CRenderer::InsertEntityIntoList(CEntity *ent) {
+  RenderProfile::VisibleEntity();
 #ifdef FIX_BUGS
   if (!ent->m_rwObject)
     return;
@@ -1611,9 +1719,11 @@ void CRenderer::ScanSectorList(CPtrList *lists) {
         continue; // already seen
       ent->m_scanCode = CWorld::GetCurrentScanCode();
       ent->bOffscreen = false;
+      RenderProfile::Tested();
 
       switch (SetupEntityVisibility(ent)) {
       case VIS_VISIBLE:
+        RenderProfile::Visible();
         InsertEntityIntoList(ent);
         break;
       case VIS_INVISIBLE:
@@ -1629,6 +1739,7 @@ void CRenderer::ScanSectorList(CPtrList *lists) {
           ms_aInVisibleEntityPtrs[ms_nNoOfInVisibleEntities++] = ent;
         break;
       case VIS_STREAMME:
+        RenderProfile::Streamed();
         if (!CStreaming::ms_disableStreaming)
           if (!m_loadingPriority || CStreaming::ms_numModelsRequested < 10)
             CStreaming::RequestModel(ent->GetModelIndex(), 0);
@@ -1653,9 +1764,11 @@ void CRenderer::ScanSectorList_Priority(CPtrList *lists) {
         continue; // already seen
       ent->m_scanCode = CWorld::GetCurrentScanCode();
       ent->bOffscreen = false;
+      RenderProfile::Tested();
 
       switch (SetupEntityVisibility(ent)) {
       case VIS_VISIBLE:
+        RenderProfile::Visible();
         InsertEntityIntoList(ent);
         break;
       case VIS_INVISIBLE:
@@ -1771,11 +1884,20 @@ bool CRenderer::ShouldModelBeStreamed(CEntity *ent, const CVector &campos) {
     if (!CClock::GetIsTimeInRange(mi->GetTimeOn(), mi->GetTimeOff()))
       return false;
   float dist = (ent->GetPosition() - campos).Magnitude();
-  // A building worth a proxy is streamed for the whole detailed range, not for
-  // the distance its IDE entry was authored with.
+  // In generated mode only the detailed range is streamed: past it the merged
+  // stand-ins draw the map, and they ask for the models they need themselves.
+  // An authored stand-in is never streamed there.
+  if (LodGen::Wanted()) {
+    CSimpleModelInfo *simple = (CSimpleModelInfo *)mi;
+    if (simple->m_isLodModel)
+      return false;
+    if (LodGen::Eligible(simple)) {
+      if (mi->m_noFade)
+        return dist - STREAM_DISTANCE < LOD_DISTANCE;
+      return dist - FADE_DISTANCE - STREAM_DISTANCE < LOD_DISTANCE;
+    }
+  }
   float range = mi->GetLargestLodDistance();
-  if (LodGen::Wanted() && LodGen::Eligible((CSimpleModelInfo *)mi))
-    range = LOD_DISTANCE;
   if (mi->m_noFade)
     return dist - STREAM_DISTANCE < range;
   else

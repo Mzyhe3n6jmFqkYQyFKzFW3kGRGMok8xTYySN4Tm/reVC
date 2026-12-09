@@ -3,16 +3,10 @@
 
 #include "BaseModelInfo.h"
 
-struct CLodProxy;
-
 class CSimpleModelInfo : public CBaseModelInfo {
 public:
   // atomics[2] is often a pointer to the non-LOD modelinfo
   RpAtomic *m_atomics[3];
-  // Generated distant stand-ins, L1 (Detail) and L2 (CoarseDetail). Shared by
-  // every entity of this model and kept for the whole session; they outlive
-  // the streamed model. Nil until LodGen has made them.
-  CLodProxy *m_lodProxy[2];
   // m_lodDistances[2] holds the near distance for LODs
   float m_lodDistances[3];
   uint8 m_numAtomics;

@@ -20,6 +20,7 @@
 #include "IniFile.h"
 #include "LodGen.h"
 #include "MBlur.h"
+#include "Timecycle.h"
 #include "ModLoader.h"
 #include "ModelInfo.h"
 #include "PCSave.h"
@@ -186,8 +187,8 @@ void RestoreDefDisplay(int8 action) {
 #endif
 #ifdef GRAPHICS_MENU_OPTIONS // otherwise Frontend will handle those
   FrontEndMenuManager.m_PrefsBrightness = 256;
-  FrontEndMenuManager.m_PrefsLOD = 1.2f;
-  CRenderer::ms_lodDistScale = 1.2f;
+  FrontEndMenuManager.m_PrefsLOD = 1.5f;
+  CRenderer::ms_lodDistScale = 1.5f;
   FrontEndMenuManager.m_PrefsShowSubtitles = false;
   FrontEndMenuManager.m_PrefsShowLegends = true;
   FrontEndMenuManager.m_PrefsRadarMode = 0;
@@ -208,40 +209,38 @@ void CarDensityChange(float before, float after) {
 }
 #endif
 
-// A new detail level makes new proxies: the cache key includes it, so the ones
-// already in memory are for the old setting and are thrown away.
-void LodDetailChange(float before, float after) { LodGen::Invalidate(); }
-
-// The detailed range may never reach past the far distance or the world draw
-// distance.
+// The chain's distances have to stay ordered: a band can never start before the
+// one below it ends. Nothing is clamped to the world draw distance - the chain
+// is meant to reach across the whole map.
 void LodDistanceChange(float before, float after) { LodGen::ClampDistances(); }
 
-// The far distance has to stay between the detailed range and the world draw
-// distance.
 void LodFarDistanceChange(float before, float after) {
   LodGen::ClampDistances();
 }
 
-// One level means the coarse proxy is the only one; two is the full chain.
-void LodLevelChange(int8 before, int8 after) {
-  LodGen::Levels = after == 0 ? 1 : 2;
+void LodCoarseDistanceChange(float before, float after) {
   LodGen::ClampDistances();
-  LodGen::Invalidate();
 }
 
-// Whether the world draws the map's own LOD models or the generated proxies.
-// The mode is one or the other for a whole session, so this only writes what
-// the next start will use.
-void LodModeChange(int8 before, int8 after) {
-  debug("lod: mode %s is saved; it takes effect after a restart\n",
-        after == LOD_MODE_ORIGINAL ? "original" : "generated");
+// The far clip scale is read every frame, so the change is visible at once.
+void FarClipScaleChange(float before, float after) {
+  debug("lod: far clip scale %.2f -> %.0f m (the timecycle value times the "
+        "scale; the camera uses it from the next frame)\n",
+        CDraw::GetFarClipScale(),
+        CTimeCycle::GetFarClip() * CDraw::GetFarClipScale());
 }
+
+// Whether the world draws the map's own LOD models or the generated chain.
+// Switching is live: the other set is freed and the new one takes over on the
+// next frame, no restart.
+void LodModeChange(int8 before, int8 after) { LodGen::SwitchMode(after); }
 
 const char *lodModeNames[] = {"FED_LDG", "FED_LDO"};
-const char *lodLevelNames[] = {"FED_LV1", "FED_LV2"};
 
-// LOD (on/off), the mode, the number of levels, the detail of both levels, the
-// detailed range and the far distance.
+// LOD (on/off), the mode, the far clip scale, and the three band distances.
+// The detail of each level is per level of the chain and lives in the settings
+// file ([Lod] Detail1..Detail4), because the page has no room for four more
+// sliders.
 #define LOD_SETTINGS_ROWS                                                      \
   MENUACTION_CFO_SELECT, "FED_LOD",                                            \
       {new CCFOSelect((int8 *)&LodGen::Enabled, "Lod", "Enabled", off_on, 2,    \
@@ -249,18 +248,18 @@ const char *lodLevelNames[] = {"FED_LV1", "FED_LV2"};
       0, 0, MENUALIGN_LEFT, MENUACTION_CFO_SELECT, "FED_LDM",                  \
       {new CCFOSelect((int8 *)&LodGen::ModeIndex, nil, nil, lodModeNames, 2,    \
                       false, LodModeChange)},                                  \
-      0, 0, MENUALIGN_LEFT, MENUACTION_CFO_SELECT, "FED_LVL",                  \
-      {new CCFOSelect((int8 *)&LodGen::LevelsShown, nil, nil, lodLevelNames, 2, \
-                      false, LodLevelChange)},                                 \
-      0, 0, MENUALIGN_LEFT, MENUACTION_CFO_SLIDER, "FED_LDD",                  \
-      {new CCFOSlider(&LodGen::Detail, "Lod", "Detail", 0.5f, 3.0f,            \
-                      LodDetailChange)},                                       \
+      0, 0, MENUALIGN_LEFT, MENUACTION_CFO_SLIDER, "FED_FCS",                  \
+      {new CCFOSlider(&CDraw::ms_farClipScale, "Display", "FarClipScale",      \
+                      1.0f, 8.0f, FarClipScaleChange)},                        \
       0, 0, MENUALIGN_LEFT, MENUACTION_CFO_SLIDER, "FED_LDL",                  \
-      {new CCFOSlider(&LodGen::Distance, "Lod", "Distance", 150.0f, 1500.0f,   \
+      {new CCFOSlider(&LodGen::Distance, "Lod", "Distance", 150.0f, 2000.0f,   \
                       LodDistanceChange)},                                     \
       0, 0, MENUALIGN_LEFT, MENUACTION_CFO_SLIDER, "FED_LDF",                  \
       {new CCFOSlider(&LodGen::FarDistance, "Lod", "FarDistance", 300.0f,      \
-                      3000.0f, LodFarDistanceChange)},                         \
+                      5000.0f, LodFarDistanceChange)},                         \
+      0, 0, MENUALIGN_LEFT, MENUACTION_CFO_SLIDER, "FED_LDC",                  \
+      {new CCFOSlider(&LodGen::CoarseDistance, "Lod", "CoarseDistance",        \
+                      300.0f, 5000.0f, LodCoarseDistanceChange)},               \
       0, 0, MENUALIGN_LEFT,
 
 #ifndef MULTISAMPLING
@@ -494,12 +493,10 @@ void LodMenuTextInit(void) {
   PageText("FED_LDM", "LOD MODE");
   PageText("FED_LDG", "GENERATED");
   PageText("FED_LDO", "ORIGINAL");
-  PageText("FED_LVL", "LOD LEVELS");
-  PageText("FED_LV1", "1 LEVEL");
-  PageText("FED_LV2", "2 LEVELS");
-  PageText("FED_LDD", "LOD DETAIL");
+  PageText("FED_FCS", "FAR CLIP SCALE");
   PageText("FED_LDL", "LOD DETAIL DISTANCE");
   PageText("FED_LDF", "LOD FAR DISTANCE");
+  PageText("FED_LDC", "LOD COARSE DISTANCE");
 
   // The mode and level count come from the settings file, and
   // CMenuManager::LoadSettings has already read them by now.
@@ -513,9 +510,6 @@ void LodMenuTextInit(void) {
     if (strncmp(entry.m_EntryName, "FED_LDM", 7) == 0)
       entry.m_CFOSelect->displayedValue = entry.m_CFOSelect->lastSavedValue =
           LodGen::ModeIndex;
-    else if (strncmp(entry.m_EntryName, "FED_LVL", 7) == 0)
-      entry.m_CFOSelect->displayedValue = entry.m_CFOSelect->lastSavedValue =
-          LodGen::LevelsShown;
   }
 }
 

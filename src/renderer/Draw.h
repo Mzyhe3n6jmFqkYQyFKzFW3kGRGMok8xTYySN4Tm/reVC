@@ -1,6 +1,11 @@
 #ifndef __GTA_DRAW_H__
 #define __GTA_DRAW_H__
 
+// The range [Display] FarClipScale may take. The settings file and the slider
+// both clamp to it.
+#define FARCLIP_MIN 1.0f
+#define FARCLIP_MAX 8.0f
+
 enum eAspectRatio {
   // Make sure these work the same as FrontEndMenuManager.m_PrefsUseWideScreen
   // without widescreen support
@@ -43,6 +48,16 @@ public:
 #ifdef FIX_SPRITES
   static bool ms_bFixSprites;
 #endif
+
+  // How much further than the timecycle value the camera draws, and where the
+  // fog starts ([Display] FarClipScale). The vanilla map does not need more
+  // than 1; a map several times bigger does. Set from the settings file and
+  // from the Display page's slider, read every frame.
+  static float ms_farClipScale;
+  static void SetFarClipScale(float scale) { ms_farClipScale = scale; }
+  static float GetFarClipScale(void) {
+    return ms_farClipScale > 0.0f ? ms_farClipScale : 1.0f;
+  }
 
   static void SetNearClipZ(float nearclip) { ms_fNearClipZ = nearclip; }
   static float GetNearClipZ(void) { return ms_fNearClipZ; }

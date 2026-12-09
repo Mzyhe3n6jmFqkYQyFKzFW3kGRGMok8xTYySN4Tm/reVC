@@ -5,10 +5,6 @@
 // is set in revc.toml.
 #define TESTBRIDGE
 
-// How much further than the timecycle value the camera draws, and where the fog
-// starts. The vanilla map does not need this; a map several times bigger does.
-#define FARCLIP_SCALE 4.0f
-
 // The model id space is allocated at startup from [Limits] MaxModels; this
 // macro makes every existing MODELINFOSIZE use read the runtime size.
 extern int gModelInfoSize;

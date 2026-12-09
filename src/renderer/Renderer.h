@@ -5,19 +5,13 @@ class CEntity;
 
 #include "LodGen.h"
 
-// The distance at which a model stops being drawn in full and its generated
-// proxy takes over. In generated mode it is a setting, and the camera still
-// scales it the way it always did; in original mode it is the constant the map
-// was authored for.
-#define LOD_DISTANCE                                                           \
-  ((LodGen::Generated() ? LodGen::SwitchDistance() : 300.0f) *                 \
-   TheCamera.LODDistMultiplier)
-// Where the fine proxy (L1) gives way to the coarse one (L2).
-#define LOD_FAR_DISTANCE                                                       \
-  (LodGen::Generated() ? LodGen::FarDistanceClamped() *                        \
-                             TheCamera.LODDistMultiplier                       \
-                       : LOD_DISTANCE)
-#define FADE_DISTANCE (LodGen::Generated() ? LodGen::Fade : 20.0f)
+// The distance at which a model stops being drawn in full. It is the setting
+// [Lod] Distance in metres, the same in both modes: past it generated mode
+// draws its stand-ins and original mode the map's authored LOD models. The
+// camera's own FOV multiplier no longer scales it, because a setting in metres
+// has to mean metres.
+#define LOD_DISTANCE (LodGen::SwitchDistance())
+#define FADE_DISTANCE (LodGen::Fade)
 #define STREAM_DISTANCE 30.0f
 
 extern bool gbShowPedRoadGroups;
@@ -66,7 +60,8 @@ public:
   static float ms_lodDistScale;
   static bool m_loadingPriority;
 
-  // How far sectors are scanned and proxies may be drawn, in metres.
+  // How far the world is drawn at all, in metres: the coarsest LOD band starts
+  // here, and original mode's far list reaches it.
   static float GetWorldDrawDistance(void) { return LodGen::WorldDrawDistance(); }
 
   static void Init(void);

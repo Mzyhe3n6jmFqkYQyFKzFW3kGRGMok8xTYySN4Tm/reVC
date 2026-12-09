@@ -113,7 +113,8 @@ are blended before drawing, so a walk cycle does not step at 30 Hz):
     [Graphics]
     AnimationInterp = 1     # 0 draws the last tick's pose as it is
 
-`FARCLIP_SCALE` scales the far clip and fog start for the bigger map.
+`[Display] FarClipScale` scales the far clip and fog start for the bigger map
+(1.0 to 8.0, default 4.0), from the settings file or the Display page's slider.
 
 `Hz = 30` is the old 30 Hz world.
 
@@ -403,46 +404,59 @@ The game rewrites it, so hand-written comments are lost.
     [Lod]
     Mode = "generated"
     Enabled = 1
-    Levels = 2
-    Detail = 1.0
-    CoarseDetail = 0.35
-    Distance = 700.0
+    Distance = 500.0
     FarDistance = 1200.0
+    CoarseDistance = 2000.0
+    Detail1 = 1.0
+    Detail2 = 0.6
+    Detail3 = 0.35
+    Detail4 = 0.2
     Fade = 40.0
 
 `[Lod] Mode` decides what the map looks like beyond the detailed range, and it
-is one or the other for a whole session (a change is applied on the next
-start). `original` is the map's own LOD models, exactly as the game always drew
-them, and no proxies are made or read. `generated` is the default: the engine
-makes low-detail stand-ins by clustering a model's vertices, and the map's
-authored LOD models are not placed, streamed or drawn at all.
+switches live: `original` is the map's own LOD models, `generated` the engine's
+stand-ins, and a switch frees the set the other mode was drawing. Both modes
+keep the map's authored LOD entities in the world (generated mode just does not
+draw them), which is what makes the switch instant instead of a restart.
 
 In `generated` mode the world is drawn as a chain of levels:
 
-    L0  the real model                  up to Distance
-    L1  a proxy at Detail               from Distance to FarDistance
-    L2  a proxy at CoarseDetail         beyond FarDistance
+    L0  the real model          up to Distance
+    L1  detail Detail1          Distance to FarDistance
+    L2  detail Detail2          FarDistance to CoarseDistance
+    L3  detail Detail3          CoarseDistance to the world draw distance
+    L4  detail Detail4          everything beyond, and the cover of the map
 
-`Levels = 1` drops L1 and draws L2 from `Distance` on. `Detail` and
-`CoarseDetail` are the number of clustering cells across the model's
-bounding-box diagonal divided by 32 (32 * Detail cells): 1.0 is medium and the
-default, 0.35 is very coarse, 2.0-3.0 keeps much more of the shape. `Distance`
-and `FarDistance` are clamped below the `[Display]` `DrawDistance`, so every
-level always has a range to be drawn in, and `Fade` is the fade band at the
-switch.
+`Distance`, `FarDistance` and `CoarseDistance` are plain metres (only ordered
+against each other and a hard 2000/5000/5000 maximum, never against the draw
+distance), and a detail is how many clustering cells a model's bounding-box
+diagonal is cut into per 32 units: 1.0 keeps nearly the source, 0.2 is a
+silhouette. The coarsest level has no upper bound, so the whole map is drawn
+wherever the camera looks, however far away it is.
 
-L2 is made for every model the map places when a level loads, so the far map is
-covered straight away; L1 follows in the background, nearest to the player
-first, a couple of milliseconds per frame, and L2 stands in until it is ready.
-A level that has no proxy yet falls back to the next one up, and the real model
-is the last resort, so nothing is ever a hole. A level whose proxy would not be
-smaller than the model is skipped and the next level is used instead.
+The levels are not one atomic per model. The map is cut into 250 m tiles, each
+tile is merged into one geometry per level (a box per building for L2 and below,
+the clustered surfaces for L1, in the average colour of their materials and
+textures), and a tile is drawn at exactly one level: the finest one that exists
+for its distance. That makes the far field a handful of draw calls per visible
+tile instead of one per building, and it is what lets the whole map be drawn at
+240 fps. A tile the camera stands in is never drawn from the chain - the real
+models are, which is why the detail distance is not a wall but a hand-over.
+Interior geometry (the areas `CEntity::m_area` names) is not part of the far
+scenery at all, or it would poke out of the buildings it is inside.
 
-Proxies are written to `cache/lod/<model>-l1-<hash>.lod` and
-`<model>-l2-<hash>.lod`, keyed by the model's geometry and that level's detail,
-so a changed model or setting makes a new entry; the folder can be deleted at
-any time and is built again. A first start spends a few seconds covering the
-map; later starts read the far level back in about a second.
+The coarsest level is built for every tile at level load, so the map is covered
+from the first frame; the finer levels follow in the background, nearest first,
+and a coarser tile stands in until its finer one is ready. The cluster sources
+are written to `cache/lod/<model>-l<n>-<hash>.lod`, keyed by the model's
+geometry and that level's detail, so a changed model or setting makes a new
+entry; the folder can be deleted at any time and is built again. A first start
+spends a few seconds covering the map, later starts about a second.
+
+`[Display] FarClipScale` multiplies the timecycle far clip and fog distance, and
+is what decides how much of that chain the camera actually shows (1.0 to 8.0,
+default 4.0, on the Display page). `[Display] DrawDistance` scales the distance
+beyond which nothing at all is drawn (3000 m at 1.0, default 1.5).
 
     [Radar]
     RouteColour = 0xFF69B4

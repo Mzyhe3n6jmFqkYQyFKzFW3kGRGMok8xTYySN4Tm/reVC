@@ -1858,14 +1858,12 @@ void CFileLoader::LoadObjectInstance(const char *line) {
   if (!mi->IsSimple())
     return;
 
-  // Authored LOD models are dead: a model paired with a full-detail model by
-  // name exists only to be that model's distant stand-in, and the renderer
-  // draws a generated proxy instead. Its IDE entry still parses, but no
-  // instance of it is created, so it is never streamed or drawn.
-  if (LodGen::Generated() && mi->m_isLodModel) {
+  // An authored stand-in is placed like any other instance, in both modes: the
+  // generated chain only decides whether it is drawn, never whether the world
+  // has it. That is what makes switching modes a runtime decision instead of a
+  // restart - the entities are already there, waiting.
+  if (mi->m_isLodModel && LodGen::Generated())
     LodGen::SkippedStandIns++;
-    return;
-  }
 
   // IslandLOD models are the whole-map silhouette stand-ins. They exist once
   // per world and only make sense for the vanilla map; with a bigger world the

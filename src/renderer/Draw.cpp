@@ -10,6 +10,7 @@ float CDraw::ms_fAspectRatio = DEFAULT_ASPECT_RATIO;
 float CDraw::ms_fScaledFOV = 45.0f;
 #endif
 
+float CDraw::ms_farClipScale = 4.0f;
 float CDraw::ms_fNearClipZ;
 float CDraw::ms_fFarClipZ;
 float CDraw::ms_fFOV = 45.0f;
