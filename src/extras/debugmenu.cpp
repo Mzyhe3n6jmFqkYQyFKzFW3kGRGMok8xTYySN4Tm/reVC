@@ -21,8 +21,13 @@
 #include <new>
 #include <unordered_set>
 
-#ifdef _WIN32
-#include "win.h"
+// The cursor comes from the window the skeleton owns, which is a different
+// object per backend: crossplatform.h declares the platform global for this
+// one (and pulls in win.h for the Win32 backend), and windows.h is what the
+// HWND branch below reads through.
+#include "crossplatform.h"
+#if defined(_WIN32) && (defined RW_D3D9 || defined RWLIBS)
+#include <windows.h>
 #endif
 
 #include "imgui.h"
@@ -54,11 +59,14 @@ IMGUI_TYPE(double, ImGuiDataType_Double);
 #undef IMGUI_TYPE
 
 #ifdef _WIN32
+// psapi.h needs the Windows types (BOOL, HANDLE, WINAPI) and does not include
+// them itself; the Direct3D build used to get windows.h through common.h, the
+// GL3 one does not, so it is asked for here and first.
+#include <windows.h>
+#include <psapi.h>
 #define snprintf _snprintf
 
 #define strdup _strdup
-#include <psapi.h>
-#include <windows.h>
 #pragma comment(lib, "psapi.lib")
 #endif
 
@@ -1021,10 +1029,12 @@ void processInput(void) {
 }
 
 void updateCursor(void) {
-#ifdef _WIN32
   // The game hides the system cursor and turns relative mouse movement into
   // camera deltas. While the menu is open the recentring is skipped, so the
-  // real cursor can still be read from the window and used for the UI.
+  // real cursor can still be read from the window the skeleton owns and used
+  // for the UI. Which window that is depends on the backend, so each one asks
+  // its own library; PSGLOBAL(window) is only an HWND on Win32.
+#if defined(RW_D3D9) || defined(RWLIBS)
   POINT pt;
   if (GetCursorPos(&pt)) {
     HWND wnd = (HWND)PSGLOBAL(window);
@@ -1033,6 +1043,16 @@ void updateCursor(void) {
       mouseY = (float)pt.y;
     }
   }
+#elif defined(RW_GL3) && defined(LIBRW_SDL2)
+  int x, y;
+  SDL_GetMouseState(&x, &y);
+  mouseX = (float)x;
+  mouseY = (float)y;
+#elif defined(RW_GL3)
+  double x, y;
+  glfwGetCursorPos(PSGLOBAL(window), &x, &y);
+  mouseX = (float)x;
+  mouseY = (float)y;
 #endif
 
   if (mouseX < 0.0f)

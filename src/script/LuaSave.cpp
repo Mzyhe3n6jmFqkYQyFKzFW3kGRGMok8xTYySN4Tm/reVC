@@ -3,12 +3,21 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+// A save is one file in one folder. Windows makes the folder with the Win32
+// call, every other platform with mkdir; the timestamp in the header comes from
+// crossplatform.h, which maps GetLocalTime to localtime outside Windows.
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <sys/stat.h>
+#endif
 
 #include "FileMgr.h"
 #include "LuaSave.h"
 #include "LuaVM.h"
 #include "ScriptManager.h"
+#include "crossplatform.h"
 
 extern "C" {
 #include "lauxlib.h"
@@ -88,18 +97,41 @@ static bool StoryIsSafe(const char *story) {
   return true;
 }
 
+// The game's root followed by one separator and `tail`. CFileMgr keeps the root
+// with a trailing backslash and the game writes every other path that way too,
+// which is what Windows wants; fopen and mkdir read a backslash as a literal
+// character elsewhere, so the separator is the one the platform takes, and the
+// root's own separator is dropped instead of being doubled.
+#ifdef _WIN32
+#define SAVE_SEP "\\"
+#else
+#define SAVE_SEP "/"
+#endif
+
+static bool RootPath(char *out, int32 size, const char *tail) {
+  char root[FILEMGR_PATH_SIZE];
+  snprintf(root, sizeof(root), "%s", CFileMgr::GetRootDirName());
+  size_t length = strlen(root);
+  while (length > 0 && (root[length - 1] == '\\' || root[length - 1] == '/'))
+    root[--length] = '\0';
+  int written = snprintf(out, size, "%s" SAVE_SEP "%s", root, tail);
+  return written > 0 && written < size;
+}
+
 static bool SavePath(char *out, int32 size, const char *story, int32 slot) {
   if (slot < LUA_QUICKSAVE_SLOT || slot > 100)
     return false;
   if (!StoryIsSafe(story))
     return false;
+
+  char tail[FILEMGR_PATH_SIZE];
   if (slot == LUA_QUICKSAVE_SLOT)
-    snprintf(out, size, "%s%s\\%s-quicksave.%s", CFileMgr::GetRootDirName(),
-             SAVE_DIR, story, SAVE_EXT);
+    snprintf(tail, sizeof(tail), SAVE_DIR SAVE_SEP "%s-quicksave.%s", story,
+             SAVE_EXT);
   else
-    snprintf(out, size, "%s%s\\%s-slot%d.%s", CFileMgr::GetRootDirName(),
-             SAVE_DIR, story, slot, SAVE_EXT);
-  return true;
+    snprintf(tail, sizeof(tail), SAVE_DIR SAVE_SEP "%s-slot%d.%s", story,
+             slot, SAVE_EXT);
+  return RootPath(out, size, tail);
 }
 
 static bool ReadHeader(const char *path, SaveFileHeader *header) {
@@ -124,8 +156,13 @@ static const char *MissionText(lua_State *L, int32 index) {
 
 static void MakeDirectory(void) {
   char dir[FILEMGR_PATH_SIZE];
-  snprintf(dir, sizeof(dir), "%s%s", CFileMgr::GetRootDirName(), SAVE_DIR);
+  if (!RootPath(dir, sizeof(dir), SAVE_DIR))
+    return;
+#ifdef _WIN32
   CreateDirectoryA(dir, nil);
+#else
+  mkdir(dir, 0755); // EEXIST once the folder is there
+#endif
 }
 
 static int l_save_write(lua_State *L) {

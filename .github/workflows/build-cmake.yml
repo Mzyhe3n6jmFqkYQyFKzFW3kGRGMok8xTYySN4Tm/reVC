@@ -33,9 +33,14 @@ jobs:
         with:
           submodules: recursive
 
+      # windows-latest has Visual Studio 2026 only (there is no VS 17 2022
+      # instance left for the old generator to find). The generator is named
+      # because cpack below needs a multi-config generator: with a single-config
+      # one, --config and -C would silently do nothing and the package step
+      # would have nothing to archive.
       - name: Configure
         run: >
-          cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+          cmake -S . -B build -G "Visual Studio 18 2026" -A x64
           -DLIBRW_PLATFORM=D3D9 -DREVC_AUDIO=OAL -DREVC_INSTALL=ON
 
       - name: Build

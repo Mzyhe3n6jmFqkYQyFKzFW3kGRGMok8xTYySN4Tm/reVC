@@ -123,6 +123,27 @@ local function existingDirectories(directories)
 	return existing
 end
 
+-- The glfw binary package names its import libraries after the Visual Studio
+-- that built them, so the folder the action implies may not be there: 3.3.4
+-- ships lib-vc2012 through lib-vc2019 and no lib-vc2022, although MSVC links
+-- those C binaries into a newer project as well. Take the implied folder when
+-- it exists and the newest lib-vc* the package has otherwise, so the platform
+-- links instead of looking for a library that was never shipped.
+local function glfwLibraryDir()
+	local base = _OPTIONS["glfwdir64"]
+	local implied = path.join(base, "lib-" .. string.gsub(_ACTION or "", "vs", "vc"))
+	if os.isdir(implied) then
+		return implied
+	end
+	local newest
+	for _, directory in ipairs(os.matchdirs(path.join(base, "lib-vc*"))) do
+		if not newest or directory > newest then
+			newest = directory
+		end
+	end
+	return newest or implied
+end
+
 local function existingXcodeSearchPaths(directories)
 	local existing = existingDirectories(directories)
 	table.insert(existing, 1, "$(inherited)")
@@ -644,10 +665,16 @@ project "reVC"
 
 	filter "platforms:*d3d9*"
 		defines { "USE_D3D9" }
-		links { "d3d9", "dbghelp" }
+		links { "d3d9" }
+
+	-- The crash handler calls into dbghelp, and it is part of every Windows
+	-- platform: the Direct3D9 filter used to be the only one that linked it,
+	-- which left the GL3 platform with unresolved symbol lookup helpers.
+	filter "platforms:win*"
+		links { "dbghelp" }
 
 	filter "platforms:win-amd64*gl3_glfw*"
-		libdirs { path.join(_OPTIONS["glfwdir64"], "lib-" .. string.gsub(_ACTION or '', "vs", "vc")) }
+		libdirs { glfwLibraryDir() }
 		links { "opengl32", "glfw3" }
 
 	filter "platforms:linux*gl3_glfw*"

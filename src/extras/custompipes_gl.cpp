@@ -708,7 +708,8 @@ void DrawTileAtomic(RpAtomic *atomic, int mode) {
   if (atomic == nil || atomic->geometry == nil)
     return;
   atomic->getPipeline()->instance(atomic);
-  InstanceDataHeader *header = (InstanceDataHeader *)atomic->geometry->instData;
+  rw::gl3::InstanceDataHeader *header =
+      (rw::gl3::InstanceDataHeader *)atomic->geometry->instData;
   if (header == nil)
     return;
 

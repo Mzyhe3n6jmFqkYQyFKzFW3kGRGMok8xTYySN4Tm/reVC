@@ -61,7 +61,12 @@ enum tComponentGroup {
   COMPGROUP_DEFAULT,
 };
 
-enum eLights;
+enum eLights {
+  VEHLIGHT_FRONT_LEFT,
+  VEHLIGHT_FRONT_RIGHT,
+  VEHLIGHT_REAR_LEFT,
+  VEHLIGHT_REAR_RIGHT,
+};
 
 class CDamageManager {
 public:

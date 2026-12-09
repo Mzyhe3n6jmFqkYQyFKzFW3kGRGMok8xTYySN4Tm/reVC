@@ -1,5 +1,12 @@
 #define WITHDINPUT
 #include "common.h"
+#ifdef _WIN32
+// The window queue's own button state is read with GetKeyState, and the VK_*
+// codes it takes are Win32 as well. The Direct3D build gets windows.h through
+// common.h; the GL3 one does not, so it is asked for here instead of being
+// assumed.
+#include <windows.h>
+#endif
 #include "crossplatform.h"
 #include "platform.h"
 #ifdef XINPUT

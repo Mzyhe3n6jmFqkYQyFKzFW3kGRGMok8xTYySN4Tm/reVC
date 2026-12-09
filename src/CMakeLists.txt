@@ -17,16 +17,23 @@ list(REMOVE_ITEM ${PROJECT}_LUA_SOURCES
 list(APPEND ${PROJECT}_SOURCES ${${PROJECT}_LUA_SOURCES})
 
 # ImGui lives with librw, which compiles its own backend but not the core
-# library, so the four core sources are part of the game.
+# library, so the four core sources are part of the game. Both the sources and
+# the include directory are needed by every platform: imgui_rw.cpp is compiled
+# everywhere, so a missing submodule has to stop the configure step here
+# instead of letting one platform fail later with "imgui.h: No such file".
 set(${PROJECT}_IMGUI_DIR "${PROJECT_SOURCE_DIR}/vendor/librw/skeleton/imgui")
-if (EXISTS "${${PROJECT}_IMGUI_DIR}/imgui.cpp")
-    list(APPEND ${PROJECT}_SOURCES
-            "${${PROJECT}_IMGUI_DIR}/imgui.cpp"
-            "${${PROJECT}_IMGUI_DIR}/imgui_draw.cpp"
-            "${${PROJECT}_IMGUI_DIR}/imgui_tables.cpp"
-            "${${PROJECT}_IMGUI_DIR}/imgui_widgets.cpp"
-    )
+if (NOT EXISTS "${${PROJECT}_IMGUI_DIR}/imgui.cpp")
+    message(FATAL_ERROR
+        "ImGui is missing at ${${PROJECT}_IMGUI_DIR}/imgui.cpp. vendor/librw is a "
+        "submodule and the debug menu (src/extras/imgui_rw.cpp) needs its ImGui; "
+        "check the tree out with its submodules.")
 endif ()
+list(APPEND ${PROJECT}_SOURCES
+        "${${PROJECT}_IMGUI_DIR}/imgui.cpp"
+        "${${PROJECT}_IMGUI_DIR}/imgui_draw.cpp"
+        "${${PROJECT}_IMGUI_DIR}/imgui_tables.cpp"
+        "${${PROJECT}_IMGUI_DIR}/imgui_widgets.cpp"
+)
 
 function(header_directories RETURN_LIST)
     file(GLOB_RECURSE ALL_SRCS *.h *.cpp *.c)
@@ -221,10 +228,13 @@ endif ()
 
 if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang" OR CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
     if (ANDROID)
+        # No -std here: these options come after the one CMake derives from
+        # CXX_STANDARD, so a standard named on this line would be the one the
+        # platform is really compiled with. The tree is C++26 on every platform
+        # and toml++ (src/extras/toml.hpp) refuses anything below C++17.
         target_compile_options(${EXECUTABLE}
                 PRIVATE
                 -pthread
-                -std=c++11
                 -fno-strict-aliasing
                 -fexceptions
                 -Wcast-align

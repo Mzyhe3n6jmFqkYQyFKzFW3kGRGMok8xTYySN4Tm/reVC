@@ -1,6 +1,10 @@
 #if defined RW_GL3 && !defined LIBRW_SDL2
 
 #ifdef _WIN32
+// windows.h comes first: mmsystem.h, regstr.h, shellapi.h, shlobj.h and
+// windowsx.h all build on the types it defines, and on the GL3 platform
+// common.h is not the one that brings it in (there is no Direct3D there).
+#include <windows.h>
 #include <basetsd.h>
 #include <mmsystem.h>
 #include <regstr.h>
