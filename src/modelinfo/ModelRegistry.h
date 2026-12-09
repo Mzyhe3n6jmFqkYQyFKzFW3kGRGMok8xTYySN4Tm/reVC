@@ -36,6 +36,11 @@ public:
   // lines, and IPL lines with no name at all) is resolved through this, so a
   // model that had to move is still found by the number its own author used.
   static int32 SlotFor(int32 declared);
+  // The slot of the model the base game calls `declared`, or -1 when the base
+  // IDEs have no such number. A map file that writes an instance with no name
+  // has nothing but the number it was written with: this is where a mod's file
+  // finds a base model it places by number, the same way the vanilla files do.
+  static int32 BaseSlotFor(int32 declared);
   // A model number that comes from a script. The scripts were written against
   // the numbers the base game gave its models, so a vanilla model that the
   // data moved would leave every script spawning the wrong model.

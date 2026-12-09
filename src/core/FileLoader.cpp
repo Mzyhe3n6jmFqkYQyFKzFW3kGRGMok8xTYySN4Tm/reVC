@@ -5,6 +5,7 @@
 #include "common.h"
 #include "ModelRegistry.h"
 #include <ctype.h>
+#include <stdlib.h>
 #include "main.h"
 
 #include "General.h"
@@ -49,6 +50,15 @@ char CFileLoader::ms_line[256];
 // the ones a mod has added since the world was built
 static std::unordered_set<std::string> s_runtimeIdes;
 static std::unordered_set<std::string> s_runtimeCols;
+
+// How the inst lines of the map placed their stand-ins by the lod column, for
+// the report at the end of a level load. Reset when the main level starts.
+static int32 s_lodDeclared;
+static int32 s_lodPaired;
+static int32 s_lodDifferent;
+static int32 s_lodRejected;
+// Instances the level's IPLs put into the world, for the same report.
+static int32 s_placedInstances;
 
 static std::string SceneKey(const char *path);
 
@@ -121,6 +131,10 @@ void CFileLoader::LoadLevel(const char *filename) {
   // DEFAULT.DAT, and merging there would load every map IDE a second time.
   bool isMainLevel =
       CGeneral::faststricmp(GetFilename(filename), "GTA_VC.DAT") == 0;
+  if (isMainLevel) {
+    s_lodDeclared = s_lodPaired = s_lodDifferent = s_lodRejected = 0;
+    s_placedInstances = 0;
+  }
 
   // A mod can replace the whole level file in its override.toml; its file is
   // then the base and the game's own gta_vc.dat is not read at all.
@@ -272,6 +286,15 @@ void CFileLoader::LoadLevel(const char *filename) {
 
   for (size_t n = 0; n < deferredIpls.size(); n++)
     processLine((char *)deferredIpls[n].c_str());
+
+  // The proof that the lod column is read at all: how many instances the map
+  // paired from the data, and how many of those the name pairing would have
+  // got differently.
+  if (isMainLevel)
+    debug("lod: the map's inst lines name %d stand-ins, %d paired by field, %d "
+          "rejected, %d the name pairing had different; %d instances placed\n",
+          s_lodDeclared, s_lodPaired, s_lodRejected, s_lodDifferent,
+          s_placedInstances);
 
   RwTexDictionarySetCurrent(savedTxd);
 
@@ -1388,6 +1411,72 @@ static std::unordered_map<CEntity *, std::pair<SceneRecord *, size_t>>
 // path and pickup lists have no undo and keep what the level load put there
 static bool s_instancesOnly;
 
+// One inst line of the section being read. CFileLoader::LoadLine has already
+// turned the commas into spaces, so a line is a run of whitespace separated
+// fields, and a line that carries no model name simply has no field that does
+// not read as a number.
+struct InstFields {
+  enum { MAX_FIELDS = 16, FIELD_SIZE = 32 };
+  char text[MAX_FIELDS][FIELD_SIZE];
+  int count;
+
+  const char *operator[](int i) const { return text[i]; }
+  void Split(const char *line);
+};
+
+void InstFields::Split(const char *line) {
+  count = 0;
+  while (*line != '\0' && count < MAX_FIELDS) {
+    while (*line == ' ' || *line == '\t')
+      line++;
+    if (*line == '\0')
+      break;
+    char *field = text[count];
+    int n = 0;
+    while (*line != '\0' && *line != ' ' && *line != '\t') {
+      if (n < FIELD_SIZE - 1)
+        field[n++] = *line;
+      line++;
+    }
+    field[n] = '\0';
+    count++;
+  }
+}
+
+// The fields of an inst line that are not a model name are numbers. A name is
+// what has to be told apart from the first coordinate of a line that has none.
+static bool IsNumberField(const char *field) {
+  if (*field == '\0')
+    return false;
+  char *end;
+  strtod(field, &end);
+  return *end == '\0';
+}
+
+// An inst line of the current section: what it places, where, and the instance
+// its lod column names. The lines are collected first and placed afterwards,
+// because a stand-in may be named before or after the model it stands in for,
+// and a stand-in model has to know it is one before its entity is created.
+struct PendingInstance {
+  int32 model; // the slot the line's model lives in, -1 when it placed none
+  int32 lod;   // the instance this line names as its stand-in, -1 for none
+  int32 line;  // the line of the file, for the log
+  RwV3d trans, scale, axis;
+  float angle;
+  float area;
+
+  PendingInstance(int32 l)
+      : model(-1), lod(-1), line(l), angle(0.0f), area(0.0f) {}
+};
+
+static std::vector<PendingInstance> s_pending;
+// the file the section comes from, for the log
+static std::string s_sceneFile;
+// the line of that file LoadObjectInstance is reading
+static int32 s_sceneLine;
+// pairs the section by its lod column and creates the entities of its lines
+static void PlacePendingInstances(void);
+
 // A dummy can be turned into a real object while the game runs, which frees
 // its slot; the record is told about that, and this catches anything else.
 static bool SceneEntityPresent(CEntity *entity) {
@@ -1740,6 +1829,10 @@ void CFileLoader::LoadScene(const char *filename) {
 
   debug("Creating objects from %s...\n", filename);
 
+  s_sceneFile = filename;
+  s_sceneLine = 0;
+  s_pending.clear();
+
   fd = CFileMgr::OpenFile(filename, "rb");
   assert(fd > 0);
   if (fd <= 0) {
@@ -1748,13 +1841,15 @@ void CFileLoader::LoadScene(const char *filename) {
   }
   for (line = CFileLoader::LoadLine(fd); line;
        line = CFileLoader::LoadLine(fd)) {
+    s_sceneLine++;
     if (*line == '\0' || *line == '#')
       continue;
 
     if (section == NONE) {
-      if (isLine4(line, 'i', 'n', 's', 't'))
+      if (isLine4(line, 'i', 'n', 's', 't')) {
         section = INST;
-      else if (isLine4(line, 'z', 'o', 'n', 'e'))
+        s_pending.clear();
+      } else if (isLine4(line, 'z', 'o', 'n', 'e'))
         section = ZONE;
       else if (isLine4(line, 'c', 'u', 'l', 'l'))
         section = CULL;
@@ -1765,6 +1860,8 @@ void CFileLoader::LoadScene(const char *filename) {
       else if (isLine4(line, 'o', 'c', 'c', 'l'))
         section = OCCL;
     } else if (isLine3(line, 'e', 'n', 'd')) {
+      if (section == INST)
+        PlacePendingInstances();
       section = NONE;
     } else
       switch (section) {
@@ -1809,56 +1906,139 @@ void CFileLoader::LoadScene(const char *filename) {
       }
   }
   CFileMgr::CloseFile(fd);
+  // a file whose inst section has no `end` still places what it read
+  if (section == INST)
+    PlacePendingInstances();
+  s_pending.clear();
   s_recording = nil;
   scene.loaded = true;
 
   debug("Finished loading IPL\n");
 }
 
+// Reads one inst line into the pending list. Nothing is placed here: the lod
+// column of a line may name a line that comes after it, so the section has to
+// be complete before the models it pairs are told about it, and before the
+// stand-in entities are created with the flags the pairing gives them.
 void CFileLoader::LoadObjectInstance(const char *line) {
-  int id;
-  char name[24];
-  RwV3d trans, scale, axis;
-  float angle;
-  CSimpleModelInfo *mi;
-  RwMatrix *xform;
-  CEntity *entity;
-  float area;
+  InstFields fields;
+  const char *name;
 
-  if (sscanf(line, "%d %s %f %f %f %f %f %f %f %f %f %f %f", &id, name, &area,
-             &trans.x, &trans.y, &trans.z, &scale.x, &scale.y, &scale.z,
-             &axis.x, &axis.y, &axis.z, &angle) != 13) {
-    if (sscanf(line, "%d %s %f %f %f %f %f %f %f %f %f %f", &id, name, &trans.x,
-               &trans.y, &trans.z, &scale.x, &scale.y, &scale.z, &axis.x,
-               &axis.y, &axis.z, &angle) != 12)
-      return;
-    area = 0;
+  // Every line of the section takes the next number, whether it places
+  // anything or not: the lod column of `name` is such a number.
+  int32 index = (int32)s_pending.size();
+  s_pending.push_back(PendingInstance(s_sceneLine));
+  PendingInstance &inst = s_pending[index];
+  // a line that is skipped still ends up with model -1, so an index that
+  // points at it is caught by the pairing instead of landing on a model
+
+  fields.Split(line);
+  if (fields.count < 2)
+    return;
+  if (!IsNumberField(fields[0]))
+    return;
+  const int32 id = atoi(fields[0]);
+
+  // The model name may be missing - a converter can write only the number,
+  // which leaves the coordinates to fill the same fields - so the field is
+  // looked at before it is read as one.
+  int f = 1;
+  name = "";
+  if (!IsNumberField(fields[f])) {
+    name = fields[f];
+    f++;
   }
+
+  // The fork's own lines carry the interior area right after the name, the
+  // plain ones do not: eleven numbers are the area and the placement, ten are
+  // the placement alone. Eleven are never read as placement and a lod index,
+  // because that is what the vanilla map's own lines would look like: a file
+  // that wants the lod column writes the area too, `id, name, area, x, y, z,
+  // sx, sy, sz, rx, ry, rz, rw, lod`.
+  if (fields.count - f >= 11) {
+    inst.area = (float)atof(fields[f]);
+    f++;
+  }
+  if (fields.count - f < 10)
+    return;
+
+  inst.trans.x = (float)atof(fields[f + 0]);
+  inst.trans.y = (float)atof(fields[f + 1]);
+  inst.trans.z = (float)atof(fields[f + 2]);
+  inst.scale.x = (float)atof(fields[f + 3]);
+  inst.scale.y = (float)atof(fields[f + 4]);
+  inst.scale.z = (float)atof(fields[f + 5]);
+  inst.axis.x = (float)atof(fields[f + 6]);
+  inst.axis.y = (float)atof(fields[f + 7]);
+  inst.axis.z = (float)atof(fields[f + 8]);
+  inst.angle = (float)atof(fields[f + 9]);
+  // the column after the placement is the stand-in this instance has at a
+  // distance, as an index into this section (0 is its first inst line). A
+  // column that is not a number is not an index.
+  if (fields.count - f >= 11 && IsNumberField(fields[f + 10]))
+    inst.lod = atoi(fields[f + 10]);
 
   // An IPL belongs to the same mod as the IDE that defined the models, and
   // that IDE already said which slot each of its numbers means: ask for the
   // number first. Only when this mod never declared that number is the name
-  // used, and only when there is no such name either does the number stand
-  // for a slot of its own (a vanilla line, or a mod that ships no IDE).
+  // used, and only when there is no name either does the base game's own
+  // numbering answer, which is what a vanilla file and a mod that ships no IDE
+  // were written against.
   int32 slot = CModelRegistry::SlotFor(id);
-  if (slot < 0)
+  if (slot < 0 && name[0] != '\0')
     slot = CModelRegistry::Find(name);
-  if (slot < 0)
-    slot = id;
-  else if (slot != id) {
+  if (slot < 0 && name[0] == '\0')
+    slot = CModelRegistry::BaseSlotFor(id);
+  if (slot < 0 && name[0] != '\0')
+    slot = id; // a named line always went to its own number last, as before
+  if (slot < 0) {
+    // With no name and no IDE of its own to ask, the number is all there is,
+    // and no numbering the file could mean declares it. Placing whatever
+    // lives there now is worse than a hole.
     static int32 reported;
     if (reported < 8) {
       reported++;
-      debug("models: %s is placed with id %d but lives in %d\n", name, id,
-            slot);
+      debug("ipl: %s line %d places model %d, which no IDE declares and which "
+            "has no name; skipped\n",
+            s_sceneFile.c_str(), s_sceneLine, id);
     }
-    id = slot;
+    return;
+  }
+  if (slot != id) {
+    static int32 reported;
+    if (reported < 8) {
+      reported++;
+      if (name[0] != '\0')
+        debug("models: %s is placed with id %d but lives in %d\n", name, id,
+              slot);
+      else
+        debug("models: an instance with no name is placed with id %d but "
+              "lives in %d\n",
+              id, slot);
+    }
   }
 
-  mi = (CSimpleModelInfo *)CModelInfo::GetModelInfo(id);
+  CSimpleModelInfo *mi = (CSimpleModelInfo *)CModelInfo::GetModelInfo(slot);
   if (mi == nil)
     return;
   if (!mi->IsSimple())
+    return;
+  inst.model = slot;
+}
+
+// Gives the model of a placed line its entity. The model already knows
+// everything the lines of this file said about it, the pairing included.
+static void PlaceInstance(const PendingInstance &inst) {
+  const int32 id = inst.model;
+  CSimpleModelInfo *mi = (CSimpleModelInfo *)CModelInfo::GetModelInfo(id);
+  RwMatrix *xform;
+  CEntity *entity;
+  RwV3d trans = inst.trans;
+  RwV3d axis = inst.axis;
+  const float area = inst.area;
+  float angle = inst.angle;
+
+  if (mi == nil || !mi->IsSimple())
     return;
 
   // An authored stand-in is placed like any other instance, in both modes: the
@@ -1957,7 +2137,101 @@ void CFileLoader::LoadObjectInstance(const char *line) {
       s_recording->reloadable = false;
   }
 
+  s_placedInstances++;
   RwMatrixDestroy(xform);
+}
+
+// The lod column of an inst line names the instance of the same section that
+// stands in for it at a distance. The pairing can only be completed once the
+// whole section is in, because the stand-in may come after the model it stands
+// in for. Where the data is nonsense, the name pairing the IDE already did is
+// left as it is: it is a guess, but a wrong stand-in in the far scenery is
+// better than a pair the file cannot mean.
+static void ApplyLodPairs(void) {
+  // a stand-in can only stand in for one model
+  std::map<int32, int32> claimed;
+  int32 declared = 0, paired = 0, rejected = 0, different = 0, reported = 0;
+
+  for (int32 i = 0; i < (int32)s_pending.size(); i++) {
+    PendingInstance &inst = s_pending[i];
+    if (inst.lod == -1)
+      continue;
+    declared++;
+
+    const char *why = nil;
+    int32 standIn = -1;
+    if (inst.lod < 0 || inst.lod >= (int32)s_pending.size())
+      why = "is not an instance of this file";
+    else if (inst.lod == i)
+      why = "is the instance itself";
+    else if (inst.model < 0 || s_pending[inst.lod].model < 0)
+      why = "belongs to a line that placed no model";
+    else if (s_pending[inst.lod].lod != -1)
+      why = "is itself a stand-in";
+    else if (s_pending[inst.lod].model == inst.model)
+      why = "is another instance of the same model";
+    else if (claimed.count(s_pending[inst.lod].model) != 0)
+      why = "already stands in for an earlier instance";
+    else {
+      standIn = s_pending[inst.lod].model;
+      claimed[standIn] = i;
+    }
+
+    if (why != nil) {
+      rejected++;
+      if (reported++ < 8)
+        debug("lod: %s line %d: stand-in %d %s; the name pairing decides this "
+              "one\n",
+              s_sceneFile.c_str(), inst.line, inst.lod, why);
+      continue;
+    }
+
+    CSimpleModelInfo *main =
+        (CSimpleModelInfo *)CModelInfo::GetModelInfo(inst.model);
+    CSimpleModelInfo *lod =
+        (CSimpleModelInfo *)CModelInfo::GetModelInfo(standIn);
+    if (main == nil || lod == nil || !main->IsSimple() || !lod->IsSimple()) {
+      rejected++;
+      if (reported++ < 8)
+        debug("lod: %s line %d: stand-in %d is not a simple model; the name "
+              "pairing decides this one\n",
+              s_sceneFile.c_str(), inst.line, inst.lod);
+      continue;
+    }
+
+    // The number the report wants: how often the file and the name disagreed.
+    // Not pairing at all, pairing the other way round, and pairing another
+    // model all count as different answers.
+    if (!(lod->m_isLodModel && lod->GetRelatedModel() == main &&
+          !main->m_isLodModel))
+      different++;
+    paired++;
+
+    if (main->m_isLodModel)
+      main->ClearAuthoredStandIn();
+    lod->SetAuthoredStandIn(main);
+  }
+
+  s_lodDeclared += declared;
+  s_lodPaired += paired;
+  s_lodRejected += rejected;
+  s_lodDifferent += different;
+
+  if (declared > 0)
+    debug("lod: %s: %d inst lines name a stand-in, %d paired by field, %d "
+          "rejected, %d the name pairing had different\n",
+          s_sceneFile.c_str(), declared, paired, rejected, different);
+}
+
+// The inst section is done: pair the instances by the lod column, and only
+// then create the entities, so a stand-in is already known to be one when
+// SetupBigBuilding looks at it.
+static void PlacePendingInstances(void) {
+  ApplyLodPairs();
+  for (size_t i = 0; i < s_pending.size(); i++)
+    if (s_pending[i].model >= 0)
+      PlaceInstance(s_pending[i]);
+  s_pending.clear();
 }
 
 void CFileLoader::LoadZone(const char *line) {

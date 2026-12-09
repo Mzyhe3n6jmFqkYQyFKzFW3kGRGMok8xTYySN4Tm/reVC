@@ -184,3 +184,30 @@ void CSimpleModelInfo::SetupBigBuilding(const int32 *slots, int32 count) {
       m_lodDistances[2] = NEAR_DRAW_DIST;
   }
 }
+
+// The same state the name pairing above leaves on a stand-in, but the pair is
+// the one the instance data named: the model is the far scenery of `main` and
+// takes main's draw distance, so it is drawn wherever main stops.
+void CSimpleModelInfo::SetAuthoredStandIn(CSimpleModelInfo *main) {
+  if (main == nil || main == this)
+    return;
+  m_isLodModel = 1;
+  m_isBigBuilding = 1;
+  SetRelatedModel(main);
+  m_lodDistances[2] =
+      main->GetLargestLodDistance() / TheCamera.LODDistMultiplier;
+  if (m_drawLast) {
+    m_drawLast = false;
+    debug("%s was draw last\n", GetModelName());
+  }
+}
+
+void CSimpleModelInfo::ClearAuthoredStandIn(void) {
+  if (!m_isLodModel)
+    return;
+  m_isLodModel = 0;
+  SetRelatedModel(nil);
+  // a model that is not a stand-in has no near distance of its own; this is
+  // what the name pairing leaves on a near model
+  m_lodDistances[2] = NEAR_DRAW_DIST;
+}

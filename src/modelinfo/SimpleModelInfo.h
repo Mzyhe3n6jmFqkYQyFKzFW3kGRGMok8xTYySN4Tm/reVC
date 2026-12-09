@@ -55,6 +55,13 @@ public:
   CSimpleModelInfo *FindPairedModel(const int32 *slots, int32 count);
   void FindRelatedModel(const int32 *slots, int32 count);
   void SetupBigBuilding(const int32 *slots, int32 count);
+  // The IPL named this model as the stand-in of `main`. The pairing comes from
+  // the file's lod column instead of the name, so it is taken even when the
+  // two names have nothing in common.
+  void SetAuthoredStandIn(CSimpleModelInfo *main);
+  // The IPL named this model as the near one of a stand-in: whatever the name
+  // pairing made of it, it is not a stand-in itself.
+  void ClearAuthoredStandIn(void);
 
   void SetNumAtomics(int n) { m_numAtomics = n; }
   CSimpleModelInfo *GetRelatedModel(void) {

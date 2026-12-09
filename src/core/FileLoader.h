@@ -41,6 +41,9 @@ public:
   static void Load2dEffect(const char *line);
 
   static void LoadScene(const char *filename);
+  // Reads one inst line into the scene's pending list; the section is placed
+  // once it is complete, because the lod column of a line may name a line that
+  // comes after it.
   static void LoadObjectInstance(const char *line);
 
   // Rebuilds the objects of the mod-provided IPLs whose file changed, without

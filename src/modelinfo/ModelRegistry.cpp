@@ -218,6 +218,18 @@ int32 CModelRegistry::SlotFor(int32 declared) {
   return it == s_byDeclared.end() ? -1 : it->second;
 }
 
+int32 CModelRegistry::BaseSlotFor(int32 declared) {
+  if (declared < 0)
+    return -1;
+  std::map<int32, std::string>::const_iterator it =
+      s_baseDeclared.find(declared);
+  if (it == s_baseDeclared.end())
+    return -1;
+  // by name, so a base model the data had to move is still found by the number
+  // the file was written with
+  return Find(it->second.c_str());
+}
+
 void CModelRegistry::SetSource(const char *path) {
   s_source = path ? path : "";
   s_owner = OwnerOf(path);
