@@ -430,7 +430,7 @@ void CBoat::ProcessControl(void) {
         bPropellerInWater = true;
 
         bool bSlowAhead = false;
-        if (Abs(m_fGasPedal) > 0.01f) {
+        if (Abs(m_fGasPedal) > 0.01f && GetModelIndex() != MI_SKIMMER) {
           if (Abs(m_fGasPedal) < 0.05f)
             bSlowAhead = true;
 
@@ -863,9 +863,7 @@ void CBoat::ProcessControlInputs(uint8 pad) {
   m_fGasPedal = m_fAccelerate;
 }
 
-// The seaplane pushes 30 times the water of a boat with the same hull, which
-// made it crawl even at full throttle. It should feel heavy, not stuck.
-float fSeaPlaneWaterResistance = 6.0f;
+float fSeaPlaneWaterResistance = 30.0f;
 
 void CBoat::ApplyWaterResistance(void) {
   // TODO: figure out how this works
