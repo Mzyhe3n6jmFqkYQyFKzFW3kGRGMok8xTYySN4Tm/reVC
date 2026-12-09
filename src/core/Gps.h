@@ -26,6 +26,12 @@ public:
   static void Update(void);
   static void Clear(void);
 
+  // [Radar] RouteColour / DirectRouteColour, 0xRRGGBB, read once from
+  // revc.toml and written back by SaveINISettings. The line keeps its alpha.
+  static void LoadSettings(void);
+  static uint32 RouteColour(void);
+  static uint32 DirectRouteColour(void);
+
   static void DrawOnRadar(void);
   static void DrawOnMenuMap(void);
 };

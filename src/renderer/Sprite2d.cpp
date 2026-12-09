@@ -243,6 +243,22 @@ void CSprite2d::SetVertices(int n, float *positions, float *uvs,
   }
 }
 
+void CSprite2d::SetVertices(RwIm2DVertex *verts, int n, const float *positions,
+                            const CRGBA &col) {
+  int i;
+
+  for (i = 0; i < n; i++) {
+    RwIm2DVertexSetScreenX(&verts[i], positions[i * 2 + 0]);
+    RwIm2DVertexSetScreenY(&verts[i], positions[i * 2 + 1]);
+    RwIm2DVertexSetScreenZ(&verts[i], NearScreenZ + 0.0001f);
+    RwIm2DVertexSetCameraZ(&verts[i], NearCamZ);
+    RwIm2DVertexSetRecipCameraZ(&verts[i], RecipNearClip);
+    RwIm2DVertexSetIntRGBA(&verts[i], col.r, col.g, col.b, col.a);
+    RwIm2DVertexSetU(&verts[i], 0.0f, RecipNearClip);
+    RwIm2DVertexSetV(&verts[i], 0.0f, RecipNearClip);
+  }
+}
+
 void CSprite2d::SetMaskVertices(int n, float *positions) {
   int i;
 

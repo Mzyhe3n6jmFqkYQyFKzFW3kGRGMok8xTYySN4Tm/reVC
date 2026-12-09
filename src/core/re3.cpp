@@ -860,6 +860,8 @@ void SaveINISettings() {
   StoreIni("Display", "ShowHud", FrontEndMenuManager.m_PrefsShowHud);
   StoreIni("Display", "RadarMode", FrontEndMenuManager.m_PrefsRadarMode);
   StoreIni("Display", "ShowLegends", FrontEndMenuManager.m_PrefsShowLegends);
+  StoreIni("Radar", "RouteColour", CGps::RouteColour());
+  StoreIni("Radar", "DirectRouteColour", CGps::DirectRouteColour());
 
 #ifdef EXTENDED_COLOURFILTER
   StoreIni("CustomPipesValues", "PostFXIntensity", CPostFX::Intensity);

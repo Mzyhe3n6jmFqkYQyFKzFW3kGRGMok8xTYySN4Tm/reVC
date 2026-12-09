@@ -42,6 +42,10 @@ public:
                           const CRGBA &c1, const CRGBA &c2, const CRGBA &c3);
   static void SetVertices(int n, float *positions, float *uvs,
                           const CRGBA &col);
+  // into a caller-owned array: the shared one is 8 long, and a polyline can
+  // have more points than that
+  static void SetVertices(RwIm2DVertex *verts, int n, const float *positions,
+                          const CRGBA &col);
   static void SetMaskVertices(int n, float *positions);
   static void SetVertices(RwIm2DVertex *verts, const CRect &r, const CRGBA &c0,
                           const CRGBA &c1, const CRGBA &c2, const CRGBA &c3,

@@ -139,6 +139,15 @@ or on a map with no path data) it draws a direct line instead, so the marker
 always has a direction. Debug menu page `Map`: toggle the route, drop it, set a
 marker at the player.
 
+The route colour is a setting, `0xRRGGBB`; the line keeps its own alpha, so a
+value from the file cannot make it disappear. The default is the pink the map
+page shows, and the direct line keeps the orange it has always had:
+
+    # revc.toml
+    [Radar]
+    RouteColour = 0xFF69B4
+    DirectRouteColour = 0xFFBE5A
+
 ## Mods
 
 A mod is a folder under `mods/`. It either mirrors the game directory or uses
@@ -390,6 +399,10 @@ The game rewrites it, so hand-written comments are lost.
 
     [Physics]
     Hz = 120
+
+    [Radar]
+    RouteColour = 0xFF69B4
+    DirectRouteColour = 0xFFBE5A
 
     [Budgets]
     TotalMB = 4096
