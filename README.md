@@ -114,8 +114,20 @@ the animation poses of the peds around the player (the two skeletons' matrices
 are blended before drawing, so a walk cycle does not step at 30 Hz):
 
     # revc.toml
-    [Graphics]
-    AnimationInterp = 1     # 0 draws the last tick's pose as it is
+    [Interp]
+    Bones = 1       # bone-pose blending; 0 draws the last tick's pose as it is
+    Cull = 0.0      # metres from the camera; 0 interpolates everything
+
+Rotations are blended with a quaternion slerp, not by lerping the basis vectors:
+the rotation of a tick is divided evenly over the frames that draw it, so a
+constant turn has a constant angular step instead of the wobble of a lerp.
+`Cull` limits the blending to what is near the camera (the entity matrices and
+the bone poses both honour it); the player's own body and the car he is in are
+always blended, and they always hold one of the 48 pose slots whatever the crowd
+around him does. Both rows are on the Graphics page.
+
+`Bones` used to be `[Graphics] AnimationInterp`; a file that still has the old
+key keeps its value, and the next save writes it as `[Interp] Bones`.
 
 `[Display] FarClipScale` scales the far clip and fog start for the bigger map
 (1.0 to 8.0, default 4.0), from the settings file or the Display page's slider.
@@ -413,6 +425,16 @@ The generated far scenery has a bridge command of its own: `lod` reports the
 chain's tiles, draw calls, atlas memory and its worst build and frame times,
 `lod reset` restarts that window, and `lod mode generated|original` is the live
 switch the Lod page does.
+
+`interp` reports the render interpolation as it ran on the last frame (whether
+the bone-pose blending is on, the cull distance, and the entities, pose slots and
+bones it blended). `interp steps [n]` samples one tick of the player's car `n`
+times and logs the angular step of each sample next to what the lerp-then-
+normalise the slerp replaced would have done with the same pair of ticks;
+`interp cam steps [n]` does the same for the camera pair. The game itself
+smooths its camera, its peds and its cars, so a tick of ordinary play turns an
+entity by a few degrees; the command is for measuring the blend on whatever pair
+the running game has recorded.
 
 A heading is degrees, `0` = `+Y` (north), clockwise, for the camera, a walk and
 a spawn alike. `veh spawn` leaves exactly one controlled vehicle: the player is

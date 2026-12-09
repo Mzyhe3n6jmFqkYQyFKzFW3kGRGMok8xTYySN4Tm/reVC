@@ -648,6 +648,7 @@ void CMenuManager::Initialise(void) {
   DoRWStuffStartOfFrame(0, 0, 0, 0, 0, 0, 255);
   DoRWStuffEndOfFrame();
   LodMenuTextInit();
+  InterpMenuTextInit();
   m_AllowNavigation = false;
   m_firstStartCounter = -50; // to start from black
   m_nMenuFadeAlpha = 0;

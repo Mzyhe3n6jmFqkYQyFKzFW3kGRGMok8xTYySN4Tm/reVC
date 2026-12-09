@@ -28,6 +28,7 @@
 #include "Heli.h"
 #include "Hud.h"
 #include "IniFile.h"
+#include "interp.h"
 #include "LodGen.h"
 #include "MBlur.h"
 #include "MemoryHeap.h"
@@ -782,6 +783,15 @@ bool LoadINISettings() {
   // begins with; LodGen::Started only tells a first start from a reload.
   LodGen::ActiveMode = LodGen::ModeIndex;
 
+  // The render interpolation. Bones used to be [Graphics] AnimationInterp, and
+  // a file that only has that key keeps the setting it had. A Cull that is not
+  // a positive number is "interpolate everything", the same as 0.
+  if (!ReadIniIfExists("Interp", "Bones", &Interp::Bones))
+    ReadIniIfExists("Graphics", "AnimationInterp", &Interp::Bones);
+  ReadIniIfExists("Interp", "Cull", &Interp::Cull);
+  if (!(Interp::Cull > 0.0f))
+    Interp::Cull = 0.0f;
+
 #ifdef PROPER_SCALING
   ReadIniIfExists("Draw", "ProperScaling", &CDraw::ms_bProperScaling);
 #endif
@@ -937,6 +947,14 @@ void SaveINISettings() {
   StoreIni("Lod", "BuildMs", LodGen::BuildMs);
   StoreIni("Lod", "Occlusion", (int32)LodGen::Occlusion);
   StoreIni("Lod", "GeomMB", LodGen::GeomMB);
+  StoreIni("Interp", "Bones", (int32)Interp::Bones);
+  StoreIni("Interp", "Cull", Interp::Cull);
+  // The bone blending moved to [Interp] Bones. Leaving the old key behind would
+  // write one setting twice, and a stale value there would be read again by an
+  // older build.
+  if (toml::node *graphics = cfg.get("Graphics");
+      graphics != nil && graphics->is_table())
+    graphics->as_table()->erase("AnimationInterp");
   {
     char modeName[16];
     strcpy(modeName, LodGen::ModeIndex == LOD_MODE_ORIGINAL ? "original"

@@ -18,6 +18,7 @@
 #include "Frontend.h"
 #include "GenericGameStorage.h"
 #include "IniFile.h"
+#include "interp.h"
 #include "LodGen.h"
 #include "MBlur.h"
 #include "Timecycle.h"
@@ -237,6 +238,20 @@ void LodModeChange(int8 before, int8 after) { LodGen::SwitchMode(after); }
 
 const char *lodModeNames[] = {"FED_LDG", "FED_LDO"};
 
+// The render interpolation is read every frame, so a change is live. The log
+// line is what a run reads back to see that the row did something.
+void InterpBonesChange(int8 before, int8 after) {
+  debug("interp: bone pose blending %s\n", after ? "on" : "off");
+}
+
+void InterpCullChange(float before, float after) {
+  if (after > 0.0f)
+    debug("interp: only entities within %.0f m of the camera are blended\n",
+          after);
+  else
+    debug("interp: every entity is blended\n");
+}
+
 // LOD (on/off), the mode, the far clip scale, and the three band distances.
 // The detail of each level is per level of the chain and lives in the settings
 // file ([Lod] Detail1..Detail4), because the page has no room for four more
@@ -260,6 +275,19 @@ const char *lodModeNames[] = {"FED_LDG", "FED_LDO"};
       0, 0, MENUALIGN_LEFT, MENUACTION_CFO_SLIDER, "FED_LDC",                  \
       {new CCFOSlider(&LodGen::CoarseDistance, "Lod", "CoarseDistance",        \
                       300.0f, 5000.0f, LodCoarseDistanceChange)},               \
+      0, 0, MENUALIGN_LEFT,
+
+// The interpolation rows, on the Graphics page: the bone-pose blending on the
+// peds, and how far from the camera an entity is still blended ([Interp] in the
+// settings file, 0 = everything). The Display page is exactly full, and this is
+// where the rest of what a frame is built from is set.
+#define INTERP_SETTINGS_ROWS                                                   \
+  MENUACTION_CFO_SELECT, "FED_IPB",                                            \
+      {new CCFOSelect((int8 *)&Interp::Bones, "Interp", "Bones", off_on, 2,    \
+                      false, InterpBonesChange)},                              \
+      0, 0, MENUALIGN_LEFT, MENUACTION_CFO_SLIDER, "FED_IPC",                  \
+      {new CCFOSlider(&Interp::Cull, "Interp", "Cull", 0.0f, 400.0f,           \
+                      InterpCullChange)},                                      \
       0, 0, MENUALIGN_LEFT,
 
 #ifndef MULTISAMPLING
@@ -511,6 +539,13 @@ void LodMenuTextInit(void) {
       entry.m_CFOSelect->displayedValue = entry.m_CFOSelect->lastSavedValue =
           LodGen::ModeIndex;
   }
+}
+
+// The two interpolation rows on the Graphics page. They are the same kind of
+// custom key: the game's text table has no words for them.
+void InterpMenuTextInit(void) {
+  PageText("FED_IPB", "BONE INTERPOLATION");
+  PageText("FED_IPC", "INTERPOLATION CULL");
 }
 
 // The right side of a page row: the direction the page has in front of it.
@@ -2785,6 +2820,9 @@ CMenuScreenCustom aScreens[] = {
         0,
         MENUALIGN_LEFT,
 #endif
+                // the render interpolation of the frame: peds' bones, and how
+                // far away an entity is still blended
+                INTERP_SETTINGS_ROWS
                 // re3.cpp inserts here pipeline selectors if neo/neo.txd exists
                 // and EXTENDED_PIPELINES defined
                     MENUACTION_CFO_DYNAMIC,

@@ -613,6 +613,9 @@ void ModsMenuRefresh(void);
 // Adds the LOD row labels to the custom keys: the game's text table has none.
 void LodMenuTextInit(void);
 
+// The same for the two render interpolation rows on the Graphics page.
+void InterpMenuTextInit(void);
+
 // The same for the New Game page, whose Save Game row is only there when the
 // setting offers it.
 void NewGameMenuRefresh(void);

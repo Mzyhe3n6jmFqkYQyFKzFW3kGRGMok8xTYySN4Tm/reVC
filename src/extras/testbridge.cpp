@@ -41,6 +41,7 @@
 #include "Camera.h"
 #include "Draw.h"
 #include "AnimBlendAssociation.h"
+#include "interp.h"
 #include "LodGen.h"
 
 #include "testbridge.h"
@@ -394,6 +395,18 @@ WriteState(void)
 		        RADTODEG(Atan2(fwd.x, fwd.y)),
 		        RADTODEG(Asin(Clamp(fwd.z, -1.0f, 1.0f))));
 	}
+	// The render interpolation, as it ran on the last frame: the counts say that
+	// the blending is on, and 0/0 means it is not (or that nothing qualified).
+	{
+		int entities, slots, slotsMax, bones;
+		InterpDebugCounts(&entities, &slots, &slotsMax, &bones);
+		fprintf(f, "  \"interp\": {\"bones\": %s, \"cull\": %.1f, "
+		           "\"blendedEntities\": %d, \"boneSlots\": %d, \"boneSlotCapacity\": %d, "
+		           "\"blendedBones\": %d},\n",
+		        Interp::Bones ? "true" : "false", Interp::Cull, entities, slots,
+		        slotsMax, bones);
+	}
+
 	{
 		CVehicle *v = TargetVehicle();
 		if(v == nil){
@@ -1637,6 +1650,250 @@ PlayerInvuln(bool on)
 	debug("testbridge: player invuln %s\n", on ? "on" : "off");
 }
 
+static float
+AngleBetween(const CVector &a, const CVector &b)
+{
+	float d = DotProduct(a, b);
+	if (d > 1.0f)
+		d = 1.0f;
+	if (d < -1.0f)
+		d = -1.0f;
+	return RADTODEG(Acos(d));
+}
+
+// The rotation between two orientations, from the trace of the rotation that
+// takes one to the other: the sum of the three dot products. This measures the
+// rotation itself, so the angle does not depend on which vector is looked at -
+// a vector that is not perpendicular to the rotation axis sweeps a cone, and
+// its own angular step is not constant even under a perfect slerp.
+static float
+BasisAngle(const CVector &r1, const CVector &f1, const CVector &u1,
+           const CVector &r2, const CVector &f2, const CVector &u2)
+{
+	float c = (DotProduct(r1, r2) + DotProduct(f1, f2) + DotProduct(u1, u2) -
+	           1.0f) * 0.5f;
+	if (c > 1.0f)
+		c = 1.0f;
+	if (c < -1.0f)
+		c = -1.0f;
+	return RADTODEG(Acos(c));
+}
+
+// The blend that was here before the slerp: lerp the basis vectors, normalise
+// them and rebuild the third one, each in its caller's handedness. Kept as the
+// reference the slerp is measured against on the same pair of ticks, so the two
+// can be compared without a second build.
+static void
+LerpBasis(const CMatrix &prev, const CMatrix &cur, float t, bool camera,
+          CVector &r, CVector &f, CVector &u)
+{
+	f = prev.GetForward() + (cur.GetForward() - prev.GetForward()) * t;
+	if (f.MagnitudeSqr() < 1.0e-12f)
+		f = cur.GetForward(); // where the old code gave up instead
+	f.Normalise();
+
+	if (camera) {
+		u = prev.GetUp() + (cur.GetUp() - prev.GetUp()) * t;
+		if (u.MagnitudeSqr() < 1.0e-12f)
+			u = cur.GetUp();
+		u.Normalise();
+		// the camera stores its left vector: that is the handedness it had
+		r = CrossProduct(u, f);
+		r.Normalise();
+		u = CrossProduct(f, r);
+	} else {
+		r = prev.GetRight() + (cur.GetRight() - prev.GetRight()) * t;
+		if (r.MagnitudeSqr() < 1.0e-12f)
+			r = cur.GetRight();
+		r.Normalise();
+		u = CrossProduct(r, f);
+		u.Normalise();
+		r = CrossProduct(f, u);
+		r.Normalise();
+	}
+}
+
+static void
+PrintSteps(const char *what, const float *steps, int count)
+{
+	static char line[1024];
+	int len = snprintf(line, sizeof(line), "testbridge:   %-10s rot step deg:", what);
+	for (int i = 0; i < count && len > 0 && len + 16 < (int)sizeof(line); i++)
+		len += snprintf(line + len, sizeof(line) - len, "%s%.4f",
+		                i ? ", " : " ", steps[i]);
+	debug("%s\n", line);
+}
+
+static void
+PrintStepStats(const char *what, const float *steps, int count)
+{
+	float min = 1.0e9f, max = 0.0f, total = 0.0f;
+	for (int i = 0; i < count; i++) {
+		total += steps[i];
+		if (steps[i] < min)
+			min = steps[i];
+		if (steps[i] > max)
+			max = steps[i];
+	}
+	debug("testbridge:   %-10s min %.4f max %.4f max/min %.4f total %.3f\n",
+	      what, min, max, min > 0.0f ? max / min : 0.0f, total);
+}
+
+// Samples one tick pair `steps` times with both blends and logs the angular
+// step of each. A rotation that is travelled at a constant rate gives equal
+// steps; the lerp gives small steps at the ends of the arc and big ones in the
+// middle, which is the wobble the slerp is there to remove. The forward vector
+// is logged as well, because that is what a frame shows.
+// `entity` nil means the camera pair.
+static void
+InterpSamplePair(const char *what, const CEntity *entity, int steps)
+{
+	CMatrix prev, cur;
+	bool camera = entity == nil;
+	if (!camera) {
+		if (!InterpGetTickPair(entity, prev, cur)) {
+			debug("testbridge: interp steps: the entity has no pair of ticks yet\n");
+			return;
+		}
+	} else if (!InterpGetCameraPair(prev, cur)) {
+		debug("testbridge: interp steps: the camera has no pair of ticks yet\n");
+		return;
+	}
+
+	float span = AngleBetween(prev.GetForward(), cur.GetForward());
+	debug("testbridge: interp steps %s, %d sub-steps, the tick turns %.3f deg\n",
+	      what, steps, span);
+	if (span < 0.05f) {
+		debug("testbridge: interp steps: the pair turns too little to measure; "
+		      "drive the car around a corner\n");
+		return;
+	}
+
+	static float slerpRot[64], slerpFwd[64], lerpRot[64], lerpFwd[64];
+	int count = 0;
+	CVector pSlerpR, pSlerpF, pSlerpU, pLerpR, pLerpF, pLerpU;
+	bool have = false;
+
+	for (int i = 0; i <= steps; i++) {
+		float t = (float)i / (float)steps;
+		CVector r, f, u, lr, lf, lu;
+
+		bool ok = camera ? InterpSampleCameraBasis(t, r, f, u)
+		                 : InterpSampleBasis(entity, t, r, f, u);
+		if (!ok)
+			return;
+		LerpBasis(prev, cur, t, camera, lr, lf, lu);
+
+		// the camera's first vector is the left one: mirror both bases so the
+		// trace below is the rotation and not a reflection
+		CVector mr = camera ? -r : r;
+		CVector mlr = camera ? -lr : lr;
+
+		if (have && count < (int)ARRAY_SIZE(slerpRot)) {
+			slerpRot[count] = BasisAngle(pSlerpR, pSlerpF, pSlerpU, mr, f, u);
+			slerpFwd[count] = AngleBetween(pSlerpF, f);
+			lerpRot[count] = BasisAngle(pLerpR, pLerpF, pLerpU, mlr, lf, lu);
+			lerpFwd[count] = AngleBetween(pLerpF, lf);
+			count++;
+		}
+		pSlerpR = mr, pSlerpF = f, pSlerpU = u;
+		pLerpR = mlr, pLerpF = lf, pLerpU = lu;
+		have = true;
+	}
+
+	PrintSteps("slerp", slerpRot, count);
+	PrintSteps("lerp", lerpRot, count);
+	PrintStepStats("slerp", slerpRot, count);
+	PrintStepStats("lerp", lerpRot, count);
+	PrintStepStats("slerp fwd", slerpFwd, count);
+	PrintStepStats("lerp fwd", lerpFwd, count);
+}
+
+// interp | interp steps [n] | interp cam steps [n]
+static void
+InterpCommand(const char *arg)
+{
+	while (*arg == ' ')
+		arg++;
+
+	int entities, slots, slotsMax, bones;
+	InterpDebugCounts(&entities, &slots, &slotsMax, &bones);
+	InterpPlayerSlots player;
+	InterpDebugPlayerSlots(&player);
+	debug("testbridge: interp bones %d cull %.0f m | blended %d entity "
+	      "matrices, %d/%d pose slots, %d bones\n",
+	      (int)Interp::Bones, Interp::Cull, entities, slots, slotsMax, bones);
+	debug("testbridge:   player ped in slot %d, %d poses reached the pool "
+	      "before it in list order; car in slot %d, %d before it\n",
+	      player.pedSlot, player.pedOrder, player.vehicleSlot,
+	      player.vehicleOrder);
+
+	if (*arg == '\0')
+		return;
+
+	// the two settings the menu rows write, live and not saved
+	if (strncmp(arg, "cull", 4) == 0) {
+		arg += 4;
+		while (*arg == ' ')
+			arg++;
+		Interp::Cull = (float)atof(arg);
+		if (!(Interp::Cull > 0.0f))
+			Interp::Cull = 0.0f;
+		debug("testbridge: interp cull %.1f m%s\n", Interp::Cull,
+		      Interp::Cull > 0.0f ? "" : " (everything is blended)");
+		return;
+	}
+	if (strncmp(arg, "bones", 5) == 0) {
+		arg += 5;
+		while (*arg == ' ')
+			arg++;
+		Interp::Bones = strcmp(arg, "off") == 0 ? 0 : 1;
+		debug("testbridge: interp bones %d\n", (int)Interp::Bones);
+		return;
+	}
+
+	bool camera = false;
+	if (strncmp(arg, "cam ", 4) == 0 || strcmp(arg, "cam") == 0) {
+		camera = true;
+		arg += 3;
+		while (*arg == ' ')
+			arg++;
+	}
+	if (strncmp(arg, "steps", 5) != 0) {
+		debug("testbridge: interp [cull <m>] [bones on|off] [steps [n]] | "
+		      "interp cam steps [n]\n");
+		return;
+	}
+	arg += 5;
+
+	int steps = 16;
+	if (*arg != '\0')
+		steps = atoi(arg);
+	if (steps < 2)
+		steps = 2;
+	if (steps > 64)
+		steps = 64;
+
+	if (camera) {
+		InterpSamplePair("camera", nil, steps);
+		return;
+	}
+
+	// A ped's entity matrix only moves in the position, its rotation comes from
+	// the bones, so the entity measurement is the car's.
+	CVehicle *veh = FindPlayerVehicle();
+	if (veh == nil)
+		veh = TargetVehicle();
+	if (veh == nil) {
+		debug("testbridge: interp steps: no car; spawn one with veh spawn and "
+		      "drive it (a ped's turn is blended in its bones), or use interp "
+		      "cam steps\n");
+		return;
+	}
+	CBaseModelInfo *mi = CModelInfo::GetModelInfo(veh->GetModelIndex());
+	InterpSamplePair(mi ? mi->GetModelName() : "vehicle", veh, steps);
+}
+
 // ped walk <heading> | ped stop
 static void
 PedCommand(const char *arg)
@@ -1930,6 +2187,8 @@ RunCommand(char *line)
 		PrintPool("Dummy", CPools::GetDummyPool());
 		PrintPool("AudioScript", CPools::GetAudioScriptObjectPool());
 		PrintPool("ColModel", CPools::GetColModelPool());
+	}else if(strncmp(line, "interp", 6) == 0){
+		InterpCommand(line + 6);
 	}else if(strncmp(line, "wheel ", 6) == 0){
 		// put notches into the counter the mouse wheel fills, so both radio
 		// directions can be driven from a test without a wheel
@@ -1952,7 +2211,7 @@ RunCommand(char *line)
 		s_vehicleTrace = strcmp(line + 9, "on") == 0;
 		debug("testbridge: vehicle trace %s\n", s_vehicleTrace ? "on" : "off");
 	}else if(strcmp(line, "help") == 0){
-		debug("testbridge: state | shot | start | freemode | campaign | story <name> | save <slot> | load [story] <slot> | saves | give <weapon> [ammo] | health <n> | armour <n> | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | veh spawn <model> [x y z heading] | veh enter|exit|delete | veh autopilot x y [speed]|off | veh repair|stop|info | veh speed <m/s> | veh drive <throttle> <steer> [brake] | veh handbrake|invuln on|off | cam pos x y z | cam look x y z | cam angle yaw [pitch] | cam rotate dyaw [dpitch] | cam orbit yaw pitch [dist] | cam freecam on|off | cam fov <deg> | cam off | player invuln on|off | ped walk <heading> | ped stop | time <h> <m> | weather <n> | wanted <n> | hold forward|left|right on|off | wheel up|down [n] | pools | lod [reset] / lod mode generated or original | models | lua <file> | lua run <chunk> | scripts | scripts reload | opcodes | threads | console | console run <line> | report | menu [open|close|select n|page n|key k] | vehtrace on|off | quit\n");
+		debug("testbridge: state | shot | start | freemode | campaign | story <name> | save <slot> | load [story] <slot> | saves | give <weapon> [ammo] | health <n> | armour <n> | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | veh spawn <model> [x y z heading] | veh enter|exit|delete | veh autopilot x y [speed]|off | veh repair|stop|info | veh speed <m/s> | veh drive <throttle> <steer> [brake] | veh handbrake|invuln on|off | cam pos x y z | cam look x y z | cam angle yaw [pitch] | cam rotate dyaw [dpitch] | cam orbit yaw pitch [dist] | cam freecam on|off | cam fov <deg> | cam off | player invuln on|off | ped walk <heading> | ped stop | time <h> <m> | weather <n> | wanted <n> | hold forward|left|right on|off | wheel up|down [n] | pools | interp [cull m] [bones on|off] [steps [n]] | interp cam steps [n] | lod [reset] / lod mode generated or original | models | lua <file> | lua run <chunk> | scripts | scripts reload | opcodes | threads | console | console run <line> | report | menu [open|close|select n|page n|key k] | vehtrace on|off | quit\n");
 	}else{
 		debug("testbridge: unknown command\n");
 	}
