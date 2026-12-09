@@ -1,8 +1,6 @@
-#ifdef _WIN32
-#include <windows.h>
-#endif
-
 #include "common.h"
+#include "crossplatform.h"
+#include "ModWatch.h"
 #include "ModLoader.h"
 #include "Streaming.h"
 #include "CdStream.h"
@@ -108,9 +106,6 @@ static std::vector<std::string> s_profileNames;
 
 // Watching the folder: a thread reports that something changed, the game picks
 // it up between frames and reloads once the changes have stopped arriving.
-static HANDLE s_watchThread;
-static volatile LONG s_watchDirty;
-static volatile LONG s_watchLastChange;
 static bool s_watchEnabled = true;
 static std::vector<std::string> s_onlyMods;
 static std::map<std::string, int32> s_commandPriority;
@@ -134,7 +129,16 @@ static void NormalizePath(std::string &path) {
 }
 
 static bool FileExists(const std::string &path) {
-  return GetFileAttributesA(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+  return CPFileExists(path.c_str());
+}
+
+// The C library, a std::ifstream and toml++ all take a real filesystem path,
+// while the paths here keep the backslashes the game's own data files use. This
+// is where such a path is translated, at the point it leaves the game.
+static std::string HostPath(const std::string &path) {
+  char host[FILEMGR_PATH_SIZE];
+  CPHostPath(path.c_str(), host, sizeof(host));
+  return host;
 }
 
 // Index of the mod with this name, or -1.
@@ -197,24 +201,20 @@ static bool IsIgnored(const std::string &key) {
 
 static void ScanDirectory(ModInfo &mod, const std::string &relative,
                           int depth) {
-  WIN32_FIND_DATAA found;
-  std::string pattern =
-      mod.path + "\\" + (relative.empty() ? "*.*" : relative + "\\*.*");
-  HANDLE h = FindFirstFileA(pattern.c_str(), &found);
-  if (h == INVALID_HANDLE_VALUE)
-    return;
+  std::string dir = relative.empty() ? mod.path : mod.path + "\\" + relative;
 
-  do {
-    if (strcmp(found.cFileName, ".") == 0 || strcmp(found.cFileName, "..") == 0)
-      continue;
-    // dot files are the archive tool's index and friends, never game data
-    if (found.cFileName[0] == '.')
+  for (CPDirectoryIterator files(dir.c_str()); files.Next();) {
+    const CPFileInfo &found = files.Entry();
+
+    // dot files are the archive tool's index and friends, never game data;
+    // "." and ".." are not listed at all by the portable iterator
+    if (found.name[0] == '.')
       continue;
 
     std::string child =
-        relative.empty() ? found.cFileName : relative + "\\" + found.cFileName;
+        relative.empty() ? std::string(found.name) : relative + "\\" + found.name;
 
-    if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+    if (found.directory) {
       if (depth < MAX_SCAN_DEPTH)
         ScanDirectory(mod, child, depth + 1);
       continue;
@@ -263,9 +263,7 @@ static void ScanDirectory(ModInfo &mod, const std::string &relative,
           (mod.images.push_back(image));
       }
     }
-  } while (FindNextFileA(h, &found));
-
-  FindClose(h);
+  }
 }
 
 // Drops everything that came from the folder so a rescan starts clean.
@@ -288,29 +286,23 @@ static void ScanMods(void) {
     return;
   }
 
-  WIN32_FIND_DATAA found;
-  std::string pattern = Rooted(MODS_DIR "\\*");
-  HANDLE h = FindFirstFileA(pattern.c_str(), &found);
-  if (h == INVALID_HANDLE_VALUE)
-    return;
-
-  do {
-    if (!(found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
-      continue;
-    if (strcmp(found.cFileName, ".") == 0 || strcmp(found.cFileName, "..") == 0)
+  std::string dir = Rooted(MODS_DIR);
+  for (CPDirectoryIterator mods(dir.c_str()); mods.Next();) {
+    const CPFileInfo &found = mods.Entry();
+    if (!found.directory)
       continue;
 
     // -mod only loads the named mods
     if (!s_onlyMods.empty()) {
       bool wanted = false;
       for (size_t i = 0; i < s_onlyMods.size(); i++)
-        if (s_onlyMods[i] == found.cFileName)
+        if (s_onlyMods[i] == found.name)
           wanted = true;
       if (!wanted)
         continue;
     }
 
-    int32 existing = FindMod(found.cFileName);
+    int32 existing = FindMod(found.name);
     if (existing >= 0) {
       // a reload: keep the settings, drop what the folder told us
       s_mods[existing].images.clear();
@@ -318,12 +310,12 @@ static void ScanMods(void) {
     }
 
     if (s_numMods >= CModLoader::MAX_MODS) {
-      debug("mods: too many mods, %s ignored\n", found.cFileName);
+      debug("mods: too many mods, %s ignored\n", found.name);
       continue;
     }
 
     ModInfo &mod = s_mods[s_numMods++];
-    mod.name = found.cFileName;
+    mod.name = found.name;
     mod.dir = std::string(MODS_DIR) + "\\" + mod.name;
     mod.path = s_root + "\\" + mod.dir;
     mod.priority = mod.basePriority = CModLoader::DEFAULT_PRIORITY;
@@ -333,9 +325,7 @@ static void ScanMods(void) {
         s_commandPriority.find(mod.name);
     if (cmd != s_commandPriority.end())
       mod.priority = mod.basePriority = cmd->second;
-  } while (FindNextFileA(h, &found));
-
-  FindClose(h);
+  }
 
   // folder name order, so the later folder wins at equal priority
   std::sort(s_mods, s_mods + s_numMods,
@@ -350,36 +340,28 @@ static void CollectTextFiles(const std::string &dir,
                              bool inText = false) {
   size_t slash = dir.find_last_of("\\/");
   std::string base = slash == std::string::npos ? dir : dir.substr(slash + 1);
-  inText = inText || _stricmp(base.c_str(), "text") == 0;
+  inText = inText || cpstricmp(base.c_str(), "text") == 0;
 
-  WIN32_FIND_DATAA found;
-  HANDLE h = FindFirstFileA((dir + "\\*.*").c_str(), &found);
-  if (h == INVALID_HANDLE_VALUE)
-    return;
-
-  do {
-    if (strcmp(found.cFileName, ".") == 0 || strcmp(found.cFileName, "..") == 0)
-      continue;
-    if (found.cFileName[0] == '.')
+  for (CPDirectoryIterator files(dir.c_str()); files.Next();) {
+    const CPFileInfo &found = files.Entry();
+    if (found.name[0] == '.')
       continue;
 
-    std::string path = dir + "\\" + found.cFileName;
-    if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+    std::string path = dir + "\\" + found.name;
+    if (found.directory) {
       if (depth < MAX_SCAN_DEPTH)
         CollectTextFiles(path, out, depth + 1, inText);
       continue;
     }
 
-    const char *dot = strrchr(found.cFileName, '.');
+    const char *dot = strrchr(found.name, '.');
     if (dot == nil)
       continue;
-    if (_stricmp(dot, ".fxt") == 0)
+    if (cpstricmp(dot, ".fxt") == 0)
       out.push_back(path);
-    else if (_stricmp(dot, ".json") == 0 && inText)
+    else if (cpstricmp(dot, ".json") == 0 && inText)
       out.push_back(path);
-  } while (FindNextFileA(h, &found));
-
-  FindClose(h);
+  }
 }
 
 // The map is built once from these files, so a change after that only shows up
@@ -419,11 +401,11 @@ static uint32 MapDataHash(void) {
       hash *= 16777619u;
     }
 
-    WIN32_FILE_ATTRIBUTE_DATA file;
-    if (GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &file)) {
-      hash ^= file.nFileSizeLow;
+    CPFileInfo file;
+    if (CPGetFileInfo(path.c_str(), &file)) {
+      hash ^= (uint32)file.size;
       hash *= 16777619u;
-      hash ^= file.ftLastWriteTime.dwLowDateTime;
+      hash ^= (uint32)file.stamp;
       hash *= 16777619u;
     }
   }
@@ -448,7 +430,7 @@ static void LoadOverrideFile(const ModInfo &mod) {
 
   toml::table config;
   try {
-    config = toml::parse_file(path);
+    config = toml::parse_file(HostPath(path));
   } catch (const toml::parse_error &) {
     debug("mods: %s: override.toml does not parse\n", mod.name.c_str());
     return;
@@ -525,29 +507,24 @@ static void BuildModData(void) {
     // a .txt in the mod root is its readme; the plugin reads data lines out
     // of it, and so does this engine (see GetReadmeLines)
     {
-      WIN32_FIND_DATAA readme;
-      std::string pattern = mod.path + "\\*.txt";
       std::string found[64];
       int count = 0;
-      HANDLE h = FindFirstFileA(pattern.c_str(), &readme);
 
-      if (h != INVALID_HANDLE_VALUE) {
-        do {
-          std::string name = readme.cFileName;
-          std::string lower = name;
-          for (size_t c = 0; c < lower.size(); c++)
-            lower[c] = (char)tolower((unsigned char)lower[c]);
+      for (CPDirectoryIterator files(mod.path.c_str(), "*.txt"); files.Next();) {
+        const CPFileInfo &readme = files.Entry();
+        std::string name = readme.name;
+        std::string lower = name;
+        for (size_t c = 0; c < lower.size(); c++)
+          lower[c] = (char)tolower((unsigned char)lower[c]);
 
-          if (readme.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
-            continue;
-          // this one is a level file, not a readme
-          if (lower == "gta_vc.dat.txt")
-            continue;
+        if (readme.directory)
+          continue;
+        // this one is a level file, not a readme
+        if (lower == "gta_vc.dat.txt")
+          continue;
 
-          if (count < 64)
-            found[count++] = name;
-        } while (FindNextFileA(h, &readme));
-        FindClose(h);
+        if (count < 64)
+          found[count++] = name;
       }
 
       std::sort(found, found + count);
@@ -582,22 +559,18 @@ static void BuildModData(void) {
   {
     s_musicFiles.clear();
     for (size_t n = 0; n < order.size(); n++) {
-      WIN32_FIND_DATAA found;
       std::string dir = s_mods[order[n]].path + "\\mp3";
-      HANDLE h = FindFirstFileA((dir + "\\*").c_str(), &found);
-      if (h == INVALID_HANDLE_VALUE)
-        continue;
-      do {
-        if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+      for (CPDirectoryIterator files(dir.c_str()); files.Next();) {
+        const CPFileInfo &found = files.Entry();
+        if (found.directory)
           continue;
-        const char *dot = strrchr(found.cFileName, '.');
-        if (dot == nil || _stricmp(dot, ".mp3") != 0)
+        const char *dot = strrchr(found.name, '.');
+        if (dot == nil || cpstricmp(dot, ".mp3") != 0)
           continue;
-        s_musicFiles.push_back(dir + "\\" + found.cFileName);
+        s_musicFiles.push_back(dir + "\\" + found.name);
         debug("mods: %s adds the song %s\n", s_mods[order[n]].name.c_str(),
-              found.cFileName);
-      } while (FindNextFileA(h, &found));
-      FindClose(h);
+              found.name);
+      }
     }
   }
 
@@ -669,7 +642,7 @@ void CModLoader::LoadConfig(void) {
   toml::table config;
   bool parsed = true;
   try {
-    config = toml::parse_file(ConfigPath());
+    config = toml::parse_file(HostPath(ConfigPath()));
   } catch (const toml::parse_error &) {
     parsed = false; // no config yet, every mod keeps its default
   }
@@ -937,7 +910,7 @@ void CModLoader::SaveConfig(void) {
   // anything else a person put in there survive a save
   toml::table config;
   try {
-    config = toml::parse_file(ConfigPath());
+    config = toml::parse_file(HostPath(ConfigPath()));
   } catch (const toml::parse_error &) {
   }
 
@@ -979,7 +952,7 @@ void CModLoader::SaveConfig(void) {
   // watcher is concerned, and a reload that rewrites the config would reload
   // itself forever. Only write when something actually differs.
   {
-    std::ifstream current(ConfigPath());
+    std::ifstream current(HostPath(ConfigPath()));
     if (current) {
       std::string existing((std::istreambuf_iterator<char>(current)),
                            std::istreambuf_iterator<char>());
@@ -988,7 +961,7 @@ void CModLoader::SaveConfig(void) {
     }
   }
 
-  std::ofstream file(ConfigPath());
+  std::ofstream file(HostPath(ConfigPath()));
   if (file)
     file << text.str();
 }
@@ -997,7 +970,7 @@ void CModLoader::SaveConfig(void) {
 // original Mod Loader takes the same arguments). Parsed from the raw command
 // line because this runs before the game has looked at argv.
 static void ParseCommandLine(void) {
-  const char *line = GetCommandLineA();
+  const char *line = CPCommandLine();
   if (line == nil)
     return;
 
@@ -1045,46 +1018,15 @@ static void ParseCommandLine(void) {
           s_noMods ? "" : " list given");
 }
 
-// Reports changes under mods/ to the main thread. ReadDirectoryChangesW blocks
-// until something happens, which is fine on its own thread.
-static DWORD WINAPI ModsWatchThread(LPVOID) {
-  std::string path = Rooted(MODS_DIR);
-  HANDLE dir =
-      CreateFileA(path.c_str(), FILE_LIST_DIRECTORY,
-                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nil,
-                  OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nil);
-  if (dir == INVALID_HANDLE_VALUE) {
-    debug("mods: cannot watch %s\n", path.c_str());
-    return 0;
-  }
-
-  char buffer[4096];
-  DWORD returned;
-  while (ReadDirectoryChangesW(
-      dir, buffer, sizeof(buffer), TRUE,
-      FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME |
-          FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE,
-      &returned, nil, nil)) {
-    InterlockedExchange(&s_watchLastChange, (LONG)GetTickCount());
-    InterlockedExchange(&s_watchDirty, 1);
-  }
-
-  CloseHandle(dir);
-  return 0;
-}
-
+// A change under mods/ is reported by ModWatch, which is what owns the thread
+// and the platform API behind it. One reload per settle period, so a mod being
+// copied in does not reload the game once per file.
 void CModLoader::PollReload(void) {
-  if (!s_initialised || !s_watchEnabled || s_watchThread == nil)
+  if (!s_initialised || !s_watchEnabled)
     return;
 
-  if (InterlockedCompareExchange(&s_watchDirty, 0, 1) == 0)
+  if (!ModWatchTakeChange(3000))
     return;
-
-  // wait for the writes to stop: a mod being copied in is not a reload yet
-  if (GetTickCount() - (DWORD)s_watchLastChange < 3000) {
-    InterlockedExchange(&s_watchDirty, 1);
-    return;
-  }
 
   debug("mods: the folder changed, reloading\n");
   Reload();
@@ -1104,7 +1046,7 @@ void CModLoader::Initialise(void) {
   // the mods folder is created on demand; an installation from the old name is
   // deliberately not taken over, because the two are not the same loader and
   // having both around is more likely to confuse than to help
-  CreateDirectoryA(Rooted(MODS_DIR).c_str(), nil);
+  CPMakeDirectory(Rooted(MODS_DIR).c_str());
 
   ParseCommandLine();
   ScanMods();
@@ -1116,7 +1058,7 @@ void CModLoader::Initialise(void) {
     SaveConfig();
 
   if (s_watchEnabled)
-    s_watchThread = CreateThread(nil, 0, ModsWatchThread, nil, 0, nil);
+    ModWatchStart(Rooted(MODS_DIR).c_str());
 
   debug("mods: %d mods, %d files, %d level files, %d images, %d songs\n",
         s_numMods, (int)s_files.size(), (int)s_levelFiles.size(),
@@ -1126,6 +1068,8 @@ void CModLoader::Initialise(void) {
   ModsMenuRefresh();
 #endif
 }
+
+void CModLoader::Shutdown(void) { ModWatchStop(); }
 
 void CModLoader::Reload(void) {
   if (!s_initialised)
@@ -1411,7 +1355,7 @@ bool CModLoader::Resolve(const char *path, char *out, int outSize) {
     // scripts/system/demo/main.lua. Models do need the fallback: a loose
     // file is often asked for by whichever path the IDE gives it.
     const char *dot = strrchr(key.c_str(), '.');
-    if (dot != nil && _stricmp(dot, ".lua") == 0)
+    if (dot != nil && cpstricmp(dot, ".lua") == 0)
       return false;
 
     // requests can be relative to the current directory, in which case
@@ -1512,7 +1456,7 @@ std::vector<std::string> CModLoader::GetReadmeLines(void) {
   std::vector<std::string> lines;
 
   for (size_t i = 0; i < s_readmes.size(); i++) {
-    FILE *f = fopen(s_readmes[i].c_str(), "r");
+    FILE *f = fopen(HostPath(s_readmes[i]).c_str(), "r");
     if (f == nil)
       continue;
 
@@ -1549,7 +1493,7 @@ const char *CModLoader::GetMusicFile(int index) {
 static void ReadDataLines(const char *path, const char *commentChars,
                           const char *stopLine,
                           std::vector<std::string> &lines) {
-  FILE *file = fopen(path, "r");
+  FILE *file = fopen(HostPath(path).c_str(), "r");
   if (file == nil) {
     debug("mods: cannot read %s\n", path);
     return;
@@ -1565,7 +1509,7 @@ static void ReadDataLines(const char *path, const char *commentChars,
       continue;
     line = line.substr(start);
 
-    if (stopLine != nil && _stricmp(line.c_str(), stopLine) == 0)
+    if (stopLine != nil && cpstricmp(line.c_str(), stopLine) == 0)
       break;
     if (strchr(commentChars, line[0]) != nil)
       continue;
@@ -1669,13 +1613,11 @@ void CModLoader::RegisterLooseFiles(void) {
 uint32 CModLoader::GetLargestLooseFileSectors(void) {
   uint32 biggest = 0;
   for (size_t i = 0; i < s_loosePaths.size(); i++) {
-    WIN32_FILE_ATTRIBUTE_DATA attributes;
-    if (!GetFileAttributesExA(s_loosePaths[i].c_str(), GetFileExInfoStandard,
-                              &attributes))
+    CPFileInfo attributes;
+    if (!CPGetFileInfo(s_loosePaths[i].c_str(), &attributes))
       continue;
-    uint32 sectors =
-        ((uint32)attributes.nFileSizeLow + CDSTREAM_SECTOR_SIZE - 1) /
-        CDSTREAM_SECTOR_SIZE;
+    uint32 sectors = ((uint32)attributes.size + CDSTREAM_SECTOR_SIZE - 1) /
+                     CDSTREAM_SECTOR_SIZE;
     if (sectors > biggest)
       biggest = sectors;
   }

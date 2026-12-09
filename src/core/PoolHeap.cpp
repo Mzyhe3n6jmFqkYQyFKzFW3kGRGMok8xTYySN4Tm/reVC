@@ -151,6 +151,14 @@ size_t PoolBudgetAudioUsed(void) { return 0; }
 
 void PoolBudgetSetTotal(size_t bytes) { (void)bytes; }
 void PoolBudgetAccount(int64 delta) { (void)delta; }
+
+// librw accounts every RenderWare allocation through this one even where the
+// budget below is not in use, and the audio layer calls the second; the
+// non-Windows pools are plain heap allocations, so there is nothing to count.
+extern "C" void PoolBudgetAccountRw(long long delta) { (void)delta; }
+extern "C" void PoolBudgetAccountVideo(long long delta) { (void)delta; }
+extern "C" void PoolBudgetAccountAudio(long long delta) { (void)delta; }
+
 void PoolBudgetSetEvict(void (*fn)(size_t)) { (void)fn; }
 void PoolSuspendAutoTrim(bool suspend) { (void)suspend; }
 

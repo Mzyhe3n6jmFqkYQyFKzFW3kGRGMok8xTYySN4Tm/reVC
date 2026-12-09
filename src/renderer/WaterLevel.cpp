@@ -1,9 +1,5 @@
-#ifdef _WIN32
-#define NOMINMAX
-#include <windows.h>
-#endif
-
 #include "common.h"
+#include "crossplatform.h"
 #include "main.h"
 #include "FileMgr.h"
 #include "FileLoader.h"
@@ -356,13 +352,12 @@ static void ResolveWaterPath(const char *name, char *out, int outSize) {
 }
 
 static bool WaterFileStamp(const char *path, uint64 *stamp) {
-  WIN32_FILE_ATTRIBUTE_DATA attributes;
+  CPFileInfo attributes;
 
-  if (!GetFileAttributesExA(path, GetFileExInfoStandard, &attributes))
+  if (!CPGetFileInfo(path, &attributes))
     return false;
 
-  *stamp = ((uint64)attributes.ftLastWriteTime.dwHighDateTime << 32) |
-           attributes.ftLastWriteTime.dwLowDateTime;
+  *stamp = attributes.stamp;
   return true;
 }
 
@@ -681,7 +676,7 @@ void CWaterLevel::Initialise(void) {
   {
     char path[FILEMGR_PATH_SIZE];
     sprintf(path, "%sdata\\waterfix.toml", CFileMgr::GetRootDirName());
-    if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES) {
+    if (!CPFileExists(path)) {
       FILE *f = fopen(path, "wb");
       if (f != nil) {
         fprintf(f,

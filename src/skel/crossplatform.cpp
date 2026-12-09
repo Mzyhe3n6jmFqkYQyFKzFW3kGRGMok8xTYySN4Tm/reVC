@@ -2,6 +2,8 @@
 #include "crossplatform.h"
 #include "FileMgr.h"
 
+#include <string>
+
 #ifdef __APPLE__
 #include <errno.h>
 #include <pwd.h>
@@ -156,6 +158,415 @@ void FileTimeToSystemTime(time_t* writeTime, SYSTEMTIME* out) {
 	tmToSystemTime(ptm, out);
 }
 #endif
+
+// ---------------------------------------------------------------------------
+// Files and directories, see the declarations in crossplatform.h.
+//
+// Windows keeps the Win32 calls the callers used before, so the same mods are
+// found in the same order and a stamp is the same value it always was. POSIX
+// has nothing equivalent in one call: opendir/readdir give names only, stat
+// gives the rest, and the wildcard has to be matched here.
+// ---------------------------------------------------------------------------
+
+#ifdef _WIN32
+
+// crossplatform.cpp is compiled without windows.h on the GL3 platform (common.h
+// only includes it for the D3D9 one), and this section is the Win32 half.
+#define NOMINMAX
+#include <windows.h>
+
+static time_t
+FileTimeToTime(const FILETIME *fileTime)
+{
+	unsigned long long ticks = ((unsigned long long)fileTime->dwHighDateTime << 32) |
+		fileTime->dwLowDateTime;
+	// 100ns units since 1601, and 11644473600 seconds between then and 1970
+	if(ticks == 0)
+		return 0;
+	return (time_t)(ticks / 10000000ULL - 11644473600ULL);
+}
+
+static const char *
+BaseName(const char *path)
+{
+	const char *slash = strrchr(path, '\\');
+	const char *other = strrchr(path, '/');
+	if(other != nil && (slash == nil || other > slash))
+		slash = other;
+	return slash == nil ? path : slash + 1;
+}
+
+static void
+FillFileInfo(CPFileInfo *info, const char *name, unsigned long long size,
+             unsigned long long stamp, time_t modified, bool directory)
+{
+	snprintf(info->name, sizeof(info->name), "%s", name);
+	info->size = directory ? 0 : size;
+	info->stamp = stamp;
+	info->modified = modified;
+	info->directory = directory;
+}
+
+struct CPDirectoryState {
+	HANDLE handle;
+	WIN32_FIND_DATAA find;
+	bool first;
+};
+
+#else
+
+#include <ctype.h>
+#include <errno.h>
+
+// The game's paths use backslashes because its data files do; POSIX only knows
+// '/', so that is the one place the separator is translated.
+static void
+ToHostPath(char *out, size_t outSize, const char *path)
+{
+	size_t i = 0;
+	for(; path[i] != '\0' && i + 1 < outSize; i++)
+		out[i] = path[i] == '\\' ? '/' : path[i];
+	out[i] = '\0';
+}
+
+static const char *
+BaseName(const char *path)
+{
+	const char *slash = strrchr(path, '\\');
+	const char *other = strrchr(path, '/');
+	if(other != nil && (slash == nil || other > slash))
+		slash = other;
+	return slash == nil ? path : slash + 1;
+}
+
+static unsigned long long
+StatStamp(const struct stat *st)
+{
+#ifdef __APPLE__
+	unsigned long nsec = st->st_mtimespec.tv_nsec;
+#else
+	unsigned long nsec = st->st_mtim.tv_nsec;
+#endif
+	return (unsigned long long)st->st_mtime * 1000000000ULL + nsec;
+}
+
+static void
+FillFileInfo(CPFileInfo *info, const char *name, const struct stat *st)
+{
+	bool directory = S_ISDIR(st->st_mode);
+	snprintf(info->name, sizeof(info->name), "%s", name);
+	info->size = directory ? 0 : (unsigned long long)st->st_size;
+	info->stamp = StatStamp(st);
+	info->modified = st->st_mtime;
+	info->directory = directory;
+}
+
+// FindFirstFile matches case-insensitively on Windows, so a pattern and a name
+// are compared that way here too, or a mod with README.TXT would only be found
+// on one of the platforms.
+static bool
+MatchName(const char *pattern, const char *name)
+{
+	// Win32 treats "*.*" as "*", which is why a file without an extension is
+	// still found; the callers rely on that.
+	if(strcmp(pattern, "*") == 0 || strcmp(pattern, "*.*") == 0)
+		return true;
+
+	const char *star = nil;
+	const char *resume = nil;
+	while(*name != '\0'){
+		if(*pattern == '?' ||
+		   (*pattern != '\0' && *pattern != '*' && tolower((unsigned char)*pattern) == tolower((unsigned char)*name))){
+			pattern++;
+			name++;
+			continue;
+		}
+		if(*pattern == '*'){
+			star = pattern++;
+			resume = name;
+			continue;
+		}
+		if(star != nil){
+			pattern = star + 1;
+			name = ++resume;
+			continue;
+		}
+		return false;
+	}
+	while(*pattern == '*')
+		pattern++;
+	return *pattern == '\0';
+}
+
+struct CPDirectoryState {
+	DIR *dir;
+	char directory[MAX_PATH];
+	char pattern[MAX_PATH];
+};
+
+#endif
+
+bool
+CPGetFileInfo(const char *path, CPFileInfo *info)
+{
+	if(path == nil || info == nil)
+		return false;
+
+#ifdef _WIN32
+	WIN32_FILE_ATTRIBUTE_DATA data;
+	if(!GetFileAttributesExA(path, GetFileExInfoStandard, &data))
+		return false;
+
+	FillFileInfo(info, BaseName(path),
+	             ((unsigned long long)data.nFileSizeHigh << 32) | data.nFileSizeLow,
+	             ((unsigned long long)data.ftLastWriteTime.dwHighDateTime << 32) |
+	                 data.ftLastWriteTime.dwLowDateTime,
+	             FileTimeToTime(&data.ftLastWriteTime),
+	             (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0);
+	return true;
+#else
+	char host[MAX_PATH];
+	ToHostPath(host, sizeof(host), path);
+
+	struct stat st;
+	if(stat(host, &st) != 0)
+		return false;
+
+	FillFileInfo(info, BaseName(path), &st);
+	return true;
+#endif
+}
+
+bool
+CPFileExists(const char *path)
+{
+	CPFileInfo info;
+	return CPGetFileInfo(path, &info);
+}
+
+bool
+CPMakeDirectory(const char *path)
+{
+#ifdef _WIN32
+	return CreateDirectoryA(path, nil) != 0;
+#else
+	char host[MAX_PATH];
+	ToHostPath(host, sizeof(host), path);
+	return mkdir(host, 0755) == 0 || errno == EEXIST;
+#endif
+}
+
+void
+CPHostPath(const char *path, char *out, size_t outSize)
+{
+	if(outSize == 0)
+		return;
+#ifdef _WIN32
+	snprintf(out, outSize, "%s", path);
+#else
+	ToHostPath(out, outSize, path);
+#endif
+}
+
+int
+cpstricmp(const char *str1, const char *str2)
+{
+#ifdef _WIN32
+	return _stricmp(str1, str2);
+#else
+	return strcasecmp(str1, str2);
+#endif
+}
+
+#if !defined(_WIN32) && (defined(__linux__) || defined(__APPLE__))
+
+#ifdef __APPLE__
+#include <crt_externs.h>
+#endif
+
+// An argument that contains a space has to be quoted again, or the parser in
+// ModLoader would split it: the platform hands the arguments over already
+// split, and that parser takes a command line.
+static void
+AppendArgument(std::string &line, const std::string &argument)
+{
+	if(!line.empty())
+		line += ' ';
+	if(argument.find_first_of(" \t") == std::string::npos){
+		line += argument;
+		return;
+	}
+	line += '"';
+	line += argument;
+	line += '"';
+}
+
+#endif
+
+const char *
+CPCommandLine(void)
+{
+#ifdef _WIN32
+	return GetCommandLineA();
+#elif defined(__linux__)
+	// The arguments are the process' own, NUL separated, in this file.
+	static bool built;
+	static std::string line;
+	if(built)
+		return line.c_str();
+	built = true;
+
+	FILE *file = fopen("/proc/self/cmdline", "rb");
+	if(file == nil)
+		return nil;
+
+	std::string argument;
+	bool any = false;
+	for(;;){
+		int c = fgetc(file);
+		if(c == EOF || c == '\0'){
+			if(any)
+				AppendArgument(line, argument);
+			argument.clear();
+			any = false;
+			if(c == EOF)
+				break;
+			continue;
+		}
+		argument += (char)c;
+		any = true;
+	}
+	fclose(file);
+	return line.c_str();
+#elif defined(__APPLE__)
+	static bool built;
+	static std::string line;
+	if(built)
+		return line.c_str();
+	built = true;
+
+	int argc = *_NSGetArgc();
+	char **argv = *_NSGetArgv();
+	if(argc <= 0 || argv == nil)
+		return nil;
+
+	// argv[0] is the program, which the parser does not need
+	for(int i = 1; i < argc; i++)
+		AppendArgument(line, argv[i]);
+	return line.c_str();
+#else
+	// No way to reach the arguments here; the loader keeps its defaults.
+	return nil;
+#endif
+}
+
+CPDirectoryIterator::CPDirectoryIterator(const char *directory, const char *pattern)
+{
+	memset(&m_entry, 0, sizeof(m_entry));
+
+#ifdef _WIN32
+	CPDirectoryState *state = new CPDirectoryState;
+	state->handle = INVALID_HANDLE_VALUE;
+	state->first = true;
+	m_state = state;
+
+	char findPattern[MAX_PATH * 2];
+	if(directory == nil || directory[0] == '\0')
+		snprintf(findPattern, sizeof(findPattern), "%s", pattern);
+	else
+		snprintf(findPattern, sizeof(findPattern), "%s\\%s", directory, pattern);
+
+	// the first entry is the one FindFirstFileA already read
+	state->handle = FindFirstFileA(findPattern, &state->find);
+#else
+	CPDirectoryState *state = new CPDirectoryState;
+	state->dir = nil;
+	ToHostPath(state->directory, sizeof(state->directory),
+	           directory == nil ? "." : directory);
+	snprintf(state->pattern, sizeof(state->pattern), "%s",
+	         pattern == nil ? "*" : pattern);
+	m_state = state;
+
+	state->dir = opendir(state->directory);
+#endif
+}
+
+CPDirectoryIterator::~CPDirectoryIterator(void)
+{
+#ifdef _WIN32
+	CPDirectoryState *state = (CPDirectoryState *)m_state;
+	if(state != nil){
+		if(state->handle != INVALID_HANDLE_VALUE)
+			FindClose(state->handle);
+		delete state;
+	}
+#else
+	CPDirectoryState *state = (CPDirectoryState *)m_state;
+	if(state != nil){
+		if(state->dir != nil)
+			closedir(state->dir);
+		delete state;
+	}
+#endif
+}
+
+bool
+CPDirectoryIterator::Next(void)
+{
+#ifdef _WIN32
+	CPDirectoryState *state = (CPDirectoryState *)m_state;
+	if(state->handle == INVALID_HANDLE_VALUE)
+		return false;
+
+	for(;;){
+		if(state->first)
+			state->first = false;
+		else if(!FindNextFileA(state->handle, &state->find))
+			return false;
+
+		// FindFirstFile hands out the dot entries; no caller wants them, and
+		// opendir's are skipped on the POSIX side too
+		if(strcmp(state->find.cFileName, ".") == 0 ||
+		   strcmp(state->find.cFileName, "..") == 0)
+			continue;
+		break;
+	}
+
+	FillFileInfo(&m_entry, state->find.cFileName,
+	             ((unsigned long long)state->find.nFileSizeHigh << 32) |
+	                 state->find.nFileSizeLow,
+	             ((unsigned long long)state->find.ftLastWriteTime.dwHighDateTime << 32) |
+	                 state->find.ftLastWriteTime.dwLowDateTime,
+	             FileTimeToTime(&state->find.ftLastWriteTime),
+	             (state->find.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0);
+	return true;
+#else
+	CPDirectoryState *state = (CPDirectoryState *)m_state;
+	if(state->dir == nil)
+		return false;
+
+	struct dirent *file;
+	while((file = readdir(state->dir)) != nil){
+		if(strcmp(file->d_name, ".") == 0 || strcmp(file->d_name, "..") == 0)
+			continue;
+		if(!MatchName(state->pattern, file->d_name))
+			continue;
+
+		char path[MAX_PATH * 2];
+		snprintf(path, sizeof(path), "%s/%s", state->directory, file->d_name);
+
+		struct stat st;
+		// an entry that disappeared between readdir and here is skipped, and
+		// so is one we may not stat: FindFirstFile would not have listed it
+		if(stat(path, &st) != 0)
+			continue;
+
+		FillFileInfo(&m_entry, file->d_name, &st);
+		return true;
+	}
+	return false;
+#endif
+}
 
 // Because wchar length differs between platforms.
 wchar*

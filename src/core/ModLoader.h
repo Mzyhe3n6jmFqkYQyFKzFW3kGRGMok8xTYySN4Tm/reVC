@@ -35,6 +35,9 @@ public:
   enum { MAX_MODS = 32, MAX_IMAGES = 8, DEFAULT_PRIORITY = 50 };
 
   static void Initialise(void);
+  // Stops the folder watch, so nothing is left running while the process tears
+  // down.
+  static void Shutdown(void);
 
   // Re-reads the mod folder and the config, and applies what can be applied
   // without a level reload: file overrides and loose models.

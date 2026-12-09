@@ -341,6 +341,7 @@ bool CGame::InitialiseOnceAfterRW(void) {
 }
 
 void CGame::FinalShutdown(void) {
+  CModLoader::Shutdown();
   CTxdStore::Shutdown();
   CPedStats::Shutdown();
   CdStreamShutdown();

@@ -121,6 +121,74 @@ const char *GetMacOSUserFilesFolder();
 #endif
 #endif
 
+// ---------------------------------------------------------------------------
+// Files and directories
+//
+// Windows answers these with FindFirstFileA/FindNextFileA and
+// GetFileAttributesExA; POSIX has opendir/readdir and stat, and no wildcard
+// matching of its own. The callers (the mod loader, the streamer and the water
+// levels) ask for the same facts on every platform through the helpers below,
+// so the difference exists once instead of once per caller. Paths keep the
+// backslashes the game's own data files use; the conversion to the platform's
+// separator happens in the implementation, at the syscall.
+// ---------------------------------------------------------------------------
+
+struct CPFileInfo {
+  char name[256];          // file name, no directory; truncated if longer
+  unsigned long long size; // bytes, 0 for a directory
+  time_t modified;         // last write time
+  // Last write as an opaque tick: 100ns units of the Windows file time,
+  // nanoseconds from st_mtim on POSIX. Comparing two stamps taken from the
+  // same path is the only defined use.
+  unsigned long long stamp;
+  bool directory;
+};
+
+// What GetFileAttributesExA used to answer, and whether it answered at all: a
+// path that is not there is false, not an error, like the call it replaces.
+bool CPGetFileInfo(const char *path, CPFileInfo *info);
+bool CPFileExists(const char *path);
+// CreateDirectoryA, with the access a game ever needs on a folder it made.
+bool CPMakeDirectory(const char *path);
+// The same path with the separator this system's C library wants. The game's
+// own paths keep the backslashes its data files use, so every hand-over to
+// fopen, a std::ifstream or toml++ goes through this first. On Windows it
+// changes nothing, because every call there takes both separators.
+void CPHostPath(const char *path, char *out, size_t outSize);
+
+// One directory listing, one entry at a time:
+//
+//     for (CPDirectoryIterator it(dir, "*.txt"); it.Next();)
+//       const CPFileInfo &entry = it.Entry();
+//
+// `pattern` is a file name wildcard as FindFirstFileA takes one: "*" for
+// everything, "*.txt" for an extension, and "*.*" also for everything. "." and
+// ".." are never returned, on any platform.
+class CPDirectoryIterator {
+public:
+  CPDirectoryIterator(const char *directory, const char *pattern = "*");
+  ~CPDirectoryIterator(void);
+  bool Next(void);
+  const CPFileInfo &Entry(void) const { return m_entry; }
+
+private:
+  CPDirectoryIterator(const CPDirectoryIterator &);            // not copyable
+  CPDirectoryIterator &operator=(const CPDirectoryIterator &);
+
+  void *m_state; // a find handle or a DIR*, owned by the implementation
+  CPFileInfo m_entry;
+};
+
+// Case-insensitive string compare: _stricmp on Windows, strcasecmp elsewhere.
+// Only the sign against 0 is used, and only "equal" matters to the callers.
+int cpstricmp(const char *str1, const char *str2);
+
+// The process' command line as one string, or nil where the platform keeps it
+// out of reach. Windows answers with GetCommandLineA, the POSIX platforms with
+// their arguments joined and quoted, so that the same parser can read it on all
+// of them.
+const char *CPCommandLine(void);
+
 // Codes compatible with Windows and Linux
 #ifndef _WIN32
 #define DeleteFile unlink

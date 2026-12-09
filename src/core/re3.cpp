@@ -775,7 +775,7 @@ bool LoadINISettings() {
   {
     char mode[16];
     if (ReadIniIfExists("Lod", "Mode", mode, sizeof(mode)))
-      LodGen::ModeIndex = _stricmp(mode, "original") == 0 ? LOD_MODE_ORIGINAL
+      LodGen::ModeIndex = cpstricmp(mode, "original") == 0 ? LOD_MODE_ORIGINAL
                                                           : LOD_MODE_GENERATED;
   }
   // The mode is switchable in game, so the stored one is the one this start

@@ -190,11 +190,22 @@ Init(void)
 		debug("testbridge: watching for %sopencode-cmd.txt\n", CFileMgr::GetRootDirName());
 }
 
+// The bridge's own files sit next to the game, and the root dir keeps the
+// backslashes the rest of the game's paths use; the C library wants this
+// system's own separator.
+static void
+BridgePath(char *out, size_t size, const char *name)
+{
+	char joined[FILEMGR_PATH_SIZE];
+	snprintf(joined, sizeof(joined), "%s%s", CFileMgr::GetRootDirName(), name);
+	CPHostPath(joined, out, size);
+}
+
 static void
 WriteState(void)
 {
 	char path[FILEMGR_PATH_SIZE];
-	snprintf(path, sizeof(path), "%sopencode-state.json", CFileMgr::GetRootDirName());
+	BridgePath(path, sizeof(path), "opencode-state.json");
 
 	FILE *f = fopen(path, "w");
 	if(f == nil)
@@ -1986,14 +1997,14 @@ TestBridgeProcess(void)
 	}
 
 	char path[FILEMGR_PATH_SIZE];
-	snprintf(path, sizeof(path), "%sopencode-cmd.txt", CFileMgr::GetRootDirName());
+	BridgePath(path, sizeof(path), "opencode-cmd.txt");
 
 	// Take the file out of the way before reading it. Reading it and then
 	// removing it by name loses a command that is written in between: the
 	// harness writes, the game deletes, nothing runs, and it looks as if the
 	// bridge had stopped listening.
 	char pending[FILEMGR_PATH_SIZE];
-	snprintf(pending, sizeof(pending), "%sopencode-cmd.read", CFileMgr::GetRootDirName());
+	BridgePath(pending, sizeof(pending), "opencode-cmd.read");
 
 	remove(pending);
 	if(rename(path, pending) != 0)

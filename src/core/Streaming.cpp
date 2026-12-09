@@ -1,10 +1,13 @@
 #include <unordered_map>
 #include <string>
+#include "common.h"
+#include "crossplatform.h"
+// The DIR scan in LoadLooseDirectory is still Windows-only and uses the Find*
+// calls directly; everything else here goes through the portable helpers.
 #ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>
 #endif
-#include "common.h"
 
 #include "General.h"
 #include "Pad.h"
@@ -211,22 +214,14 @@ ScanLooseDirectories(void)
 		while(len > 0 && (dir[len-1] == '\r' || dir[len-1] == '\n' || dir[len-1] == ' ' || dir[len-1] == '\t'))
 			dir[--len] = '\0';
 
-		char pattern[260];
-		WIN32_FIND_DATAA found;
-		sprintf(pattern, "%s\\*.*", dir);
-		HANDLE h = FindFirstFileA(pattern, &found);
-		if(h == INVALID_HANDLE_VALUE)
-			continue;
-
-		do {
-			if(found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+		for(CPDirectoryIterator found(dir); found.Next();){
+			if(found.Entry().directory)
 				continue;
-			uint32 size = ((uint32)found.nFileSizeLow + CDSTREAM_SECTOR_SIZE - 1) / CDSTREAM_SECTOR_SIZE;
+			uint32 size = ((uint32)found.Entry().size + CDSTREAM_SECTOR_SIZE - 1) / CDSTREAM_SECTOR_SIZE;
 			// both channel halves have to be able to hold it
 			if(size * 2 > biggest)
 				biggest = size * 2;
-		} while(FindNextFileA(h, &found));
-		FindClose(h);
+		}
 	}
 
 	CFileMgr::CloseFile(fd);
@@ -743,11 +738,11 @@ ReadLooseFile(int32 streamId, uint8 *dst, uint32 sizeInSectors)
 static bool
 LooseFileStamp(const char *path, uint32 *size, uint64 *stamp)
 {
-	WIN32_FILE_ATTRIBUTE_DATA attributes;
-	if(!GetFileAttributesExA(path, GetFileExInfoStandard, &attributes))
+	CPFileInfo attributes;
+	if(!CPGetFileInfo(path, &attributes))
 		return false;
-	*size = (attributes.nFileSizeLow + CDSTREAM_SECTOR_SIZE - 1) / CDSTREAM_SECTOR_SIZE;
-	*stamp = ((uint64)attributes.ftLastWriteTime.dwHighDateTime << 32) | attributes.ftLastWriteTime.dwLowDateTime;
+	*size = ((uint32)attributes.size + CDSTREAM_SECTOR_SIZE - 1) / CDSTREAM_SECTOR_SIZE;
+	*stamp = attributes.stamp;
 	return *size != 0;
 }
 

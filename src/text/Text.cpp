@@ -1,4 +1,5 @@
 #include "common.h"
+#include "crossplatform.h"
 
 #include "FileMgr.h"
 #include <algorithm>
@@ -318,6 +319,14 @@ int CText::ParseJsonText(CText &self, const char *data, size_t len) {
   return keys;
 }
 
+// A mod's .fxt/.json path keeps the backslashes the game's data files use, and
+// the C library wants this system's own separator.
+static std::string HostPath(const char *path) {
+  char host[FILEMGR_PATH_SIZE];
+  CPHostPath(path, host, sizeof(host));
+  return host;
+}
+
 // Reads the text files. A .fxt is one "KEY value" per line with '#' starting a
 // comment; a .json is one flat object of key/value strings (no comments, as
 // JSON has none). Both end up in the same table, checked before the GXT.
@@ -332,9 +341,9 @@ void CText::LoadExtraText(void) {
       continue;
 
     const char *dot = strrchr(path, '.');
-    bool json = dot != nil && _stricmp(dot, ".json") == 0;
+    bool json = dot != nil && cpstricmp(dot, ".json") == 0;
 
-    FILE *file = fopen(path, "rb");
+    FILE *file = fopen(HostPath(path).c_str(), "rb");
     if (file == nil) {
       debug("text: cannot open %s\n", path);
       continue;
