@@ -15,6 +15,8 @@
 #include "Pools.h"
 #include "ModLoader.h"
 #include "CarCtrl.h"
+#include "CarAI.h"
+#include "PathFind.h"
 #include "IniFile.h"
 #include "Population.h"
 #include "Streaming.h"
@@ -36,6 +38,9 @@
 #include "Pad.h"
 #include "GenericGameStorage.h"
 #include "crossplatform.h"
+#include "Camera.h"
+#include "Draw.h"
+#include "AnimBlendAssociation.h"
 
 #include "testbridge.h"
 #include "../skel/win/crashdump.h"
@@ -62,6 +67,109 @@ static bool s_enabled;
 static bool s_initDone;
 static char s_shotName[64];
 static bool s_vehicleTrace;
+
+// The camera the bridge drives. The game recomputes its own camera every frame,
+// so these are settings, not a pose: TestBridgeCameraOverride builds the pose
+// from them after CGame::Process and before anything is culled or drawn.
+// yaw is degrees clockwise from +Y (north), pitch is degrees up, which is what
+// turns "look there" into something a person can aim with `cam rotate`.
+static bool s_camOn;
+static CVector s_camPos;
+static float s_camYaw;
+static float s_camPitch;
+static bool s_camFovOn;
+static float s_camFov;
+
+// Free cam orbit: instead of overwriting the camera matrix, the free cam's
+// Process_FollowPed_Rotation is fed a Source around the ped, and its own process
+// keeps deriving the angles from it. Held like the override so the game's
+// smoothing does not pull the camera back behind the player between commands.
+static bool s_orbitOn;
+static float s_orbitYaw, s_orbitPitch, s_orbitDist;
+// Free cam only takes over the follow camera when the mouse camera is off: with
+// it on, Process_FollowPedWithMouse owns the angles and ignores Source. The
+// value is remembered so `cam freecam off` puts the player's setting back; the
+// build starts with the mouse camera on.
+static bool s_mouseCamWasOn = true;
+static bool s_mouseCamStolen; // the bridge turned the mouse camera off, so restore it
+
+// The vehicle the veh commands act on when the player is not in one, and the
+// input they hold. The pad is the only way to accelerate and steer the player's
+// own car: the game reads it every tick and would overwrite any speed written
+// into the vehicle instead.
+static CVehicle *s_veh;
+static bool s_vehDrive;
+static float s_vehThrottle, s_vehSteer, s_vehBrake;
+static bool s_vehSpeedHold;
+static float s_vehSpeed;
+static float s_vehSpeedHeading;
+static bool s_vehHandbrake;
+static bool s_vehInvuln;
+
+// Handing the car to the engine's own driving AI: the AI does the driving, the
+// bridge only keeps the target, the cruise speed and the finish condition.
+static bool s_autoActive;
+static bool s_autoDone;   // asked to finish: stop the car and report the outcome
+static int s_autoResult;  // AUTO_*, why the run ended (or that it is still going)
+static CVector s_autoTarget;
+static float s_autoSpeed;
+static float s_autoBest;
+static uint32 s_autoStart;
+static uint32 s_autoBestTime;
+static int s_autoDriver; // handle of the driver the bridge spawned, -1 for none
+
+// Why an autopilot run ended. "arrived" must mean inside the arrival radius and
+// nothing else: a car that gave up 95 m away is a stall, and a test that treats
+// it as an arrival is a test that lies.
+enum {
+	AUTO_DRIVING,
+	AUTO_ARRIVED,
+	AUTO_STOPPED_SHORT,
+	AUTO_STALLED,
+	AUTO_DESTROYED,
+	AUTO_CANCELLED
+};
+
+static const char *
+AutoResultName(int result)
+{
+	switch(result){
+	case AUTO_DRIVING: return "driving";
+	case AUTO_ARRIVED: return "arrived";
+	case AUTO_STOPPED_SHORT: return "stoppedShort";
+	case AUTO_STALLED: return "stalled";
+	case AUTO_DESTROYED: return "destroyed";
+	case AUTO_CANCELLED: return "cancelled";
+	}
+	return "driving";
+}
+
+// Walking: the pad moves a ped relative to the camera, so the heading here is
+// turned into a stick direction against TheCamera.Orientation every frame.
+static bool s_pedWalk;
+static float s_pedWalkHeading;
+
+// Speed measured from where the car actually went, because a car driven by its
+// wheels does not keep its ground speed in m_vecMoveSpeed: the engine's velocity
+// is what a body is pushed with, not what a rolling car travels. Sampled over a
+// short window so a value written between two physics ticks does not read zero.
+static int s_vehGroundHandle = -1;
+static uint32 s_vehGroundStart;
+static float s_vehGroundDist;
+static float s_vehGroundSpeed;
+static CVector s_vehGroundLast;
+
+static CVehicle *TargetVehicle(void);
+static float VehicleHeading(CVehicle *veh);
+static void UpdateGroundSpeed(void);
+static int CollectPlayerVehicles(int *handles, int max);
+static void ReportOrbit(float *yaw, float *pitch, float *dist);
+static float OrbitMaxDist(void);
+
+// The engine moves a physical by m_vecMoveSpeed * CTimer::GetTimeStep(), and a
+// time step is counted in 1/50 s (CTimer::GetTimeStepInSeconds divides by 50),
+// so a body's stored velocity is metres per second divided by this.
+static const float SPEED_UNITS = 50.0f;
 
 // The settings file is read by re3.cpp; this is the same parser the rest of the
 // engine asks for its settings.
@@ -157,8 +265,24 @@ WriteState(void)
 
 	if(ped){
 		CVector pos = ped->GetPosition();
-		fprintf(f, "  \"player\": {\"x\": %.1f, \"y\": %.1f, \"z\": %.1f, \"health\": %.0f, \"armour\": %.0f, \"inVehicle\": %s},\n",
-		        pos.x, pos.y, pos.z, ped->m_fHealth, ped->m_fArmour, ped->bInVehicle ? "true" : "false");
+		int handles[4];
+		int drivers = CollectPlayerVehicles(handles, 4);
+		fprintf(f, "  \"player\": {\"x\": %.1f, \"y\": %.1f, \"z\": %.1f, \"health\": %.0f, \"armour\": %.0f, "
+		           "\"inVehicle\": %s, \"inVehicleHandle\": %d, \"inVehicleModel\": \"%s\", \"drivenVehicles\": [",
+		        pos.x, pos.y, pos.z, ped->m_fHealth, ped->m_fArmour,
+		        ped->bInVehicle ? "true" : "false",
+		        ped->bInVehicle && ped->m_pMyVehicle ? CPools::GetVehiclePool()->GetIndex(ped->m_pMyVehicle) : -1,
+		        ped->bInVehicle && ped->m_pMyVehicle && CModelInfo::GetModelInfo(ped->m_pMyVehicle->GetModelIndex())
+		            ? CModelInfo::GetModelInfo(ped->m_pMyVehicle->GetModelIndex())->GetModelName() : "-");
+		for(int i = 0; i < drivers && i < 4; i++)
+			fprintf(f, "%s%d", i ? ", " : "", handles[i]);
+		fprintf(f, "]},\n");
+		// two cars with the player as their driver is the bug that leaves the
+		// old one answering the pad; say it out loud rather than quietly
+		if(drivers > 1){
+			fprintf(f, "  \"playerVehicleWarning\": \"%d vehicles have the player as driver\",\n", drivers);
+			debug("testbridge: WARNING %d vehicles have the player as driver", drivers);
+		}
 	}else
 		fprintf(f, "  \"player\": null,\n");
 	(void)player;
@@ -205,6 +329,59 @@ WriteState(void)
 	}
 	fprintf(f, "],\n");
 
+	// Where the camera really is, and what a veh command would act on: a test
+	// that says "put the camera there" wants to read back where it went.
+	{
+		CMatrix &m = TheCamera.GetMatrix();
+		CVector fwd = m.GetForward();
+		fwd.Normalise();
+		CVector pos = m.GetPosition();
+		float orbitYaw, orbitPitch, orbitDist;
+		ReportOrbit(&orbitYaw, &orbitPitch, &orbitDist);
+		fprintf(f, "  \"camera\": {\"override\": %s, \"fovOverride\": %s, \"freeCam\": %s, "
+		           "\"orbit\": %s, \"orbitYaw\": %.1f, \"orbitPitch\": %.1f, \"orbitDist\": %.2f, "
+		           "\"x\": %.2f, \"y\": %.2f, \"z\": %.2f, "
+		           "\"mode\": %d, \"mouseCam\": %s, "
+		           "\"fx\": %.3f, \"fy\": %.3f, \"fz\": %.3f, \"fov\": %.1f, \"yaw\": %.1f, \"pitch\": %.1f},\n",
+		        s_camOn ? "true" : "false", s_camFovOn ? "true" : "false",
+		        TheCamera.bFreeCam ? "true" : "false", s_orbitOn ? "true" : "false",
+		        orbitYaw, orbitPitch, orbitDist,
+		        pos.x, pos.y, pos.z,
+		        (int)TheCamera.Cams[TheCamera.ActiveCam].Mode,
+		        CCamera::m_bUseMouse3rdPerson ? "true" : "false",
+		        fwd.x, fwd.y, fwd.z, CDraw::GetFOV(),
+		        RADTODEG(Atan2(fwd.x, fwd.y)),
+		        RADTODEG(Asin(Clamp(fwd.z, -1.0f, 1.0f))));
+	}
+	{
+		CVehicle *v = TargetVehicle();
+		if(v == nil){
+			fprintf(f, "  \"testVehicle\": null,\n");
+		}else{
+			CVector pos = v->GetPosition();
+			CBaseModelInfo *mi = CModelInfo::GetModelInfo(v->GetModelIndex());
+			fprintf(f, "  \"testVehicle\": {\"handle\": %d, \"model\": \"%s\", \"x\": %.2f, \"y\": %.2f, \"z\": %.2f, "
+			           "\"heading\": %.1f, \"speed\": %.2f, \"forwardSpeed\": %.2f, \"groundSpeed\": %.2f, \"health\": %.0f, "
+			           "\"inWater\": %s, \"upZ\": %.3f, \"status\": %d, \"invuln\": %s},\n",
+			        CPools::GetVehiclePool()->GetIndex(v), mi ? mi->GetModelName() : "?",
+			        pos.x, pos.y, pos.z, VehicleHeading(v),
+			        v->GetSpeed().Magnitude() / SPEED_UNITS,
+			        DotProduct(v->GetSpeed(), v->GetForward()) / SPEED_UNITS,
+			        s_vehGroundSpeed,
+			        v->m_fHealth, v->bIsInWater ? "true" : "false", v->GetUp().z,
+			        (int)v->GetStatus(), s_vehInvuln ? "true" : "false");
+			fprintf(f, "  \"autopilot\": {\"active\": %s, \"arrived\": %s, \"result\": \"%s\", "
+			           "\"targetX\": %.1f, \"targetY\": %.1f, "
+			           "\"distance\": %.1f, \"mission\": %d, \"cruiseSpeed\": %d, \"driver\": %d},\n",
+			        s_autoActive ? "true" : "false", s_autoResult == AUTO_ARRIVED ? "true" : "false",
+			        AutoResultName(s_autoResult),
+			        s_autoTarget.x, s_autoTarget.y,
+			        (v->GetPosition() - s_autoTarget).Magnitude2D(),
+			        (int)v->AutoPilot.m_nCarMission, (int)v->AutoPilot.m_nCruiseSpeed,
+			        s_autoDriver);
+		}
+	}
+
 	fprintf(f, "  \"mods\": [");
 	for(int i = 0; i < CModLoader::GetModCount(); i++)
 		fprintf(f, "%s{\"name\": \"%s\", \"on\": %s}", i ? ", " : "",
@@ -238,11 +415,520 @@ FindModel(const char *name)
 	return -1;
 }
 
-// Puts a vehicle under the player. The road side of this is what the script
-// opcode does: choose the class from the model, add it to the world, then warp
-// the ped in.
 static void
-SpawnCar(const char *name)
+UpdateGroundSpeed(void)
+{
+	CVehicle *veh = TargetVehicle();
+	int handle = veh ? CPools::GetVehiclePool()->GetIndex(veh) : -1;
+	uint32 now = CTimer::GetTimeInMilliseconds();
+	if(veh == nil || handle != s_vehGroundHandle){
+		s_vehGroundHandle = handle;
+		s_vehGroundStart = now;
+		s_vehGroundDist = 0.0f;
+		s_vehGroundSpeed = 0.0f;
+		if(veh != nil)
+			s_vehGroundLast = veh->GetPosition();
+		return;
+	}
+	CVector pos = veh->GetPosition();
+	s_vehGroundDist += (pos - s_vehGroundLast).Magnitude();
+	s_vehGroundLast = pos;
+	if(now - s_vehGroundStart >= 250){
+		s_vehGroundSpeed = s_vehGroundDist * 1000.0f / (now - s_vehGroundStart);
+		s_vehGroundStart = now;
+		s_vehGroundDist = 0.0f;
+	}
+}
+
+// The vehicle the veh commands act on: the one the player is sitting in, else
+// the last one this bridge spawned.
+static CVehicle *
+TargetVehicle(void)
+{
+	CPed *ped = FindPlayerPed();
+	if(ped != nil && ped->bInVehicle && ped->m_pMyVehicle != nil)
+		return ped->m_pMyVehicle;
+	if(s_veh != nil && IsVehiclePointerValid(s_veh))
+		return s_veh;
+	return nil;
+}
+
+// ---------------------------------------------------------------- camera
+
+// yaw 0 = +Y (north), clockwise, pitch up: the one convention every "heading"
+// in this bridge means, so a heading, a camera angle and a walk direction are
+// the same number.
+static CVector
+AnglesToForward(float yawDeg, float pitchDeg)
+{
+	float yaw = DEGTORAD(yawDeg);
+	float pitch = DEGTORAD(pitchDeg);
+	float cp = Cos(pitch);
+	return CVector(Sin(yaw) * cp, Cos(yaw) * cp, Sin(pitch));
+}
+
+// Start from where the game left the camera, so the first `cam rotate` turns
+// the view that is already on screen instead of jumping to yaw 0.
+static void
+CameraSeed(void)
+{
+	if(s_camOn)
+		return;
+	s_camOn = true;
+	CMatrix &m = TheCamera.GetMatrix();
+	s_camPos = m.GetPosition();
+	CVector f = m.GetForward();
+	f.Normalise();
+	s_camPitch = RADTODEG(Asin(Clamp(f.z, -1.0f, 1.0f)));
+	s_camYaw = RADTODEG(Atan2(f.x, f.y));
+}
+
+static void
+CameraCommand(const char *arg)
+{
+	if(strncmp(arg, "pos ", 4) == 0){
+		float x, y, z;
+		if(sscanf(arg + 4, "%f %f %f", &x, &y, &z) == 3){
+			CameraSeed();
+			s_camPos = CVector(x, y, z);
+			s_orbitOn = false;
+			debug("testbridge: cam pos %.2f %.2f %.2f (matrix override%s)\n",
+			      x, y, z, TheCamera.bFreeCam ? ", free cam is on so this wins over it" : "");
+		}else
+			debug("testbridge: cam pos needs x y z\n");
+	}else if(strncmp(arg, "look ", 5) == 0){
+		float x, y, z;
+		if(sscanf(arg + 5, "%f %f %f", &x, &y, &z) == 3){
+			CameraSeed();
+			CVector d = CVector(x, y, z) - s_camPos;
+			float len = d.Magnitude();
+			if(len > 0.01f){
+				s_camYaw = RADTODEG(Atan2(d.x, d.y));
+				s_camPitch = RADTODEG(Asin(Clamp(d.z / len, -1.0f, 1.0f)));
+				s_orbitOn = false;
+				debug("testbridge: cam look %.2f %.2f %.2f -> yaw %.1f pitch %.1f\n",
+				      x, y, z, s_camYaw, s_camPitch);
+			}else
+				debug("testbridge: cam look is where the camera already is\n");
+		}else
+			debug("testbridge: cam look needs x y z\n");
+	}else if(strncmp(arg, "angle ", 6) == 0){
+		float yaw, pitch = s_camPitch;
+		int n = sscanf(arg + 6, "%f %f", &yaw, &pitch);
+		if(n >= 1){
+			if(TheCamera.bFreeCam){
+				// free cam keeps its own camera from where it stands, so the
+				// angle goes through the orbit instead of the matrix
+				if(!s_orbitOn){
+					ReportOrbit(&s_orbitYaw, &s_orbitPitch, &s_orbitDist);
+					if(s_orbitDist < 2.0f) s_orbitDist = 2.0f + TheCamera.m_fPedZoomValueSmooth;
+				}
+				s_orbitYaw = yaw;
+				s_orbitPitch = Clamp(pitch, -89.0f, 45.0f);
+				s_orbitOn = true;
+				s_camOn = false;
+				s_camFovOn = false;
+				debug("testbridge: cam angle yaw %.1f pitch %.1f via free cam orbit dist %.2f\n",
+				      s_orbitYaw, s_orbitPitch, s_orbitDist);
+			}else{
+				CameraSeed();
+				s_camYaw = yaw;
+				s_camPitch = Clamp(pitch, -89.0f, 89.0f);
+				debug("testbridge: cam angle yaw %.1f pitch %.1f via matrix override\n",
+				      s_camYaw, s_camPitch);
+			}
+		}else
+			debug("testbridge: cam angle needs yaw [pitch]\n");
+	}else if(strncmp(arg, "rotate ", 7) == 0){
+		float dYaw, dPitch = 0.0f;
+		int n = sscanf(arg + 7, "%f %f", &dYaw, &dPitch);
+		if(n >= 1){
+			if(TheCamera.bFreeCam){
+				if(!s_orbitOn){
+					ReportOrbit(&s_orbitYaw, &s_orbitPitch, &s_orbitDist);
+					if(s_orbitDist < 2.0f) s_orbitDist = 2.0f + TheCamera.m_fPedZoomValueSmooth;
+				}
+				s_orbitYaw += dYaw;
+				s_orbitPitch = Clamp(s_orbitPitch + dPitch, -89.0f, 45.0f);
+				s_orbitOn = true;
+				s_camOn = false;
+				s_camFovOn = false;
+				debug("testbridge: cam rotate %.1f %.1f -> yaw %.1f pitch %.1f via free cam orbit\n",
+				      dYaw, dPitch, s_orbitYaw, s_orbitPitch);
+			}else{
+				CameraSeed();
+				s_camYaw += dYaw;
+				s_camPitch = Clamp(s_camPitch + dPitch, -89.0f, 89.0f);
+				debug("testbridge: cam rotate %.1f %.1f -> yaw %.1f pitch %.1f via matrix override\n",
+				      dYaw, dPitch, s_camYaw, s_camPitch);
+			}
+		}else
+			debug("testbridge: cam rotate needs dyaw [dpitch]\n");
+	}else if(strncmp(arg, "orbit ", 6) == 0){
+		float yaw, pitch, dist = 0.0f;
+		int n = sscanf(arg + 6, "%f %f %f", &yaw, &pitch, &dist);
+		if(n >= 2){
+			// Process_FollowPedWithMouse outranks the rotation camera in
+			// CCam::Process (Cam.cpp:190), so while the mouse camera is on the
+			// orbit's Source is ignored and the camera never moves. Take it over
+			// for the duration of the orbit.
+			if(CCamera::m_bUseMouse3rdPerson){
+				s_mouseCamWasOn = true;
+				CCamera::m_bUseMouse3rdPerson = false;
+				s_mouseCamStolen = true;
+				debug("testbridge: cam orbit: mouse camera off while the orbit runs\n");
+			}
+			if(!s_orbitOn || n < 3){
+				float curYaw, curPitch, curDist;
+				ReportOrbit(&curYaw, &curPitch, &curDist);
+				if(n < 3)
+					dist = curDist >= 2.0f ? curDist : 2.0f + TheCamera.m_fPedZoomValueSmooth;
+			}
+			s_orbitYaw = yaw;
+			s_orbitPitch = Clamp(pitch, -89.0f, 45.0f);
+			s_orbitDist = Clamp(dist, 2.0f, OrbitMaxDist());
+			s_orbitOn = true;
+			s_camOn = false;
+			s_camFovOn = false;
+			debug("testbridge: cam orbit yaw %.1f pitch %.1f dist %.2f (free cam %s, mode %d, mouse cam %d)\n",
+			      s_orbitYaw, s_orbitPitch, s_orbitDist, TheCamera.bFreeCam ? "on" : "off",
+			      (int)TheCamera.Cams[TheCamera.ActiveCam].Mode,
+			      CCamera::m_bUseMouse3rdPerson ? 1 : 0);
+			if(!TheCamera.bFreeCam)
+				debug("testbridge: cam orbit needs free cam on to take the picture\n");
+			if(TheCamera.Cams[TheCamera.ActiveCam].Mode != CCam::MODE_FOLLOWPED)
+				debug("testbridge: cam orbit drives the follow-ped camera; mode is %d "
+				      "(the player must be on foot)\n",
+				      (int)TheCamera.Cams[TheCamera.ActiveCam].Mode);
+		}else
+			debug("testbridge: cam orbit needs yaw pitch [dist]\n");
+	}else if(strncmp(arg, "freecam ", 8) == 0){
+		bool on = strcmp(arg + 8, "on") == 0;
+		if(on){
+			if(!TheCamera.bFreeCam)
+				s_mouseCamWasOn = CCamera::m_bUseMouse3rdPerson;
+			// the mouse camera would keep the angles to itself and ignore the
+			// orbit's Source, so free cam means the rotation camera
+			CCamera::m_bUseMouse3rdPerson = false;
+			s_mouseCamStolen = true;
+		}else{
+			CCamera::m_bUseMouse3rdPerson = s_mouseCamWasOn;
+			s_mouseCamStolen = false;
+			s_orbitOn = false;
+		}
+		TheCamera.bFreeCam = on;
+		debug("testbridge: cam freecam %s (mouse cam %s)\n",
+		      on ? "on" : "off", CCamera::m_bUseMouse3rdPerson ? "on" : "off");
+	}else if(strncmp(arg, "fov ", 4) == 0){
+		float fov = (float)atof(arg + 4);
+		if(fov > 1.0f && fov < 179.0f){
+			CameraSeed();
+			s_camFovOn = true;
+			s_camFov = fov;
+			debug("testbridge: cam fov %.1f\n", fov);
+		}else
+			debug("testbridge: cam fov needs degrees (1..179)\n");
+	}else if(strcmp(arg, "off") == 0){
+		s_camOn = false;
+		s_camFovOn = false;
+		s_orbitOn = false;
+		if(s_mouseCamStolen){
+			CCamera::m_bUseMouse3rdPerson = s_mouseCamWasOn;
+			s_mouseCamStolen = false;
+			debug("testbridge: cam off, mouse camera %s\n",
+			      CCamera::m_bUseMouse3rdPerson ? "back on" : "left off");
+		}else
+			debug("testbridge: cam off\n");
+	}else{
+		debug("testbridge: cam pos x y z | cam look x y z | cam angle yaw [pitch] | "
+		      "cam rotate dyaw [dpitch] | cam orbit yaw pitch [dist] | "
+		      "cam freecam on|off | cam fov degrees | cam off\n");
+	}
+}
+
+// The game recomputes the camera every frame, so this is applied from Idle()
+// once the game has finished with it and before anything is culled or drawn,
+// exactly the values CCamera::Process would have written.
+void
+TestBridgeCameraOverride(void)
+{
+	Init();
+	if(!s_enabled || !s_camOn || TheCamera.m_pRwCamera == nil)
+		return;
+
+	CVector fwd = AnglesToForward(s_camYaw, Clamp(s_camPitch, -89.5f, 89.5f));
+	CVector right = CrossProduct(CVector(0.0f, 0.0f, 1.0f), fwd);
+	right.Normalise();
+	CVector up = CrossProduct(fwd, right);
+	up.Normalise();
+
+	CMatrix &m = TheCamera.GetMatrix();
+	m.GetRight() = right;
+	m.GetForward() = fwd;
+	m.GetUp() = up;
+	m.GetPosition() = s_camPos;
+
+	// What CCamera::Process does to the renderware camera: the frame carries the
+	// view, so the matrix alone would not move the picture.
+	RwFrame *frame = RwCameraGetFrame(TheCamera.m_pRwCamera);
+	*RwMatrixGetPos(RwFrameGetMatrix(frame)) = m.GetPosition();
+	*RwMatrixGetAt(RwFrameGetMatrix(frame)) = m.GetForward();
+	*RwMatrixGetUp(RwFrameGetMatrix(frame)) = m.GetUp();
+	*RwMatrixGetRight(RwFrameGetMatrix(frame)) = m.GetRight();
+	RwMatrixUpdate(RwFrameGetMatrix(frame));
+	RwFrameUpdateObjects(frame);
+	// Sound and the effects around the camera read this one.
+	TheCamera.m_vecGameCamPos = s_camPos;
+
+	if(s_camFovOn)
+		CDraw::SetFOV(s_camFov);
+}
+
+// The free cam orbit: put the camera at the wanted angle around the ped and let
+// Process_FollowPed_Rotation keep it there. Its own math, so the numbers agree:
+//
+//   Dist = Source - (target + 0.75);  Beta = GetATanOfXY(-Dist.x, -Dist.y)
+//   Alpha = GetATanOfXY(GroundDist, -Dist.z)      (Beta 0 = east, HALFPI = north)
+//
+// Source is therefore target + dist * (cos p cos b, cos p sin b, sin p), with b
+// counted from +X (90 - bridge yaw) and p up.
+static float
+OrbitMaxDist(void)
+{
+	float max = 2.0f + TheCamera.m_fPedZoomValueSmooth;
+	return max < 2.0f ? 2.0f : max;
+}
+
+static void
+ApplyCameraOrbit(void)
+{
+	if(!s_orbitOn)
+		return;
+	CPed *ped = FindPlayerPed();
+	if(ped == nil)
+		return;
+
+	CCam &cam = TheCamera.Cams[TheCamera.ActiveCam];
+	float dist = Clamp(s_orbitDist, 2.0f, OrbitMaxDist());
+	CVector target = ped->GetPosition();
+	target.z += 0.75f; // BaseOffset, so the angles come out as asked
+	float beta = DEGTORAD(90.0f - s_orbitYaw);
+	float alpha = DEGTORAD(Clamp(s_orbitPitch, -89.0f, 45.0f));
+	cam.Source = target + dist * CVector(Cos(alpha) * Cos(beta),
+	                                     Cos(alpha) * Sin(beta), Sin(alpha));
+	// the mode would smooth the angle back to "behind the player" otherwise
+	cam.Rotating = false;
+	cam.BetaSpeed = 0.0f;
+	cam.AlphaSpeed = 0.0f;
+}
+
+// Where the orbit currently is, worked out from the free cam's own source so a
+// run can check it got what it asked for.
+static void
+ReportOrbit(float *yaw, float *pitch, float *dist)
+{
+	CPed *ped = FindPlayerPed();
+	CCam &cam = TheCamera.Cams[TheCamera.ActiveCam];
+	*yaw = 0.0f;
+	*pitch = 0.0f;
+	*dist = 0.0f;
+	if(ped == nil)
+		return;
+	CVector target = ped->GetPosition();
+	target.z += 0.75f;
+	CVector d = cam.Source - target;
+	float len = d.Magnitude();
+	if(len < 0.001f)
+		return;
+	*dist = len;
+	*yaw = 90.0f - RADTODEG(Atan2(d.y, d.x));
+	*pitch = RADTODEG(Asin(Clamp(d.z / len, -1.0f, 1.0f)));
+	while(*yaw >= 360.0f) *yaw -= 360.0f;
+	while(*yaw < 0.0f) *yaw += 360.0f;
+}
+
+// ---------------------------------------------------------------- vehicles
+
+// Heading in the bridge's convention (degrees, 0 = +Y, clockwise), which is the
+// opposite sign of the engine's own CPlaceable heading, whose forward is
+// (-sin, cos). One convention for the camera, a walk and a car.
+static float
+BridgeHeadingFromForward(const CVector &f)
+{
+	return RADTODEG(Atan2(f.x, f.y));
+}
+
+static float
+VehicleHeading(CVehicle *veh)
+{
+	if(veh == nil)
+		return 0.0f;
+	return BridgeHeadingFromForward(veh->GetForward());
+}
+
+static void
+ApplyHeading(CPlaceable *placeable, float heading)
+{
+	placeable->SetHeading(-DEGTORAD(heading));
+}
+
+// Where a teleport lands, the render interpolation has to agree. The tick loop
+// restores a moving entity's matrix from the pose it simulated last tick
+// (InterpSnapshotPrev, for the blending), which silently undoes a Teleport that
+// ran a moment earlier in the same frame: the ped ends up back where he was.
+// Moving the snapshot along with the entity keeps the teleport.
+static void
+TeleportAndForgetInterp(CEntity *ent, const CVector &pos)
+{
+	if(ent == nil)
+		return;
+	if(ent->IsPed())
+		((CPed*)ent)->Teleport(pos);
+	else if(ent->IsVehicle())
+		((CVehicle*)ent)->SetPosition(pos);
+	else
+		((CPlaceable*)ent)->SetPosition(pos);
+
+	CPhysical *phys = (CPhysical*)ent;
+	phys->m_renderBlended = false;
+	phys->m_curMatrix.CopyOnlyMatrix(phys->GetMatrix());
+	phys->m_hasCurMatrix = true;
+	phys->m_prevMatrix.CopyOnlyMatrix(phys->GetMatrix());
+	phys->m_prevMatrixValid = true;
+}
+
+// Any vehicle whose driver is the player, by handle, as text. There is only
+// ever meant to be one; two is the bug that leaves the old car answering the
+// pad after a second spawn.
+static int
+CollectPlayerVehicles(int *handles, int max)
+{
+	CPed *ped = FindPlayerPed();
+	CVehiclePool *pool = CPools::GetVehiclePool();
+	int found = 0;
+	if(ped == nil || pool == nil)
+		return 0;
+	for(int i = 0; i < pool->GetSize(); i++){
+		CVehicle *v = pool->GetSlot(i);
+		if(v == nil || v->pDriver != ped)
+			continue;
+		if(found < max)
+			handles[found] = pool->GetIndex(v);
+		found++;
+	}
+	return found;
+}
+
+// The player out of whatever he is sitting in, now. This is the same sequence
+// the WARP_CHAR_FROM_CAR_TO_COORD opcode runs (CPed::RemoveInCarAnims, the seat,
+// the in-car animation, the idle blend, then a place on the ground beside the
+// door) rather than OBJECTIVE_LEAVE_CAR, because every caller here has to know
+// in the same command that the seat is free: the objective path leaves the ped
+// as the driver for a second or more, and a spawn that runs in between leaves
+// two cars under the pad, which is exactly the bug this fixes.
+static bool
+LeaveVehicleNow(void)
+{
+	CPed *ped = FindPlayerPed();
+	if(ped == nil)
+		return false;
+	CVehicle *veh = ped->bInVehicle ? ped->m_pMyVehicle : nil;
+	if(veh == nil)
+		return false;
+
+	if(veh->pDriver == ped){
+		veh->RemoveDriver();
+		veh->SetStatus(STATUS_ABANDONED);
+		veh->bEngineOn = false;
+		veh->bIsHandbrakeOn = true;
+		veh->AutoPilot.m_nCruiseSpeed = 0;
+		veh->SetMoveSpeed(0.0f, 0.0f, -0.00001f);
+		veh->SetTurnSpeed(0.0f, 0.0f, 0.0f);
+	}else
+		veh->RemovePassenger(ped);
+
+	if(ped->m_vehDoor != 0 &&
+	   (ped->GetPedState() == PED_EXIT_CAR || ped->GetPedState() == PED_DRAG_FROM_CAR)){
+		// he was already half way out: close the door behind him
+		uint8 flags = CAR_DOOR_FLAG_LF;
+		if(veh->IsBike())
+			flags = CAR_DOOR_FLAG_LF | CAR_DOOR_FLAG_RF;
+		else if(veh->m_nNumMaxPassengers == 0)
+			flags = CAR_DOOR_FLAG_LF | CAR_DOOR_FLAG_LR;
+		veh->m_nGettingOutFlags &= ~flags;
+		veh->ProcessOpenDoor(ped->m_vehDoor, ANIM_STD_NUM, 0.0f);
+	}
+
+	ped->RemoveInCarAnims();
+	ped->bInVehicle = false;
+	ped->m_pMyVehicle = nil;
+	ped->m_carInObjective = nil;
+	ped->SetPedState(PED_IDLE);
+	ped->m_nLastPedState = PED_NONE;
+	ped->bUsesCollision = true;
+	ped->SetMoveSpeed(0.0f, 0.0f, 0.0f);
+	ped->SetTurnSpeed(0.0f, 0.0f, 0.0f);
+	ped->ReplaceWeaponWhenExitingVehicle();
+	if(ped->m_pVehicleAnim)
+		ped->m_pVehicleAnim->blendDelta = -1000.0f;
+	ped->m_pVehicleAnim = nil;
+	ped->m_vehDoor = 0;
+	ped->SetObjective(OBJECTIVE_NONE);
+	ped->RestartNonPartialAnims();
+	ped->SetMoveState(PEDMOVE_NONE);
+	CAnimManager::BlendAnimation(ped->GetClump(), ped->m_animGroup, ANIM_STD_IDLE, 1000.0f);
+
+	// Beside the driver's door, on the ground. GetRight is the car's left in
+	// this engine, so either side of the car is out of it.
+	CVector pos = veh->GetPosition() + veh->GetRight() * 1.6f;
+	pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y) +
+	        ped->GetDistanceFromCentreOfMassToBaseOfModel();
+	ped->Teleport(pos);
+	CTheScripts::ClearSpaceForMissionEntity(pos, ped);
+	TeleportAndForgetInterp(ped, ped->GetPosition());
+
+	debug("testbridge: player out of vehicle %d at %.1f %.1f %.1f\n",
+	      CPools::GetVehiclePool()->GetIndex(veh), pos.x, pos.y, pos.z);
+	return true;
+}
+
+// Takes the test vehicle out of the world and the pool. Safe to call when
+// there is none, and safe to repeat: s_veh is cleared either way.
+static bool
+DeleteTestVehicle(void)
+{
+	CPed *ped = FindPlayerPed();
+	if(s_veh == nil)
+		return false;
+	if(!IsVehiclePointerValid(s_veh)){
+		s_veh = nil;
+		return false;
+	}
+	// the ped cannot be left holding a reference to a car that is about to go
+	if(ped != nil && ped->bInVehicle && ped->m_pMyVehicle == s_veh)
+		LeaveVehicleNow();
+	if(s_veh->pDriver != nil){
+		// somebody else is driving it: drop the seat first
+		s_veh->pDriver->SetObjective(OBJECTIVE_NONE);
+		s_veh->RemoveDriver();
+	}
+	int handle = CPools::GetVehiclePool()->GetIndex(s_veh);
+	CWorld::Remove(s_veh);
+	delete s_veh;
+	s_veh = nil;
+	debug("testbridge: vehicle %d deleted\n", handle);
+	return true;
+}
+
+// Puts a vehicle under the player, or where it was asked to be. The road side
+// of this is what the script opcode does: choose the class from the model, add
+// it to the world, then warp the ped in, so the car can be driven by the pad.
+//
+// There is only ever one controlled vehicle: the player is taken out of
+// whatever he is sitting in and the previous test vehicle is deleted first, so
+// a second spawn cannot leave the old car with the player still as its driver.
+static void
+SpawnVehicle(const char *name, bool placed, CVector place, float heading)
 {
 	int model = FindModel(name);
 	if(model < 0){
@@ -260,8 +946,13 @@ SpawnCar(const char *name)
 		return;
 	}
 
-	CVector pos = ped->GetPosition();
-	float heading = atan2f(-ped->GetForward().x, ped->GetForward().y);
+	LeaveVehicleNow();
+	DeleteTestVehicle();
+
+	if(!placed){
+		place = ped->GetPosition();
+		heading = BridgeHeadingFromForward(ped->GetForward());
+	}
 
 	CVehicle *veh;
 	if(CModelInfo::IsBoatModel(model)){
@@ -272,15 +963,362 @@ SpawnCar(const char *name)
 	}else
 		veh = new CAutomobile(model, MISSION_VEHICLE);
 
-	veh->SetPosition(pos);
-	veh->SetHeading(heading);
+	veh->SetPosition(place);
+	ApplyHeading(veh, heading);
 	veh->bIsLocked = false;
 	CWorld::Add(veh);
 	// WarpPedIntoCar only takes the driver seat when the objective says so;
 	// without it the ped sits in a car that has no driver and never moves.
 	ped->SetObjective(OBJECTIVE_ENTER_CAR_AS_DRIVER, veh);
 	ped->WarpPedIntoCar(veh);
-	debug("testbridge: %s spawned at %.1f %.1f %.1f\n", name, pos.x, pos.y, pos.z);
+	veh->bIsHandbrakeOn = false;
+	s_veh = veh;
+	debug("testbridge: %s spawned at %.1f %.1f %.1f heading %.1f\n",
+	      name, place.x, place.y, place.z, heading);
+}
+
+// Put the player in the test vehicle, out of anything else first.
+static void
+EnterTestVehicle(void)
+{
+	CPed *ped = FindPlayerPed();
+	if(ped == nil){
+		debug("testbridge: veh enter: no player\n");
+		return;
+	}
+	CVehicle *veh = s_veh;
+	if(veh == nil || !IsVehiclePointerValid(veh)){
+		debug("testbridge: veh enter: no test vehicle\n");
+		return;
+	}
+	if(ped->bInVehicle && ped->m_pMyVehicle == veh){
+		debug("testbridge: veh enter: already in %d\n",
+		      CPools::GetVehiclePool()->GetIndex(veh));
+		return;
+	}
+	LeaveVehicleNow();
+	ped->SetObjective(OBJECTIVE_ENTER_CAR_AS_DRIVER, veh);
+	ped->WarpPedIntoCar(veh);
+	veh->bIsHandbrakeOn = false;
+	debug("testbridge: veh enter %d now driven by the player\n",
+	      CPools::GetVehiclePool()->GetIndex(veh));
+}
+
+// veh autopilot <x> <y> [speed] | veh autopilot off
+static void
+AutopilotCommand(const char *arg)
+{
+	CVehicle *veh = TargetVehicle();
+	if(strcmp(arg, "off") == 0){
+		s_autoActive = false;
+		s_autoDone = false;
+		s_autoResult = AUTO_CANCELLED;
+		if(veh != nil){
+			veh->AutoPilot.m_nCruiseSpeed = 0;
+			veh->AutoPilot.m_nCarMission = MISSION_STOP_FOREVER;
+			debug("testbridge: veh autopilot off, %d stopped (the AI driver stays parked)\n",
+			      CPools::GetVehiclePool()->GetIndex(veh));
+		}else
+			debug("testbridge: veh autopilot off, no vehicle\n");
+		return;
+	}
+
+	float x, y, speed = 20.0f;
+	int n = sscanf(arg, "%f %f %f", &x, &y, &speed);
+	if(n < 2){
+		debug("testbridge: veh autopilot needs x y [speed] or off\n");
+		return;
+	}
+	if(veh == nil){
+		debug("testbridge: veh autopilot: no vehicle\n");
+		return;
+	}
+
+	// The tests want the car to arrive, so a player in the seat is taken out
+	// instead of refusing: the AI cannot drive a car the pad is steering.
+	CPed *ped = FindPlayerPed();
+	if(ped != nil && ped->bInVehicle && ped->m_pMyVehicle == veh){
+		debug("testbridge: veh autopilot: taking the player out first\n");
+		LeaveVehicleNow();
+	}
+	// A test vehicle is not a RANDOM_VEHICLE, so CVehicle::SetUpDriver refuses to
+	// put a ped in it. Ask CPopulation directly, and do the bookkeeping
+	// SetUpDriver would have done, so the car is driven by a real NPC.
+	if(veh->pDriver == nil){
+		CPed *driver = CPopulation::AddPedInCar(veh, true);
+		if(driver != nil){
+			driver->m_pMyVehicle = veh;
+			veh->RegisterReference((CEntity **)&driver->m_pMyVehicle);
+			driver->bInVehicle = true;
+			driver->SetPedState(PED_DRIVING);
+			veh->pDriver = driver;
+			veh->RegisterReference((CEntity **)&veh->pDriver);
+		}
+		s_autoDriver = driver ? CPools::GetPedPool()->GetIndex(driver) : -1;
+		if(driver == nil)
+			debug("testbridge: veh autopilot: no ped available, the car drives on the "
+			      "mission AI alone\n");
+	}else
+		s_autoDriver = CPools::GetPedPool()->GetIndex(veh->pDriver);
+
+	// Drive to a place on the road graph, not to a coords that may be halfway
+	// up a wall. The engine's car AI joins the car to the road system but aims
+	// at exactly what it is handed, so an off-road point leaves it circling a
+	// block or stalling short. Snap the request to the closest car path node,
+	// widening the search until a road is found: "near the target" is what the
+	// callers mean, and a target on a beach has no node next to it.
+	CVector requested(x, y, veh->GetPosition().z);
+	CVector target = requested;
+	int32 node = -1;
+	float radius = 40.0f;
+	for(; radius <= 400.0f; radius *= 4.0f){
+		node = ThePaths.FindNodeClosestToCoors(requested, PATH_CAR, radius, true);
+		if(node >= 0)
+			break;
+	}
+	if(node >= 0){
+		CVector nodeCoors = ThePaths.FindNodeCoorsForScript(node);
+		target = nodeCoors;
+		debug("testbridge: veh autopilot: %.1f %.1f snapped to car node %d at %.1f %.1f %.1f "
+		      "within %.0f m\n", x, y, node, nodeCoors.x, nodeCoors.y, nodeCoors.z, radius);
+	}else
+		debug("testbridge: veh autopilot: no car path node within 400 m of %.1f %.1f, "
+		      "driving at the coords as given\n", x, y);
+
+	s_autoTarget = target;
+	s_autoSpeed = Clamp(speed, 5.0f, 40.0f);
+	s_autoActive = true;
+	s_autoDone = false;
+	s_autoResult = AUTO_DRIVING;
+	s_autoStart = CTimer::GetTimeInMilliseconds();
+	s_autoBest = (veh->GetPosition() - s_autoTarget).Magnitude2D();
+	s_autoBestTime = s_autoStart;
+	s_veh = veh;
+	veh->bIsHandbrakeOn = false;
+	debug("testbridge: veh autopilot %d to %.1f %.1f at %.0f m/s, driver %d, %.0f m away\n",
+	      CPools::GetVehiclePool()->GetIndex(veh), x, y, s_autoSpeed, s_autoDriver,
+	      (veh->GetPosition() - s_autoTarget).Magnitude2D());
+}
+
+// Back to showroom condition where it stands: damage, fire, tyres, doors.
+static void
+RepairVehicle(void)
+{
+	CVehicle *veh = TargetVehicle();
+	if(veh == nil){
+		debug("testbridge: veh repair: no vehicle\n");
+		return;
+	}
+	if(veh->IsCar())
+		((CAutomobile*)veh)->Fix();
+	else if(veh->IsBike())
+		((CBike*)veh)->Fix();
+	veh->m_fHealth = 1000.0f;
+	veh->bIsDamaged = false;
+	veh->bEngineOn = true;
+	veh->bIsDrowning = false;
+	veh->bTyresDontBurst = s_vehInvuln;
+	if(veh->GetStatus() == STATUS_WRECKED || veh->GetStatus() == STATUS_SIMPLE)
+		veh->SetStatus(STATUS_PHYSICS);
+	veh->ExtinguishCarFire();
+	debug("testbridge: veh repair %d health %.0f\n",
+	      CPools::GetVehiclePool()->GetIndex(veh), veh->m_fHealth);
+}
+
+// Stand still, and let go of every held input: a stopped car must not creep.
+static void
+StopVehicle(void)
+{
+	CVehicle *veh = TargetVehicle();
+	s_vehSpeedHold = false;
+	s_vehDrive = false;
+	if(veh == nil){
+		debug("testbridge: veh stop: no vehicle\n");
+		return;
+	}
+	veh->m_vecMoveSpeed = CVector(0.0f, 0.0f, 0.0f);
+	veh->m_vecTurnSpeed = CVector(0.0f, 0.0f, 0.0f);
+	veh->m_fGasPedal = 0.0f;
+	veh->m_fBrakePedal = 0.0f;
+	veh->m_fSteerAngle = 0.0f;
+	veh->m_fSteerInput = 0.0f;
+	veh->AutoPilot.m_nCruiseSpeed = 0;
+	debug("testbridge: veh stop %d speed %.2f\n",
+	      CPools::GetVehiclePool()->GetIndex(veh),
+	      veh->GetSpeed().Magnitude() / SPEED_UNITS);
+}
+
+static void
+InvulnVehicle(void)
+{
+	CVehicle *veh = TargetVehicle();
+	if(veh == nil){
+		debug("testbridge: veh invuln: no vehicle\n");
+		return;
+	}
+	// bCanBeDamaged is the flag CVehicle::InflictDamage asks first; the proof
+	// bits cover the paths that go around it. Collision damage writes m_fHealth
+	// directly, so the hold in ApplyVehicleHold puts it back every frame.
+	veh->bCanBeDamaged = !s_vehInvuln;
+	veh->bBulletProof = s_vehInvuln;
+	veh->bFireProof = s_vehInvuln;
+	veh->bExplosionProof = s_vehInvuln;
+	veh->bMeleeProof = s_vehInvuln;
+	veh->bTyresDontBurst = s_vehInvuln;
+	if(s_vehInvuln)
+		veh->m_fHealth = 1000.0f;
+	debug("testbridge: veh invuln %s health %.0f\n",
+	      s_vehInvuln ? "on" : "off", veh->m_fHealth);
+}
+
+static void
+ReportVehicle(void)
+{
+	CVehicle *veh = TargetVehicle();
+	CPed *ped = FindPlayerPed();
+	int handles[4];
+	int drivers = CollectPlayerVehicles(handles, 4);
+	if(veh == nil){
+		debug("testbridge: veh info: no vehicle\n");
+		return;
+	}
+	CVector pos = veh->GetPosition();
+	CBaseModelInfo *mi = CModelInfo::GetModelInfo(veh->GetModelIndex());
+	debug("testbridge: veh info %d model %s pos %.2f %.2f %.2f heading %.1f "
+	      "speed %.2f forwardSpeed %.2f groundSpeed %.2f health %.0f inWater %d upZ %.2f status %d invuln %d\n",
+	      CPools::GetVehiclePool()->GetIndex(veh), mi ? mi->GetModelName() : "?",
+	      pos.x, pos.y, pos.z, VehicleHeading(veh),
+	      veh->GetSpeed().Magnitude() / SPEED_UNITS,
+	      DotProduct(veh->GetSpeed(), veh->GetForward()) / SPEED_UNITS,
+	      s_vehGroundSpeed,
+	      veh->m_fHealth, veh->bIsInWater ? 1 : 0, veh->GetUp().z,
+	      (int)veh->GetStatus(), s_vehInvuln ? 1 : 0);
+
+	// The player's own seat, and every vehicle that thinks it has him as the
+	// driver: more than one is the bug, so it is named here too.
+	CVehicle *mine = ped && ped->bInVehicle ? ped->m_pMyVehicle : nil;
+	char list[64] = "";
+	for(int i = 0; i < drivers && i < 4; i++){
+		size_t used = strlen(list);
+		snprintf(list + used, sizeof(list) - used, "%s%d", i ? "," : "", handles[i]);
+	}
+	debug("testbridge: veh info driver %d model %s drivenCount %d [%s]%s\n",
+	      mine ? CPools::GetVehiclePool()->GetIndex(mine) : -1,
+	      mine && CModelInfo::GetModelInfo(mine->GetModelIndex())
+	          ? CModelInfo::GetModelInfo(mine->GetModelIndex())->GetModelName() : "-",
+	      drivers, list, drivers > 1 ? " two controlled vehicles!" : "");
+	debug("testbridge: veh autopilot active %d result %s target %.1f %.1f distance %.1f mission %d cruise %d\n",
+	      s_autoActive ? 1 : 0, AutoResultName(s_autoResult), s_autoTarget.x, s_autoTarget.y,
+	      (veh->GetPosition() - s_autoTarget).Magnitude2D(),
+	      (int)veh->AutoPilot.m_nCarMission, (int)veh->AutoPilot.m_nCruiseSpeed);
+}
+
+// The engine's own driving AI, once a frame: GetCarToGoToCoors keeps the target
+// in the autopilot and joins the car to the road graph on the first call, so the
+// bridge only has to hold the cruise speed and watch the distance.
+static void
+ApplyAutopilot(void)
+{
+	if(!s_autoActive)
+		return;
+	CVehicle *veh = s_veh;
+	if(veh == nil || !IsVehiclePointerValid(veh)){
+		debug("testbridge: veh autopilot: the vehicle is gone\n");
+		s_autoActive = false;
+		s_autoResult = AUTO_CANCELLED;
+		return;
+	}
+	if(veh->GetStatus() == STATUS_WRECKED || veh->m_fHealth <= 0.0f){
+		debug("testbridge: veh autopilot: the vehicle was destroyed\n");
+		s_autoActive = false;
+		s_autoResult = AUTO_DESTROYED;
+		return;
+	}
+
+	if(s_autoDone){
+		// done: stop, and say so once the wheels have actually stopped
+		veh->AutoPilot.m_nCruiseSpeed = 0;
+		veh->AutoPilot.m_nCarMission = MISSION_STOP_FOREVER;
+		if(veh->GetSpeed().Magnitude() / SPEED_UNITS < 0.5f){
+			debug("testbridge: veh autopilot %s %d at %.1f %.1f after %u ms\n",
+			      AutoResultName(s_autoResult),
+			      CPools::GetVehiclePool()->GetIndex(veh), veh->GetPosition().x,
+			      veh->GetPosition().y, CTimer::GetTimeInMilliseconds() - s_autoStart);
+			s_autoActive = false;
+		}
+		return;
+	}
+
+	float dist = CCarAI::GetCarToGoToCoors(veh, &s_autoTarget);
+	// GetCarToGoToCoors sets its own 20 on the first call, so this comes after
+	veh->AutoPilot.m_nCruiseSpeed = (uint8)Clamp(s_autoSpeed, 5.0f, 40.0f);
+	veh->AutoPilot.m_nDrivingStyle = DRIVINGSTYLE_AVOID_CARS;
+	veh->AutoPilot.m_bIgnorePathfinding = false;
+	// Arrived inside 8 m, or close and going nowhere: the last metres of an
+	// off-road destination can be blocked, and a car circling a block for ever is
+	// worse for a test than one that stops 20 m short and says so.
+	uint32 now = CTimer::GetTimeInMilliseconds();
+	if(dist < s_autoBest - 1.0f){
+		s_autoBest = dist;
+		s_autoBestTime = now;
+	}
+	if(dist < 8.0f){
+		s_autoDone = true;
+		s_autoResult = AUTO_ARRIVED;
+	}else if(dist < 25.0f && now - s_autoBestTime > 5000){
+		debug("testbridge: veh autopilot stopping %.1f m short, no progress for 5 s\n", dist);
+		s_autoDone = true;
+		s_autoResult = AUTO_STOPPED_SHORT;
+	} else if(now - s_autoBestTime > 8000 &&
+	          veh->GetSpeed().Magnitude() / SPEED_UNITS < 1.0f){
+		// blocked (a jam, a dead end, a wall): stop where it is and say so, a
+		// test should not sit waiting for a car that will never move again
+		debug("testbridge: veh autopilot stalled %.1f m from the target, stopping\n", dist);
+		s_autoDone = true;
+		s_autoResult = AUTO_STALLED;
+	}
+}
+
+// The speed hold and the invuln hold: both are things the game would undo on
+// the next tick, so they are written back once a frame.
+static void
+ApplyVehicleHold(void)
+{
+	CVehicle *veh = TargetVehicle();
+	if(veh == nil)
+		return;
+
+	if(s_vehSpeedHold){
+		// Along its heading, at the requested speed, and on the heading it was
+		// given: a car pushed by its body alone would spin its wheels and slide,
+		// so the yaw is pinned until the hold ends. z is left alone so a bump
+		// still lifts the car instead of pinning it to the road.
+		ApplyHeading(veh, s_vehSpeedHeading);
+		veh->m_vecTurnSpeed = CVector(0.0f, 0.0f, 0.0f);
+		CVector f = AnglesToForward(s_vehSpeedHeading, 0.0f);
+		float v = s_vehSpeed / SPEED_UNITS;
+		veh->SetMoveSpeed(f.x * v, f.y * v, veh->GetMoveSpeed().z);
+	}
+
+	if(s_vehInvuln){
+		if(veh->m_fHealth < 1000.0f)
+			veh->m_fHealth = 1000.0f;
+		if(veh->GetStatus() == STATUS_WRECKED)
+			veh->SetStatus(STATUS_PHYSICS);
+		// Upside down: rebuild a level matrix from where it is and where it
+		// points, and lift it out of whatever it landed in.
+		if(veh->GetUp().z < 0.0f){
+			CVector f = veh->GetForward();
+			veh->SetHeading(Atan2(-f.x, f.y));
+			veh->m_vecTurnSpeed = CVector(0.0f, 0.0f, 0.0f);
+			veh->m_vecMoveSpeed.z = 0.0f;
+			CVector pos = veh->GetPosition();
+			pos.z += 0.5f;
+			veh->SetPosition(pos);
+			debug("testbridge: veh invuln put %d back on its wheels\n",
+			      CPools::GetVehiclePool()->GetIndex(veh));
+		}
+	}
 }
 
 // The frontend as text: which page, which row, and what every row says. The
@@ -341,6 +1379,41 @@ ApplyHeldInput(void)
 	if(s_holdForward) pad->PCTempKeyState.Cross = 255;
 	if(s_holdLeft) pad->PCTempKeyState.LeftStickX = -32767;
 	if(s_holdRight) pad->PCTempKeyState.LeftStickX = 32767;
+
+	// Walking. The pad is camera relative: the game turns the stick into a
+	// world direction with TheCamera.Orientation, so the wanted direction is
+	// split over the camera's own forward and right vectors. Orientation is the
+	// engine's heading of the gameplay camera (forward = (-sin, cos)), and it is
+	// not what a camera override changes - the ped keeps walking the same way.
+	if(s_pedWalk){
+		float co = TheCamera.Orientation;
+		CVector fwd(-Sin(co), Cos(co), 0.0f);
+		CVector right(fwd.y, -fwd.x, 0.0f);
+		CVector want = AnglesToForward(s_pedWalkHeading, 0.0f);
+		pad->PCTempKeyState.LeftStickX =
+			(int16)Clamp(-DotProduct(want, right) * 32767.0f, -32767.0f, 32767.0f);
+		pad->PCTempKeyState.LeftStickY =
+			(int16)Clamp(DotProduct(want, fwd) * 20000.0f, -32767.0f, 32767.0f);
+	}
+
+	// Driving. Cross is accelerate and Square brake in every pad mode the game
+	// ships (CPad::GetAccelerate/GetBrake read NewState, which UpdatePads fills
+	// from PCTempKeyState and clears - writing NewState here would be wiped),
+	// so they cannot carry a magnitude; the steering axis can, and does.
+	if(s_vehDrive){
+		if(s_vehThrottle > 0.0f)
+			pad->PCTempKeyState.Cross = 255;
+		if(s_vehThrottle < 0.0f || s_vehBrake > 0.0f)
+			pad->PCTempKeyState.Square = 255;
+		pad->PCTempKeyState.LeftStickX =
+			(int16)Clamp(s_vehSteer * 32767.0f, -32767.0f, 32767.0f);
+	}
+	if(s_vehHandbrake){
+		pad->PCTempKeyState.RightShoulder1 = 255;
+		CVehicle *veh = TargetVehicle();
+		if(veh != nil)
+			veh->bIsHandbrakeOn = true;
+	}
 }
 
 // One frame of a virtual button. CPad::UpdatePads folds PCTempKeyState into
@@ -427,6 +1500,123 @@ RunLua(const char *format, ...)
 		debug("testbridge: lua failed: %s\n", chunk);
 }
 
+// veh <what> ...: spawn, repair, stop, speed, drive, handbrake, invuln, info.
+static void
+VehicleCommand(const char *arg)
+{
+	if(strncmp(arg, "spawn ", 6) == 0){
+		char name[64];
+		float x, y, z, heading;
+		int n = sscanf(arg + 6, "%63s %f %f %f %f", name, &x, &y, &z, &heading);
+		if(n == 1)
+			SpawnVehicle(name, false, CVector(0.0f, 0.0f, 0.0f), 0.0f);
+		else if(n == 5)
+			SpawnVehicle(name, true, CVector(x, y, z), heading);
+		else
+			debug("testbridge: veh spawn <model> [x y z heading]\n");
+	}else if(strncmp(arg, "autopilot ", 10) == 0){
+		AutopilotCommand(arg + 10);
+	}else if(strcmp(arg, "autopilot") == 0){
+		debug("testbridge: veh autopilot <x> <y> [speed] | veh autopilot off\n");
+	}else if(strcmp(arg, "repair") == 0){
+		RepairVehicle();
+	}else if(strcmp(arg, "exit") == 0){
+		if(!LeaveVehicleNow())
+			debug("testbridge: veh exit: the player is not in a vehicle\n");
+	}else if(strcmp(arg, "enter") == 0){
+		EnterTestVehicle();
+	}else if(strcmp(arg, "delete") == 0){
+		CPed *ped = FindPlayerPed();
+		if(ped != nil && ped->bInVehicle && ped->m_pMyVehicle != nil &&
+		   (s_veh == nil || ped->m_pMyVehicle != s_veh))
+			debug("testbridge: veh delete: the player is in %d, which the bridge did not spawn; "
+			      "veh exit first if that is the one to remove\n",
+			      CPools::GetVehiclePool()->GetIndex(ped->m_pMyVehicle));
+		if(!DeleteTestVehicle())
+			debug("testbridge: veh delete: there is no test vehicle to delete\n");
+	}else if(strcmp(arg, "stop") == 0){
+		StopVehicle();
+	}else if(strncmp(arg, "speed ", 6) == 0){
+		CVehicle *veh = TargetVehicle();
+		if(veh == nil){
+			debug("testbridge: veh speed: no vehicle\n");
+			return;
+		}
+		s_vehSpeed = (float)atof(arg + 6);
+		s_vehSpeedHeading = VehicleHeading(veh);
+		s_vehSpeedHold = true;
+		s_vehDrive = false;
+		debug("testbridge: veh speed %.2f held on %d heading %.1f\n",
+		      s_vehSpeed, CPools::GetVehiclePool()->GetIndex(veh), s_vehSpeedHeading);
+	}else if(strncmp(arg, "drive ", 6) == 0){
+		float throttle, steer, brake = 0.0f;
+		int n = sscanf(arg + 6, "%f %f %f", &throttle, &steer, &brake);
+		if(n >= 2){
+			s_vehThrottle = Clamp(throttle, -1.0f, 1.0f);
+			s_vehSteer = Clamp(steer, -1.0f, 1.0f);
+			s_vehBrake = Clamp(brake, 0.0f, 1.0f);
+			s_vehDrive = s_vehThrottle != 0.0f || s_vehSteer != 0.0f || s_vehBrake != 0.0f;
+			s_vehSpeedHold = false;
+			debug("testbridge: veh drive throttle %.2f steer %.2f brake %.2f%s\n",
+			      s_vehThrottle, s_vehSteer, s_vehBrake, s_vehDrive ? "" : " (released)");
+		}else
+			debug("testbridge: veh drive needs throttle steer [brake]\n");
+	}else if(strncmp(arg, "handbrake ", 10) == 0){
+		s_vehHandbrake = strcmp(arg + 10, "on") == 0;
+		debug("testbridge: veh handbrake %s\n", s_vehHandbrake ? "on" : "off");
+	}else if(strncmp(arg, "invuln ", 7) == 0){
+		s_vehInvuln = strcmp(arg + 7, "on") == 0;
+		InvulnVehicle();
+	}else if(strcmp(arg, "info") == 0){
+		ReportVehicle();
+	}else{
+		debug("testbridge: veh spawn <model> [x y z heading] | veh enter | veh exit | veh delete | "
+		      "veh autopilot <x> <y> [speed] | veh autopilot off | "
+		      "veh repair | veh stop | veh speed <m/s> | veh drive <throttle> <steer> [brake] | "
+		      "veh handbrake on|off | veh invuln on|off | veh info\n");
+	}
+}
+
+// player invuln on|off: the same set of flags SET_PLAYER_INVINCIBLE turns on.
+static void
+PlayerInvuln(bool on)
+{
+	CPed *ped = FindPlayerPed();
+	if(ped == nil){
+		debug("testbridge: player invuln: no player\n");
+		return;
+	}
+	ped->bBulletProof = on;
+	ped->bFireProof = on;
+	ped->bCollisionProof = on;
+	ped->bMeleeProof = on;
+	ped->bExplosionProof = on;
+	if(ped->IsPlayer())
+		((CPlayerPed*)ped)->m_bCanBeDamaged = !on;
+	debug("testbridge: player invuln %s\n", on ? "on" : "off");
+}
+
+// ped walk <heading> | ped stop
+static void
+PedCommand(const char *arg)
+{
+	if(strncmp(arg, "walk ", 5) == 0){
+		s_pedWalkHeading = (float)atof(arg + 5);
+		s_pedWalk = true;
+		CPed *ped = FindPlayerPed();
+		debug("testbridge: ped walk heading %.1f (camera mode %d orientation %.2f, inVehicle %d)\n",
+		      s_pedWalkHeading, (int)TheCamera.Cams[TheCamera.ActiveCam].Mode,
+		      TheCamera.Orientation, ped && ped->bInVehicle ? 1 : 0);
+		if(ped != nil && ped->bInVehicle)
+			debug("testbridge: ped walk: the player is in a vehicle; use veh exit first\n");
+	}else if(strcmp(arg, "stop") == 0){
+		s_pedWalk = false;
+		debug("testbridge: ped stop\n");
+	}else{
+		debug("testbridge: ped walk <heading> | ped stop\n");
+	}
+}
+
 static void
 RunCommand(char *line)
 {
@@ -497,9 +1687,13 @@ RunCommand(char *line)
 		if(n >= 3){
 			CPed *ped = FindPlayerPed();
 			if(ped){
-				ped->Teleport(CVector(x, y, z));
+				TeleportAndForgetInterp(ped, CVector(x, y, z));
 				if(n == 4)
 					ped->SetHeading(h);
+				CVector at = ped->GetPosition();
+				debug("testbridge: tp state %d attached %d inVehicle %d -> %.1f %.1f %.1f\n",
+				      (int)ped->GetPedState(), ped->m_attachedTo != nil ? 1 : 0,
+				      ped->bInVehicle ? 1 : 0, at.x, at.y, at.z);
 			}
 		}
 	}else if(strncmp(line, "menu", 4) == 0){
@@ -547,7 +1741,17 @@ RunCommand(char *line)
 	}else if(strncmp(line, "car ", 4) == 0){
 		char name[64];
 		if(sscanf(line + 4, "%63s", name) == 1)
-			SpawnCar(name);
+			SpawnVehicle(name, false, CVector(0.0f, 0.0f, 0.0f), 0.0f);
+	}else if(strncmp(line, "veh ", 4) == 0){
+		VehicleCommand(line + 4);
+	}else if(strncmp(line, "cam ", 4) == 0){
+		CameraCommand(line + 4);
+	}else if(strcmp(line, "cam") == 0){
+		CameraCommand("help");
+	}else if(strncmp(line, "player invuln ", 14) == 0){
+		PlayerInvuln(strcmp(line + 14, "on") == 0);
+	}else if(strncmp(line, "ped ", 4) == 0){
+		PedCommand(line + 4);
 	}else if(strncmp(line, "time ", 5) == 0){
 		int h, m;
 		if(sscanf(line + 5, "%d %d", &h, &m) == 2)
@@ -689,7 +1893,7 @@ RunCommand(char *line)
 		s_vehicleTrace = strcmp(line + 9, "on") == 0;
 		debug("testbridge: vehicle trace %s\n", s_vehicleTrace ? "on" : "off");
 	}else if(strcmp(line, "help") == 0){
-		debug("testbridge: state | shot | start | freemode | campaign | story <name> | save <slot> | load [story] <slot> | saves | give <weapon> [ammo] | health <n> | armour <n> | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | time <h> <m> | weather <n> | wanted <n> | hold forward|left|right on|off | wheel up|down [n] | pools | models | lua <file> | lua run <chunk> | scripts | scripts reload | opcodes | threads | console | console run <line> | report | menu [open|close|select n|page n|key k] | vehtrace on|off | quit\n");
+		debug("testbridge: state | shot | start | freemode | campaign | story <name> | save <slot> | load [story] <slot> | saves | give <weapon> [ammo] | health <n> | armour <n> | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | veh spawn <model> [x y z heading] | veh enter|exit|delete | veh autopilot x y [speed]|off | veh repair|stop|info | veh speed <m/s> | veh drive <throttle> <steer> [brake] | veh handbrake|invuln on|off | cam pos x y z | cam look x y z | cam angle yaw [pitch] | cam rotate dyaw [dpitch] | cam orbit yaw pitch [dist] | cam freecam on|off | cam fov <deg> | cam off | player invuln on|off | ped walk <heading> | ped stop | time <h> <m> | weather <n> | wanted <n> | hold forward|left|right on|off | wheel up|down [n] | pools | models | lua <file> | lua run <chunk> | scripts | scripts reload | opcodes | threads | console | console run <line> | report | menu [open|close|select n|page n|key k] | vehtrace on|off | quit\n");
 	}else{
 		debug("testbridge: unknown command\n");
 	}
@@ -703,6 +1907,10 @@ TestBridgeProcess(void)
 		return;
 
 	ApplyHeldInput();
+	ApplyVehicleHold();
+	ApplyAutopilot();
+	ApplyCameraOrbit();
+	UpdateGroundSpeed();
 
 	// "vehtrace on": once a second, where every vehicle is and what it is
 	// doing. A car that never moves is otherwise indistinguishable from one

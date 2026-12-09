@@ -385,6 +385,59 @@ in every `DIR` directory and from the largest loose mod file.
   against the pdb next to the exe.
 - Every load phase logs `load: <phase> <ms> ms`.
 
+## Test bridge
+
+`[Debug] TestBridge = 1` in `revc.toml` lets a test drive the running game
+without a keyboard:
+
+- `<game>/opencode-cmd.txt`: one command per line, read and deleted once a
+  frame. `help` logs the list.
+- `<game>/opencode-state.json`: written by `state` — fps, menu, player, pools,
+  memory, the camera, the vehicles, the mods.
+- `<game>/opencode-shot.png`: written by `shot`, straight from the back buffer.
+
+`tools/revc-mcp.py` is a file based MCP server on top of it (set `REVC_DIR` to
+the install). Besides the menu, mod and teleport tools it has:
+
+| tool | commands |
+| --- | --- |
+| `camera` | `cam pos x y z`, `cam look x y z`, `cam angle yaw [pitch]`, `cam rotate dyaw [dpitch]`, `cam orbit yaw pitch [dist]`, `cam freecam on\|off`, `cam fov deg`, `cam off` |
+| `vehicle` | `veh spawn <model> [x y z heading]`, `veh enter`, `veh exit`, `veh delete`, `veh autopilot <x> <y> [speed]`, `veh autopilot off`, `veh repair`, `veh stop`, `veh speed <m/s>`, `veh drive <throttle> <steer> [brake]`, `veh handbrake on\|off`, `veh invuln on\|off`, `veh info` |
+| `player_invuln` | `player invuln on\|off` |
+| `ped_walk` | `ped walk <heading>`, `ped stop` |
+
+A heading is degrees, `0` = `+Y` (north), clockwise, for the camera, a walk and
+a spawn alike. `veh spawn` leaves exactly one controlled vehicle: the player is
+taken out of whatever he is in and the previous test vehicle is deleted first,
+so the old car cannot keep answering the pad. `veh exit` is the engine's own
+car-exit sequence (`WARP_CHAR_FROM_CAR_TO_COORD`), run at once instead of through
+`OBJECTIVE_LEAVE_CAR`, so a spawn or delete in the same command is safe;
+`state` reports `player.inVehicleHandle`, `player.inVehicleModel` and every
+vehicle whose driver is the player, and says so when there is more than one. The camera override is held and applied every frame after
+`CGame::Process` and before the render list is built, so what is asked for is
+what is culled and drawn. `veh drive` writes the pad, and the pad's accelerate
+and brake are buttons (`Cross`/`Square`), so only the steering axis is analog —
+`veh speed` is the analog one, and it is held until `veh stop` or `veh drive`.
+`veh invuln` keeps the car at full health and puts it back on its wheels when it
+ends upside down; `veh repair` resets damage, fire and tyres where it stands.
+`veh autopilot x y [speed]` is the AI path: the player is taken out, an AI driver
+is put in with `CPopulation::AddPedInCar` (a test vehicle is not a random one, so
+`SetUpDriver` refuses it), and `CCarAI::GetCarToGoToCoors` is called every frame
+so the engine's own road graph does the driving. The target is snapped to the
+closest car path node (searching out to 400 m), because the engine drives to the
+coords it is handed and an off-road point leaves the car circling a block. It
+stops itself inside 8 m, and `state.autopilot` reports `result`
+(`driving`/`arrived`/`stoppedShort`/`stalled`/`destroyed`/`cancelled`) with the
+target, distance, mission and cruise speed, so a test can wait for it and can
+tell an arrival from a car that gave up 20 m short.
+
+With the game's free cam on (`cam freecam on`), `cam angle`, `cam rotate` and
+`cam orbit` drive its orbit around the player — `Cams[ActiveCam].Source` is put
+at the wanted angle and `Process_FollowPed_Rotation` keeps it there — instead of
+overwriting the camera matrix, which would fight it. `state` reports `freeCam`,
+whether the orbit is held, and the yaw/pitch/distance the camera really has.
+`cam pos`/`cam look` stay the absolute matrix override.
+
 ## Settings
 
 `revc.toml` is TOML, parsed with [toml++](https://github.com/marzer/tomlplusplus).

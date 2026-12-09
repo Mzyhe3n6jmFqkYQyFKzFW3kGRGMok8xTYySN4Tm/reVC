@@ -8,11 +8,15 @@
 // [Debug] TestBridge = 1 in revc.toml.
 void TestBridgeProcess(void);
 void TestBridgeEndOfFrame(void);
+// Applies the `cam` command's override, if there is one. Called from Idle()
+// after CGame::Process and before anything is culled or drawn.
+void TestBridgeCameraOverride(void);
 
 #else
 
 #define TestBridgeProcess()
 #define TestBridgeEndOfFrame()
+#define TestBridgeCameraOverride()
 
 #endif
 

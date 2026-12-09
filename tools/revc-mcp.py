@@ -22,6 +22,10 @@ Register it with opencode:
     }
 
 Set REVC_DIR to the game install to drive; it has no default.
+
+The tools map onto bridge commands one for one: `camera` drives cam ..., `vehicle`
+drives veh ..., `player_invuln` and `ped_walk` the safety extras, and `command`
+sends anything the list above does not name yet.
 """
 
 import base64
@@ -48,7 +52,17 @@ TOOLS = [
     },
     {
         "name": "command",
-        "description": "Send one raw bridge command. Commands: state, shot, start, reload mods|level|restart, mod <name> on|off, tp <x> <y> <z>, quit.",
+        "description": (
+            "Send one raw bridge command. Commands: state, shot, start, "
+            "reload mods|level|restart, mod <name> on|off, tp <x> <y> <z>, "
+            "cam pos x y z | cam look x y z | cam angle yaw [pitch] | "
+            "cam rotate dyaw [dpitch] | cam orbit yaw pitch [dist] | "
+            "cam freecam on|off | cam fov deg | cam off, veh spawn "
+            "<model> [x y z heading] | veh enter|exit|delete | veh repair|stop|info | "
+            "veh speed <m/s> | veh drive <throttle> <steer> [brake] | "
+            "veh handbrake|invuln on|off, player invuln on|off, "
+            "ped walk <heading> | ped stop, quit."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {"command": {"type": "string"}},
@@ -93,6 +107,112 @@ TOOLS = [
             "type": "object",
             "properties": {"model": {"type": "string"}},
             "required": ["model"],
+        },
+    },
+    {
+        "name": "camera",
+        "description": (
+            "Aim the camera yourself instead of the gameplay camera. The game "
+            "recomputes its own camera every frame, so an override is kept and "
+            "applied each frame until you drop it with off. pos, look, yaw, "
+            "pitch, dYaw, dPitch and fov accumulate: pos then look then rotate "
+            "aims like a person. yaw is degrees, 0 = +Y (north), clockwise; "
+            "pitch is degrees up. With freecam on, yaw/pitch/dYaw/dPitch drive "
+            "the free cam's orbit around the player instead, and orbit/yaw/dist "
+            "place it directly (clamped to 2.0 .. 2.0 + zoom); pos/look always "
+            "write the matrix override. The result says which path was used and "
+            "what the game is actually rendering with."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "pos": {"type": "array", "items": {"type": "number"},
+                        "minItems": 3, "maxItems": 3,
+                        "description": "camera position [x, y, z]"},
+                "look": {"type": "array", "items": {"type": "number"},
+                         "minItems": 3, "maxItems": 3,
+                         "description": "point to look at [x, y, z]"},
+                "yaw": {"type": "number", "description": "absolute yaw, degrees"},
+                "pitch": {"type": "number", "description": "absolute pitch, degrees up"},
+                "dYaw": {"type": "number", "description": "turn by this many degrees, like moving the mouse right"},
+                "dPitch": {"type": "number", "description": "turn up by this many degrees"},
+                "orbit": {"type": "array", "items": {"type": "number"},
+                          "minItems": 2, "maxItems": 3,
+                          "description": "[yaw, pitch] or [yaw, pitch, dist]: put the free cam camera "
+                                         "this angle around the player and let the game keep it there"},
+                "dist": {"type": "number", "description": "orbit distance in metres (2.0 .. 2.0 + zoom)"},
+                "freecam": {"type": "boolean", "description": "turn the game's free cam on or off"},
+                "fov": {"type": "number", "description": "vertical field of view, degrees"},
+                "off": {"type": "boolean", "description": "drop the override and give the camera back"},
+            },
+        },
+    },
+    {
+        "name": "vehicle",
+        "description": (
+            "Drive and inspect the car the player is in (or the last one "
+            "spawned). action=spawn takes model and either nothing (next to the "
+            "player) or x/y/z/heading (dropped exactly there, in the same "
+            "heading convention as the camera: 0 = +Y/north, clockwise); it "
+            "always leaves exactly one controlled vehicle, taking the player "
+            "out of the previous one and deleting it. enter puts the player in "
+            "the test vehicle, exit takes him out through the game's own car "
+            "exit, delete removes the test vehicle. autopilot x y [speed] hands "
+            "the car to the game's own driving AI (player out, AI driver in) and "
+            "stops it within 8 m of the point; autopilot off stops it where it "
+            "is. repair resets damage, fire "
+            "and tyres where the car stands. stop zeroes the speed and releases "
+            "the held inputs. speed holds a forward speed in metres per second "
+            "until stop or another drive. drive holds analog throttle/steer "
+            "[-1..1], optional brake [0..1]; 0 0 releases. handbrake and invuln "
+            "take on. info returns handle, model, position, heading, the "
+            "measured ground speed, health, whether it is in water, and which "
+            "vehicle the player is driving."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string",
+                           "enum": ["spawn", "enter", "exit", "delete", "autopilot",
+                                    "repair", "stop", "speed", "drive", "handbrake",
+                                    "invuln", "info"]},
+                "model": {"type": "string"},
+                "x": {"type": "number"},
+                "y": {"type": "number"},
+                "z": {"type": "number"},
+                "heading": {"type": "number"},
+                "speed": {"type": "number", "description": "metres per second"},
+                "throttle": {"type": "number"},
+                "steer": {"type": "number"},
+                "brake": {"type": "number"},
+                "on": {"type": "boolean"},
+            },
+            "required": ["action"],
+        },
+    },
+    {
+        "name": "player_invuln",
+        "description": "Make the player take no damage (on) or normal damage again (off).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"on": {"type": "boolean"}},
+            "required": ["on"],
+        },
+    },
+    {
+        "name": "ped_walk",
+        "description": (
+            "Walk the player along a world heading (degrees, 0 = +Y/north, "
+            "clockwise) until stopped: held, collision-aware, camera aware, so "
+            "a test can move a few metres without falling in the sea. stop "
+            "releases the walk."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "heading": {"type": "number"},
+                "stop": {"type": "boolean"},
+            },
         },
     },
     {
@@ -231,6 +351,56 @@ def text_result(text):
     return {"content": [{"type": "text", "text": text}]}
 
 
+def log_tail(prefix, count=1):
+    """The last lines the bridge logged with this prefix, without the prefix."""
+    path = newest_log()
+    if path is None:
+        return []
+    with open(path, "r", encoding="utf-8", errors="replace") as f:
+        parts = f.read().split("[DBG]: ")
+    return [p.strip() for p in parts if p.startswith(prefix)][-count:]
+
+
+def camera_summary(camera):
+    if not camera:
+        return "camera: the state file has none"
+    text = ("camera at (%.2f, %.2f, %.2f) yaw %.1f pitch %.1f "
+            "forward (%.3f, %.3f, %.3f) fov %.1f override %s"
+            % (camera["x"], camera["y"], camera["z"], camera["yaw"],
+               camera["pitch"], camera["fx"], camera["fy"], camera["fz"],
+               camera["fov"], "on" if camera["override"] else "off"))
+    if camera.get("freeCam"):
+        text += ("\nfree cam on, orbit %s: yaw %.1f pitch %.1f dist %.2f"
+                 % ("held" if camera.get("orbit") else "not set",
+                    camera.get("orbitYaw", 0.0), camera.get("orbitPitch", 0.0),
+                    camera.get("orbitDist", 0.0)))
+    return text
+
+
+def vehicle_summary(vehicle):
+    if not vehicle:
+        return "vehicle: none (spawn one, or get the player into one)"
+    return ("vehicle %(handle)d %(model)s at (%(x).2f, %(y).2f, %(z).2f) "
+            "heading %(heading).1f groundSpeed %(groundSpeed).2f m/s "
+            "(body velocity %(speed).2f, forward %(forwardSpeed).2f) "
+            "health %(health).0f inWater %(inWater)s upZ %(upZ).2f "
+            "status %(status)d invuln %(invuln)s" % vehicle)
+
+
+def player_vehicle_text(state):
+    """What the player is driving, and any second vehicle that claims him."""
+    player = state.get("player") or {}
+    if not player.get("inVehicle"):
+        return "player on foot"
+    text = "player drives %s (%s)" % (player.get("inVehicleHandle"),
+                                      player.get("inVehicleModel"))
+    driven = player.get("drivenVehicles") or []
+    if len(driven) > 1:
+        text += "  WARNING: %d vehicles have the player as driver: %s" % (
+            len(driven), driven)
+    return text
+
+
 def call_tool(name, args):
     if name == "state":
         return text_result(json.dumps(read_state(), indent=2))
@@ -256,8 +426,135 @@ def call_tool(name, args):
         return text_result("reload " + args["what"] + " sent")
 
     if name == "spawn_car":
-        send("car " + args["model"])
-        return text_result("spawned " + args["model"])
+        send("veh spawn " + args["model"])
+        return text_result("spawned " + args["model"] + "\n"
+                           + vehicle_summary(read_state().get("testVehicle")))
+
+    if name == "camera":
+        if args.get("off"):
+            send("cam off")
+            return text_result("camera override dropped\n"
+                               + camera_summary(read_state().get("camera")))
+        sent = []
+        if "freecam" in args:
+            sent.append("cam freecam %s" % ("on" if args["freecam"] else "off"))
+        if "orbit" in args:
+            orbit = args["orbit"]
+            if len(orbit) < 2:
+                raise RuntimeError("orbit must be [yaw, pitch] or [yaw, pitch, dist]")
+            command = "cam orbit " + " ".join("%g" % v for v in orbit[:3])
+            if "dist" in args and len(orbit) < 3:
+                command += " %g" % args["dist"]
+            sent.append(command)
+        elif "dist" in args and not any(k in args for k in ("yaw", "pitch", "dYaw", "dPitch")):
+            # nothing to orbit the distance to: report rather than guess
+            pass
+        if "pos" in args:
+            pos = args["pos"]
+            if len(pos) != 3:
+                raise RuntimeError("pos must be [x, y, z]")
+            sent.append("cam pos %g %g %g" % tuple(pos))
+        if "look" in args:
+            look = args["look"]
+            if len(look) != 3:
+                raise RuntimeError("look must be [x, y, z]")
+            sent.append("cam look %g %g %g" % tuple(look))
+        if "yaw" in args or "pitch" in args:
+            angles = [args.get("yaw"), args.get("pitch")]
+            if "dist" in args:
+                angles.append(args["dist"])
+                sent.append("cam orbit " + " ".join("%g" % a for a in angles))
+            else:
+                sent.append("cam angle "
+                            + " ".join("%g" % a for a in angles if a is not None))
+        if "dYaw" in args or "dPitch" in args:
+            deltas = [args.get("dYaw"), args.get("dPitch")]
+            sent.append("cam rotate "
+                        + " ".join("%g" % d for d in deltas if d is not None))
+        if "fov" in args:
+            sent.append("cam fov %g" % args["fov"])
+        for command in sent:
+            send(command)
+        # the state file carries the camera matrix the game is rendering with,
+        # which is how the caller sees what it actually got
+        summary = camera_summary(read_state().get("camera"))
+        return text_result("\n".join(sent + [summary]) if sent else summary)
+
+    if name == "vehicle":
+        action = args.get("action")
+        if action == "spawn":
+            model = args.get("model")
+            if not model:
+                raise RuntimeError("vehicle spawn needs a model")
+            if "x" in args and "y" in args and "z" in args:
+                command = "veh spawn %s %g %g %g %g" % (
+                    model, args["x"], args["y"], args["z"], args.get("heading", 0.0))
+            else:
+                command = "veh spawn " + model
+        elif action == "repair":
+            command = "veh repair"
+        elif action in ("enter", "exit", "delete"):
+            command = "veh " + action
+        elif action == "autopilot":
+            if args.get("off"):
+                command = "veh autopilot off"
+            elif "x" in args and "y" in args:
+                command = "veh autopilot %g %g" % (args["x"], args["y"])
+                if "speed" in args:
+                    command += " %g" % args["speed"]
+            else:
+                raise RuntimeError("vehicle autopilot needs x and y, or off")
+        elif action == "stop":
+            command = "veh stop"
+        elif action == "speed":
+            if "speed" not in args:
+                raise RuntimeError("vehicle speed needs speed (metres per second)")
+            command = "veh speed %g" % args["speed"]
+        elif action == "drive":
+            if "throttle" not in args or "steer" not in args:
+                raise RuntimeError("vehicle drive needs throttle and steer")
+            command = "veh drive %g %g" % (args["throttle"], args["steer"])
+            if "brake" in args:
+                command += " %g" % args["brake"]
+        elif action in ("handbrake", "invuln"):
+            command = "veh %s %s" % (action, "on" if args.get("on", True) else "off")
+        elif action == "info":
+            send("veh info")
+            lines = log_tail("testbridge: veh info", 3)
+            state = read_state()
+            auto = state.get("autopilot") or {}
+            extra = ("autopilot %s: target (%.1f, %.1f) distance %.1f m mission %d cruise %d"
+                     % ("active" if auto.get("active") else ("arrived" if auto.get("arrived") else "idle"),
+                        auto.get("targetX", 0.0), auto.get("targetY", 0.0),
+                        auto.get("distance", 0.0), auto.get("mission", 0),
+                        auto.get("cruiseSpeed", 0)))
+            return text_result("\n".join(lines + [vehicle_summary(state.get("testVehicle")),
+                                                  player_vehicle_text(state), extra]))
+        else:
+            raise RuntimeError("unknown vehicle action " + str(action))
+        send(command)
+        state = read_state()
+        return text_result(command + "\n"
+                           + vehicle_summary(state.get("testVehicle")) + "\n"
+                           + player_vehicle_text(state))
+
+    if name == "player_invuln":
+        state = "on" if args["on"] else "off"
+        send("player invuln " + state)
+        return text_result("player invuln " + state)
+
+    if name == "ped_walk":
+        if args.get("stop"):
+            send("ped stop")
+            return text_result("ped stop")
+        if "heading" not in args:
+            raise RuntimeError("ped_walk needs heading, or stop")
+        send("ped walk %g" % args["heading"])
+        player = read_state().get("player")
+        where = ("%.2f, %.2f, %.2f" % (player["x"], player["y"], player["z"])
+                 if player else "unknown")
+        return text_result("walking on heading %g, player at (%s)"
+                           % (args["heading"], where))
 
     if name == "teleport":
         cmd = "tp %s %s %s" % (args["x"], args["y"], args["z"])

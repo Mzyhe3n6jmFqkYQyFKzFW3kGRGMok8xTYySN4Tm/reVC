@@ -1275,6 +1275,11 @@ Idle(void *arg)
 	if(arg == nil)
 		return;
 
+	// The test bridge's camera, after the game has finished with its own and
+	// before the render list is built from it: culling and drawing have to see
+	// the same camera, or a test that looks somewhere else sees nothing.
+	TestBridgeCameraOverride();
+
 	PUSH_MEMID(MEMID_RENDER);
 
 	if(!FrontEndMenuManager.m_bMenuActive && TheCamera.GetScreenFadeStatus() != FADE_2)
