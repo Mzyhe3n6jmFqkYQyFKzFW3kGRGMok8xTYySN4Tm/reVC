@@ -19,7 +19,7 @@ void CAnimBlendHierarchy::Shutdown(void) {
   compressed = 0;
 }
 
-void CAnimBlendHierarchy::SetName(char *name) { strncpy(this->name, name, 24); }
+void CAnimBlendHierarchy::SetName(const char *name) { strncpy(this->name, name, 24); }
 
 void CAnimBlendHierarchy::CalcTotalTime(void) {
   int i, j;

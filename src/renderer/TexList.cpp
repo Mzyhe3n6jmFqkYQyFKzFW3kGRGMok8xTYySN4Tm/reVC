@@ -14,7 +14,7 @@ CTexList::Shutdown()
 {}
 
 RwTexture *
-CTexList::SetTexture(int32 slot, char *name)
+CTexList::SetTexture(int32 slot, const char *name)
 {
 	return nil;
 }
@@ -29,7 +29,7 @@ CTexList::GetFirstFreeTexture()
 }
 
 RwTexture *
-CTexList::LoadFileNameTexture(char *name)
+CTexList::LoadFileNameTexture(const char *name)
 {
 	return SetTexture(GetFirstFreeTexture(), name);
 }

@@ -16,8 +16,8 @@ class CConsole {
   uint8 m_aBlue[MAX_LINES];
 
 public:
-  void AddLine(char *s, uint8 r, uint8 g, uint8 b);
-  void AddOneLine(char *s, uint8 r, uint8 g, uint8 b);
+  void AddLine(const char *s, uint8 r, uint8 g, uint8 b);
+  void AddOneLine(const char *s, uint8 r, uint8 g, uint8 b);
   void Display();
   void Init() {
     m_nCurrentLine = 0;
@@ -27,6 +27,6 @@ public:
 
 extern CConsole TheConsole;
 
-void cprintf(char *, ...);
+void cprintf(const char *, ...);
 
 #endif // __GTA_CONSOLE_H__

@@ -370,7 +370,7 @@ CWeaponInfo::LoadWeaponData(void)
 }
 
 eWeaponType
-CWeaponInfo::FindWeaponType(char *name)
+CWeaponInfo::FindWeaponType(const char *name)
 {
 	for (int i = 0; i < WEAPONTYPE_TOTALWEAPONS; i++) {
 		if (strcmp(ms_aWeaponNames[i], name) == 0) {
@@ -381,7 +381,7 @@ CWeaponInfo::FindWeaponType(char *name)
 }
 
 eWeaponFire
-CWeaponInfo::FindWeaponFireType(char *name)
+CWeaponInfo::FindWeaponFireType(const char *name)
 {
 	if (strcmp(name, "MELEE") == 0) return WEAPON_FIRE_MELEE;
 	if (strcmp(name, "INSTANT_HIT") == 0) return WEAPON_FIRE_INSTANT_HIT;

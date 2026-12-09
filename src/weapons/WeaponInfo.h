@@ -65,8 +65,8 @@ public:
   static void Initialise(void);
   static void LoadWeaponData(void);
   static CWeaponInfo *GetWeaponInfo(eWeaponType weaponType);
-  static eWeaponFire FindWeaponFireType(char *name);
-  static eWeaponType FindWeaponType(char *name);
+  static eWeaponFire FindWeaponFireType(const char *name);
+  static eWeaponType FindWeaponType(const char *name);
   static void Shutdown(void);
   static bool IsWeaponSlotAmmoMergeable(uint32 slot) {
     return slot == WEAPONSLOT_SHOTGUN || slot == WEAPONSLOT_SUBMACHINEGUN ||

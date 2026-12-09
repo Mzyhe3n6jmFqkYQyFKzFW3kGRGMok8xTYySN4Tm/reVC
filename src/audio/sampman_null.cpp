@@ -22,12 +22,12 @@ uint32 cSampleManager::GetNum3DProvidersAvailable() { return 1; }
 
 void cSampleManager::SetNum3DProvidersAvailable(uint32 num) {}
 
-char *cSampleManager::Get3DProviderName(uint8 id) {
+const char *cSampleManager::Get3DProviderName(uint8 id) {
   static char name[64] = "NULL";
   return name;
 }
 
-void cSampleManager::Set3DProviderName(uint8 id, char *name) {}
+void cSampleManager::Set3DProviderName(uint8 id, const char *name) {}
 
 int8 cSampleManager::GetCurrent3DProviderIndex(void) { return 0; }
 

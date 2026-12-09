@@ -41,7 +41,8 @@ public:
   static int GetCutsceneTimeInMilleseconds(void) {
     return 1000.0f * ms_cutsceneTimer;
   }
-  static char *GetCutsceneName(void) { return ms_cutsceneName; }
+  // a view into the class storage, not a string the caller owns
+  static const char *GetCutsceneName(void) { return ms_cutsceneName; }
   static void SetCutsceneOffset(const CVector &vec) { ms_cutsceneOffset = vec; }
   static bool HasCutsceneFinished(void);
 

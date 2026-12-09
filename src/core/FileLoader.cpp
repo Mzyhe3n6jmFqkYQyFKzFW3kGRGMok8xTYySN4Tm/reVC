@@ -108,7 +108,7 @@ void CFileLoader::LoadLevel(const char *filename) {
   int fd;
   RwTexDictionary *savedTxd;
   bool objectsLoaded;
-  char *line;
+  const char *line;
   char txdname[64];
 
   savedTxd = RwTexDictionaryGetCurrent();
@@ -169,7 +169,7 @@ void CFileLoader::LoadLevel(const char *filename) {
       debug("modloader: %d level lines from readmes\n", taken);
   }
 
-  auto processLine = [&](char *line) {
+  auto processLine = [&](const char *line) {
     if (*line == '#')
       return;
 
@@ -283,9 +283,9 @@ void CFileLoader::LoadLevel(const char *filename) {
   CColStore::RemoveAllCollision();
 }
 
-char *CFileLoader::LoadLine(int fd) {
+const char *CFileLoader::LoadLine(int fd) {
   int i;
-  char *line;
+  const char *line;
 
   if (CFileMgr::ReadLine(fd, ms_line, 256) == false)
     return nil;
@@ -468,7 +468,7 @@ static bool CollisionBlockFits(uint8 *buf, uint32 size) {
 }
 
 void CFileLoader::LoadCollisionModel(uint8 *buf, uint32 size, CColModel &model,
-                                     char *modelname) {
+                                     const char *modelname) {
   int i;
 
   // Every count in a COL block sizes an allocation that is then walked. A
@@ -589,9 +589,9 @@ void CFileLoader::LoadCollisionModel(uint8 *buf, uint32 size, CColModel &model,
     model.triangles = nil;
 }
 
-static void GetNameAndLOD(char *nodename, char *name, int *n) {
-  char *underscore = nil;
-  for (char *s = nodename; *s != '\0'; s++) {
+static void GetNameAndLOD(const char *nodename, char *name, int *n) {
+  const char *underscore = nil;
+  for (const char *s = nodename; *s != '\0'; s++) {
     if (s[0] == '_' && (s[1] == 'l' || s[1] == 'L') && isdigit(s[2]))
       underscore = s;
   }
@@ -607,7 +607,8 @@ static void GetNameAndLOD(char *nodename, char *name, int *n) {
 
 RpAtomic *CFileLoader::FindRelatedModelInfoCB(RpAtomic *atomic, void *data) {
   CSimpleModelInfo *mi;
-  char *nodename, name[24];
+  const char *nodename;
+  char name[24];
   int n;
   RpClump *clump = (RpClump *)data;
 
@@ -656,7 +657,8 @@ void CFileLoader::LoadModelFile(const char *filename) {
 void CFileLoader::LoadClumpFile(const char *filename) {
   RwStream *stream;
   RpClump *clump;
-  char *nodename, name[24];
+  const char *nodename;
+  char name[24];
   int n;
   CClumpModelInfo *mi;
 
@@ -740,7 +742,8 @@ bool CFileLoader::LoadAtomicFile(RwStream *stream, uint32 id) {
 }
 
 RpAtomic *CFileLoader::SetRelatedModelInfoCB(RpAtomic *atomic, void *data) {
-  char *nodename, name[24];
+  const char *nodename;
+  char name[24];
   int n;
   RpClump *clump = (RpClump *)data;
 
@@ -807,7 +810,7 @@ struct ObjectTypesState {
 };
 
 static void LoadObjectTypesFile(int fd, ObjectTypesState &st) {
-  char *line;
+  const char *line;
 
   for (line = CFileLoader::LoadLine(fd); line;
        line = CFileLoader::LoadLine(fd)) {
@@ -1616,7 +1619,7 @@ void CFileLoader::ReloadModScenes(bool reloadDefinitions) {
     if (fd <= 0)
       continue;
 
-    for (char *line = LoadLine(fd); line; line = LoadLine(fd)) {
+    for (const char *line = LoadLine(fd); line; line = LoadLine(fd)) {
       if (strncmp(line, "IDE ", 4) == 0) {
         const char *path = line + 4;
         if (s_runtimeIdes.count(SceneKey(path)) != 0)
@@ -1707,7 +1710,7 @@ void CFileLoader::LoadScene(const char *filename) {
     PICK,
     PATH,
   };
-  char *line;
+  const char *line;
   int fd;
   int section;
   int pathType, pathIndex;
@@ -2006,7 +2009,7 @@ void CFileLoader::ReloadPaths(const char *filename) {
     NONE,
     PATH,
   };
-  char *line;
+  const char *line;
   int section = NONE;
   int id, pathType, pathIndex = -1;
   debug("Reloading paths from %s...\n", filename);
@@ -2053,7 +2056,7 @@ void CFileLoader::ReloadPaths(const char *filename) {
 
 void CFileLoader::ReloadObjectTypes(const char *filename) {
   enum { NONE, OBJS, TOBJ, TWODFX };
-  char *line;
+  const char *line;
   int section = NONE;
   CModelInfo::ReInit2dEffects();
   debug("Reloading object types from %s...\n", filename);
@@ -2134,7 +2137,7 @@ void CFileLoader::ReloadObject(const char *line) {
 
 // unused mobile function - crashes
 void CFileLoader::ReLoadScene(const char *filename) {
-  char *line;
+  const char *line;
   CFileMgr::ChangeDir("\\DATA\\");
   int fd = CFileMgr::OpenFile(filename, "r");
   assert(fd > 0);

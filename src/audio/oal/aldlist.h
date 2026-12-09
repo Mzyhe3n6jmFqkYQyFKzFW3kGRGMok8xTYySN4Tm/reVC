@@ -22,6 +22,7 @@ enum {
 };
 
 struct ALDEVICEINFO {
+  // an owned copy of the AL device name (new[]/delete[])
   char *strDeviceName;
   int iMajorVersion;
   int iMinorVersion;

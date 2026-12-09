@@ -49,9 +49,12 @@ jobs:
         shell: pwsh
         run: .\premake5.exe vs2022 --with-librw --glfwdir64=$env:GLFW_BASE
 
+      # v143, the default of the vs2022 generator, cannot do C++26; the
+      # project pins v145 in premake5.lua and the flag is repeated here so the
+      # solution builds the same way even if it is regenerated elsewhere.
       - name: Build
         shell: pwsh
-        run: msbuild build\reVC.sln /property:Configuration=${{ matrix.buildtype }} /property:Platform=${{ matrix.platform }} /m /v:minimal
+        run: msbuild build\reVC.sln /property:Configuration=${{ matrix.buildtype }} /property:Platform=${{ matrix.platform }} /property:PlatformToolset=v145 /m /v:minimal
 
       - name: Move binaries and runtime DLLs to gamefiles
         shell: pwsh

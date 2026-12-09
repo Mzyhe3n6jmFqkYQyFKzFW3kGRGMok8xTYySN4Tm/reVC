@@ -873,7 +873,7 @@ void CPickups::RemovePickUp(int32 pickupIndex) {
 
 int32 CPickups::GenerateNewOne(CVector pos, uint32 modelIndex, uint8 type,
                                uint32 quantity, uint32 rate, bool highPriority,
-                               char *pText) {
+                               const char *pText) {
   bool bFreeFound = false;
   int32 slot = 0;
 

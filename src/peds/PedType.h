@@ -79,8 +79,8 @@ public:
   // type does not leave the flags it added behind.
   static void ReloadPedData(void);
   static void LoadPedTypeFile(const char *path);
-  static ePedType FindPedType(char *type);
-  static uint32 FindPedFlag(char *type);
+  static ePedType FindPedType(const char *type);
+  static uint32 FindPedFlag(const char *type);
 
   static uint32 GetFlag(int type) { return ms_apPedType[type]->m_flag; }
   static uint32 GetAvoid(int type) { return ms_apPedType[type]->m_avoid; }
@@ -177,7 +177,7 @@ public:
   static void Initialise(void);
   static void Shutdown(void);
   static void LoadPedStats(void);
-  static ePedStats GetPedStatType(char *name);
+  static ePedStats GetPedStatType(const char *name);
 };
 
 VALIDATE_SIZE(CPedStats, 0x34);

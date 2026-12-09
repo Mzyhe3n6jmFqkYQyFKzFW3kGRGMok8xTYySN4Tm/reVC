@@ -25,7 +25,7 @@ struct Color {
 
 class InterpolatedValue {
 public:
-  virtual void Read(char *s, int line, int field) = 0;
+  virtual void Read(const char *s, int line, int field) = 0;
 };
 
 class InterpolatedFloat : public InterpolatedValue {
@@ -35,7 +35,7 @@ public:
   float curVal;
 
   InterpolatedFloat(float init);
-  void Read(char *s, int line, int field);
+  void Read(const char *s, int line, int field);
   float Get(void);
 };
 
@@ -46,16 +46,18 @@ public:
   Color curVal;
 
   InterpolatedColor(const Color &init);
-  void Read(char *s, int line, int field);
+  void Read(const char *s, int line, int field);
   Color Get(void);
 };
 
 class InterpolatedLight : public InterpolatedColor {
 public:
   InterpolatedLight(const Color &init) : InterpolatedColor(init) {}
-  void Read(char *s, int line, int field);
+  void Read(const char *s, int line, int field);
 };
 
+// fp is a cursor into the caller's buffer: it is walked forward and the
+// position after the parsed table is returned
 char *ReadTweakValueTable(char *fp, InterpolatedValue &interp);
 
 void CustomPipeRegister(void);

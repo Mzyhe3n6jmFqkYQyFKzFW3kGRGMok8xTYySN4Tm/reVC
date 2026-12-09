@@ -26,7 +26,8 @@ public:
   static int GetErrorReadWrite(int fd);
   static bool ResolveBundledGameFile(const char *file, char *path,
                                      size_t pathSize);
-  static char *GetRootDirName() { return ms_rootDirName; }
+  // a view into the static root directory storage
+  static const char *GetRootDirName() { return ms_rootDirName; }
 };
 
 #ifdef __APPLE__

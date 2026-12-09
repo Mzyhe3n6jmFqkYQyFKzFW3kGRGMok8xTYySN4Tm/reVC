@@ -30,7 +30,7 @@ public:
   static int AddColSlot(const char *name);
   static void RemoveColSlot(int32 slot);
   static int FindColSlot(const char *name);
-  static char *GetColName(int32 slot);
+  static const char *GetColName(int32 slot);
   static CRect &GetBoundingBox(int32 slot);
   static void IncludeModelIndex(int32 slot, int32 modelIndex);
   static bool LoadCol(int32 storeID, uint8 *buffer, int32 bufsize);

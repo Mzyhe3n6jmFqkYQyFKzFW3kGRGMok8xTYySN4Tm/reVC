@@ -138,7 +138,7 @@ class cSampleManager {
   char m_szCDRomRootPath[80];
   bool8 m_bInitialised;
   uint8 m_nNumberOfProviders;
-  char *m_aAudioProviders[MAXPROVIDERS];
+  const char *m_aAudioProviders[MAXPROVIDERS];
 #endif
   tSample m_aSamples[TOTAL_AUDIO_SAMPLES];
 #ifdef GTA_PC
@@ -159,8 +159,8 @@ public:
   uint32 GetNum3DProvidersAvailable(void);
   void SetNum3DProvidersAvailable(uint32 num);
 
-  char *Get3DProviderName(uint8 id);
-  void Set3DProviderName(uint8 id, char *name);
+  const char *Get3DProviderName(uint8 id);
+  void Set3DProviderName(uint8 id, const char *name);
 
   int8 GetCurrent3DProviderIndex(void);
   int8 SetCurrent3DProvider(uint8 which);

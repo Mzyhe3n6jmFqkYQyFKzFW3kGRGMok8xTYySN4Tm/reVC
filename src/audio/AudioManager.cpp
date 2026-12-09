@@ -384,7 +384,7 @@ uint8 cAudioManager::GetNum3DProvidersAvailable() {
   return 0;
 }
 
-char *cAudioManager::Get3DProviderName(uint8 id) {
+const char *cAudioManager::Get3DProviderName(uint8 id) {
 #ifndef EXTERNAL_3D_SOUND
   return nil;
 #else

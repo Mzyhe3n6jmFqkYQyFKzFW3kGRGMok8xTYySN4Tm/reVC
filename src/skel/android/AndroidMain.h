@@ -13,7 +13,8 @@
 #define JAVA_WRAPPER extern "C" JNIEXPORT void JNICALL
 
 extern uintptr_t g_libREVC;
-extern char *StorageRootBuffer;
+// getenv() result: owned by the environment block and only ever read
+extern const char *StorageRootBuffer;
 
 namespace AndWrapper {
 extern bool AppInitialized;

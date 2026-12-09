@@ -10,9 +10,9 @@ class CTexList {
 public:
   static void Initialise();
   static void Shutdown();
-  static RwTexture *SetTexture(int32 slot, char *name);
+  static RwTexture *SetTexture(int32 slot, const char *name);
   static int32 GetFirstFreeTexture();
-  static RwTexture *LoadFileNameTexture(char *name);
+  static RwTexture *LoadFileNameTexture(const char *name);
   static void LoadGlobalTextureList();
 };
 

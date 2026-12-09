@@ -87,7 +87,7 @@ uint8 cDMAudio::GetNum3DProvidersAvailable(void) {
   return AudioManager.GetNum3DProvidersAvailable();
 }
 
-char *cDMAudio::Get3DProviderName(uint8 id) {
+const char *cDMAudio::Get3DProviderName(uint8 id) {
   return AudioManager.Get3DProviderName(id);
 }
 

@@ -54,7 +54,9 @@ jobs:
 
   linux:
     name: Linux x64 (GL3 + GLFW)
-    runs-on: ubuntu-24.04
+    # 26.04 is the first GitHub image whose GCC has -std=c++26 and whose CMake
+    # knows CXX_STANDARD 26; 24.04 has GCC 13.3 and CMake 3.28.
+    runs-on: ubuntu-26.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5

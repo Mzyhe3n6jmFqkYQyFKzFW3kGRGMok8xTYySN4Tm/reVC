@@ -338,9 +338,9 @@ void re3_usererror(const char *format, ...);
 #endif
 
 #ifdef __MWERKS__
-void debug(char *f, ...);
-void Error(char *f, ...);
-__inline__ void TRACE(char *f, ...) {
+void debug(const char *f, ...);
+void Error(const char *f, ...);
+__inline__ void TRACE(const char *f, ...) {
 } // this is re3 only, and so the function needs to be inline - this way no call
   // actually gets placed
 // USERERROR only gets used in oal builds ... once
@@ -396,8 +396,10 @@ template <int s, int t> struct check_size {
        ? 0                                                                     \
        : (((value) > (max)) ? 1 : (((value) - (min)) / ((max) - (min)))))
 // A function, not a macro: C++20 declares std::lerp in <cmath>, and a macro
-// with that name mangles the declaration.
-inline float lerp(float norm, float low, float high) {
+// with that name mangles the declaration. The name is capitalised because
+// libstdc++ imports std::lerp into the global namespace from <math.h> for
+// C++20 and later, and a global `lerp` would collide with that overload set.
+inline float Lerp(float norm, float low, float high) {
   return norm * (high - low) + low;
 }
 

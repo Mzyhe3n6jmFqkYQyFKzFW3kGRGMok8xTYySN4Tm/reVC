@@ -602,7 +602,7 @@ bool CdStreamAddImage(char const *path) {
   return true;
 }
 
-char *CdStreamGetImageName(int32 cd) {
+const char *CdStreamGetImageName(int32 cd) {
   ASSERT(cd < MAX_CDIMAGES);
   if (gImgFiles[cd] > 0)
     return gCdImageNames[cd];

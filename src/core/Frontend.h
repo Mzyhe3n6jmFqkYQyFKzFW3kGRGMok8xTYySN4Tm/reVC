@@ -520,7 +520,8 @@ struct CCFO {
 };
 
 struct CCFOSelect : CCFO {
-  char **rightTexts;
+  // an owned copy of the const table handed to the constructor
+  const char **rightTexts;
   int8 numRightTexts;
   bool onlyApplyOnEnter;
   int8 displayedValue; // only if onlyApplyOnEnter enabled for now
@@ -538,7 +539,7 @@ struct CCFOSelect : CCFO {
 
     this->saveCat = saveCat;
     this->save = save;
-    this->rightTexts = (char **)rightTexts;
+    this->rightTexts = rightTexts;
     this->numRightTexts = numRightTexts;
     this->onlyApplyOnEnter = onlyApplyOnEnter;
     this->changeFunc = changeFunc;
@@ -910,7 +911,7 @@ public:
   void CheckCodesForControls(int);
   bool CheckHover(int x1, int x2, int y1, int y2);
   void CheckSliderMovement(int);
-  void DisplayHelperText(char *);
+  void DisplayHelperText(const char *);
   int DisplaySlider(float, float, float, float, float, float, float);
   void DoSettingsBeforeStartingAGame();
   void DrawStandardMenus(bool);

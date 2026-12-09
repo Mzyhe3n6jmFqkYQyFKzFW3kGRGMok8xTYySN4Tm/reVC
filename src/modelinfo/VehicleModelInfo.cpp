@@ -353,7 +353,7 @@ RpAtomic*
 CVehicleModelInfo::SetAtomicRendererCB(RpAtomic *atomic, void *data)
 {
 	RpClump *clump;
-	char *name;
+	const char *name;
 	bool alpha;
 
 	clump = (RpClump*)data;
@@ -380,7 +380,7 @@ CVehicleModelInfo::SetAtomicRendererCB(RpAtomic *atomic, void *data)
 RpAtomic*
 CVehicleModelInfo::SetAtomicRendererCB_BigVehicle(RpAtomic *atomic, void *data)
 {
-	char *name;
+	const char *name;
 	bool alpha;
 
 	name = GetFrameNodeName(RpAtomicGetFrame(atomic));
@@ -407,7 +407,7 @@ CVehicleModelInfo::SetAtomicRendererCB_BigVehicle(RpAtomic *atomic, void *data)
 RpAtomic*
 CVehicleModelInfo::SetAtomicRendererCB_Train(RpAtomic *atomic, void *data)
 {
-	char *name;
+	const char *name;
 	bool alpha;
 
 	name = GetFrameNodeName(RpAtomicGetFrame(atomic));
@@ -430,7 +430,7 @@ RpAtomic*
 CVehicleModelInfo::SetAtomicRendererCB_Boat(RpAtomic *atomic, void *data)
 {
 	RpClump *clump;
-	char *name;
+	const char *name;
 	bool alpha;
 
 	clump = (RpClump*)data;
@@ -463,7 +463,7 @@ CVehicleModelInfo::SetAtomicRendererCB_Boat(RpAtomic *atomic, void *data)
 RpAtomic*
 CVehicleModelInfo::SetAtomicRendererCB_Heli(RpAtomic *atomic, void *data)
 {
-	char *name;
+	const char *name;
 
 	name = GetFrameNodeName(RpAtomicGetFrame(atomic));
 	if(strncmp(name, "toprotor", 8) == 0)
@@ -479,7 +479,7 @@ RpAtomic*
 CVehicleModelInfo::SetAtomicRendererCB_RealHeli(RpAtomic *atomic, void *data)
 {
 	RpClump *clump;
-	char *name;
+	const char *name;
 	bool alpha;
 
 	clump = (RpClump*)data;

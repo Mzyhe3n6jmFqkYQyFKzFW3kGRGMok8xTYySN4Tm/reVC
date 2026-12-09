@@ -22,7 +22,7 @@ public:
 
   CAnimBlendHierarchy(void);
   void Shutdown(void);
-  void SetName(char *name);
+  void SetName(const char *name);
   void CalcTotalTime(void);
   void CalcTotalTimeCompressed(void);
   void RemoveQuaternionFlips(void);

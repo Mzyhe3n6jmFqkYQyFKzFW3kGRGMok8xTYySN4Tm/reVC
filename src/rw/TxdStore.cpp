@@ -77,7 +77,7 @@ int CTxdStore::FindTxdSlot(const char *name) {
   return -1;
 }
 
-char *CTxdStore::GetTxdName(int slot) { return GetSlot(slot)->name; }
+const char *CTxdStore::GetTxdName(int slot) { return GetSlot(slot)->name; }
 
 void CTxdStore::PushCurrentTxd(void) {
   ms_pStoredTxd = RwTexDictionaryGetCurrent();

@@ -71,6 +71,7 @@ public:
 
   static void Init(void);
   static void Update(void);
+  // upper-cases the name in place, so the caller passes a writable buffer
   static void CreateZone(char *name, eZoneType type, float minx, float miny,
                          float minz, float maxx, float maxy, float maxz,
                          eLevelName level);
@@ -95,8 +96,8 @@ public:
   static CZone *FindSmallestNavigationZoneForPosition(const CVector *v,
                                                       bool findDefault,
                                                       bool findNavig);
-  static int16 FindZoneByLabelAndReturnIndex(char *name, eZoneType type);
-  static int16 FindNextZoneByLabelAndReturnIndex(char *name, eZoneType type);
+  static int16 FindZoneByLabelAndReturnIndex(const char *name, eZoneType type);
+  static int16 FindNextZoneByLabelAndReturnIndex(const char *name, eZoneType type);
   static CZoneInfo *GetZoneInfo(const CVector *v, uint8 day);
   static void GetZoneInfoForTimeOfDay(const CVector *pos, CZoneInfo *info);
   static void SetZoneCarInfo(uint16 zoneid, uint8 day, int16 carDensity,

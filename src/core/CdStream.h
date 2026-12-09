@@ -52,7 +52,7 @@ void RemoveFirstInQueue(Queue *queue);
 // not on PS2 at all
 uint32 GetGTA3ImgSize(void);
 bool CdStreamAddImage(char const *path);
-char *CdStreamGetImageName(int cd);
+const char *CdStreamGetImageName(int cd);
 void CdStreamRemoveImages(void);
 int32 CdStreamGetNumImages(void);
 

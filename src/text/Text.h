@@ -3,8 +3,9 @@
 
 #include <vector>
 
-char *UnicodeToAscii(wchar *src);
-char *UnicodeToAsciiForSaveLoad(wchar *src);
+const char *UnicodeToAscii(wchar *src);
+// the caller only reads this; it returns the module's static buffer
+const char *UnicodeToAsciiForSaveLoad(wchar *src);
 void TextCopy(wchar *dst, const wchar *src);
 
 struct CKeyEntry {
@@ -120,7 +121,7 @@ public:
   void UpperCase(wchar *s);
   void GetNameOfLoadedMissionText(char *outName);
   void ReadChunkHeader(ChunkHeader *buf, int32 file, size_t *bytes_read);
-  void LoadMissionText(char *MissionTableName);
+  void LoadMissionText(const char *MissionTableName);
 };
 
 extern CText TheText;

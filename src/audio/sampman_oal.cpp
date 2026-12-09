@@ -348,12 +348,12 @@ void cSampleManager::SetNum3DProvidersAvailable(uint32 num)
 	m_nNumberOfProviders = num;
 }
 
-char *cSampleManager::Get3DProviderName(uint8 id)
+const char *cSampleManager::Get3DProviderName(uint8 id)
 {
 	return m_aAudioProviders[id];
 }
 
-void cSampleManager::Set3DProviderName(uint8 id, char *name)
+void cSampleManager::Set3DProviderName(uint8 id, const char *name)
 {
 	m_aAudioProviders[id] = name;
 }
@@ -390,7 +390,7 @@ cSampleManager::AutoDetect3DProviders()
 
 	for (uint32 i = 0; i < GetNum3DProvidersAvailable(); i++)
 	{
-		char* providername = Get3DProviderName(i);
+		const char* providername = Get3DProviderName(i);
 
 		if (!strcasecmp(providername, "OPENAL SOFT")) {
 			SetCurrent3DProvider(i);

@@ -93,6 +93,7 @@ public:
   // This is stupid, CClumpModelInfo already has it!
   union {
     int32 m_animFileIndex;
+    // an owned heap buffer (new[]/delete[]), so it stays mutable
     char *m_animFileName;
   };
 

@@ -155,7 +155,7 @@ void CPedType::LoadPedData(void) { // absolute, so the loader cannot answer with
   }
 }
 
-ePedType CPedType::FindPedType(char *type) {
+ePedType CPedType::FindPedType(const char *type) {
   if (strcmp(type, "PLAYER1") == 0)
     return PEDTYPE_PLAYER1;
   if (strcmp(type, "PLAYER2") == 0)
@@ -202,7 +202,7 @@ ePedType CPedType::FindPedType(char *type) {
   return NUM_PEDTYPES;
 }
 
-uint32 CPedType::FindPedFlag(char *type) {
+uint32 CPedType::FindPedFlag(const char *type) {
   if (strcmp(type, "PLAYER1") == 0)
     return PED_FLAG_PLAYER1;
   if (strcmp(type, "PLAYER2") == 0)
@@ -371,7 +371,7 @@ void CPedStats::LoadPedStats(void) {
       LoadPedStatsFile(path, false);
   }
 }
-ePedStats CPedStats::GetPedStatType(char *name) {
+ePedStats CPedStats::GetPedStatType(const char *name) {
   for (uint16 type = 0; type < NUM_PEDSTATS; type++)
     if (!CGeneral::faststrcmp(ms_apPedStats[type]->m_name, name))
       return (ePedStats)type;

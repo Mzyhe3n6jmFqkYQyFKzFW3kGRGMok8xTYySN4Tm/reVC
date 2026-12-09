@@ -236,7 +236,7 @@ InterpolatedFloat::InterpolatedFloat(float init) {
       data[h][w] = init;
 }
 
-void InterpolatedFloat::Read(char *s, int line, int field) {
+void InterpolatedFloat::Read(const char *s, int line, int field) {
   sscanf(s, "%f", &data[line][field]);
 }
 
@@ -256,7 +256,7 @@ InterpolatedColor::InterpolatedColor(const Color &init) {
       data[h][w] = init;
 }
 
-void InterpolatedColor::Read(char *s, int line, int field) {
+void InterpolatedColor::Read(const char *s, int line, int field) {
   int r, g, b, a;
   sscanf(s, "%i, %i, %i, %i", &r, &g, &b, &a);
   data[line][field] = Color(r / 255.0f, g / 255.0f, b / 255.0f, a / 255.0f);
@@ -274,7 +274,7 @@ Color InterpolatedColor::Get(void) {
   return curVal;
 }
 
-void InterpolatedLight::Read(char *s, int line, int field) {
+void InterpolatedLight::Read(const char *s, int line, int field) {
   int r, g, b, a;
   sscanf(s, "%i, %i, %i, %i", &r, &g, &b, &a);
   data[line][field] = Color(r / 255.0f, g / 255.0f, b / 255.0f, a / 100.0f);

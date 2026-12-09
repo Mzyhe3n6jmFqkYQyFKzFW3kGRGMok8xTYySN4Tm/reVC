@@ -37,7 +37,7 @@ public:
   void SetMusicFadeVol(uint8 volume);
 
   uint8 GetNum3DProvidersAvailable(void);
-  char *Get3DProviderName(uint8 id);
+  const char *Get3DProviderName(uint8 id);
 
   int8 AutoDetect3DProviders(void);
 

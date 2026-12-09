@@ -416,7 +416,7 @@ CZone *CTheZones::FindSmallestNavigationZoneForPosition(const CVector *v,
   return best;
 }
 
-int16 CTheZones::FindZoneByLabelAndReturnIndex(char *name, eZoneType type) {
+int16 CTheZones::FindZoneByLabelAndReturnIndex(const char *name, eZoneType type) {
   char str[8];
   memset(str, 0, 8);
   strncpy(str, name, 8);
@@ -443,7 +443,7 @@ int16 CTheZones::FindZoneByLabelAndReturnIndex(char *name, eZoneType type) {
   return -1;
 }
 
-int16 CTheZones::FindNextZoneByLabelAndReturnIndex(char *name, eZoneType type) {
+int16 CTheZones::FindNextZoneByLabelAndReturnIndex(const char *name, eZoneType type) {
   char str[8];
   ++FindIndex;
   memset(str, 0, 8);

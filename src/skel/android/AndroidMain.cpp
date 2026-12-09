@@ -13,7 +13,7 @@
 #include <patch/patch.h>
 
 JavaVM *javaVM = NULL;
-char *StorageRootBuffer = NULL;
+const char *StorageRootBuffer = NULL;
 uintptr_t g_libREVC = NULL;
 
 bool AndWrapper::AppInitialized = false;

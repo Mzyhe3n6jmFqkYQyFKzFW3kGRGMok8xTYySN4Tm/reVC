@@ -1,4 +1,5 @@
-cmake_minimum_required(VERSION 3.14)
+# 3.30 is the first CMake that knows CXX_STANDARD 26.
+cmake_minimum_required(VERSION 3.30)
 
 set(EXECUTABLE reVC)
 set(PROJECT REVC)
@@ -27,6 +28,17 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
 endif()
 
 project(${EXECUTABLE} C CXX)
+
+# CXX_STANDARD 26 needs CMake 3.30 or newer for gcc and clang. For MSVC, CMake
+# 4.5's compiler module still stops its table at 23 and does not define
+# CMAKE_CXX26_STANDARD_COMPILE_OPTION, although the compiler does C++26 as
+# /std:c++latest (MSVC has no /std:c++26), which is what the projects ask for.
+if(MSVC AND NOT DEFINED CMAKE_CXX26_STANDARD_COMPILE_OPTION)
+    set(CMAKE_CXX26_STANDARD_COMPILE_OPTION "-std:c++latest")
+    set(CMAKE_CXX26_EXTENSION_COMPILE_OPTION "-std:c++latest")
+    set(CMAKE_CXX_STANDARD_LATEST 26)
+endif()
+
 set(${PROJECT}_AUTHOR "${PROJECT} Team")
 list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
 

@@ -21,14 +21,18 @@ two files the game creates are `logs\revc_<date>_<time>.log` and `revc.toml`.
     $env:VSLANG='1033'
     .\premake5.exe vs2022 --with-librw
     msbuild build\reVC.sln /p:Configuration=Release `
-        /p:Platform=win-amd64-librw_d3d9-oal /p:PlatformToolset=v143 /m
+        /p:Platform=win-amd64-librw_d3d9-oal /p:PlatformToolset=v145 /m
 
-- `premake` writes `v143`; pass the toolset the installed Visual Studio has.
+- `premake` writes `v145`; pass a toolset that understands C++26 if the
+  installed Visual Studio has a different one.
 - Adding a file to `src/core` needs `premake5` to run again, or the file is not
   in the project.
 - `vendor/librw` is a fork; the texture upload fix lives there.
-- The project builds as C++23 and passes `/permissive` because the original code
-  predates the stricter C++20 rules.
+- The project builds as C++26. MSVC has no `/std:c++26`, so the projects ask for
+  `/std:c++latest`, which is the C++26 mode and reports `_MSVC_LANG 202400`.
+  `/Zc:__cplusplus` is set as well, otherwise `__cplusplus` stays at 199711.
+  The strict conformance mode (`/permissive-`) comes with the standard and is
+  what the code is expected to build under.
 
 Output: `bin\win-amd64-librw_d3d9-oal\Release\reVC.exe`.
 

@@ -8,7 +8,7 @@
 #include "AndroidMain.h"
 #include "common.h"
 
-extern char *StorageRootBuffer;
+extern const char *StorageRootBuffer;
 
 void Logger::Log(const char *fmt, ...) {
   static char buffer[512]{};

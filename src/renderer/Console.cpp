@@ -11,7 +11,7 @@
 
 CConsole TheConsole;
 
-void CConsole::AddLine(char *s, uint8 r, uint8 g, uint8 b) {
+void CConsole::AddLine(const char *s, uint8 r, uint8 g, uint8 b) {
   char tempstr[MAX_STR_LEN + 1];
 
   while (strlen(s) > MAX_STR_LEN) {
@@ -23,7 +23,7 @@ void CConsole::AddLine(char *s, uint8 r, uint8 g, uint8 b) {
   AddOneLine(s, r, g, b);
 }
 
-void CConsole::AddOneLine(char *s, uint8 r, uint8 g, uint8 b) {
+void CConsole::AddOneLine(const char *s, uint8 r, uint8 g, uint8 b) {
   int32 StrIndex = (m_nLineCount + m_nCurrentLine) % MAX_LINES;
 
   for (int32 i = 0; i < MAX_STR_LEN; i++) {
@@ -81,7 +81,7 @@ void CConsole::Display() {
   }
 }
 
-void cprintf(char *format, ...) {
+void cprintf(const char *format, ...) {
   char s[256];
   va_list vl1, vl2;
 

@@ -868,7 +868,7 @@ void CMenuManager::CheckSliderMovement(int value) {
   SaveSettings();
 }
 
-void CMenuManager::DisplayHelperText(char *text) {
+void CMenuManager::DisplayHelperText(const char *text) {
   if (m_nMenuFadeAlpha != 255)
     return;
 
@@ -1467,10 +1467,15 @@ for (int i = 0; i < NUM_MENUROWS; ++i) {
           else if (m_nPrefsAudio3DProviderIndex == -1)
             rightText = TheText.Get("FEA_ADP");
           else {
-            char *rawProvider =
+            const char *rawProvider =
                 DMAudio.Get3DProviderName(m_nPrefsAudio3DProviderIndex);
             AsciiToUnicode(rawProvider, unicodeTemp);
-            char *provider = UnicodeToAscii(unicodeTemp); // genius
+            // UnicodeToAscii hands back its own static buffer, so the name is
+            // upper-cased and reworded in a copy.
+            char provider[256];
+            strncpy(provider, UnicodeToAscii(unicodeTemp), // genius
+                    sizeof(provider) - 1);
+            provider[sizeof(provider) - 1] = '\0';
             strupr(provider);
             if (!strcmp(provider, "DIRECTSOUND3D HARDWARE SUPPORT")) {
               strcpy(provider, "DSOUND3D HARDWARE SUPPORT");
@@ -4173,14 +4178,18 @@ void CMenuManager::ExportStats() {
             CStats::FindCriminalRatingNumber());
     for (int i = 0; i < statLines; ++i) {
       CStats::ConstructStatLine(i);
-      char *statKey = UnicodeToAscii(gUString);
+      const char *statKey = UnicodeToAscii(gUString);
       if (statKey[0] != '\0')
         fprintf(txtFile,
                 "- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - "
                 "- - - -\n%s\n",
                 statKey);
 
-      char *statValue = UnicodeToAscii(gUString2);
+      // UnicodeToAscii hands back its own static buffer, so the degree sign
+      // goes into a copy.
+      char statValue[256];
+      strncpy(statValue, UnicodeToAscii(gUString2), sizeof(statValue) - 1);
+      statValue[sizeof(statValue) - 1] = '\0';
       for (int j = 0; statValue[j] != '\0'; ++j) {
         if (statValue[j] == '_')
           statValue[j] =
@@ -4246,7 +4255,7 @@ void CMenuManager::ExportStats() {
             UnicodeToAscii(TheText.Get("CRIMRA")));
 
     UnicodeStrcpy(gUString, CStats::FindCriminalRatingString());
-    char *statKey = UnicodeToAscii(gUString);
+    const char *statKey = UnicodeToAscii(gUString);
     int rating = CStats::FindCriminalRatingNumber();
     fprintf(htmlFile,
             "%s (%d)</font></td>  </tr>  <tr align=\"left\" valign=\"top\" "
@@ -4278,7 +4287,11 @@ void CMenuManager::ExportStats() {
               "valign=\"middle\" bgcolor=\"#FFCCFF\"> <div align=\""
               "right\"><strong><font color=\"#FF00CC\">\n");
 
-      char *statValue = UnicodeToAscii(gUString2);
+      // UnicodeToAscii hands back its own static buffer, so the degree sign
+      // goes into a copy.
+      char statValue[256];
+      strncpy(statValue, UnicodeToAscii(gUString2), sizeof(statValue) - 1);
+      statValue[sizeof(statValue) - 1] = '\0';
       for (int l = 0; statValue[l] != '\0'; ++l) {
         if (statValue[l] == '_')
           statValue[l] =
@@ -5658,8 +5671,12 @@ void CMenuManager::ProcessUserInput(uint8 goDown, uint8 goUp,
 
           // what a retarded move...
           if (m_nPrefsAudio3DProviderIndex != -1) {
-            char *provider =
-                DMAudio.Get3DProviderName(m_nPrefsAudio3DProviderIndex);
+            // a copy, because the provider name is stored state
+            char provider[256];
+            strncpy(provider,
+                    DMAudio.Get3DProviderName(m_nPrefsAudio3DProviderIndex),
+                    sizeof(provider) - 1);
+            provider[sizeof(provider) - 1] = '\0';
             strupr(provider);
             if (!strcmp(provider, "MILES FAST 2D POSITIONAL AUDIO")) {
               m_nPrefsAudio3DProviderIndex += changeAmount;

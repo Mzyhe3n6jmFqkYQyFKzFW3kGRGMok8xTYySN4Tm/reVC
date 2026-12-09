@@ -47,8 +47,8 @@ public:
   void ClearCounter(uint32 offset);
   void ClearClock(uint32 offset);
 
-  void AddCounter(uint32 offset, uint16 type, char *text, uint16 pos);
-  void AddClock(uint32 offset, char *text, bool bGoingDown);
+  void AddCounter(uint32 offset, uint16 type, const char *text, uint16 pos);
+  void AddClock(uint32 offset, const char *text, bool bGoingDown);
 };
 
 VALIDATE_SIZE(COnscreenTimer, 0xF4);

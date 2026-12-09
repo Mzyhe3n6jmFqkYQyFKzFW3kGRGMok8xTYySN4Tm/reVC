@@ -27,7 +27,7 @@ public:
   static int AddTxdSlot(const char *name);
   static void RemoveTxdSlot(int slot);
   static int FindTxdSlot(const char *name);
-  static char *GetTxdName(int slot);
+  static const char *GetTxdName(int slot);
   static void PushCurrentTxd(void);
   static void PopCurrentTxd(void);
   static void SetCurrentTxd(int slot);

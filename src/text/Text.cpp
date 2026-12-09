@@ -526,7 +526,7 @@ void CText::ReadChunkHeader(ChunkHeader *buf, int32 file, size_t *offset) {
   *offset += sizeof(ChunkHeader);
 }
 
-void CText::LoadMissionText(char *MissionTableName) {
+void CText::LoadMissionText(const char *MissionTableName) {
   char filename[32];
   CMessages::ClearAllMessagesDisplayedByGame();
 
@@ -734,7 +734,7 @@ void CMissionTextOffsets::Load(size_t table_size, int file, size_t *offset,
   *offset += sizeof(CMissionTextOffsets::Entry) * size;
 }
 
-char *UnicodeToAscii(wchar *src) {
+const char *UnicodeToAscii(wchar *src) {
   static char aStr[256];
   int len;
   for (len = 0; *src != '\0' && len < 256 - 1; len++, src++)
@@ -781,7 +781,7 @@ char *UnicodeToAscii(wchar *src) {
   return aStr;
 }
 
-char *UnicodeToAsciiForSaveLoad(wchar *src) {
+const char *UnicodeToAsciiForSaveLoad(wchar *src) {
   static char aStr[256];
   int len;
   for (len = 0; *src != '\0' && len < 256; len++, src++)

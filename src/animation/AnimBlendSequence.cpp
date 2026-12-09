@@ -18,7 +18,7 @@ CAnimBlendSequence::~CAnimBlendSequence(void) {
     RwFree(keyFramesCompressed);
 }
 
-void CAnimBlendSequence::SetName(char *name) { strncpy(this->name, name, 24); }
+void CAnimBlendSequence::SetName(const char *name) { strncpy(this->name, name, 24); }
 
 void CAnimBlendSequence::SetNumFrames(int numFrames, bool translation,
                                       bool compressed) {

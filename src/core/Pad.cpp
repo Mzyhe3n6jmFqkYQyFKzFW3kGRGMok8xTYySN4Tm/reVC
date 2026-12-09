@@ -1266,7 +1266,7 @@ void CPad::AddToCheatString(char c) {
 #undef _CHEATCMP
 }
 
-int Cheat_strncmp(char *sourceStr, char *origCheatStr) {
+int Cheat_strncmp(const char *sourceStr, const char *origCheatStr) {
 #define ccmp(n)                                                                \
   if ((uint8)sourceStr[i] != (uint8)origCheatStr[i] - n)                       \
     return 1;

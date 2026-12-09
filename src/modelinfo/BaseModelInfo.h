@@ -57,7 +57,8 @@ public:
     return m_type == MITYPE_CLUMP || m_type == MITYPE_PED ||
            m_type == MITYPE_VEHICLE;
   }
-  char *GetModelName(void) { return m_name; }
+  // a view into the model's own name storage, not a string the caller owns
+  const char *GetModelName(void) { return m_name; }
   void SetModelName(const char *name) { strncpy(m_name, name, MAX_MODEL_NAME); }
   void SetColModel(CColModel *col, bool owns = false) {
     m_colModel = col;

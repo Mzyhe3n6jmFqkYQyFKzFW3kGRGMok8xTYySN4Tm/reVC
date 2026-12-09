@@ -79,7 +79,7 @@ void COnscreenTimer::ClearClock(uint32 offset) {
     }
 }
 
-void COnscreenTimer::AddCounter(uint32 offset, uint16 type, char *text,
+void COnscreenTimer::AddCounter(uint32 offset, uint16 type, const char *text,
                                 uint16 pos) {
   if (m_sCounters[pos].m_aCounterText[0] != '\0')
     return;
@@ -94,7 +94,7 @@ void COnscreenTimer::AddCounter(uint32 offset, uint16 type, char *text,
   m_sCounters[pos].m_nType = type;
 }
 
-void COnscreenTimer::AddClock(uint32 offset, char *text, bool bGoingDown) {
+void COnscreenTimer::AddClock(uint32 offset, const char *text, bool bGoingDown) {
   for (uint32 i = 0; i < NUMONSCREENCLOCKS; i++) {
     if (m_sClocks[i].m_nClockOffset == 0) {
       m_sClocks[i].m_nClockOffset = offset;

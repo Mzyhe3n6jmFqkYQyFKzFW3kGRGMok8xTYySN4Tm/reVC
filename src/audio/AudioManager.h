@@ -334,7 +334,7 @@ public:
 
 #ifdef GTA_PC
   uint8 GetNum3DProvidersAvailable();
-  char *Get3DProviderName(uint8 id);
+  const char *Get3DProviderName(uint8 id);
   int8 GetCurrent3DProviderIndex();
   int8 AutoDetect3DProviders();
   int8 SetCurrent3DProvider(uint8 which);

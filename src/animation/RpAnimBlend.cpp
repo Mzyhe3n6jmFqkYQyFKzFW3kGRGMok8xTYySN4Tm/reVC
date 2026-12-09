@@ -358,7 +358,7 @@ void RpAnimBlendClumpFillFrameArray(RpClump *clump,
 AnimBlendFrameData *pFrameDataFound;
 
 void FrameFindByNameCBnonskin(AnimBlendFrameData *frame, void *arg) {
-  char *nodename = GetFrameNodeName(frame->frame);
+  const char *nodename = GetFrameNodeName(frame->frame);
   if (!CGeneral::faststricmp(nodename, (char *)arg))
     pFrameDataFound = frame;
 }

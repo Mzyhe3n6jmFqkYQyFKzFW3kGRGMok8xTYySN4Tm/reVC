@@ -93,7 +93,7 @@ public:
   static void DoPickUpEffects(CEntity *ent);
   static int32 GenerateNewOne(CVector pos, uint32 modelIndex, uint8 type,
                               uint32 quantity, uint32 rate = 0,
-                              bool highPriority = false, char *pText = nil);
+                              bool highPriority = false, const char *pText = nil);
   static int32 GenerateNewOne_WeaponType(CVector pos, eWeaponType weaponType,
                                          uint8 type, uint32 quantity);
   static void RemovePickUp(int32 pickupIndex);

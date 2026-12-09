@@ -1397,7 +1397,7 @@ CStreaming::RequestIslands(eLevelName level)
 	(void)level;
 }
 
-static char *IGnames[] = {
+static const char *IGnames[] = {
 	"player",
 	"player2",
 	"player3",
@@ -1422,7 +1422,7 @@ static char *IGnames[] = {
 	""
 };
 
-static char *CSnames[] = {
+static const char *CSnames[] = {
 	"csplay",
 	"csplay2",
 	"csplay3",
@@ -1458,7 +1458,7 @@ CStreaming::RequestSpecialModel(int32 modelId, const char *modelName, int32 flag
 
 	mi = CModelInfo::GetModelInfo(modelId);
 	if(strncasecmp("CSPlay", modelName, 6) == 0){
-		char *curname = CModelInfo::GetModelInfo(MI_PLAYER)->GetModelName();
+		const char *curname = CModelInfo::GetModelInfo(MI_PLAYER)->GetModelName();
 		for(int i = 0; CSnames[i][0]; i++){
 			if(strcasecmp(curname, IGnames[i]) == 0){
 				modelName = CSnames[i];

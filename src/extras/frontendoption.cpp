@@ -126,10 +126,10 @@ void FrontendOptionAddSelect(const char *gxtKey, uint16 x, uint16 y,
   option.m_Align = align;
   strncpy(option.m_EntryName, gxtKey, 8);
   option.m_CFOSelect = new CCFOSelect();
-  option.m_CFOSelect->rightTexts =
-      (char **)malloc(numRightTexts * sizeof(char *));
+  option.m_CFOSelect->rightTexts = (const char **)malloc(
+      numRightTexts * sizeof(const char *));
   memcpy(option.m_CFOSelect->rightTexts, rightTexts,
-         numRightTexts * sizeof(char *));
+         numRightTexts * sizeof(const char *));
   option.m_CFOSelect->numRightTexts = numRightTexts;
   option.m_CFOSelect->value = var;
   if (var) {

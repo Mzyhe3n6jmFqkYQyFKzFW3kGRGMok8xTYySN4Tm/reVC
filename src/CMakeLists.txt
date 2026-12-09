@@ -255,12 +255,12 @@ elseif (CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
             PUBLIC
             /Zc:sizedDealloc-
     )
-    # The premake solution builds with /permissive: the game is not const-correct
-    # enough for the strict mode (a menu helper takes char* and is called with a
-    # literal, CVarConsole::Add the same), so the CMake build matches it.
+    # /std:c++20 and later already imply /permissive-, so the strict mode is not
+    # named. __cplusplus reports 199711 without /Zc:__cplusplus, which makes every
+    # `#if __cplusplus >= 202002L` take the C++98 path; the flag is only for C++.
     target_compile_options(${EXECUTABLE}
             PRIVATE
-            /permissive
+            $<$<COMPILE_LANGUAGE:CXX>:/Zc:__cplusplus>
     )
 endif ()
 
@@ -291,7 +291,7 @@ set_target_properties(${EXECUTABLE}
         C_STANDARD 11
         C_EXTENSIONS ${${PROJECT}_C_CXX_EXTENSIONS}
         C_STANDARD_REQUIRED ON
-        CXX_STANDARD 23
+        CXX_STANDARD 26
         CXX_EXTENSIONS ${${PROJECT}_C_CXX_EXTENSIONS}
         CXX_STANDARD_REQUIRED ON
 )

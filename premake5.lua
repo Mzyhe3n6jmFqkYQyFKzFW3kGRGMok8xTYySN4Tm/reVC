@@ -305,6 +305,15 @@ if(_OPTIONS["with-librw"]) then
 project "librw"
 	kind "StaticLib"
 	targetname "rw"
+	-- Same language level and toolset as the game: the two halves share
+	-- headers and STL types across the boundary, and a solution cannot mix
+	-- toolsets anyway. MSVC has no /std:c++26, so C++latest is the C++26 mode.
+	filter { "system:windows" }
+		toolset "v145"
+		cppdialect "C++latest"
+	filter { "system:not windows", "action:not xcode4" }
+		buildoptions { "-std=c++26" }
+	filter {}
 	if _ACTION == "xcode4" then
 		targetdir "${BUILD_DIR}/%{cfg.buildcfg}"
 		xcodebuildsettings {
@@ -359,13 +368,27 @@ end
 project "reVC"
 	kind "WindowedApp"
 	targetname "reVC"
-	-- toml++ (the settings file) needs C++17; the newest standard the toolset
-	-- and premake both name is C++23, so the project builds as that.
-	cppdialect "C++23"
-	-- /std:c++20 and later switch on /permissive- implicitly. This code base
-	-- was written against the older leniency (string literals into char*, in
-	-- about a hundred places), so keep it.
-	buildoptions { "/permissive" }
+	-- The tree is C++26. MSVC has no /std:c++26: /std:c++latest is the C++26
+	-- mode (it reports _MSVC_LANG 202400), so the MSVC projects ask for that on
+	-- purpose. Premake 5.0.0-beta8 knows the dialect name "C++latest" but not
+	-- "C++26", so the other systems get the flag by hand; Xcode wants the
+	-- CLANG_CXX_LANGUAGE_STANDARD setting instead of a raw -std flag.
+	-- /std:c++20 and later already imply /permissive-, which is the strict
+	-- conformance mode the code base is expected to hold to.
+	-- __cplusplus reports 199711 in MSVC without /Zc:__cplusplus, so the flag
+	-- is set for C++ (not for the C sources, where it means nothing).
+	filter { "system:windows" }
+		cppdialect "C++latest"
+		toolset "v145"
+	filter { "system:windows", "language:C++" }
+		buildoptions { "/Zc:__cplusplus" }
+	filter { "system:not windows", "action:xcode4" }
+		xcodebuildsettings {
+			["CLANG_CXX_LANGUAGE_STANDARD"] = "c++26",
+		}
+	filter { "system:not windows", "action:not xcode4", "files:**.cpp" }
+		buildoptions { "-std=c++26" }
+	filter {}
 	if _ACTION == "xcode4" then
 		targetdir "${BUILD_DIR}/%{cfg.buildcfg}"
 	else

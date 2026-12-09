@@ -97,7 +97,7 @@ int CColStore::FindColSlot(const char *name) {
   return -1;
 }
 
-char *CColStore::GetColName(int32 slot) { return GetSlot(slot)->name; }
+const char *CColStore::GetColName(int32 slot) { return GetSlot(slot)->name; }
 
 CRect &CColStore::GetBoundingBox(int32 slot) { return GetSlot(slot)->bounds; }
 

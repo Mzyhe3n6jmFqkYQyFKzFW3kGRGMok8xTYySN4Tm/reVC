@@ -57,7 +57,8 @@ bool NodeNamePluginAttach(void) {
   return gPluginOffset != -1;
 }
 
-char *GetFrameNodeName(RwFrame *frame) {
+// a view into the frame's node-name plugin storage
+const char *GetFrameNodeName(RwFrame *frame) {
   if (gPluginOffset < 0)
     return nil;
   return NODENAMEEXT(frame);
