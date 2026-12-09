@@ -17,11 +17,13 @@ enum {
 // The coarsest level has no upper bound and covers the whole map, so a level
 // that exists is drawn wherever it is, however far the camera is.
 //
-// The stand-ins are not one atomic per model: every level is merged per block
-// of the map, so the far scenery costs a handful of draw calls per visible
-// block instead of one per building. Nothing in the draw path looks at a model
-// or at every placed building; the blocks are indexed once, when the level
-// loads.
+// The stand-ins are not one atomic per model: every level is merged per 250 m
+// tile of the map, so the far scenery costs a handful of draw calls per visible
+// tile instead of one per building. A tile is split into batches by the alpha
+// class of the surface (opaque, alpha tested, blended, additive) and by whether
+// its source asks for lighting, because those two things have to reach the
+// device as different state. Nothing in the draw path looks at a model or at
+// every placed building; the tiles are indexed once, when the level loads.
 namespace LodGen {
 enum {
   LEVEL_L1 = 0, // fine
@@ -41,6 +43,24 @@ extern float FarDistance;
 extern float CoarseDistance;
 // Metres of fade band at the L0/L1 switch.
 extern float Fade;
+
+// How many levels of the chain carry a baked texture. Each textured tile is one
+// extra texture (512x512 for L1 by default, half that for every level after),
+// so the near levels get one and the coarse ones keep their vertex colour.
+extern int8 TextureLevels;
+// The edge of the finest atlas, in texels. A 250 m tile at 512 is 0.49 m per
+// texel; the levels after L1 halve it.
+extern int32 AtlasSize;
+// The ceiling for every atlas together, in MB. It is also held below a share of
+// [Budgets] TotalMB, and a tile that does not fit keeps its flat colour.
+extern int32 AtlasMB;
+// Worker threads for the CPU side of a tile build. 0 picks a count from the
+// machine.
+extern int8 Threads;
+// The main-thread budget of one frame for LOD work, in milliseconds.
+extern float BuildMs;
+// Whether a tile that is wholly behind an occluder is skipped.
+extern bool Occlusion;
 
 // What the settings file says the next start uses, and what this frame draws.
 extern int8 ModeIndex;
@@ -81,20 +101,52 @@ bool Eligible(CSimpleModelInfo *mi);
 // one take over from the next frame. No restart.
 void SwitchMode(int8 mode);
 
-// Takes the placed map apart into blocks and builds the coarsest level, so the
+// Takes the placed map apart into tiles and builds the coarsest level, so the
 // whole map is covered from the first frame. Called once the world and the
 // player are ready.
 void SeedAtLevelLoad(void);
-// Builds the blocks the last frame asked for. Called from the game tick, never
-// while drawing.
+// Drives the build: streaming requests, snapshots, worker results and uploads,
+// all inside the frame's budget. Called from the game tick, never while drawing.
 void Update(void);
 // Draws the stand-ins of the levels that are visible right now. Called from the
-// scene render, after the world bodies.
+// scene render, after the horizon and before the world bodies.
 void Render(void);
-// What the last drawn frame cost: batches drawn and milliseconds spent
-// submitting them, for the renderer's frame profile.
+// What the last drawn frame cost: batches drawn, tiles skipped as hidden, and
+// milliseconds spent submitting them, for the renderer's frame profile.
 extern float LastFrameMs;
 extern int LastFrameDraws;
+extern int LastFrameOccluded;
+// The worst main-thread LOD cost of one frame since ResetStats(), and the worst
+// whole frame time in the same window: the two numbers a teleport is judged by.
+extern float WorstBuildMs;
+extern float WorstFrameMs;
+// What is on screen and what it costs, for the frame profile and the test
+// bridge: tiles drawn from the chain, tiles that carry a baked atlas, the atlas
+// memory that is committed, and tiles still waiting to be built.
+extern int BuiltTiles;
+extern int AtlasTiles;
+extern size_t AtlasBytes;
+extern int PendingTiles;
+// Tiles built per level, so the chain can be seen refining in `state.lod`.
+extern int BuiltPerLevel[LEVELS];
+// Tiles currently standing on a stage-0 box (no models needed), and how long
+// after a level load or a camera jump the chain took to reach each stage. The
+// times are -1 until that stage has been reached since the last jump.
+extern int CoverTiles;
+// The chain's own memory, each part its own number: vertex and index buffers
+// of the merged tiles (held under `GeomMB`), and the CPU-side pixel cache of the
+// textures a chart atlas samples (held under 24 MB).
+extern long long GeometryBytes;
+extern long long TexturePixelBytes;
+extern int GeomMB;
+extern float TimeToCoverMs;
+extern float TimeToCoarseMs;
+extern float TimeToFineMs;
+void ResetStats(void);
+// Recounts the three numbers above; they are not kept up to date per draw
+// because nothing but a report reads them.
+void RefreshCounts(void);
+
 // Drops every stand-in, so the next request builds them again (a changed
 // detail, or a map reload).
 void Invalidate(void);

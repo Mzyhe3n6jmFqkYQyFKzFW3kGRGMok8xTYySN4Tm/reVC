@@ -764,6 +764,13 @@ bool LoadINISettings() {
   ReadIniIfExists("Lod", "Detail3", &LodGen::Detail[LodGen::LEVEL_L3]);
   ReadIniIfExists("Lod", "Detail4", &LodGen::Detail[LodGen::LEVEL_L4]);
   ReadIniIfExists("Lod", "Fade", &LodGen::Fade);
+  ReadIniIfExists("Lod", "TextureLevels", &LodGen::TextureLevels);
+  ReadIniIfExists("Lod", "AtlasSize", &LodGen::AtlasSize);
+  ReadIniIfExists("Lod", "AtlasMB", &LodGen::AtlasMB);
+  ReadIniIfExists("Lod", "Threads", &LodGen::Threads);
+  ReadIniIfExists("Lod", "BuildMs", &LodGen::BuildMs);
+  ReadIniIfExists("Lod", "Occlusion", &LodGen::Occlusion);
+  ReadIniIfExists("Lod", "GeomMB", &LodGen::GeomMB);
   LodGen::ClampDistances();
   {
     char mode[16];
@@ -923,6 +930,13 @@ void SaveINISettings() {
   StoreIni("Lod", "Detail3", LodGen::Detail[LodGen::LEVEL_L3]);
   StoreIni("Lod", "Detail4", LodGen::Detail[LodGen::LEVEL_L4]);
   StoreIni("Lod", "Fade", LodGen::Fade);
+  StoreIni("Lod", "TextureLevels", (int32)LodGen::TextureLevels);
+  StoreIni("Lod", "AtlasSize", LodGen::AtlasSize);
+  StoreIni("Lod", "AtlasMB", LodGen::AtlasMB);
+  StoreIni("Lod", "Threads", (int32)LodGen::Threads);
+  StoreIni("Lod", "BuildMs", LodGen::BuildMs);
+  StoreIni("Lod", "Occlusion", (int32)LodGen::Occlusion);
+  StoreIni("Lod", "GeomMB", LodGen::GeomMB);
   {
     char modeName[16];
     strcpy(modeName, LodGen::ModeIndex == LOD_MODE_ORIGINAL ? "original"

@@ -402,13 +402,17 @@ without a keyboard:
 
 `tools/revc-mcp.py` is a file based MCP server on top of it (set `REVC_DIR` to
 the install). Besides the menu, mod and teleport tools it has:
-
 | tool | commands |
 | --- | --- |
 | `camera` | `cam pos x y z`, `cam look x y z`, `cam angle yaw [pitch]`, `cam rotate dyaw [dpitch]`, `cam orbit yaw pitch [dist]`, `cam freecam on\|off`, `cam fov deg`, `cam off` |
 | `vehicle` | `veh spawn <model> [x y z heading]`, `veh enter`, `veh exit`, `veh delete`, `veh autopilot <x> <y> [speed]`, `veh autopilot off`, `veh repair`, `veh stop`, `veh speed <m/s>`, `veh drive <throttle> <steer> [brake]`, `veh handbrake on\|off`, `veh invuln on\|off`, `veh info` |
 | `player_invuln` | `player invuln on\|off` |
 | `ped_walk` | `ped walk <heading>`, `ped stop` |
+
+The generated far scenery has a bridge command of its own: `lod` reports the
+chain's tiles, draw calls, atlas memory and its worst build and frame times,
+`lod reset` restarts that window, and `lod mode generated|original` is the live
+switch the Lod page does.
 
 A heading is degrees, `0` = `+Y` (north), clockwise, for the camera, a walk and
 a spawn alike. `veh spawn` leaves exactly one controlled vehicle: the player is
@@ -469,6 +473,12 @@ The game rewrites it, so hand-written comments are lost.
     Detail3 = 0.35
     Detail4 = 0.2
     Fade = 40.0
+    TextureLevels = 2
+    AtlasSize = 512
+    AtlasMB = 96
+    Threads = 0
+    BuildMs = 2.0
+    Occlusion = 1
 
 `[Lod] Mode` decides what the map looks like beyond the detailed range, and it
 switches live: `original` is the map's own LOD models, `generated` the engine's
@@ -493,22 +503,74 @@ wherever the camera looks, however far away it is.
 
 The levels are not one atomic per model. The map is cut into 250 m tiles, each
 tile is merged into one geometry per level (a box per building for L2 and below,
-the clustered surfaces for L1, in the average colour of their materials and
-textures), and a tile is drawn at exactly one level: the finest one that exists
-for its distance. That makes the far field a handful of draw calls per visible
-tile instead of one per building, and it is what lets the whole map be drawn at
-240 fps. A tile the camera stands in is never drawn from the chain - the real
-models are, which is why the detail distance is not a wall but a hand-over.
-Interior geometry (the areas `CEntity::m_area` names) is not part of the far
-scenery at all, or it would poke out of the buildings it is inside.
+the clustered surfaces for L1), and a tile is drawn at exactly one level: the
+finest one that exists for its distance. That makes the far field a handful of
+draw calls per visible tile instead of one per building, and it is what lets the
+whole map be drawn at 240 fps. A tile the camera stands in is never drawn from
+the chain - the real models are, which is why the detail distance is not a wall
+but a hand-over. Interior geometry (the areas `CEntity::m_area` names) is not
+part of the far scenery at all, or it would poke out of the buildings it is
+inside.
 
-The coarsest level is built for every tile at level load, so the map is covered
-from the first frame; the finer levels follow in the background, nearest first,
-and a coarser tile stands in until its finer one is ready. The cluster sources
-are written to `cache/lod/<model>-l<n>-<hash>.lod`, keyed by the model's
-geometry and that level's detail, so a changed model or setting makes a new
-entry; the folder can be deleted at any time and is built again. A first start
-spends a few seconds covering the map, later starts about a second.
+### Alpha, lighting and depth
+
+A tile is not one batch but up to eight: one per alpha class and lighting of the
+surfaces it merged. A surface whose material colour or vertex alpha is below
+full blends, one whose texture has holes in it is cut out by the alpha test, and
+everything else is opaque; a surface whose source atomic asks for lighting is
+lit and the rest are prelit only. Opaque and cut-out batches are drawn with
+depth write, blended ones after them without, so a tree is a silhouette and a
+glass pane does not cut a hole in what is behind it.
+
+The tile is drawn with the same arithmetic as a world building
+(`WorldRender::DrawTileAtomic`: the frame's ambient when the geometry asks for
+lighting, black otherwise, no directional light, prelit multiplied in), which is
+why a stand-in shades like the building it replaces at noon and at 22:00. Its
+depth is pushed away from the camera by a fixed relative amount, so a real
+surface always wins a tie against the stand-in that covers it. Geometry whose
+centre lies inside the detail radius is dropped when a tile is built, and a tile
+is rebuilt once the camera has moved half the switch distance away from where
+that cut was made: the fringe can never leave a hole where the real models stop.
+
+### Textures
+
+The fine levels carry one texture per tile, a chart atlas of the tile's own
+materials at their source UVs, so a wall keeps its facade and a leaf card keeps
+its leaves while the tile still costs one draw per batch. `TextureLevels` says
+how many levels get one (the rest keep the average colour in the vertex colour),
+`AtlasSize` is the edge of the finest, and `AtlasMB` caps the lot: when it is
+full, the atlas of the farthest tile nobody is drawing is dropped to make room,
+and a tile that still does not fit keeps its flat colour and says so in the log.
+The texels a chart samples are copied out of the device once per texture and
+only for the levels that carry an atlas; the levels that only need a texture's
+average colour never keep its pixels, and the pixel cache is trimmed to what is
+still being built (24 MB) instead of holding every texture the session has seen.
+
+### Threads and budget
+
+The merge runs on worker threads. A worker never touches RenderWare, CStreaming,
+the pools or the engine's allocator: the main thread copies a model's geometry,
+textures and materials into plain arrays (one new texture per frame, one model
+per frame per worker slot), the workers cluster and merge, and the main thread
+uploads the finished tile - at most two per frame. `Threads` sets the pool (0
+picks it from the machine) and `BuildMs` is the main-thread budget of one frame.
+The tiles of the teleport's new position are queued first, the cache is read on
+a worker, and a tile whose merge would not fit is left for the next frame; a
+warm teleport costs about 2.5 ms of main-thread time, and no frame has to wait
+for a merge.
+
+Occlusion culling uses the engine's own occluder volumes: a tile whose box is
+wholly behind one is skipped, which is most of the far field in a street.
+
+The chain bootstraps itself from the draw: nothing is built during the level
+load, the tiles the camera can see are asked for nearest first, and they are
+built inside the same per-frame budget everything else uses. The far field
+therefore fills in over the first seconds of play (about four on a cold cache,
+most of it in the first half second) instead of freezing the level load, and a
+tile stands in at a coarser level until its finer one is ready. The cluster
+sources are written to `cache/lod/<model>-l<n>-<hash>.lod`, keyed by the model's
+geometry, its materials and that level's detail, so a changed model or setting
+makes a new entry; the folder can be deleted at any time and is built again.
 
 `[Display] FarClipScale` multiplies the timecycle far clip and fog distance, and
 is what decides how much of that chain the camera actually shows (1.0 to 8.0,

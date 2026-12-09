@@ -128,6 +128,21 @@ extern int numBlendInsts[3];
 void AtomicFirstPass(RpAtomic *atomic, int pass);
 void AtomicFullyTransparent(RpAtomic *atomic, int pass, int fadeAlpha);
 void RenderBlendPass(int pass);
+
+// A world-space atomic drawn with the building path: the frame's ambient when
+// the geometry has Geometry::LIGHT, black otherwise, no directional light, and
+// the prelit vertex colour - the same maths AtomicFirstPass uses, which is why
+// a generated tile and the building it stands for shade alike at noon and at
+// midnight. The depth is pushed a hair away from the camera so a real surface
+// wins a tie against the stand-in that covers it.
+enum {
+  WORLD_TILE_SOLID = 0, // depth write, alpha test off
+  WORLD_TILE_CUTOUT,    // depth write, alpha tested
+  WORLD_TILE_BLEND,     // no depth write, src alpha / inv src alpha
+  WORLD_TILE_ADD,       // no depth write, additive
+  WORLD_TILE_COVER,     // solid, and pushed much further: a stage-0 box slab
+};
+void DrawTileAtomic(RpAtomic *atomic, int mode);
 } // namespace WorldRender
 
 #endif

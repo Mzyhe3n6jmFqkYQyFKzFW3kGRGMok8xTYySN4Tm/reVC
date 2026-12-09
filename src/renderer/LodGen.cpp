@@ -1,10 +1,16 @@
 #include "common.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <errno.h>
+#include <functional>
+#include <memory>
+#include <mutex>
 #include <stdio.h>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -22,6 +28,7 @@
 #include "Lights.h"
 #include "LodGen.h"
 #include "ModelInfo.h"
+#include "Occlusion.h"
 #include "PlayerInfo.h"
 #include "PlayerPed.h"
 #include "Pools.h"
@@ -44,27 +51,42 @@
 
 // Bump when the clusterer or the file format changes. It is part of the cache
 // hash, so old files are ignored instead of misread.
-#define LOD_GENERATOR_VERSION 3u
+//
+// 4: every surface carries its alpha class and the lighting of the atomic it
+//    came from, and a tile can carry a baked albedo.
+#define LOD_GENERATOR_VERSION 5u
 
-// The background pass: at most this many blocks per tick and this much wall
-// clock time (whichever runs out first). The game keeps its frame time.
-#define MAX_FRAME_BUILDS 2
-#define FRAME_BUDGET_MS 3.0f
+// The main-thread work of one frame, in the worst case: at most this many
+// models are copied out of RenderWare and this many finished tiles are pushed
+// into it. The time budget (BuildMs) stops the rest, so a teleport cannot spend
+// a whole frame on the chain.
+#define MAX_FRAME_SNAPSHOTS 2
+#define MAX_FRAME_UPLOADS 2
 
-// How many models a block may ask for in one tick.
-#define MAX_PROXY_REQUESTS_PER_TICK 4
+// How many models a tile may ask the streamer for in one tick.
+#define MAX_PROXY_REQUESTS_PER_TICK 12
 
-// A block that cannot get its models is retried this many times and then built
-// with what it has, so nothing stays a hole.
-#define MAX_BLOCK_RETRIES 240
+// How long a tile waits for models that are still streaming before it is built
+// with what it has, so nothing stays a hole. Wall-clock time, not attempts: an
+// attempt counter that is only advanced on some of the return paths is a tile
+// that waits for ever.
+#define MAX_MODEL_WAIT_MS 1200
 
-// The loading-time sweep may push harder, because nothing is being drawn, but
-// never so hard that a broken model keeps the loading screen forever.
-#define LOAD_SWEEP_BATCH 64
-#define LOAD_SWEEP_CAP_MS 60000
+// The pixel copies of the textures a chart atlas samples follow what is being
+// built: past this, the textures nothing holds any more give their texels back
+// (their average colour and alpha stay).
+#define TEXTURE_CACHE_MB 24
 
-// Blocks per axis of the map, counted from the world origin in both directions.
-// 32 blocks of 250 m is 8 km either way, which covers any map that fits.
+// A tile is rebuilt once the camera has moved this fraction of the switch
+// distance away from where its fringe was cut. The cut radius is the switch
+// distance minus the same amount, so the geometry that was dropped stays inside
+// the detail radius for the whole life of the build: a tile can never have a
+// hole where the real models stop, only a stale fringe, and a real surface
+// always wins the depth test against that (see the tile depth bias).
+#define TILE_REBUILD_FRACTION 0.5f
+
+// Tiles per axis of the map, counted from the world origin in both directions.
+// 32 tiles of 250 m is 8 km either way, which covers any map that fits.
 #define BLOCK_RANGE 32
 #define BLOCK_CELLS (2 * BLOCK_RANGE)
 #define NUM_BLOCK_SLOTS (BLOCK_CELLS * BLOCK_CELLS)
@@ -84,9 +106,30 @@ float Distance = 500.0f;
 float FarDistance = 1200.0f;
 float CoarseDistance = 2000.0f;
 float Fade = 40.0f;
+int8 TextureLevels = 2;
+int32 AtlasSize = 512;
+int32 AtlasMB = 96;
+int8 Threads = 0;
+float BuildMs = 2.0f;
+bool Occlusion = true;
+
 int SkippedStandIns = 0;
 float LastFrameMs = 0.0f;
 int LastFrameDraws = 0;
+int LastFrameOccluded = 0;
+float WorstBuildMs = 0.0f;
+float WorstFrameMs = 0.0f;
+int BuiltTiles = 0;
+int AtlasTiles = 0;
+size_t AtlasBytes = 0;
+int PendingTiles = 0;
+int BuiltPerLevel[LEVELS] = {0, 0, 0, 0};
+long long GeometryBytes = 0;
+long long TexturePixelBytes = 0;
+int CoverTiles = 0;
+float TimeToCoverMs = -1.0f;
+float TimeToCoarseMs = -1.0f;
+float TimeToFineMs = -1.0f;
 
 bool Generated(void) { return ActiveMode == LOD_MODE_GENERATED; }
 
@@ -132,6 +175,30 @@ void ClampDistances(void) {
   Distance = SwitchDistance();
   FarDistance = FarDistanceClamped();
   CoarseDistance = CoarseDistanceClamped();
+  // The knobs that a settings file can get wrong. The atlas edge is a device
+  // texture, so it is kept inside what every device takes (64..1024, powers of
+  // two by way of the halving above); the rest are ranges a slider or a hand
+  // edit cannot usefully leave.
+  if (AtlasSize < 128)
+    AtlasSize = 128;
+  if (AtlasSize > 1024)
+    AtlasSize = 1024;
+  if (AtlasMB < 0)
+    AtlasMB = 0;
+  if (AtlasMB > 1024)
+    AtlasMB = 1024;
+  if (TextureLevels < 0)
+    TextureLevels = 0;
+  if (TextureLevels > LEVELS)
+    TextureLevels = LEVELS;
+  if (Threads < 0)
+    Threads = 0;
+  if (Threads > 8)
+    Threads = 8;
+  if (BuildMs < 0.0f)
+    BuildMs = 0.0f;
+  if (BuildMs > 8.0f)
+    BuildMs = 8.0f;
 }
 
 void BandOf(int level, float *start, float *end) {
@@ -172,89 +239,167 @@ int LevelAt(float dist) {
 }
 
 /*
- * Data
+ * Data. Everything a worker touches is a plain array: the worker never holds an
+ * Rp* object, a streamed model or anything that allocates through the engine.
  */
 
-// One model's stand-in at one level. Only the source the block batches are
-// merged from; nothing draws it directly, and it is dropped as soon as the
-// level it belongs to has no blocks left to build.
-struct CLodProxy {
-  RpGeometry *geometry;
-  uint32 numTriangles;
-  uint32 numVertices;
-  CVector bmin, bmax;   // model space
-  CVector avgPrelit;    // 0..1, the source's baked lighting and tint
-  uint8 level;
+// The alpha class of a surface. The four are four different states on the
+// device: an opaque surface writes depth and ignores its alpha, a cut-out one
+// keeps depth and is alpha tested, a blended one does not write depth, and an
+// additive one adds instead of mixing. A batch is one class, so one draw never
+// needs two of them.
+enum {
+  ALPHA_OPAQUE = 0,
+  ALPHA_CUTOUT,
+  ALPHA_BLEND,
+  ALPHA_ADD,
+  ALPHA_CLASSES
+};
+// Lighting is the second axis of a batch: the world pass adds the frame's
+// ambient to a lit surface and black to an unlit one (prelit only), and one
+// draw cannot do both. Realistically a tile uses two or three of the eight, and
+// the empty ones cost nothing.
+enum { LIT_OFF = 0, LIT_ON = 1 };
+
+struct MeshTri {
+  uint16 v[3];
+  uint16 mat;
 };
 
-// Takes the model space box of a proxy, for the levels that are drawn as one
-// box per building.
-static void CalcProxyBox(CLodProxy *proxy) {
-  proxy->bmin = CVector(1e30f, 1e30f, 1e30f);
-  proxy->bmax = CVector(-1e30f, -1e30f, -1e30f);
-  proxy->avgPrelit = CVector(1.0f, 1.0f, 1.0f);
-  RpGeometry *geo = proxy->geometry;
-  RpMorphTarget *morph = RpGeometryGetMorphTarget(geo, 0);
-  RwV3d *verts = morph ? RpMorphTargetGetVertices(morph) : nil;
-  int nv = RpGeometryGetNumVertices(geo);
-  if (verts == nil)
-    return;
-  RwRGBA *colours = RpGeometryGetPreLightColors(geo);
-  float sr = 0.0f, sg = 0.0f, sb = 0.0f;
-  for (int v = 0; v < nv; v++) {
-    if (colours) {
-      sr += (float)colours[v].red;
-      sg += (float)colours[v].green;
-      sb += (float)colours[v].blue;
-    }
-    const RwV3d &p = verts[v];
-    if (p.x < proxy->bmin.x)
-      proxy->bmin.x = p.x;
-    if (p.y < proxy->bmin.y)
-      proxy->bmin.y = p.y;
-    if (p.z < proxy->bmin.z)
-      proxy->bmin.z = p.z;
-    if (p.x > proxy->bmax.x)
-      proxy->bmax.x = p.x;
-    if (p.y > proxy->bmax.y)
-      proxy->bmax.y = p.y;
-    if (p.z > proxy->bmax.z)
-      proxy->bmax.z = p.z;
-  }
-  if (colours && nv > 0)
-    proxy->avgPrelit = CVector(sr / (255.0f * nv), sg / (255.0f * nv),
-                               sb / (255.0f * nv));
-}
+// What a material's texture looks like, copied out of the device once: the
+// average colour stands in for it on an untextured level, the alpha tells the
+// snapshot whether the surface is transparent at all, and the pixels are what
+// the tile's atlas is sampled from.
+struct TextureData {
+  int w, h;
+  bool hasAlpha;
+  CVector average;
+  std::vector<uint8> rgba;
+};
 
-// One placed building: what the merge needs, taken once at level load.
-struct Instance {
-  int32 model;
-  uint8 area; // CEntity::m_area: an interior is only visible from inside it
+// One mesh, in plain floats: a model's source data, a model's clustered
+// stand-in, or one alpha class of a tile. The same layout serves all three, so
+// the clusterer and the tile merge are pure functions over it and neither
+// touches RenderWare.
+struct MeshData {
+  CVector bmin, bmax;
+  CVector avgPrelit; // 0..1, the source's baked lighting
+  std::vector<CVector> pos;
+  std::vector<CVector> nrm;    // empty when the source has none at all
+  std::vector<uint8> col;      // RGBA per vertex, 255 when the source has none
+  std::vector<float> uv;       // 2 per vertex, empty when the source has none
+  std::vector<MeshTri> tri;
+  std::vector<uint8> matClass;  // ALPHA_*
+  std::vector<uint8> matLit;    // LIT_*
+  std::vector<uint8> matColour; // RGBA per material
+  // The average colour of each material's texture and whether that texture has
+  // transparent texels, cached with the mesh: an untextured level needs exactly
+  // these two and must not pull the texture dictionary in for them.
+  std::vector<uint8> matAvg;      // RGB per material
+  std::vector<uint8> matHasAlpha; // 0/1 per material
+  std::vector<std::string> matTexName;
+  // Runtime only, never cached: the texture copies the tile merge bakes from.
+  std::vector<std::shared_ptr<const TextureData>> matTex;
+
+  int numVertices(void) const { return (int)pos.size(); }
+  int numTriangles(void) const { return (int)tri.size(); }
+  int numMaterials(void) const { return (int)matClass.size(); }
+};
+
+// A tile's albedo, baked from its own surfaces by a worker.
+struct AtlasImage {
+  int size;
+  std::vector<uint8> rgba; // size * size * 4, RGBA
+};
+
+// One placed building and the mesh it resolved to. The job carries a copy of
+// the matrix, never the entity.
+struct TileItem {
   CVector right, forward, up, pos;
+  std::shared_ptr<const MeshData> mesh;
+};
+
+// One alpha class of one tile, in world space.
+struct OutPart {
+  std::vector<CVector> pos;
+  std::vector<CVector> nrm;
+  std::vector<uint8> col;  // RGBA per vertex
+  std::vector<float> uv;   // 2 per vertex, into the tile's atlas
+  std::vector<MeshTri> tri;
+  CVector bmin, bmax;
+};
+
+struct TileResult {
+  uint32 generation;
+  int level, bx, by;
+  int missing; // models the tile was built without
+  CVector camera;
+  std::shared_ptr<const AtlasImage> atlas;
+  OutPart part[ALPHA_CLASSES][2];
+  uint32 triangles;
 };
 
 struct Batch {
   uint8 state; // BATCH_*
-  uint8 retries;
+  uint8 job;      // a worker is merging this tile
+  uint8 warned;   // it has already said it built without some models
   uint16 missing; // models it could not get last time
   uint32 tris;
   uint32 draws;
-  RpAtomic *atomic;
-  RpGeometry *geometry;
-  CVector centre;
+  size_t geomBytes;  // its vertex and index buffers
+  size_t atlasBytes; // what this tile's atlas is charged to the budget
+  uint32 drawnFrame; // the last render frame that drew it
+  uint32 jobFrame;   // the frame the merge was handed to a worker
+  uint32 triedFrame; // the last frame a build of it was attempted
+  uint32 rebuildAt;  // NowMs() after which a tile built with gaps is redone
+  float nextAttempt; // NowMs() before which a waiting tile is not retried
+  int32 cursor;      // how far into its instance list the item list is built
+  float waitSince;   // NowMs() when it started waiting for models
+  // The merge input, built across frames: a tile with more models than a frame
+  // can afford continues where it stopped instead of starting over.
+  std::vector<TileItem> items;
+  CVector builtFor; // the camera the fringe was cut around
+  CVector bmin, bmax, centre;
   float radius;
+  struct Part {
+    RpAtomic *atomic;
+    RpGeometry *geometry;
+    uint8 cls;
+    uint8 lit;
+    uint32 tris;
+  } part[ALPHA_CLASSES][2];
   std::vector<int32> pending;
 };
 
 enum {
   BATCH_EMPTY = 0, // nothing to draw here
   BATCH_WANTED,    // a frame asked for it
-  BATCH_WORKING,   // building, waiting for models
+  BATCH_WORKING,   // building, waiting for models or a worker
   BATCH_BUILT,
   BATCH_GAVEUP,
 };
 
-// One grid for the whole chain: every level is a set of the same 500 m tiles,
+// Stage 0: one crude box per placed instance, merged per tile, built on the main
+// thread from the placement alone. It asks nothing of the model (no DFF, no TXD,
+// no clustering, no texture), so it exists from the first frames and is what
+// makes the far field covered before anything has streamed in. It is replaced by
+// the first staged level and thrown away then: the chain only ever goes up.
+struct Cover {
+  RpAtomic *atomic;
+  RpGeometry *geometry;
+  uint32 tris;
+  CVector centre;
+  float radius;
+  uint8 state; // COVER_*
+};
+enum {
+  COVER_NONE = 0,
+  COVER_WANTED,
+  COVER_BUILT,
+  COVER_GAVEUP, // the tile has nothing in it
+};
+
+// One grid for the whole chain: every level is a set of the same 250 m tiles,
 // so a tile of the map is drawn at exactly one level and never twice - the
 // level its distance selects, or the next coarser one that exists. The tiles
 // also keep the merge cheap and the geometry cullable.
@@ -274,44 +419,114 @@ static const float s_cellSize[LEVELS] = {1.5f, 4.0f, 8.0f, 16.0f};
 // their surfaces.
 static inline bool BoxLevel(int level) { return level >= LEVEL_L2; }
 
-// No level keeps its textures. A texture per material is a draw call per
-// texture per tile, and a city tile has about a hundred of them: measured at
-// 100 draws and 1.2-2.3 ms for the tiles on screen, which is the whole frame
-// budget. Every surface is drawn in the average colour of its material and its
-// texture instead, sixteen times cheaper, and at these distances a facade is
-// a few pixels anyway.
-static inline bool TexturedLevel(int level) {
-  return false;
+// The atlas edge of a level: the finest gets [Lod] AtlasSize, every level after
+// halves it, and a level past [Lod] TextureLevels gets none at all.
+static int AtlasSizeOfLevel(int level) {
+  if (level >= (int)TextureLevels)
+    return 0;
+  int size = AtlasSize;
+  for (int i = 0; i < level && size > 64; i++)
+    size >>= 1;
+  return size >= 64 ? size : 0;
 }
 
+struct Instance {
+  int32 model;
+  CVector right, forward, up, pos;
+};
+
 static std::vector<Instance> s_instances;
+static std::vector<int32> s_tileInstances[NUM_BLOCK_SLOTS];
 static std::vector<Batch> s_batches[LEVELS];
+static std::vector<Cover> s_cover;
 static uint16 s_blockInstances[NUM_BLOCK_SLOTS];
 
 // Per model, per level: the merge source, kept only while that level builds.
-static std::vector<CLodProxy *> s_proxy[LEVELS];
-static std::vector<uint8> s_gaveUp;
+struct ProxyEntry {
+  uint8 state;
+  uint8 cacheTried;
+  uint8 haveHash;
+  uint32 hash;
+  uint32 sourceTriangles;
+  std::shared_ptr<const MeshData> mesh;
+};
+enum {
+  PROXY_NONE = 0,
+  PROXY_QUEUED,      // clustering on a worker
+  PROXY_CACHE,       // reading the cache file on a worker
+  PROXY_READY,
+  PROXY_GAVEUP,
+};
+static std::vector<ProxyEntry> s_proxy[LEVELS];
+static int s_proxyCursor[LEVELS];
 
-// Shared materials, so a batch never carries a copy of anything: one white
-// material for the untextured levels and one per texture for the textured one.
-static RpMaterial *s_whiteMaterial;
-static std::unordered_map<RwTexture *, RpMaterial *> s_materialByTexture;
-static std::unordered_map<RwTexture *, CVector> s_averageColour;
-static std::vector<RpMaterial *> s_ownedMaterials;
+// Textures, copied out of the device once. The key is checked against the name
+// so a freed and re-created texture that lands on the same address is not
+// mistaken for the old one.
+struct TextureSlot {
+  char name[32];
+  std::shared_ptr<const TextureData> data;
+};
+static std::unordered_map<RwTexture *, TextureSlot> s_textureByPtr;
+static size_t s_textureBytes;
+static std::unordered_map<std::string, RwTexture *> s_foundTexture;
 
 // Authored stand-ins whose models still have to be streamed after a switch to
 // original mode, so the far map fills in without waiting for the round robin.
 static std::vector<int32> s_warmup;
 
+// The tiles the last draw asked for, in the order the chain should fill them:
+// the stage-0 cover first (it costs nothing and it is what makes the map look
+// covered), then the coarse stage-1 level, then the level the distance asks for.
+// Within one class, nearest first.
+enum { WANT_COVER = 0, WANT_COARSE, WANT_FINAL };
+struct WantSlot {
+  int32 slot;
+  int16 level;
+  uint8 prio;
+  float dist;
+};
+static std::vector<WantSlot> s_wantList;
+static std::vector<WantSlot> s_wantNext;
+// The tiles in front of the camera this frame, and the watch that times how
+// long the chain takes to cover them. `phaseStart` is reset at a level load and
+// whenever the camera jumps, which is what a teleport looks like from here.
+static std::vector<int32> s_visibleTiles;
+static float s_phaseStart;
+static uint8 s_phaseCover, s_phaseCoarse, s_phaseFine;
+static float s_phaseCoverMs, s_phaseCoarseMs, s_phaseFineMs;
+static CVector s_phaseCam;
+
 static uint32 s_budgetFrame;
 static float s_budgetSpent;
+static int s_snapshots;
+static int s_uploads;
+static int s_requests;
+static int s_idleFrames;
+static int s_texturesThisFrame;
+static int s_atlasEvictions;
+// How many batches of each alpha class the chain has built: proof that foliage is
+// reaching the device as cut-out and not as an opaque card.
+static int s_classBatches[ALPHA_CLASSES];
+static float s_drainMs, s_resolveMs;
+static float s_worstDrain, s_worstResolve, s_worstUpload;
 static bool s_seedPending;
 static uint32 s_seedStart;
+static int s_seedBuilt;
 static int s_seedInstances;
 static int s_seedBlocks[LEVELS];
 static int s_builtBlocks[LEVELS];
 static int s_builtTris[LEVELS];
 static int s_builtDraws[LEVELS];
+static int s_atlasTiles;
+static size_t s_atlasBytes;
+// Vertex and index memory of everything the chain has built, and the cap it is
+// held under (geometry, not pixels: this is what grows with every tile the
+// camera has ever seen).
+static size_t s_geomBytes;
+int GeomMB = 96;
+static int s_atlasSkips;
+static int s_noStandIn[LEVELS];
 
 static int s_interiorInstances;
 
@@ -342,9 +557,9 @@ static Batch *FindBatch(int level, int bx, int by) {
 }
 
 /*
- * Cache. One file per model per level, hashed on the source geometry, the
- * level's detail and the generator version, so a model or a setting change
- * regenerates and nothing stale is ever read.
+ * Cache. One file per model per level, hashed on the source geometry, its
+ * materials, the level's detail and the generator version, so a model or a
+ * setting change regenerates and nothing stale is ever read.
  */
 
 static std::string CacheDir(void) {
@@ -355,15 +570,20 @@ static std::string CacheDir(void) {
 }
 
 static bool EnsureCacheDir(void) {
+  static bool done;
+  if (done)
+    return true;
   std::string dir = CacheDir();
   std::string parent = dir.substr(0, dir.find_last_of("\\/"));
 #ifdef _WIN32
   _mkdir(parent.c_str());
-  return _mkdir(dir.c_str()) == 0 || errno == EEXIST;
+  bool ok = _mkdir(dir.c_str()) == 0 || errno == EEXIST;
 #else
   mkdir(parent.c_str(), 0755);
-  return mkdir(dir.c_str(), 0755) == 0 || errno == EEXIST;
+  bool ok = mkdir(dir.c_str(), 0755) == 0 || errno == EEXIST;
 #endif
+  done = ok;
+  return ok;
 }
 
 static std::string CachePath(const char *model, int level, uint32 hash) {
@@ -399,9 +619,10 @@ static int AtomicsOf(CSimpleModelInfo *mi) {
   return atomics;
 }
 
-// Walks every atomic's geometry once. The hash covers the bounds, the counts
-// and a checksum of the vertices and triangles; the level's detail is added by
-// the caller, so each level has its own cache entry.
+// Walks every atomic's geometry once. The hash covers the bounds, the counts, a
+// checksum of the vertices and triangles, and the materials, because a material
+// now decides the alpha class and the colour of the surface; the level's detail
+// is added by the caller, so each level has its own entry.
 static bool CollectSource(CSimpleModelInfo *mi, SourceStats &stats) {
   stats.min = CVector(1e30f, 1e30f, 1e30f);
   stats.max = CVector(-1e30f, -1e30f, -1e30f);
@@ -429,6 +650,8 @@ static bool CollectSource(CSimpleModelInfo *mi, SourceStats &stats) {
     stats.numTriangles += nt;
     h = HashBytes(&nv, 4, h);
     h = HashBytes(&nt, 4, h);
+    uint32 flags = RpGeometryGetFlags(geo);
+    h = HashBytes(&flags, 4, h);
 
     RpMorphTarget *morph = RpGeometryGetMorphTarget(geo, 0);
     RwV3d *verts = morph ? RpMorphTargetGetVertices(morph) : nil;
@@ -451,6 +674,17 @@ static bool CollectSource(CSimpleModelInfo *mi, SourceStats &stats) {
       h = HashFloat(p.x, h);
       h = HashFloat(p.y, h);
       h = HashFloat(p.z, h);
+    }
+
+    int numMats = geo->matList.materials ? geo->matList.numMaterials : 0;
+    for (int m = 0; m < numMats; m++) {
+      RpMaterial *mat = RpGeometryGetMaterial(geo, m);
+      if (mat == nil)
+        continue;
+      h = HashBytes(&mat->color, 4, h);
+      RwTexture *tex = RpMaterialGetTexture(mat);
+      if (tex != nil)
+        h = HashBytes(tex->name, 32, h);
     }
 
     RpTriangle *tris = RpGeometryGetTriangles(geo);
@@ -483,106 +717,283 @@ static uint32 LevelHash(const SourceStats &stats, float detail) {
 }
 
 /*
+ * Textures. The only place RenderWare is asked for pixels, on the main thread,
+ * once per texture.
+ */
+
+static RwTexture *FindTexture(CSimpleModelInfo *mi, const char *name) {
+  if (name[0] == '\0')
+    return nil;
+  int slot = mi->GetTxdSlot();
+  // Resolving a name walks the dictionary, which is a linear list; a tile
+  // rebuild asks for the same few hundred names every time, so they are kept.
+  char key[64];
+  snprintf(key, sizeof(key), "%d|%s", slot, name);
+  std::unordered_map<std::string, RwTexture *>::iterator cached =
+      s_foundTexture.find(key);
+  if (cached != s_foundTexture.end())
+    return cached->second;
+
+  RwTexture *tex = nil;
+  if (slot >= 0 && slot < CTxdStore::GetNumSlots()) {
+    TxdDef *def = CTxdStore::GetSlot(slot);
+    if (def && def->texDict)
+      tex = def->texDict->find(name);
+  }
+  // The generic dictionary is searched through the texture find callback.
+  if (tex == nil)
+    tex = rw::Texture::findCB(name);
+  s_foundTexture[key] = tex;
+  return tex;
+}
+
+// Copies one texture out of the device, with the average colour the untextured
+// levels use and whether it carries transparency at all. Only a format this
+// build can read is copied; anything else still reports its alpha from the
+// raster format and falls back to a white average.
+//
+// `wantPixels` decides whether the texels themselves are kept. A chart atlas
+// samples them, and nothing else does: the untextured levels want the average
+// and the alpha only, and keeping six thousand 64x64 copies of texels that no
+// atlas will ever read is the difference between 104 MB and a few megabytes.
+static std::shared_ptr<const TextureData> MakeTextureData(RwTexture *tex,
+                                                          bool wantPixels) {
+  std::shared_ptr<TextureData> data = std::make_shared<TextureData>();
+  data->w = 0;
+  data->h = 0;
+  data->hasAlpha = false;
+  data->average = CVector(1.0f, 1.0f, 1.0f);
+
+  RwRaster *ras = tex->raster;
+  if (ras == nil)
+    return data;
+
+  data->hasAlpha = RwRaster::formatHasAlpha(ras->format & 0xFF00);
+
+  // The lock is the expensive part of this function: it is a device read of a
+  // texture that may still be in the middle of being drawn, so it can wait for
+  // the GPU. The per-texel work below is a few thousand additions.
+  float lockStart = NowMs();
+  RwImage *img = ras->toImage();
+  float lockMs = NowMs() - lockStart;
+  if (img == nil) {
+    // A format librw cannot read (565, 4444, LUM8): the surface keeps its
+    // colour from the material and is never treated as transparent.
+    data->hasAlpha = false;
+    return data;
+  }
+  if (img->bpp != 4)
+    img->convertTo32();
+  if (img->pixels == nil || img->bpp != 4 || img->width <= 0 || img->height <= 0) {
+    img->destroy();
+    return data;
+  }
+
+  int w = img->width;
+  int h = img->height;
+
+  // The copy is already reduced to what a chart can use: nothing samples these
+  // pixels at full size (a chart is at most 64 texels across), and a city of
+  // 256x256 copies is a gigabyte that would sit in the budget for the whole
+  // session. One box-filtered pass, straight from the image, so a 2048x2048
+  // texture costs what its area costs and not five passes over it.
+  static const int MAXTEX = 64;
+  int tw = 1, th = 1;
+  if (wantPixels) {
+    tw = w;
+    th = h;
+    if (w > MAXTEX || h > MAXTEX) {
+      float scale = (float)(w > h ? w : h) / (float)MAXTEX;
+      tw = (int)(w / scale);
+      th = (int)(h / scale);
+    }
+    if (tw < 1)
+      tw = 1;
+    if (th < 1)
+      th = 1;
+    data->w = tw;
+    data->h = th;
+    data->rgba.assign((size_t)tw * th * 4, 0);
+  }
+
+  int blockX = (w + tw - 1) / tw;
+  int blockY = (h + th - 1) / th;
+  // A footprint is sampled at most 8x8 times: the average of a 32x32 block and
+  // of a regular 8x8 sample of it are the same colour to the eye.
+  int stepX = blockX > 8 ? blockX / 8 : 1;
+  int stepY = blockY > 8 ? blockY / 8 : 1;
+
+  // Does the texture have transparent texels at all? Read from the texels, not
+  // from the raster's format: the format flag only names a pixel layout, and a
+  // Vice City foliage card is exactly the case it gets wrong (a 565 or a
+  // paletted raster that carries a mask the flag does not mention). A card
+  // classified opaque is drawn solid, which is the "leaf cards are rectangles"
+  // defect.
+  {
+    bool any = false;
+    for (int y = 0; y < h && !any; y++) {
+      const uint8 *row = img->pixels + (size_t)y * img->stride;
+      for (int x = 0; x < w; x++)
+        if (row[x * 4 + 3] != 255) {
+          any = true;
+          break;
+        }
+    }
+    data->hasAlpha = data->hasAlpha || any;
+  }
+
+  uint32 r = 0, g = 0, b = 0, n = 0;
+  for (int y = 0; y < th; y++) {
+    int y0 = (int)((float)y * h / th);
+    int y1 = (int)((float)(y + 1) * h / th);
+    if (y1 <= y0)
+      y1 = y0 + 1;
+    for (int x = 0; x < tw; x++) {
+      int x0 = (int)((float)x * w / tw);
+      int x1 = (int)((float)(x + 1) * w / tw);
+      if (x1 <= x0)
+        x1 = x0 + 1;
+      // Colour weighted by alpha and the alpha of the block taken as its
+      // maximum: a chart texel that covers leaves and holes has to stay a leaf,
+      // not fade to the average of leaf and nothing, or every card it is
+      // sampled from turns into a rectangle with soft edges.
+      uint32 sr = 0, sg = 0, sb = 0, sa = 0, sn = 0, maxA = 0;
+      for (int sy = y0; sy < y1; sy += stepY) {
+        // Every row of the block is looked at for the mask; only a bounded
+        // number of columns is sampled for the colour.
+        const uint8 *srcRow = img->pixels + (size_t)sy * img->stride;
+        for (int sx = x0; sx < x1; sx += stepX) {
+          const uint8 *p = srcRow + sx * 4;
+          uint32 a = p[3];
+          if (a > maxA)
+            maxA = a;
+          sr += p[0] * a;
+          sg += p[1] * a;
+          sb += p[2] * a;
+          sa += a;
+          sn++;
+        }
+      }
+      if (sn == 0)
+        continue;
+      if (wantPixels) {
+        uint8 *dst = &data->rgba[((size_t)y * tw + x) * 4];
+        if (sa == 0) {
+          dst[0] = dst[1] = dst[2] = dst[3] = 0;
+        } else {
+          dst[0] = (uint8)(sr / sa);
+          dst[1] = (uint8)(sg / sa);
+          dst[2] = (uint8)(sb / sa);
+          dst[3] = (uint8)maxA;
+        }
+      }
+      if (maxA >= 128) {
+        r += sa ? sr / sa : 0;
+        g += sa ? sg / sa : 0;
+        b += sa ? sb / sa : 0;
+        n++;
+      }
+    }
+  }
+  if (n > 0)
+    data->average = CVector((float)r / (255.0f * n), (float)g / (255.0f * n),
+                            (float)b / (255.0f * n));
+
+  img->destroy();
+
+  // A copy that took real time is worth a line: it is either a device lock
+  // waiting on the GPU (the number before the slash) or the filtering, and the
+  // two have different fixes.
+  float totalMs = NowMs() - lockStart;
+  if (totalMs > 4.0f)
+    debug("lod: copying texture %s (%dx%d, %d texels kept) took %.1f ms "
+          "(lock %.1f, filter %.1f)\n",
+          tex->name, w, h, wantPixels ? tw * th : 0, totalMs, lockMs,
+          totalMs - lockMs);
+  return data;
+}
+
+// The texture's copy, made on first use. A freed and re-created texture that
+// lands on the same address is caught by the name. An entry that was made
+// without pixels is upgraded in place when an atlas asks for them.
+static std::shared_ptr<const TextureData> TextureOf(RwTexture *tex,
+                                                    bool wantPixels) {
+  if (tex == nil)
+    return nil;
+  std::unordered_map<RwTexture *, TextureSlot>::iterator found =
+      s_textureByPtr.find(tex);
+  if (found != s_textureByPtr.end() &&
+      strncmp(found->second.name, tex->name, 32) == 0) {
+    const std::shared_ptr<const TextureData> &data = found->second.data;
+    if (data->w > 0 || !wantPixels)
+      return data;
+    // An average-only copy, and now the texels are needed: fall through and
+    // replace it.
+    s_textureBytes -= (size_t)data->w * data->h * 4;
+  }
+
+  std::shared_ptr<const TextureData> data = MakeTextureData(tex, wantPixels);
+  TextureSlot slot;
+  memset(&slot, 0, sizeof(slot));
+  memcpy(slot.name, tex->name, 32);
+  slot.data = data;
+  s_textureByPtr[tex] = slot;
+  s_textureBytes += (size_t)data->w * data->h * 4;
+  return data;
+}
+
+// Drops the texels of every texture that nothing is holding any more, so the
+// pixel cache follows what is being built rather than everything ever seen. A
+// proxy keeps its own reference while it is alive, so a texture in use is never
+// touched. Bounded per call: releasing a few hundred entries is a fraction of a
+// millisecond, releasing the whole map in one frame is tens, and this runs on
+// the main thread.
+static void TrimTextures(void) {
+  if (s_textureBytes <= (size_t)TEXTURE_CACHE_MB * 1024 * 1024)
+    return;
+  int budget = 128;
+  std::unordered_map<RwTexture *, TextureSlot>::iterator it =
+      s_textureByPtr.begin();
+  while (it != s_textureByPtr.end() && budget > 0) {
+    const TextureData *data = it->second.data.get();
+    if (data->w > 0 && it->second.data.use_count() == 1) {
+      size_t bytes = (size_t)data->w * data->h * 4;
+      std::shared_ptr<TextureData> bare = std::make_shared<TextureData>();
+      bare->w = 0;
+      bare->h = 0;
+      bare->hasAlpha = data->hasAlpha;
+      bare->average = data->average;
+      it->second.data = bare;
+      s_textureBytes -= bytes;
+      budget--;
+      if (s_textureBytes <= (size_t)TEXTURE_CACHE_MB * 1024 * 1024)
+        break;
+    }
+    ++it;
+  }
+}
+
+/*
  * Clustering: a triangle whose three vertices fall into the same cell
  * disappears, everything else keeps the cell's average position, its averaged
- * and normalised normal, its average prelight colour and its material.
+ * and normalised normal, its average prelight colour and its material. It runs
+ * on a worker: the input is a MeshData, the output is a MeshData.
  */
 
 struct Cluster {
   CVector posSum;
   CVector nrmSum;
   uint32 r, g, b, a;
-  float u, v;
+  float u, v; // the atlas UV of this vertex
   uint32 count;
 };
 
-struct OutTri {
-  uint16 v[3];
-  uint16 mat;
-};
-
-static inline int UvBucket(float f) {
-  int b = (int)floorf(f * 8.0f);
-  return b & 0x7F;
-}
-
-static inline uint64 ClusterKey(int32 x, int32 y, int32 z, float u, float v,
-                                uint32 mat) {
+static inline uint64 ClusterKey(int32 x, int32 y, int32 z, uint32 mat) {
   uint64 key = (uint64)(x & 0x3FF);
   key |= (uint64)(y & 0x3FF) << 10;
   key |= (uint64)(z & 0x3FF) << 20;
   key |= (uint64)(mat & 0x3FFF) << 30;
-  key |= (uint64)UvBucket(u) << 44;
-  key |= (uint64)UvBucket(v) << 51;
   return key;
-}
-
-// The average colour of a texture, weighted by opacity: the untextured far
-// levels are drawn with it in the vertex colour, so a red roof stays red
-// instead of becoming the flat white a textureless material would give.
-static CVector TextureAverage(RwTexture *tex) {
-  std::unordered_map<RwTexture *, CVector>::iterator found =
-      s_averageColour.find(tex);
-  if (found != s_averageColour.end())
-    return found->second;
-
-  CVector col(1.0f, 1.0f, 1.0f);
-  RwRaster *ras = tex->raster;
-  if (ras != nil && ras->width > 0 && ras->height > 0 &&
-      (ras->format & 0xF00) == 0x500) {
-    uint8 *pixels = RwRasterLock(ras, 0, rwRASTERLOCKREAD);
-    if (pixels != nil) {
-      uint32 r = 0, g = 0, b = 0, n = 0;
-      int stepX = ras->width > 32 ? ras->width / 32 : 1;
-      int stepY = ras->height > 32 ? ras->height / 32 : 1;
-      for (int y = 0; y < ras->height; y += stepY)
-        for (int x = 0; x < ras->width; x += stepX) {
-          uint8 *p = pixels + y * ras->stride + x * 4;
-          if (p[3] < 128)
-            continue;
-          r += p[0];
-          g += p[1];
-          b += p[2];
-          n++;
-        }
-      RwRasterUnlock(ras);
-      if (n > 0) {
-        col.x = (float)r / (255.0f * (float)n);
-        col.y = (float)g / (255.0f * (float)n);
-        col.z = (float)b / (255.0f * (float)n);
-      }
-    }
-  }
-  s_averageColour[tex] = col;
-  return col;
-}
-
-static RpMaterial *WhiteMaterial(void) {
-  if (s_whiteMaterial == nil) {
-    s_whiteMaterial = RpMaterialCreate();
-    s_whiteMaterial->color.red = 255;
-    s_whiteMaterial->color.green = 255;
-    s_whiteMaterial->color.blue = 255;
-    s_whiteMaterial->color.alpha = 255;
-    s_ownedMaterials.push_back(s_whiteMaterial);
-  }
-  return s_whiteMaterial;
-}
-
-// One material per texture for the whole session: the batches share them, so a
-// batch never carries a copy and never forces a new pipeline state.
-static RpMaterial *MaterialForTexture(RwTexture *tex) {
-  if (tex == nil)
-    return WhiteMaterial();
-  std::unordered_map<RwTexture *, RpMaterial *>::iterator found =
-      s_materialByTexture.find(tex);
-  if (found != s_materialByTexture.end())
-    return found->second;
-  RpMaterial *mat = RpMaterialCreate();
-  RpMaterialSetTexture(mat, tex);
-  s_materialByTexture[tex] = mat;
-  s_ownedMaterials.push_back(mat);
-  return mat;
 }
 
 static inline uint8 ClampByte(float v) {
@@ -590,14 +1001,25 @@ static inline uint8 ClampByte(float v) {
   return (uint8)(i < 0 ? 0 : (i > 255 ? 255 : i));
 }
 
-// One model's stand-in at one level, clustered on its own. This is the cached
-// article; the block merge below is what the map is drawn from.
-static CLodProxy *BuildFromModel(CSimpleModelInfo *mi, const SourceStats &stats,
-                                 float detail, int level) {
-  CVector size = stats.max - stats.min;
+// One model's stand-in at one level, clustered on its own: the cached article.
+static void ClusterModel(const MeshData &src, float detail, MeshData &out) {
+  out.bmin = src.bmin;
+  out.bmax = src.bmax;
+  out.avgPrelit = src.avgPrelit;
+  out.matClass = src.matClass;
+  out.matLit = src.matLit;
+  out.matColour = src.matColour;
+  out.matAvg = src.matAvg;
+  out.matHasAlpha = src.matHasAlpha;
+  out.matTexName = src.matTexName;
+  out.matTex = src.matTex;
+  if (src.pos.empty() || src.tri.empty())
+    return;
+
+  CVector size = src.bmax - src.bmin;
   float diagonal = size.Magnitude();
   if (diagonal < 0.01f)
-    return nil;
+    return;
 
   if (detail < 0.05f)
     detail = 0.05f;
@@ -605,17 +1027,186 @@ static CLodProxy *BuildFromModel(CSimpleModelInfo *mi, const SourceStats &stats,
     detail = 3.0f;
   float cellSize = diagonal / (32.0f * detail);
   if (cellSize < 0.01f)
-    return nil;
+    return;
+  float invCell = 1.0f / cellSize;
 
+  int nv = src.numVertices();
+  bool hasNrm = src.nrm.size() == (size_t)nv;
+  bool hasCol = src.col.size() == (size_t)nv * 4;
+  bool hasUv = src.uv.size() == (size_t)nv * 2;
+
+  std::unordered_map<uint64, uint32> lookup;
+  lookup.reserve((size_t)nv);
+  std::vector<Cluster> clusters;
+  clusters.reserve((size_t)nv / 2 + 16);
+  std::vector<MeshTri> triangles;
+  triangles.reserve(src.tri.size());
+  std::vector<uint32> uvSource;
+
+  for (size_t t = 0; t < src.tri.size(); t++) {
+    const MeshTri &tri = src.tri[t];
+    uint32 mat = tri.mat;
+    uint32 ids[3];
+    bool valid = true;
+    for (int c = 0; c < 3; c++) {
+      uint16 vi = tri.v[c];
+      if (vi >= nv) {
+        valid = false;
+        break;
+      }
+      const CVector &p = src.pos[vi];
+      int32 cx = (int32)floorf((p.x - src.bmin.x) * invCell);
+      int32 cy = (int32)floorf((p.y - src.bmin.y) * invCell);
+      int32 cz = (int32)floorf((p.z - src.bmin.z) * invCell);
+      if (cx < 0)
+        cx = 0;
+      if (cy < 0)
+        cy = 0;
+      if (cz < 0)
+        cz = 0;
+      if (cx > 1023)
+        cx = 1023;
+      if (cy > 1023)
+        cy = 1023;
+      if (cz > 1023)
+        cz = 1023;
+
+      uint64 key = ClusterKey(cx, cy, cz, mat);
+      uint32 id;
+      std::unordered_map<uint64, uint32>::iterator found = lookup.find(key);
+      if (found == lookup.end()) {
+        id = (uint32)clusters.size();
+        if (id >= 0xFFFF) {
+          valid = false;
+          break;
+        }
+        Cluster cluster;
+        memset(&cluster, 0, sizeof(cluster));
+        clusters.push_back(cluster);
+        uvSource.push_back(0xFFFFFFFFu);
+        lookup.insert(std::make_pair(key, id));
+      } else
+        id = found->second;
+      ids[c] = id;
+
+      Cluster &cluster = clusters[id];
+      cluster.count++;
+      cluster.posSum += p;
+      if (hasNrm)
+        cluster.nrmSum += src.nrm[vi];
+      cluster.r += hasCol ? src.col[vi * 4 + 0] : 255;
+      cluster.g += hasCol ? src.col[vi * 4 + 1] : 255;
+      cluster.b += hasCol ? src.col[vi * 4 + 2] : 255;
+      cluster.a += hasCol ? src.col[vi * 4 + 3] : 255;
+      // The cell keeps the UV of the first source vertex that landed in it: the
+      // atlas bakes with the source UVs, so a cell's texel is its own texture's
+      // and not a neighbour's.
+      if (uvSource[id] == 0xFFFFFFFFu)
+        uvSource[id] = vi;
+    }
+    if (!valid)
+      continue;
+    if (ids[0] == ids[1] || ids[1] == ids[2] || ids[0] == ids[2])
+      continue;
+    MeshTri out;
+    out.v[0] = (uint16)ids[0];
+    out.v[1] = (uint16)ids[1];
+    out.v[2] = (uint16)ids[2];
+    out.mat = (uint16)mat;
+    triangles.push_back(out);
+  }
+
+  if (clusters.empty() || triangles.empty() || clusters.size() > 0xFFFF ||
+      src.numMaterials() > 0xFFFF)
+    return;
+
+  out.pos.resize(clusters.size());
+  if (hasNrm)
+    out.nrm.resize(clusters.size());
+  out.col.resize(clusters.size() * 4);
+  if (hasUv)
+    out.uv.resize(clusters.size() * 2);
+
+  for (size_t v = 0; v < clusters.size(); v++) {
+    const Cluster &cluster = clusters[v];
+    float inv = cluster.count > 0 ? 1.0f / (float)cluster.count : 0.0f;
+    out.pos[v] = cluster.posSum * inv;
+    if (hasNrm) {
+      CVector n = cluster.nrmSum * inv;
+      float len = n.Magnitude();
+      // No source normal is no normal: zero, never straight up. A zero normal
+      // cannot catch a light, which is what the old fallback did to every roof
+      // in the city. The tile draw never lights by the normal anyway, but the
+      // data has to be honest.
+      out.nrm[v] = len > 1e-4f ? n * (1.0f / len) : CVector(0.0f, 0.0f, 0.0f);
+    }
+    out.col[v * 4 + 0] = (uint8)(cluster.r / cluster.count);
+    out.col[v * 4 + 1] = (uint8)(cluster.g / cluster.count);
+    out.col[v * 4 + 2] = (uint8)(cluster.b / cluster.count);
+    out.col[v * 4 + 3] = (uint8)(cluster.a / cluster.count);
+    if (hasUv) {
+      uint32 s = uvSource[v];
+      if (s < (uint32)nv) {
+        out.uv[v * 2 + 0] = src.uv[s * 2 + 0];
+        out.uv[v * 2 + 1] = src.uv[s * 2 + 1];
+      } else {
+        out.uv[v * 2 + 0] = 0.0f;
+        out.uv[v * 2 + 1] = 0.0f;
+      }
+    }
+  }
+  out.tri.swap(triangles);
+}
+
+/*
+ * Reading a model out of RenderWare, on the main thread. This is the only place
+ * the chain reads an Rp* object, and it copies everything it needs: no worker
+ * ever holds a pointer into the streamed world, so a model can be streamed out
+ * again the moment the copy is made.
+ */
+
+static void ClassifyMaterial(CSimpleModelInfo *mi, RpMaterial *mat,
+                            bool vertexAlpha, bool sourceLit, uint8 *cls,
+                            uint8 *lit) {
+  RwTexture *tex = RpMaterialGetTexture(mat);
+  bool texAlpha = false;
+  if (tex != nil) {
+    // The alpha of the texture's texels, always: the raster's format flag is a
+    // pixel layout, not a promise that everything is opaque, and the foliage
+    // that has to be cut out is exactly the case it under-reports.
+    std::shared_ptr<const TextureData> data = TextureOf(tex, false);
+    texAlpha = data && data->hasAlpha;
+  }
+
+  // A material colour below full, or a vertex alpha below full, is a surface
+  // that has to be mixed with what is behind it; a texture with holes in it is
+  // cut out by the alpha test instead. That is the split the world pass makes,
+  // and it is why a palm stops being a white bar.
+  if (mat->color.alpha != 255 || vertexAlpha) {
+    *cls = mi->m_additive ? ALPHA_ADD : ALPHA_BLEND;
+  } else if (texAlpha) {
+    *cls = ALPHA_CUTOUT;
+  } else {
+    *cls = ALPHA_OPAQUE;
+  }
+  *lit = sourceLit;
+}
+
+// Is this texture's copy good enough for a caller that needs `wantPixels`?
+static bool TextureCached(RwTexture *tex, bool wantPixels) {
+  if (tex == nil)
+    return true;
+  std::unordered_map<RwTexture *, TextureSlot>::iterator found =
+      s_textureByPtr.find(tex);
+  if (found == s_textureByPtr.end() ||
+      strncmp(found->second.name, tex->name, 32) != 0)
+    return false;
+  return !wantPixels || found->second.data->w > 0;
+}
+
+// The first texture of this model the chain has not copied far enough yet.
+static RwTexture *FirstFreshTexture(CSimpleModelInfo *mi, bool wantPixels) {
   int atomics = AtomicsOf(mi);
-
-  std::vector<RpMaterial *> materials;
-  std::vector<std::vector<int>> matMap(atomics);
-
-  bool srcNormals = false;
-  bool srcPrelit = false;
-  int texCoordSets = 0;
-
   for (int i = 0; i < atomics; i++) {
     RpAtomic *atomic = mi->m_atomics[i];
     if (atomic == nil)
@@ -623,41 +1214,26 @@ static CLodProxy *BuildFromModel(CSimpleModelInfo *mi, const SourceStats &stats,
     RpGeometry *geo = RpAtomicGetGeometry(atomic);
     if (geo == nil)
       continue;
-
-    uint32 flags = RpGeometryGetFlags(geo);
-    if (flags & rpGEOMETRYNORMALS)
-      srcNormals = true;
-    if (flags & rpGEOMETRYPRELIT)
-      srcPrelit = true;
-    if (RpGeometryGetNumTexCoordSets(geo) > 0)
-      texCoordSets = 1;
-
     int numMats = geo->matList.materials ? geo->matList.numMaterials : 0;
-    matMap[i].assign(numMats > 0 ? numMats : 1, 0);
     for (int m = 0; m < numMats; m++) {
       RpMaterial *mat = RpGeometryGetMaterial(geo, m);
-      if (mat == nil)
-        continue;
-      int found = -1;
-      for (size_t k = 0; k < materials.size(); k++)
-        if (materials[k] == mat) {
-          found = (int)k;
-          break;
-        }
-      if (found < 0) {
-        found = (int)materials.size();
-        materials.push_back(mat);
-      }
-      matMap[i][m] = found;
+      RwTexture *tex = mat ? RpMaterialGetTexture(mat) : nil;
+      if (tex != nil && !TextureCached(tex, wantPixels))
+        return tex;
     }
   }
+  return nil;
+}
 
-  std::unordered_map<uint64, uint32> lookup;
-  lookup.reserve((size_t)stats.numVertices);
-  std::vector<Cluster> clusters;
-  clusters.reserve((size_t)stats.numVertices / 2 + 16);
-  std::vector<OutTri> triangles;
-  triangles.reserve((size_t)stats.numTriangles);
+static bool SnapshotModel(CSimpleModelInfo *mi, MeshData &out) {
+  int atomics = AtomicsOf(mi);
+  out = MeshData();
+  out.bmin = CVector(1e30f, 1e30f, 1e30f);
+  out.bmax = CVector(-1e30f, -1e30f, -1e30f);
+  out.avgPrelit = CVector(1.0f, 1.0f, 1.0f);
+
+  float sr = 0.0f, sg = 0.0f, sb = 0.0f;
+  uint32 coloured = 0;
 
   for (int i = 0; i < atomics; i++) {
     RpAtomic *atomic = mi->m_atomics[i];
@@ -681,218 +1257,200 @@ static CLodProxy *BuildFromModel(CSimpleModelInfo *mi, const SourceStats &stats,
         (flags & rpGEOMETRYNORMALS) ? RpMorphTargetGetVertexNormals(morph) : nil;
     RwRGBA *colours =
         (flags & rpGEOMETRYPRELIT) ? RpGeometryGetPreLightColors(geo) : nil;
-    RwTexCoords *uv0 = nil;
-    if (texCoordSets > 0)
-      uv0 = RpGeometryGetVertexTexCoords(geo, rwTEXTURECOORDINATEINDEX0);
-
+    RwTexCoords *uv0 =
+        RpGeometryGetVertexTexCoords(geo, rwTEXTURECOORDINATEINDEX0);
     RpTriangle *tris = RpGeometryGetTriangles(geo);
     if (tris == nil)
       continue;
 
-    for (int t = 0; t < nt; t++) {
-      uint32 srcMat = tris[t].matId;
-      int mat = 0;
-      if (!matMap[i].empty() && srcMat < matMap[i].size())
-        mat = matMap[i][srcMat];
+    bool anyVertexAlpha = false;
+    if (colours)
+      for (int v = 0; v < nv && !anyVertexAlpha; v++)
+        if (colours[v].alpha != 255)
+          anyVertexAlpha = true;
 
-      uint32 ids[3];
-      bool valid = true;
-      for (int c = 0; c < 3; c++) {
-        uint16 vi = tris[t].v[c];
-        if (vi >= nv) {
-          valid = false;
-          break;
-        }
-        const RwV3d &p = verts[vi];
-        float u = uv0 ? uv0[vi].u : 0.0f;
-        float v = uv0 ? uv0[vi].v : 0.0f;
+    // The lighting of a surface belongs to the atomic it came from. A model that
+    // mixes a lit and an unlit atomic gets a batch per kind, instead of every
+    // surface inheriting the first atomic's flag. The tile is drawn with the
+    // building path, which lights by the ambient alone and never by the normal,
+    // so a source without normals shades exactly as the source does; inventing
+    // one is what used to light every roof in the city.
+    bool sourceLit = (flags & rpGEOMETRYLIGHT) != 0;
 
-        int32 cx = (int32)((p.x - stats.min.x) / cellSize);
-        int32 cy = (int32)((p.y - stats.min.y) / cellSize);
-        int32 cz = (int32)((p.z - stats.min.z) / cellSize);
-        if (cx < 0)
-          cx = 0;
-        if (cy < 0)
-          cy = 0;
-        if (cz < 0)
-          cz = 0;
-        if (cx > 1023)
-          cx = 1023;
-        if (cy > 1023)
-          cy = 1023;
-        if (cz > 1023)
-          cz = 1023;
+    uint32 base = (uint32)out.pos.size();
+    if (base + (uint32)nv > 0xFFFF) {
+      debug("lod: %s: more than 64K vertices, the rest is dropped\n",
+            mi->GetModelName());
+      break;
+    }
 
-        uint64 key = ClusterKey(cx, cy, cz, u, v, (uint32)mat);
-        uint32 id;
-        std::unordered_map<uint64, uint32>::iterator found = lookup.find(key);
-        if (found == lookup.end()) {
-          id = (uint32)clusters.size();
-          if (id >= 0xFFFF) {
-            valid = false;
-            break;
-          }
-          Cluster cluster;
-          memset(&cluster, 0, sizeof(cluster));
-          cluster.u = u;
-          cluster.v = v;
-          clusters.push_back(cluster);
-          lookup.insert(std::make_pair(key, id));
-        } else
-          id = found->second;
-        ids[c] = id;
-
-        Cluster &cluster = clusters[id];
-        cluster.count++;
-        cluster.posSum += CVector(p.x, p.y, p.z);
-        if (normals)
-          cluster.nrmSum +=
-              CVector(normals[vi].x, normals[vi].y, normals[vi].z);
-        if (colours) {
-          cluster.r += colours[vi].red;
-          cluster.g += colours[vi].green;
-          cluster.b += colours[vi].blue;
-          cluster.a += colours[vi].alpha;
-        }
+    for (int v = 0; v < nv; v++) {
+      const RwV3d &p = verts[v];
+      out.pos.push_back(CVector(p.x, p.y, p.z));
+      if (p.x < out.bmin.x)
+        out.bmin.x = p.x;
+      if (p.y < out.bmin.y)
+        out.bmin.y = p.y;
+      if (p.z < out.bmin.z)
+        out.bmin.z = p.z;
+      if (p.x > out.bmax.x)
+        out.bmax.x = p.x;
+      if (p.y > out.bmax.y)
+        out.bmax.y = p.y;
+      if (p.z > out.bmax.z)
+        out.bmax.z = p.z;
+      if (normals)
+        out.nrm.push_back(CVector(normals[v].x, normals[v].y, normals[v].z));
+      if (colours) {
+        out.col.push_back(colours[v].red);
+        out.col.push_back(colours[v].green);
+        out.col.push_back(colours[v].blue);
+        out.col.push_back(colours[v].alpha);
+        sr += colours[v].red;
+        sg += colours[v].green;
+        sb += colours[v].blue;
+        coloured++;
+      } else {
+        out.col.push_back(255);
+        out.col.push_back(255);
+        out.col.push_back(255);
+        out.col.push_back(255);
       }
+      if (uv0) {
+        out.uv.push_back(uv0[v].u);
+        out.uv.push_back(uv0[v].v);
+      }
+    }
 
-      if (!valid)
-        continue;
-      // Fewer than three distinct clusters leaves nothing to draw.
-      if (ids[0] == ids[1] || ids[1] == ids[2] || ids[0] == ids[2])
-        continue;
+    int numMats = geo->matList.materials ? geo->matList.numMaterials : 0;
+    int matBase = out.numMaterials();
+    for (int m = 0; m < numMats; m++) {
+      RpMaterial *mat = RpGeometryGetMaterial(geo, m);
+      uint8 cls = ALPHA_OPAQUE, lit = sourceLit ? LIT_ON : LIT_OFF;
+      RwTexture *tex = nil;
+      RwRGBA colour = {255, 255, 255, 255};
+      if (mat != nil) {
+        colour = mat->color;
+        tex = RpMaterialGetTexture(mat);
+        ClassifyMaterial(mi, mat, anyVertexAlpha, sourceLit, &cls, &lit);
+      }
+      out.matClass.push_back(cls);
+      out.matLit.push_back(lit);
+      out.matColour.push_back(colour.red);
+      out.matColour.push_back(colour.green);
+      out.matColour.push_back(colour.blue);
+      out.matColour.push_back(colour.alpha);
+      out.matTexName.push_back(tex ? std::string(tex->name) : std::string());
+      // The texture's own average colour and transparency, taken here while the
+      // dictionary is loaded and cached with the mesh: a level without an atlas
+      // needs these and nothing else, and must not keep a whole TXD resident to
+      // get them.
+      {
+        std::shared_ptr<const TextureData> data =
+            tex ? TextureOf(tex, false) : std::shared_ptr<const TextureData>();
+        CVector avg = data ? data->average : CVector(1.0f, 1.0f, 1.0f);
+        out.matAvg.push_back(ClampByte(avg.x * 255.0f));
+        out.matAvg.push_back(ClampByte(avg.y * 255.0f));
+        out.matAvg.push_back(ClampByte(avg.z * 255.0f));
+        out.matHasAlpha.push_back(data && data->hasAlpha ? 1 : 0);
+      }
+      // Filled in by ResolveMaterialTextures, which knows whether this level
+      // wants the texels or only the average colour.
+      out.matTex.push_back(std::shared_ptr<const TextureData>());
+    }
 
-      OutTri tri;
-      tri.v[0] = (uint16)ids[0];
-      tri.v[1] = (uint16)ids[1];
-      tri.v[2] = (uint16)ids[2];
-      tri.mat = (uint16)mat;
-      triangles.push_back(tri);
+    for (int t = 0; t < nt; t++) {
+      uint32 mat = tris[t].matId;
+      if (numMats > 0 && mat >= (uint32)numMats)
+        mat = 0;
+      if (tris[t].v[0] >= nv || tris[t].v[1] >= nv || tris[t].v[2] >= nv)
+        continue;
+      MeshTri tri;
+      tri.v[0] = (uint16)(base + tris[t].v[0]);
+      tri.v[1] = (uint16)(base + tris[t].v[1]);
+      tri.v[2] = (uint16)(base + tris[t].v[2]);
+      tri.mat = (uint16)(matBase + mat);
+      out.tri.push_back(tri);
     }
   }
 
-  if (clusters.empty() || triangles.empty() || clusters.size() > 0xFFFF ||
-      materials.size() > 0xFFFF) {
-    debug("lod: %s L%d: clustering left nothing usable\n", mi->GetModelName(),
-          level + 1);
-    return nil;
-  }
-
-  // Both the prelit colour and the normals are part of the vertex format: the
-  // world pipeline multiplies by one and lights by the other, so a geometry
-  // that carries neither is drawn black. Where the source has none, white and
-  // up, never zero.
-  uint32 flags = rpGEOMETRYNORMALS | rpGEOMETRYPRELIT | rpGEOMETRYTEXTURED |
-                 (1 << 16);
-  // The lighting flag decides whether the shader lights by the normals; take it
-  // from the source so the stand-in shades like the model it stands for.
-  for (int i = 0; i < atomics; i++) {
-    RpAtomic *atomic = mi->m_atomics[i];
-    if (atomic == nil || RpAtomicGetGeometry(atomic) == nil)
-      continue;
-    if (RpGeometryGetFlags(RpAtomicGetGeometry(atomic)) & rpGEOMETRYLIGHT)
-      flags |= rpGEOMETRYLIGHT;
-  }
-
-  RpGeometry *geo =
-      RpGeometryCreate((int32)clusters.size(), (int32)triangles.size(), flags);
-  if (geo == nil)
-    return nil;
-
-  RpGeometryLock(geo, rpGEOMETRYLOCKVERTICES | rpGEOMETRYLOCKNORMALS |
-                          rpGEOMETRYLOCKPRELIGHT | rpGEOMETRYLOCKPOLYGONS |
-                          rpGEOMETRYLOCKTEXCOORDS);
-
-  RpMorphTarget *morph = RpGeometryGetMorphTarget(geo, 0);
-  RwV3d *outVerts = RpMorphTargetGetVertices(morph);
-  RwV3d *outNormals = RpMorphTargetGetVertexNormals(morph);
-  RwRGBA *outColours = RpGeometryGetPreLightColors(geo);
-  RwTexCoords *outUv0 =
-      RpGeometryGetVertexTexCoords(geo, rwTEXTURECOORDINATEINDEX0);
-
-  for (size_t v = 0; v < clusters.size(); v++) {
-    const Cluster &cluster = clusters[v];
-    float inv = cluster.count > 0 ? 1.0f / (float)cluster.count : 0.0f;
-    CVector p = cluster.posSum * inv;
-    outVerts[v].x = p.x;
-    outVerts[v].y = p.y;
-    outVerts[v].z = p.z;
-
-    CVector n = cluster.nrmSum * inv;
-    float len = n.Magnitude();
-    if (len > 1e-4f)
-      n *= 1.0f / len;
-    else
-      n = CVector(0.0f, 0.0f, 1.0f);
-    outNormals[v].x = n.x;
-    outNormals[v].y = n.y;
-    outNormals[v].z = n.z;
-
-    if (srcPrelit) {
-      outColours[v].red = (uint8)(cluster.r / cluster.count);
-      outColours[v].green = (uint8)(cluster.g / cluster.count);
-      outColours[v].blue = (uint8)(cluster.b / cluster.count);
-      outColours[v].alpha = (uint8)(cluster.a / cluster.count);
-    } else {
-      outColours[v].red = 255;
-      outColours[v].green = 255;
-      outColours[v].blue = 255;
-      outColours[v].alpha = 255;
-    }
-
-    outUv0[v].u = cluster.u;
-    outUv0[v].v = cluster.v;
-  }
-
-  RpTriangle *outTris = RpGeometryGetTriangles(geo);
-  for (size_t t = 0; t < triangles.size(); t++) {
-    outTris[t].v[0] = triangles[t].v[0];
-    outTris[t].v[1] = triangles[t].v[1];
-    outTris[t].v[2] = triangles[t].v[2];
-    outTris[t].matId = triangles[t].mat;
-  }
-
-  for (size_t m = 0; m < materials.size(); m++)
-    geo->matList.appendMaterial(materials[m]);
-
-  geo->calculateBoundingSphere();
-  RpGeometryUnlock(geo);
-
-  CLodProxy *proxy = new CLodProxy;
-  proxy->geometry = geo;
-  proxy->numTriangles = (uint32)triangles.size();
-  proxy->numVertices = (uint32)clusters.size();
-  proxy->level = (uint8)level;
-  CalcProxyBox(proxy);
-  return proxy;
+  if (coloured > 0)
+    out.avgPrelit = CVector(sr / (255.0f * coloured), sg / (255.0f * coloured),
+                            sb / (255.0f * coloured));
+  return !out.pos.empty() && !out.tri.empty();
 }
 
-// File layout, little endian, only what the merge needs:
-//   u32 magic, u32 version, u32 hash, u32 level, u32 flags
-//   u32 numVerts, u32 numTris, u32 numMaterials
-//   per material:  u8 length, bytes of the texture name
-//   per vertex:    f32 pos[3], f32 normal[3], f32 uv[2], u8 rgba[4]
-//   per triangle:  u16 v[3], u16 material
-#define LOD_CACHE_MAGIC 0x4C4F4431u // "LOD1"
+// Resolves the texture names of a model's materials into copies, on the main
+// thread. Called once after a snapshot and after a cache read. `wantPixels`
+// says whether the texels are needed (a textured level bakes from them) or the
+// average colour is enough.
+//
+// A copy locks a device raster, which can wait for the GPU; one per frame is the
+// budget, shared with the snapshot path. Returns false when it ran out, and the
+// caller leaves the model for another frame rather than spending a frame on a
+// handful of texture locks.
+// The material's average colour: from the cached bytes, so a level that does not
+// keep texture pixels needs no dictionary at all. Only the levels with an atlas
+// ask for pixels.
+static inline CVector MaterialAverage(const MeshData &mesh, uint32 mat) {
+  if (mat * 3 + 2 >= mesh.matAvg.size())
+    return CVector(1.0f, 1.0f, 1.0f);
+  return CVector(mesh.matAvg[mat * 3 + 0] / 255.0f,
+                 mesh.matAvg[mat * 3 + 1] / 255.0f,
+                 mesh.matAvg[mat * 3 + 2] / 255.0f);
+}
 
-static bool WriteCache(CSimpleModelInfo *mi, const CLodProxy *proxy,
-                       uint32 hash) {
+static bool ResolveMaterialTextures(CSimpleModelInfo *mi, MeshData &mesh,
+                                    bool wantPixels) {
+  mesh.matTex.assign(mesh.numMaterials(), std::shared_ptr<const TextureData>());
+  if (!wantPixels) {
+    // The level carries the average colour in the vertex colour and the mesh
+    // already has it (it is part of the cache file). Resolving a texture here
+    // would pull the whole dictionary in for a number that was computed and
+    // stored the first time the model was read - which is how a whole map of
+    // distant tiles ends up holding every TXD resident.
+    return true;
+  }
+  for (int m = 0; m < mesh.numMaterials(); m++) {
+    if (mesh.matTexName[m].empty())
+      continue;
+    RwTexture *tex = FindTexture(mi, mesh.matTexName[m].c_str());
+    if (tex == nil)
+      continue;
+    if (!TextureCached(tex, wantPixels)) {
+      if (s_texturesThisFrame > 0)
+        return false;
+      TextureOf(tex, wantPixels);
+      s_texturesThisFrame++;
+    }
+    mesh.matTex[m] = TextureOf(tex, wantPixels);
+  }
+  return true;
+}
+
+/*
+ * Cache files: the clustered MeshData, little endian. One file per model per
+ * level; a worker writes it, the main thread reads it, and neither touches the
+ * other's copy.
+ */
+#define LOD_CACHE_MAGIC 0x4C4F4432u // "LOD2"
+
+static bool WriteCache(const char *model, int level, uint32 hash,
+                       const MeshData &mesh) {
   if (!EnsureCacheDir())
     return false;
-  std::string path = CachePath(mi->GetModelName(), proxy->level, hash);
+  std::string path = CachePath(model, level, hash);
 
   FILE *file = fopen(path.c_str(), "wb");
   if (file == nil)
     return false;
 
-  RpGeometry *geo = proxy->geometry;
   uint32 magic = LOD_CACHE_MAGIC;
   uint32 version = LOD_GENERATOR_VERSION;
-  uint32 level = proxy->level;
-  uint32 flags = RpGeometryGetFlags(geo) & 0x00FFFFFF;
-  uint32 nv = RpGeometryGetNumVertices(geo);
-  uint32 nt = RpGeometryGetNumTriangles(geo);
-  uint32 nm = (uint32)geo->matList.numMaterials;
+  uint32 nv = (uint32)mesh.numVertices();
+  uint32 nt = (uint32)mesh.numTriangles();
+  uint32 nm = (uint32)mesh.numMaterials();
+  uint32 flags = (mesh.nrm.empty() ? 0u : 1u) | (mesh.uv.empty() ? 0u : 2u);
 
   bool ok = true;
   ok = ok && fwrite(&magic, 4, 1, file) == 1;
@@ -903,54 +1461,67 @@ static bool WriteCache(CSimpleModelInfo *mi, const CLodProxy *proxy,
   ok = ok && fwrite(&nv, 4, 1, file) == 1;
   ok = ok && fwrite(&nt, 4, 1, file) == 1;
   ok = ok && fwrite(&nm, 4, 1, file) == 1;
+  ok = ok && fwrite(&mesh.bmin, 4, 3, file) == 3;
+  ok = ok && fwrite(&mesh.bmax, 4, 3, file) == 3;
+  ok = ok && fwrite(&mesh.avgPrelit, 4, 3, file) == 3;
 
   for (uint32 m = 0; ok && m < nm; m++) {
-    RpMaterial *mat = RpGeometryGetMaterial(geo, m);
-    RwTexture *tex = mat ? RpMaterialGetTexture(mat) : nil;
-    const char *name = tex ? tex->name : "";
-    uint8 len = (uint8)strlen(name);
-    if (len > 31)
-      len = 31;
+    uint8 cls = mesh.matClass[m];
+    uint8 lit = mesh.matLit[m];
+    uint8 len = (uint8)Min((int)mesh.matTexName[m].size(), 31);
+    ok = ok && fwrite(&cls, 1, 1, file) == 1;
+    ok = ok && fwrite(&lit, 1, 1, file) == 1;
     ok = ok && fwrite(&len, 1, 1, file) == 1;
-    ok = ok && (len == 0 || fwrite(name, 1, len, file) == len);
+    ok = ok && fwrite(&mesh.matColour[m * 4], 1, 4, file) == 4;
+    ok = ok && fwrite(&mesh.matAvg[m * 3], 1, 3, file) == 3;
+    ok = ok && fwrite(&mesh.matHasAlpha[m], 1, 1, file) == 1;
+    ok = ok &&
+         (len == 0 ||
+          fwrite(mesh.matTexName[m].c_str(), 1, len, file) == len);
   }
 
-  RpMorphTarget *morph = RpGeometryGetMorphTarget(geo, 0);
-  RwV3d *verts = RpMorphTargetGetVertices(morph);
-  RwV3d *normals = RpMorphTargetGetVertexNormals(morph);
-  RwRGBA *colours = RpGeometryGetPreLightColors(geo);
-  RwTexCoords *uv0 =
-      RpGeometryGetVertexTexCoords(geo, rwTEXTURECOORDINATEINDEX0);
-
-  for (uint32 v = 0; ok && v < nv; v++) {
-    float p[3] = {verts[v].x, verts[v].y, verts[v].z};
-    float n[3] = {0.0f, 0.0f, 0.0f};
-    if (normals) {
-      n[0] = normals[v].x;
-      n[1] = normals[v].y;
-      n[2] = normals[v].z;
+  // One record per vertex, written in one go: a fread per vertex is a hundred
+  // thousand locked calls for a big terrain model, which is a hundred
+  // milliseconds of main-thread time for nothing.
+  size_t recordSize = 12 + (mesh.nrm.empty() ? 0 : 12) + 4 +
+                      (mesh.uv.empty() ? 0 : 8);
+  std::vector<uint8> vertices(recordSize * nv);
+  {
+    uint8 *p = vertices.data();
+    for (uint32 v = 0; v < nv; v++) {
+      memcpy(p, &mesh.pos[v].x, 4);
+      p += 4;
+      memcpy(p, &mesh.pos[v].y, 4);
+      p += 4;
+      memcpy(p, &mesh.pos[v].z, 4);
+      p += 4;
+      if (!mesh.nrm.empty()) {
+        memcpy(p, &mesh.nrm[v].x, 4);
+        p += 4;
+        memcpy(p, &mesh.nrm[v].y, 4);
+        p += 4;
+        memcpy(p, &mesh.nrm[v].z, 4);
+        p += 4;
+      }
+      memcpy(p, &mesh.col[v * 4], 4);
+      p += 4;
+      if (!mesh.uv.empty()) {
+        memcpy(p, &mesh.uv[v * 2], 8);
+        p += 8;
+      }
     }
-    float uv[2] = {uv0 ? uv0[v].u : 0.0f, uv0 ? uv0[v].v : 0.0f};
-    uint8 rgba[4] = {255, 255, 255, 255};
-    if (colours) {
-      rgba[0] = colours[v].red;
-      rgba[1] = colours[v].green;
-      rgba[2] = colours[v].blue;
-      rgba[3] = colours[v].alpha;
-    }
-    ok = ok && fwrite(p, 4, 3, file) == 3;
-    ok = ok && fwrite(n, 4, 3, file) == 3;
-    ok = ok && fwrite(uv, 4, 2, file) == 2;
-    ok = ok && fwrite(rgba, 1, 4, file) == 4;
   }
+  ok = ok && fwrite(vertices.data(), 1, vertices.size(), file) ==
+                 vertices.size();
 
-  RpTriangle *tris = RpGeometryGetTriangles(geo);
-  for (uint32 t = 0; ok && t < nt; t++) {
-    uint16 v[3] = {tris[t].v[0], tris[t].v[1], tris[t].v[2]};
-    uint16 mat = tris[t].matId;
-    ok = ok && fwrite(v, 2, 3, file) == 3;
-    ok = ok && fwrite(&mat, 2, 1, file) == 1;
+  std::vector<uint16> indices((size_t)nt * 4);
+  for (uint32 t = 0; t < nt; t++) {
+    indices[t * 4 + 0] = mesh.tri[t].v[0];
+    indices[t * 4 + 1] = mesh.tri[t].v[1];
+    indices[t * 4 + 2] = mesh.tri[t].v[2];
+    indices[t * 4 + 3] = mesh.tri[t].mat;
   }
+  ok = ok && fwrite(indices.data(), 2, indices.size(), file) == indices.size();
 
   fclose(file);
   if (!ok) {
@@ -960,30 +1531,15 @@ static bool WriteCache(CSimpleModelInfo *mi, const CLodProxy *proxy,
   return true;
 }
 
-static RwTexture *FindTexture(CSimpleModelInfo *mi, const char *name) {
-  if (name[0] == '\0')
-    return nil;
-  int slot = mi->GetTxdSlot();
-  if (slot >= 0 && slot < CTxdStore::GetNumSlots()) {
-    TxdDef *def = CTxdStore::GetSlot(slot);
-    if (def && def->texDict) {
-      RwTexture *tex = def->texDict->find(name);
-      if (tex)
-        return tex;
-    }
-  }
-  // The generic dictionary is searched through the texture find callback.
-  return rw::Texture::findCB(name);
-}
-
-static CLodProxy *LoadCache(CSimpleModelInfo *mi, int level, uint32 hash) {
-  std::string path = CachePath(mi->GetModelName(), level, hash);
+static bool ReadCache(const char *model, int level, uint32 hash, MeshData &mesh) {
+  std::string path = CachePath(model, level, hash);
   FILE *file = fopen(path.c_str(), "rb");
   if (file == nil)
-    return nil;
+    return false;
 
   uint32 magic = 0, version = 0, fileHash = 0, fileLevel = 0, flags = 0;
   uint32 nv = 0, nt = 0, nm = 0;
+  mesh = MeshData();
   bool ok = true;
   ok = ok && fread(&magic, 4, 1, file) == 1;
   ok = ok && fread(&version, 4, 1, file) == 1;
@@ -993,98 +1549,99 @@ static CLodProxy *LoadCache(CSimpleModelInfo *mi, int level, uint32 hash) {
   ok = ok && fread(&nv, 4, 1, file) == 1;
   ok = ok && fread(&nt, 4, 1, file) == 1;
   ok = ok && fread(&nm, 4, 1, file) == 1;
+  if (ok)
+    ok = fread(&mesh.bmin, 4, 3, file) == 3 &&
+         fread(&mesh.bmax, 4, 3, file) == 3 &&
+         fread(&mesh.avgPrelit, 4, 3, file) == 3;
 
   if (!ok || magic != LOD_CACHE_MAGIC || version != LOD_GENERATOR_VERSION ||
-      fileHash != hash || (int)fileLevel != level || nv == 0 ||
-      nv > 200000 || nt == 0 || nt > 400000 || nm > 256 ||
-      (flags & ~0x00FFFFFFu) != 0) {
+      fileHash != hash || (int)fileLevel != level || nv == 0 || nv > 300000 ||
+      nt == 0 || nt > 400000 || nm > 256) {
     fclose(file);
     if (magic == LOD_CACHE_MAGIC)
-      debug("lod: %s L%d: ignoring a stale or broken cache file\n",
-            mi->GetModelName(), level + 1);
-    return nil;
+      debug("lod: %s L%d: ignoring a stale or broken cache file\n", model,
+            level + 1);
+    return false;
   }
 
-  std::vector<std::string> matNames(nm);
+  mesh.matClass.resize(nm);
+  mesh.matLit.resize(nm);
+  mesh.matColour.resize((size_t)nm * 4);
+  mesh.matAvg.resize((size_t)nm * 3);
+  mesh.matHasAlpha.resize(nm);
+  mesh.matTexName.resize(nm);
   for (uint32 m = 0; ok && m < nm; m++) {
-    uint8 len = 0;
+    uint8 cls = 0, lit = 0, len = 0;
+    ok = ok && fread(&cls, 1, 1, file) == 1;
+    ok = ok && fread(&lit, 1, 1, file) == 1;
     ok = ok && fread(&len, 1, 1, file) == 1;
+    ok = ok && fread(&mesh.matColour[m * 4], 1, 4, file) == 4;
+    ok = ok && fread(&mesh.matAvg[m * 3], 1, 3, file) == 3;
+    ok = ok && fread(&mesh.matHasAlpha[m], 1, 1, file) == 1;
     if (!ok)
       break;
-    char name[32];
     if (len > 31)
       len = 31;
-    ok = ok && (len == 0 || fread(name, 1, len, file) == len);
+    char name[32];
+    memset(name, 0, sizeof(name));
+    ok = len == 0 || fread(name, 1, len, file) == len;
     if (!ok)
       break;
-    name[len] = '\0';
-    matNames[m] = name;
-  }
-  if (!ok) {
-    fclose(file);
-    return nil;
+    mesh.matClass[m] = cls < ALPHA_CLASSES ? cls : ALPHA_OPAQUE;
+    mesh.matLit[m] = lit != 0 ? LIT_ON : LIT_OFF;
+    mesh.matTexName[m] = name;
   }
 
-  RpGeometry *geo = RpGeometryCreate((int32)nv, (int32)nt, flags);
-  if (geo == nil) {
-    fclose(file);
-    return nil;
-  }
-  RpGeometryLock(geo, rpGEOMETRYLOCKVERTICES | rpGEOMETRYLOCKNORMALS |
-                          rpGEOMETRYLOCKPRELIGHT | rpGEOMETRYLOCKPOLYGONS |
-                          rpGEOMETRYLOCKTEXCOORDS);
-
-  RpMorphTarget *morph = RpGeometryGetMorphTarget(geo, 0);
-  RwV3d *verts = RpMorphTargetGetVertices(morph);
-  RwV3d *normals = RpMorphTargetGetVertexNormals(morph);
-  RwRGBA *colours = RpGeometryGetPreLightColors(geo);
-  RwTexCoords *uv0 =
-      RpGeometryGetVertexTexCoords(geo, rwTEXTURECOORDINATEINDEX0);
-
-  for (uint32 v = 0; ok && v < nv; v++) {
-    float p[3], n[3], uv[2];
-    uint8 rgba[4];
-    ok = ok && fread(p, 4, 3, file) == 3;
-    ok = ok && fread(n, 4, 3, file) == 3;
-    ok = ok && fread(uv, 4, 2, file) == 2;
-    ok = ok && fread(rgba, 1, 4, file) == 4;
-    if (!ok)
-      break;
-    verts[v].x = p[0];
-    verts[v].y = p[1];
-    verts[v].z = p[2];
-    if (normals) {
-      normals[v].x = n[0];
-      normals[v].y = n[1];
-      normals[v].z = n[2];
-    }
-    if (uv0) {
-      uv0[v].u = uv[0];
-      uv0[v].v = uv[1];
-    }
-    if (colours) {
-      colours[v].red = rgba[0];
-      colours[v].green = rgba[1];
-      colours[v].blue = rgba[2];
-      colours[v].alpha = rgba[3];
+  if (ok) {
+    mesh.pos.resize(nv);
+    if (flags & 1)
+      mesh.nrm.resize(nv);
+    mesh.col.resize((size_t)nv * 4);
+    if (flags & 2)
+      mesh.uv.resize((size_t)nv * 2);
+    // The whole vertex block in one read; see WriteCache.
+    size_t recordSize = 12 + ((flags & 1) ? 12 : 0) + 4 + ((flags & 2) ? 8 : 0);
+    std::vector<uint8> vertices(recordSize * nv);
+    ok = fread(vertices.data(), 1, vertices.size(), file) == vertices.size();
+    if (ok) {
+      const uint8 *p = vertices.data();
+      for (uint32 v = 0; v < nv; v++) {
+        memcpy(&mesh.pos[v].x, p, 4);
+        memcpy(&mesh.pos[v].y, p + 4, 4);
+        memcpy(&mesh.pos[v].z, p + 8, 4);
+        p += 12;
+        if (flags & 1) {
+          memcpy(&mesh.nrm[v].x, p, 4);
+          memcpy(&mesh.nrm[v].y, p + 4, 4);
+          memcpy(&mesh.nrm[v].z, p + 8, 4);
+          p += 12;
+        }
+        memcpy(&mesh.col[v * 4], p, 4);
+        p += 4;
+        if (flags & 2) {
+          memcpy(&mesh.uv[v * 2], p, 8);
+          p += 8;
+        }
+      }
     }
   }
 
-  RpTriangle *tris = RpGeometryGetTriangles(geo);
-  for (uint32 t = 0; ok && t < nt; t++) {
-    uint16 v[3], mat;
-    ok = ok && fread(v, 2, 3, file) == 3;
-    ok = ok && fread(&mat, 2, 1, file) == 1;
-    if (!ok)
-      break;
-    if (v[0] >= nv || v[1] >= nv || v[2] >= nv || mat >= nm) {
-      ok = false;
-      break;
+  if (ok) {
+    mesh.tri.resize(nt);
+    std::vector<uint16> indices((size_t)nt * 4);
+    ok = fread(indices.data(), 2, indices.size(), file) == indices.size();
+    for (uint32 t = 0; ok && t < nt; t++) {
+      uint16 v0 = indices[t * 4 + 0], v1 = indices[t * 4 + 1];
+      uint16 v2 = indices[t * 4 + 2], mat = indices[t * 4 + 3];
+      if (v0 >= nv || v1 >= nv || v2 >= nv || mat >= nm) {
+        ok = false;
+        break;
+      }
+      mesh.tri[t].v[0] = v0;
+      mesh.tri[t].v[1] = v1;
+      mesh.tri[t].v[2] = v2;
+      mesh.tri[t].mat = mat;
     }
-    tris[t].v[0] = v[0];
-    tris[t].v[1] = v[1];
-    tris[t].v[2] = v[2];
-    tris[t].matId = mat;
   }
 
   // A file that has extra bytes is not one of ours.
@@ -1093,163 +1650,451 @@ static CLodProxy *LoadCache(CSimpleModelInfo *mi, int level, uint32 hash) {
   fclose(file);
 
   if (!ok) {
-    RpGeometryDestroy(geo);
-    debug("lod: %s L%d: cache file was truncated, generating again\n",
-          mi->GetModelName(), level + 1);
-    return nil;
-  }
-
-  for (uint32 m = 0; m < nm; m++) {
-    RpMaterial *mat = RpMaterialCreate();
-    RwTexture *tex = FindTexture(mi, matNames[m].c_str());
-    if (tex)
-      RpMaterialSetTexture(mat, tex);
-    geo->matList.appendMaterial(mat);
-    RpMaterialDestroy(mat);
-  }
-
-  geo->calculateBoundingSphere();
-  RpGeometryUnlock(geo);
-
-  CLodProxy *proxy = new CLodProxy;
-  proxy->geometry = geo;
-  proxy->numTriangles = nt;
-  proxy->numVertices = nv;
-  proxy->level = (uint8)level;
-  CalcProxyBox(proxy);
-  return proxy;
-}
-
-static void DestroyProxy(CLodProxy *proxy) {
-  if (proxy == nil)
-    return;
-  if (proxy->geometry)
-    RpGeometryDestroy(proxy->geometry);
-  delete proxy;
-}
-
-static void EnsureTables(void) {
-  if ((int)s_proxy[LEVEL_L1].size() != MODELINFOSIZE) {
-    for (int level = 0; level < LEVELS; level++)
-      s_proxy[level].assign(MODELINFOSIZE, (CLodProxy *)nil);
-    s_gaveUp.assign(MODELINFOSIZE, 0);
-  }
-  if (s_batches[LEVEL_L1].empty()) {
-    for (int level = 0; level < LEVELS; level++)
-      s_batches[level].assign(NUM_BLOCK_SLOTS, Batch());
-  }
-}
-
-// Drops the merge sources of one level: the memory is only needed while the
-// level's blocks are being built.
-static void FreeLevelProxies(int level) {
-  if (level < 0 || level >= LEVELS)
-    return;
-  for (size_t i = 0; i < s_proxy[level].size(); i++) {
-    if (s_proxy[level][i] != nil) {
-      DestroyProxy(s_proxy[level][i]);
-      s_proxy[level][i] = nil;
-    }
-  }
-}
-
-bool Eligible(CSimpleModelInfo *mi) {
-  if (!Generated() || mi == nil || !mi->IsBuilding())
+    debug("lod: %s L%d: cache file was truncated, generating again\n", model,
+          level + 1);
+    mesh = MeshData();
     return false;
-  // The authored stand-ins are not drawn at all in this mode; nothing to build.
-  if (mi->m_isLodModel)
-    return false;
-
-  CColModel *col = mi->GetColModel();
-  if (col != nil)
-    return col->boundingSphere.radius >= MIN_LOD_RADIUS;
-
-  // A mod model without collision: the loaded geometry is the only size there
-  // is, and while it is not loaded there is nothing to build a stand-in from.
-  if (mi->m_atomics[0] != nil) {
-    RwSphere *sphere = RpAtomicGetBoundingSphere(mi->m_atomics[0]);
-    return sphere != nil && sphere->radius >= MIN_LOD_RADIUS;
   }
-  return false;
+  return true;
 }
 
 /*
- * The merge: the model's stand-in, at the placement, clustered into the block's
- * cells.
+ * Workers. They are handed plain MeshData and return plain buffers, so nothing
+ * here touches RenderWare, CStreaming, the pools or the engine's allocator.
  */
 
-struct BatchBuild {
-  int level;
-  CVector origin;
-  float cell;
-  bool textured;
-  std::unordered_map<uint64, uint32> lookup;
-  std::vector<Cluster> clusters;
-  std::vector<OutTri> triangles;
-  std::vector<RpMaterial *> materials;
-  std::unordered_map<RpMaterial *, uint32> materialIndex;
+static std::mutex s_workerMutex;
+static std::condition_variable s_workerCv;
+static std::vector<std::function<void()>> s_jobs;
+static std::vector<std::thread> s_workers;
+static bool s_workersStop;
+static std::atomic<uint32> s_generation(1);
+
+// What a worker sends back about one model's stand-in.
+//
+// Every member has an initialiser on purpose: this is read on the main thread
+// from another thread's copy, and a flag that is only set on one of the two
+// job paths is a flag that is undefined on the other. `cacheMiss` used to be
+// such a flag, and in a debug build the stack garbage read as true, which threw
+// away every clustered stand-in and left the whole chain unbuilt.
+struct ProxyDone {
+  int model = -1;
+  int level = -1;
+  std::shared_ptr<MeshData> mesh;
+  uint32 hash = 0;
+  std::string name;
+  bool cacheMiss = false;
 };
 
-// One material per batch, whatever the source models do: the untextured levels
-// share one white material, and the textured level one per texture. Without
-// this a batch would carry every instance's copy of every material and cost one
-// draw call each.
-static uint32 BatchMaterial(BatchBuild &bb, RpMaterial *material) {
-  std::unordered_map<RpMaterial *, uint32>::iterator found =
-      bb.materialIndex.find(material);
-  if (found != bb.materialIndex.end())
-    return found->second;
-  uint32 id = (uint32)bb.materials.size();
-  bb.materials.push_back(material);
-  bb.materialIndex[material] = id;
-  return id;
+static std::mutex s_doneMutex;
+static std::vector<ProxyDone> s_proxyDone;
+static std::vector<TileResult *> s_tileDone;
+
+static void WorkerLoop(void) {
+  for (;;) {
+    std::function<void()> job;
+    {
+      std::unique_lock<std::mutex> lock(s_workerMutex);
+      s_workerCv.wait(lock, [] { return s_workersStop || !s_jobs.empty(); });
+      if (s_workersStop && s_jobs.empty())
+        return;
+      job = std::move(s_jobs.back());
+      s_jobs.pop_back();
+    }
+    job();
+  }
 }
 
-// Appends one instance as a box: the model's bounds at its placement, in one
-// colour, merged through the same cells as everything else.
-static void MergeBoxInstance(BatchBuild &bb, const Instance &inst,
-                             CLodProxy *proxy) {
-  RpGeometry *geo = proxy->geometry;
-  int numMats = geo->matList.numMaterials;
-
-  // The colour of the box: what its materials and their textures average to.
-  CVector avg(0.0f, 0.0f, 0.0f);
-  int counted = 0;
-  for (int m = 0; m < numMats; m++) {
-    RpMaterial *mat = RpGeometryGetMaterial(geo, m);
-    RwTexture *tex = mat ? RpMaterialGetTexture(mat) : nil;
-    // A material without a texture (a model whose dictionary is not there)
-    // falls back to the baked lighting of the source, never to flat white.
-    CVector col = tex ? TextureAverage(tex) : proxy->avgPrelit;
-    if (mat != nil) {
-      col.x *= mat->color.red / 255.0f;
-      col.y *= mat->color.green / 255.0f;
-      col.z *= mat->color.blue / 255.0f;
-    }
-    avg += col;
-    counted++;
+static int ThreadCount(void) {
+  int want = Threads;
+  if (want <= 0) {
+    unsigned hw = std::thread::hardware_concurrency();
+    // Two cores are left for the game and the driver: this is background work.
+    want = hw > 3 ? (int)hw - 2 : 1;
+    if (want > 4)
+      want = 4;
   }
-  if (counted > 0)
-    avg *= 1.0f / (float)counted;
-  else
-    avg = proxy->avgPrelit;
+  if (want < 1)
+    want = 1;
+  if (want > 8)
+    want = 8;
+  return want;
+}
 
-  uint32 matId = BatchMaterial(bb, WhiteMaterial());
+static void StartWorkers(void) {
+  if (!s_workers.empty())
+    return;
+  EnsureCacheDir();
+  s_workersStop = false;
+  int n = ThreadCount();
+  for (int i = 0; i < n; i++)
+    s_workers.push_back(std::thread(WorkerLoop));
+  debug("lod: build threads %d, atlas %d MB, %d textured level(s)\n", n,
+        (int)AtlasMB, (int)TextureLevels);
+}
 
-  // The eight corners in world space, then the world axis aligned box around
-  // them: a rotated building is still one box, which is all it is worth.
+static void StopWorkers(void) {
+  if (s_workers.empty())
+    return;
+  {
+    std::lock_guard<std::mutex> lock(s_workerMutex);
+    s_workersStop = true;
+  }
+  s_workerCv.notify_all();
+  for (size_t i = 0; i < s_workers.size(); i++)
+    s_workers[i].join();
+  s_workers.clear();
+  {
+    std::lock_guard<std::mutex> lock(s_workerMutex);
+    s_jobs.clear();
+  }
+}
+
+static void Submit(std::function<void()> job) {
+  StartWorkers();
+  {
+    std::lock_guard<std::mutex> lock(s_workerMutex);
+    s_jobs.push_back(std::move(job));
+  }
+  s_workerCv.notify_one();
+}
+
+/*
+ * The tile merge, on a worker. Everything it needs is in the job.
+ */
+
+// A tile's texture atlas: every material of the tile keeps its own texture, put
+// in a chart of one shared image, and every vertex keeps its own UV, scaled and
+// offset into that chart. One texture per tile, so one draw per alpha class,
+// and the surfaces look like their sources - a wall its facade, a leaf card its
+// leaves.
+//
+// The alternative, rasterising the tile top down into an albedo image, was
+// tried and dropped: a vertical leaf card or a wall projects to a line, so the
+// surface sampled the filler texel and came out as an opaque bar of one colour
+// - the very defect the alpha classes exist to fix. A chart atlas costs no
+// rasteriser, is exact about alpha, and is blurry in the way the far field is
+// allowed to be: the chart is a fraction of the texture's own size.
+struct AtlasPlan {
+  int size;  // the atlas edge in texels
+  int grid;  // charts per row
+  int chart; // texels per chart
+  std::vector<std::shared_ptr<const TextureData>> tex; // by chart index
+  std::unordered_map<const TextureData *, int> index;
+};
+
+// One alpha class of a tile, in tile-local cell space.
+struct PartBuild {
+  std::unordered_map<uint64, uint32> lookup;
+  std::vector<Cluster> clusters;
+  std::vector<MeshTri> triangles;
+};
+
+// Assigns one chart per distinct texture the tile uses. The chart size follows
+// the count: a tile with twenty textures gets big charts, one with three
+// hundred gets small ones, and the image is always the same size.
+static void PlanAtlas(AtlasPlan &plan, const std::vector<TileItem> &items,
+                      int size) {
+  plan.size = size;
+  plan.grid = 0;
+  plan.chart = 0;
+  for (size_t i = 0; i < items.size(); i++) {
+    const MeshData *mesh = items[i].mesh.get();
+    if (mesh == nil)
+      continue;
+    for (size_t m = 0; m < mesh->matTex.size(); m++) {
+      const TextureData *t = mesh->matTex[m].get();
+      if (t == nil || t->w <= 0)
+        continue;
+      if (plan.index.find(t) != plan.index.end())
+        continue;
+      plan.index[t] = (int)plan.tex.size();
+      plan.tex.push_back(mesh->matTex[m]);
+    }
+  }
+  int count = (int)plan.tex.size();
+  if (count == 0 || size < 64) {
+    plan.tex.clear();
+    return;
+  }
+  int grid = (int)ceilf(sqrtf((float)count));
+  // A chart below eight texels is a smear; past that, the extra textures share
+  // chart zero instead of eating the whole image.
+  if (grid > size / 8)
+    grid = size / 8;
+  if (grid < 1)
+    grid = 1;
+  plan.grid = grid;
+  plan.chart = size / grid;
+  if ((int)plan.tex.size() > grid * grid)
+    plan.tex.resize((size_t)grid * grid);
+}
+
+// The chart UV of one material: the centre of the chart's sampleable area plus
+// a margin, so bilinear filtering at the edge of a chart never reaches into its
+// neighbour.
+static inline void ChartUv(const AtlasPlan &plan, const TextureData *t, float u,
+                           float v, float *outU, float *outV) {
+  int id = 0;
+  std::unordered_map<const TextureData *, int>::const_iterator found =
+      plan.index.find(t);
+  if (found != plan.index.end())
+    id = found->second;
+  if (id >= plan.grid * plan.grid)
+    id = 0;
+  int cx = id % plan.grid;
+  int cy = id / plan.grid;
+  // UVs repeat: bring them into the chart once. A surface that tiled twenty
+  // times at full detail shows one tile of its texture here, which at these
+  // distances is a pixel or two.
+  u = u - floorf(u);
+  v = v - floorf(v);
+  float inset = 0.5f;
+  float span = (float)plan.chart - 1.0f;
+  *outU = ((float)cx * plan.chart + inset + u * span) / (float)plan.size;
+  *outV = ((float)cy * plan.chart + inset + v * span) / (float)plan.size;
+}
+
+static std::shared_ptr<AtlasImage> BuildAtlasImage(const AtlasPlan &plan) {
+  if (plan.tex.empty() || plan.chart <= 0)
+    return nil;
+  std::shared_ptr<AtlasImage> img = std::make_shared<AtlasImage>();
+  img->size = plan.size;
+  // Unused charts stay white; no vertex maps into them.
+  img->rgba.assign((size_t)plan.size * plan.size * 4, 255);
+
+  for (size_t id = 0; id < plan.tex.size(); id++) {
+    const TextureData *t = plan.tex[id].get();
+    if (t == nil || t->w <= 0 || t->h <= 0)
+      continue;
+    int cx = (int)id % plan.grid;
+    int cy = (int)id / plan.grid;
+    // A box filter over the source area of every chart texel: it only ever
+    // shrinks a texture, and averaging is what keeps a downsampled leaf card
+    // from turning into a checkerboard of its own pixels.
+    int blockX = t->w >= plan.chart ? t->w / plan.chart : 1;
+    int blockY = t->h >= plan.chart ? t->h / plan.chart : 1;
+    for (int y = 0; y < plan.chart; y++)
+      for (int x = 0; x < plan.chart; x++) {
+        uint32 r = 0, g = 0, b = 0, a = 0, n = 0;
+        int x0 = (int)((float)x * t->w / plan.chart);
+        int y0 = (int)((float)y * t->h / plan.chart);
+        for (int sy = 0; sy < blockY; sy++)
+          for (int sx = 0; sx < blockX; sx++) {
+            int px = x0 + sx;
+            int py = y0 + sy;
+            if (px >= t->w)
+              px = t->w - 1;
+            if (py >= t->h)
+              py = t->h - 1;
+            const uint8 *p = &t->rgba[((size_t)py * t->w + px) * 4];
+            r += p[0];
+            g += p[1];
+            b += p[2];
+            a += p[3];
+            n++;
+          }
+        if (n == 0)
+          continue;
+        uint8 *dst =
+            &img->rgba[((size_t)(cy * plan.chart + y) * plan.size +
+                        (cx * plan.chart + x)) *
+                       4];
+        dst[0] = (uint8)(r / n);
+        dst[1] = (uint8)(g / n);
+        dst[2] = (uint8)(b / n);
+        dst[3] = (uint8)(a / n);
+      }
+  }
+  return img;
+}
+// atlas to sample.
+static inline void VertexColour(uint8 *dst, const MeshData &mesh, uint32 mat,
+                                bool hasCol, const uint8 *src, bool textured) {
+  uint8 f[3];
+  for (int i = 0; i < 3; i++) {
+    float v = (float)mesh.matColour[mat * 4 + i] / 255.0f;
+    if (!textured) {
+      CVector avg = MaterialAverage(mesh, mat);
+      v *= i == 0 ? avg.x : (i == 1 ? avg.y : avg.z);
+    }
+    f[i] = ClampByte(v * 255.0f);
+  }
+  for (int i = 0; i < 3; i++)
+    dst[i] = hasCol ? (uint8)((int)src[i] * f[i] / 255) : f[i];
+  dst[3] = hasCol ? src[3] : 255;
+}
+
+// Transforms one model's stand-in into the tile, clusters it into the tile's
+// cells, and appends its triangles to the class/lighting batch they belong to.
+// The fringe that lies inside the detail radius is dropped here: the real
+// models draw that, and a coarse surface on the same plane as a road only
+// flickers against it.
+static void MergeSurfaces(PartBuild parts[][2], const AtlasPlan *plan,
+                          const TileItem &item, const MeshData &mesh,
+                          const CVector &origin, float cell, float peel,
+                          const CVector &cam, bool textured) {
+  int nv = mesh.numVertices();
+  int nt = mesh.numTriangles();
+  if (nv <= 0 || nt <= 0)
+    return;
+  bool hasNrm = mesh.nrm.size() == (size_t)nv;
+  bool hasCol = mesh.col.size() == (size_t)nv * 4;
+  bool hasUv = mesh.uv.size() == (size_t)nv * 2;
+  float invCell = 1.0f / cell;
+  float peel2 = peel * peel;
+
+  // The instance basis, so a normal turns with the model.
+  const CVector &right = item.right;
+  const CVector &forward = item.forward;
+  const CVector &up = item.up;
+
+  for (int t = 0; t < nt; t++) {
+    const MeshTri &tri = mesh.tri[t];
+    uint32 mat = tri.mat;
+    if (mat >= (uint32)mesh.numMaterials())
+      continue;
+
+    CVector world[3];
+    float atlasUv[3][2];
+    uint8 srcCol[3][4];
+    const TextureData *tex =
+        mat < mesh.matTex.size() ? mesh.matTex[mat].get() : nil;
+    bool valid = true;
+    for (int c = 0; c < 3; c++) {
+      uint16 vi = tri.v[c];
+      if (vi >= nv) {
+        valid = false;
+        break;
+      }
+      const CVector &p = mesh.pos[vi];
+      world[c] = CVector(item.pos.x + right.x * p.x + forward.x * p.y + up.x * p.z,
+                         item.pos.y + right.y * p.x + forward.y * p.y + up.y * p.z,
+                         item.pos.z + right.z * p.x + forward.z * p.y + up.z * p.z);
+      if (plan != nil && plan->chart > 0)
+        ChartUv(*plan, tex, hasUv ? mesh.uv[vi * 2] : 0.0f,
+                hasUv ? mesh.uv[vi * 2 + 1] : 0.0f, &atlasUv[c][0],
+                &atlasUv[c][1]);
+      else
+        atlasUv[c][0] = atlasUv[c][1] = 0.0f;
+      if (hasCol) {
+        srcCol[c][0] = mesh.col[vi * 4 + 0];
+        srcCol[c][1] = mesh.col[vi * 4 + 1];
+        srcCol[c][2] = mesh.col[vi * 4 + 2];
+        srcCol[c][3] = mesh.col[vi * 4 + 3];
+      } else {
+        srcCol[c][0] = srcCol[c][1] = srcCol[c][2] = srcCol[c][3] = 255;
+      }
+    }
+    if (!valid)
+      continue;
+    if (parts == nil)
+      continue;
+
+    uint8 cls = mesh.matClass[mat];
+    uint8 lit = mesh.matLit[mat];
+    PartBuild &part = parts[cls][lit];
+    uint32 ids[3];
+    for (int c = 0; c < 3; c++) {
+      CVector p = world[c];
+      if ((p.x - cam.x) * (p.x - cam.x) + (p.y - cam.y) * (p.y - cam.y) < peel2) {
+        // Inside the detail radius: the real model is what is drawn there.
+        valid = false;
+        break;
+      }
+      CVector local = p - origin;
+      int32 cx = (int32)floorf((local.x + 512.0f) * invCell);
+      int32 cy = (int32)floorf((local.y + 512.0f) * invCell);
+      int32 cz = (int32)floorf(local.z * invCell);
+      if (cx < 0)
+        cx = 0;
+      if (cy < 0)
+        cy = 0;
+      if (cz < 0)
+        cz = 0;
+      if (cx > 1023)
+        cx = 1023;
+      if (cy > 1023)
+        cy = 1023;
+      if (cz > 1023)
+        cz = 1023;
+      uint64 key = ClusterKey(cx, cy, cz, mat);
+      uint32 id;
+      std::unordered_map<uint64, uint32>::iterator found = part.lookup.find(key);
+      if (found == part.lookup.end()) {
+        id = (uint32)part.clusters.size();
+        if (id >= 0xFFFF) {
+          valid = false;
+          break;
+        }
+        Cluster cluster;
+        memset(&cluster, 0, sizeof(cluster));
+        // The cell keeps the UV of the vertex that created it; the rest of the
+        // cell is a coarse stand-in for the same material anyway.
+        cluster.u = atlasUv[c][0];
+        cluster.v = atlasUv[c][1];
+        part.clusters.push_back(cluster);
+        part.lookup.insert(std::make_pair(key, id));
+      } else
+        id = found->second;
+      ids[c] = id;
+
+      Cluster &cluster = part.clusters[id];
+      cluster.count++;
+      cluster.posSum += p;
+      if (hasNrm) {
+        CVector n = mesh.nrm[tri.v[c]];
+        cluster.nrmSum += CVector(right.x * n.x + forward.x * n.y + up.x * n.z,
+                                  right.y * n.x + forward.y * n.y + up.y * n.z,
+                                  right.z * n.x + forward.z * n.y + up.z * n.z);
+      }
+      uint8 col[4];
+      VertexColour(col, mesh, mat, hasCol, srcCol[c], textured);
+      cluster.r += col[0];
+      cluster.g += col[1];
+      cluster.b += col[2];
+      cluster.a += col[3];
+    }
+    if (!valid)
+      continue;
+    if (ids[0] == ids[1] || ids[1] == ids[2] || ids[0] == ids[2])
+      continue;
+    MeshTri out;
+    out.v[0] = (uint16)ids[0];
+    out.v[1] = (uint16)ids[1];
+    out.v[2] = (uint16)ids[2];
+    out.mat = (uint16)mat;
+    part.triangles.push_back(out);
+  }
+}
+// One building's stand-in as a box. Its colour is what its materials and their
+// textures average to, and it is always opaque: a box is a silhouette, not a
+// surface.
+static void MergeBox(PartBuild parts[][2], const AtlasPlan *plan,
+                     const TileItem &item, const MeshData &mesh,
+                     const CVector &origin, float cell, float peel,
+                     const CVector &cam) {
+  CVector size = mesh.bmax - mesh.bmin;
+  if (size.x >= 200.0f || size.y >= 200.0f || size.z >= 200.0f) {
+    // A model the size of a district is not a building: one box for it would be
+    // a wall of colour across the map, so it keeps its surfaces - and keeps the
+    // texture of every one of them, which matters because the ground, the beach
+    // and the airport are models of this size.
+    MergeSurfaces(parts, plan, item, mesh, origin, cell, peel, cam,
+                  plan != nil && plan->chart > 0);
+    return;
+  }
+
   CVector boxMin(1e30f, 1e30f, 1e30f);
   CVector boxMax(-1e30f, -1e30f, -1e30f);
   for (int c = 0; c < 8; c++) {
-    CVector p((c & 1) ? proxy->bmax.x : proxy->bmin.x,
-              (c & 2) ? proxy->bmax.y : proxy->bmin.y,
-              (c & 4) ? proxy->bmax.z : proxy->bmin.z);
-    CVector world(inst.pos.x + inst.right.x * p.x + inst.forward.x * p.y +
-                      inst.up.x * p.z,
-                  inst.pos.y + inst.right.y * p.x + inst.forward.y * p.y +
-                      inst.up.y * p.z,
-                  inst.pos.z + inst.right.z * p.x + inst.forward.z * p.y +
-                      inst.up.z * p.z);
+    CVector p((c & 1) ? mesh.bmax.x : mesh.bmin.x,
+              (c & 2) ? mesh.bmax.y : mesh.bmin.y,
+              (c & 4) ? mesh.bmax.z : mesh.bmin.z);
+    CVector world(
+        item.pos.x + item.right.x * p.x + item.forward.x * p.y + item.up.x * p.z,
+        item.pos.y + item.right.y * p.x + item.forward.y * p.y + item.up.y * p.z,
+        item.pos.z + item.right.z * p.x + item.forward.z * p.y + item.up.z * p.z);
     if (world.x < boxMin.x)
       boxMin.x = world.x;
     if (world.y < boxMin.y)
@@ -1264,24 +2109,67 @@ static void MergeBoxInstance(BatchBuild &bb, const Instance &inst,
       boxMax.z = world.z;
   }
 
+  CVector centre = (boxMin + boxMax) * 0.5f;
+  if ((centre.x - cam.x) * (centre.x - cam.x) +
+          (centre.y - cam.y) * (centre.y - cam.y) <
+      peel * peel)
+    return;
+
+  // The colour of the box: what its materials and their textures average to.
+  CVector avg(0.0f, 0.0f, 0.0f);
+  int counted = 0;
+  bool lit = false;
+  for (int m = 0; m < mesh.numMaterials(); m++) {
+    if (mesh.matLit[m])
+      lit = true;
+    CVector col = MaterialAverage(mesh, m);
+    col.x *= mesh.matColour[m * 4 + 0] / 255.0f;
+    col.y *= mesh.matColour[m * 4 + 1] / 255.0f;
+    col.z *= mesh.matColour[m * 4 + 2] / 255.0f;
+    avg += col;
+    counted++;
+  }
+  if (counted > 0)
+    avg *= 1.0f / (float)counted;
+  else
+    avg = mesh.avgPrelit;
+
   uint8 r = ClampByte(avg.x * 255.0f);
   uint8 g = ClampByte(avg.y * 255.0f);
   uint8 b = ClampByte(avg.z * 255.0f);
-  if (r == 0 && g == 0 && b == 0) {
-    r = 32;
-    g = 32;
-    b = 32;
+  PartBuild &part = parts[ALPHA_OPAQUE][lit ? LIT_ON : LIT_OFF];
+
+  // A box has no UVs of its own, so all of it samples the centre of the chart of
+  // the material that covers most of its area: the box then carries a piece of
+  // that surface's texture instead of one flat colour.
+  float boxU = 0.0f, boxV = 0.0f;
+  if (plan != nil && plan->chart > 0) {
+    int best = 0;
+    int bestTris = -1;
+    for (int m = 0; m < mesh.numMaterials(); m++) {
+      int used = 0;
+      for (size_t t = 0; t < mesh.tri.size(); t++)
+        if (mesh.tri[t].mat == (uint16)m)
+          used++;
+      if (used > bestTris) {
+        bestTris = used;
+        best = m;
+      }
+    }
+    const TextureData *tex =
+        best < (int)mesh.matTex.size() ? mesh.matTex[best].get() : nil;
+    ChartUv(*plan, tex, 0.5f, 0.5f, &boxU, &boxV);
   }
 
-  float invCell = 1.0f / bb.cell;
+  float invCell = 1.0f / cell;
   uint32 corner[8];
   for (int c = 0; c < 8; c++) {
     CVector world((c & 1) ? boxMax.x : boxMin.x, (c & 2) ? boxMax.y : boxMin.y,
                   (c & 4) ? boxMax.z : boxMin.z);
-    CVector local = world - bb.origin;
+    CVector local = world - origin;
     int32 cx = (int32)floorf((local.x + 512.0f) * invCell);
     int32 cy = (int32)floorf((local.y + 512.0f) * invCell);
-    int32 cz = (int32)floorf((local.z + 256.0f) * invCell);
+    int32 cz = (int32)floorf(local.z * invCell);
     if (cx < 0)
       cx = 0;
     if (cy < 0)
@@ -1294,29 +2182,29 @@ static void MergeBoxInstance(BatchBuild &bb, const Instance &inst,
       cy = 1023;
     if (cz > 1023)
       cz = 1023;
-    uint64 key = ClusterKey(cx, cy, cz, 0.0f, 0.0f, matId);
+    uint64 key = ClusterKey(cx, cy, cz, 0xFFFF);
     uint32 id;
-    std::unordered_map<uint64, uint32>::iterator found = bb.lookup.find(key);
-    if (found == bb.lookup.end()) {
-      id = (uint32)bb.clusters.size();
+    std::unordered_map<uint64, uint32>::iterator found = part.lookup.find(key);
+    if (found == part.lookup.end()) {
+      id = (uint32)part.clusters.size();
       if (id >= 0xFFFF)
         return;
       Cluster cluster;
       memset(&cluster, 0, sizeof(cluster));
-      bb.clusters.push_back(cluster);
-      bb.lookup.insert(std::make_pair(key, id));
+      cluster.u = boxU;
+      cluster.v = boxV;
+      part.clusters.push_back(cluster);
+      part.lookup.insert(std::make_pair(key, id));
     } else
       id = found->second;
     corner[c] = id;
 
-    Cluster &cluster = bb.clusters[id];
+    Cluster &cluster = part.clusters[id];
     cluster.count++;
     cluster.posSum += world;
     // Box faces are lit by their own normal; the corner gets the box's.
-    CVector n(world.x - (boxMin.x + boxMax.x) * 0.5f,
-              world.y - (boxMin.y + boxMax.y) * 0.5f,
-              world.z - (boxMin.z + boxMax.z) * 0.5f);
-    cluster.nrmSum += n;
+    cluster.nrmSum += CVector(world.x - centre.x, world.y - centre.y,
+                              world.z - centre.z);
     cluster.r += r;
     cluster.g += g;
     cluster.b += b;
@@ -1331,331 +2219,767 @@ static void MergeBoxInstance(BatchBuild &bb, const Instance &inst,
     uint32 a = corner[faces[f][0]], b2 = corner[faces[f][1]];
     uint32 c = corner[faces[f][2]], d = corner[faces[f][3]];
     if (a != b2 && b2 != c && a != c) {
-      OutTri tri;
+      MeshTri tri;
       tri.v[0] = (uint16)a;
       tri.v[1] = (uint16)b2;
       tri.v[2] = (uint16)c;
-      tri.mat = (uint16)matId;
-      bb.triangles.push_back(tri);
+      tri.mat = 0;
+      part.triangles.push_back(tri);
     }
     if (a != c && c != d && a != d) {
-      OutTri tri;
+      MeshTri tri;
       tri.v[0] = (uint16)a;
       tri.v[1] = (uint16)c;
       tri.v[2] = (uint16)d;
-      tri.mat = (uint16)matId;
-      bb.triangles.push_back(tri);
+      tri.mat = 0;
+      part.triangles.push_back(tri);
     }
   }
 }
 
-// Appends one instance's stand-in to the batch, in block-local cluster space.
-static void MergeInstance(BatchBuild &bb, const Instance &inst,
-                          CLodProxy *proxy) {
-  // A model the size of a district is not a building: one box for it would be
-  // a wall of colour across the map. Those keep their own shape at every level.
-  CVector size = proxy->bmax - proxy->bmin;
-  bool fits = size.x < 200.0f && size.y < 200.0f && size.z < 200.0f;
-  if (BoxLevel(bb.level) && fits) {
-    MergeBoxInstance(bb, inst, proxy);
+static void EmitPart(OutPart &out, const PartBuild &part) {
+  if (part.clusters.empty() || part.triangles.empty())
     return;
-  }
-  RpGeometry *geo = proxy->geometry;
-  int nv = RpGeometryGetNumVertices(geo);
-  int nt = RpGeometryGetNumTriangles(geo);
-  if (nv <= 0 || nt <= 0)
-    return;
-
-  uint32 flags = RpGeometryGetFlags(geo);
-  RpMorphTarget *morph = RpGeometryGetMorphTarget(geo, 0);
-  RwV3d *verts = morph ? RpMorphTargetGetVertices(morph) : nil;
-  RwV3d *normals =
-      (flags & rpGEOMETRYNORMALS) ? RpMorphTargetGetVertexNormals(morph) : nil;
-  RwRGBA *colours =
-      (flags & rpGEOMETRYPRELIT) ? RpGeometryGetPreLightColors(geo) : nil;
-  RwTexCoords *uv0 = (flags & rpGEOMETRYTEXTURED)
-                         ? RpGeometryGetVertexTexCoords(
-                               geo, rwTEXTURECOORDINATEINDEX0)
-                         : nil;
-  RpTriangle *tris = RpGeometryGetTriangles(geo);
-  if (verts == nil || tris == nil)
-    return;
-
-  // What each of this model's materials adds on top of the vertex colour. The
-  // textured level keeps its textures, so only the material tint is baked; the
-  // untextured levels bake the average colour of the texture as well, which is
-  // what stands in for it there.
-  int numMats = geo->matList.numMaterials;
-  std::vector<CVector> factor(numMats > 0 ? numMats : 1);
-  std::vector<uint32> matId(numMats > 0 ? numMats : 1);
-  for (int m = 0; m < numMats; m++) {
-    RpMaterial *mat = RpGeometryGetMaterial(geo, m);
-    RwTexture *tex = mat ? RpMaterialGetTexture(mat) : nil;
-    matId[m] = BatchMaterial(bb, bb.textured ? MaterialForTexture(tex)
-                                             : WhiteMaterial());
-    CVector f(1.0f, 1.0f, 1.0f);
-    if (mat != nil) {
-      f.x *= mat->color.red / 255.0f;
-      f.y *= mat->color.green / 255.0f;
-      f.z *= mat->color.blue / 255.0f;
-    }
-    if (!bb.textured) {
-      CVector avg = tex ? TextureAverage(tex) : CVector(1.0f, 1.0f, 1.0f);
-      f.x *= avg.x;
-      f.y *= avg.y;
-      f.z *= avg.z;
-    }
-    factor[m] = f;
-  }
-
-  float invCell = 1.0f / bb.cell;
-  for (int t = 0; t < nt; t++) {
-    int mat = (int)tris[t].matId < numMats ? (int)tris[t].matId : 0;
-    CVector f = factor[mat];
-    uint32 ids[3];
-    bool valid = true;
-    for (int c = 0; c < 3; c++) {
-      uint16 vi = tris[t].v[c];
-      if (vi >= nv) {
-        valid = false;
-        break;
-      }
-      const RwV3d &p = verts[vi];
-      CVector world(inst.pos.x + inst.right.x * p.x + inst.forward.x * p.y +
-                        inst.up.x * p.z,
-                    inst.pos.y + inst.right.y * p.x + inst.forward.y * p.y +
-                        inst.up.y * p.z,
-                    inst.pos.z + inst.right.z * p.x + inst.forward.z * p.y +
-                        inst.up.z * p.z);
-      CVector local = world - bb.origin;
-
-      int32 cx = (int32)floorf((local.x + 512.0f) * invCell);
-      int32 cy = (int32)floorf((local.y + 512.0f) * invCell);
-      int32 cz = (int32)floorf((local.z + 256.0f) * invCell);
-      if (cx < 0)
-        cx = 0;
-      if (cy < 0)
-        cy = 0;
-      if (cz < 0)
-        cz = 0;
-      if (cx > 1023)
-        cx = 1023;
-      if (cy > 1023)
-        cy = 1023;
-      if (cz > 1023)
-        cz = 1023;
-
-      float u = bb.textured && uv0 ? uv0[vi].u : 0.0f;
-      float v = bb.textured && uv0 ? uv0[vi].v : 0.0f;
-      uint64 key = ClusterKey(cx, cy, cz, u, v, matId[mat]);
-      uint32 id;
-      std::unordered_map<uint64, uint32>::iterator found = bb.lookup.find(key);
-      if (found == bb.lookup.end()) {
-        id = (uint32)bb.clusters.size();
-        if (id >= 0xFFFF) {
-          valid = false;
-          break;
-        }
-        Cluster cluster;
-        memset(&cluster, 0, sizeof(cluster));
-        cluster.u = u;
-        cluster.v = v;
-        bb.clusters.push_back(cluster);
-        bb.lookup.insert(std::make_pair(key, id));
-      } else
-        id = found->second;
-      ids[c] = id;
-
-      Cluster &cluster = bb.clusters[id];
-      cluster.count++;
-      cluster.posSum += world;
-      if (normals) {
-        CVector n(normals[vi].x, normals[vi].y, normals[vi].z);
-        cluster.nrmSum +=
-            CVector(inst.right.x * n.x + inst.forward.x * n.y + inst.up.x * n.z,
-                    inst.right.y * n.x + inst.forward.y * n.y + inst.up.y * n.z,
-                    inst.right.z * n.x + inst.forward.z * n.y +
-                        inst.up.z * n.z);
-      }
-      float cr = colours ? (float)colours[vi].red : 255.0f;
-      float cg = colours ? (float)colours[vi].green : 255.0f;
-      float cb = colours ? (float)colours[vi].blue : 255.0f;
-      float ca = colours ? (float)colours[vi].alpha : 255.0f;
-      cluster.r += ClampByte(cr * f.x);
-      cluster.g += ClampByte(cg * f.y);
-      cluster.b += ClampByte(cb * f.z);
-      cluster.a += ClampByte(ca);
-    }
-
-    if (!valid)
-      continue;
-    if (ids[0] == ids[1] || ids[1] == ids[2] || ids[0] == ids[2])
-      continue;
-
-    OutTri tri;
-    tri.v[0] = (uint16)ids[0];
-    tri.v[1] = (uint16)ids[1];
-    tri.v[2] = (uint16)ids[2];
-    tri.mat = (uint16)matId[mat];
-    bb.triangles.push_back(tri);
-  }
-}
-
-static void DestroyBatch(Batch &batch) {
-  if (batch.atomic != nil) {
-    RwFrame *frame = RpAtomicGetFrame(batch.atomic);
-    RpAtomicDestroy(batch.atomic);
-    if (frame)
-      RwFrameDestroy(frame);
-    batch.atomic = nil;
-  }
-  batch.geometry = nil; // owned by the atomic
-  batch.tris = 0;
-  batch.draws = 0;
-  batch.centre = CVector(0.0f, 0.0f, 0.0f);
-  batch.radius = 0.0f;
-  batch.pending.clear();
-}
-
-// Turns the merged clusters into one atomic in world space. Textured levels
-// keep a material per texture (deduplicated, shared for the session); the rest
-// are a single white material and carry their colour in the vertices.
-static bool FinishBatch(Batch &batch, BatchBuild &bb) {
-  if (bb.clusters.empty() || bb.triangles.empty()) {
-    batch.state = BATCH_GAVEUP;
-    return false;
-  }
-
-  // One draw call per material, in material order, so a batch changes state
-  // once per texture and never in the middle of a building.
-  std::sort(bb.triangles.begin(), bb.triangles.end(),
-            [](const OutTri &a, const OutTri &b) { return a.mat < b.mat; });
-
-  std::vector<RpMaterial *> used;
-  std::vector<int> remap(bb.materials.size(), -1);
-  for (size_t t = 0; t < bb.triangles.size(); t++) {
-    uint16 m = bb.triangles[t].mat;
-    if (m >= remap.size())
-      return false;
-    if (remap[m] < 0) {
-      remap[m] = (int)used.size();
-      used.push_back(bb.materials[m]);
-    }
-  }
-
-  uint32 flags = rpGEOMETRYNORMALS | rpGEOMETRYPRELIT;
-  if (bb.textured)
-    flags |= rpGEOMETRYTEXTURED | (1 << 16);
-
-  RpGeometry *geo =
-      RpGeometryCreate((int32)bb.clusters.size(), (int32)bb.triangles.size(),
-                       flags);
-  if (geo == nil)
-    return false;
-
-  RpGeometryLock(geo, rpGEOMETRYLOCKVERTICES | rpGEOMETRYLOCKNORMALS |
-                          rpGEOMETRYLOCKPRELIGHT | rpGEOMETRYLOCKPOLYGONS |
-                          rpGEOMETRYLOCKTEXCOORDS);
-
-  RpMorphTarget *morph = RpGeometryGetMorphTarget(geo, 0);
-  RwV3d *outVerts = RpMorphTargetGetVertices(morph);
-  RwV3d *outNormals = RpMorphTargetGetVertexNormals(morph);
-  RwRGBA *outColours = RpGeometryGetPreLightColors(geo);
-  RwTexCoords *outUv0 =
-      bb.textured
-          ? RpGeometryGetVertexTexCoords(geo, rwTEXTURECOORDINATEINDEX0)
-          : nil;
-
-  CVector centre(0.0f, 0.0f, 0.0f);
-  for (size_t v = 0; v < bb.clusters.size(); v++) {
-    const Cluster &cluster = bb.clusters[v];
+  out.pos.resize(part.clusters.size());
+  out.nrm.resize(part.clusters.size());
+  out.col.resize(part.clusters.size() * 4);
+  out.uv.resize(part.clusters.size() * 2);
+  out.bmin = CVector(1e30f, 1e30f, 1e30f);
+  out.bmax = CVector(-1e30f, -1e30f, -1e30f);
+  for (size_t v = 0; v < part.clusters.size(); v++) {
+    const Cluster &cluster = part.clusters[v];
     float inv = cluster.count > 0 ? 1.0f / (float)cluster.count : 0.0f;
     CVector p = cluster.posSum * inv;
-    outVerts[v].x = p.x;
-    outVerts[v].y = p.y;
-    outVerts[v].z = p.z;
-    centre += p;
-
+    out.pos[v] = p;
+    if (p.x < out.bmin.x)
+      out.bmin.x = p.x;
+    if (p.y < out.bmin.y)
+      out.bmin.y = p.y;
+    if (p.z < out.bmin.z)
+      out.bmin.z = p.z;
+    if (p.x > out.bmax.x)
+      out.bmax.x = p.x;
+    if (p.y > out.bmax.y)
+      out.bmax.y = p.y;
+    if (p.z > out.bmax.z)
+      out.bmax.z = p.z;
+    // Normals are kept for the data, not for the shading: the tile is drawn
+    // with the building path, which lights by the ambient alone.
+    out.nrm[v] = CVector(0.0f, 0.0f, 0.0f);
     CVector n = cluster.nrmSum * inv;
     float len = n.Magnitude();
     if (len > 1e-4f)
-      n *= 1.0f / len;
-    else
-      n = CVector(0.0f, 0.0f, 1.0f);
-    outNormals[v].x = n.x;
-    outNormals[v].y = n.y;
-    outNormals[v].z = n.z;
+      out.nrm[v] = n * (1.0f / len);
+    out.col[v * 4 + 0] = (uint8)(cluster.r / cluster.count);
+    out.col[v * 4 + 1] = (uint8)(cluster.g / cluster.count);
+    out.col[v * 4 + 2] = (uint8)(cluster.b / cluster.count);
+    out.col[v * 4 + 3] = (uint8)(cluster.a / cluster.count);
+    out.uv[v * 2 + 0] = cluster.u;
+    out.uv[v * 2 + 1] = cluster.v;
+  }
+  out.tri = part.triangles;
+}
 
-    outColours[v].red = (uint8)(cluster.r / cluster.count);
-    outColours[v].green = (uint8)(cluster.g / cluster.count);
-    outColours[v].blue = (uint8)(cluster.b / cluster.count);
-    outColours[v].alpha = (uint8)(cluster.a / cluster.count);
-    if (outColours[v].red == 0 && outColours[v].green == 0 &&
-        outColours[v].blue == 0) {
-      // A pitch black vertex is never right; the darkest a surface can be is
-      // dark. This is the last line of defence against a black stand-in.
-      outColours[v].red = 32;
-      outColours[v].green = 32;
-      outColours[v].blue = 32;
+// A tile as one merged mesh has no natural upper bound: 250 m of a dense mod at
+// a 1.5 m cell is half a million clusters, and uploading that is a frame of its
+// own. A tile is therefore merged coarser until it fits; a cell twice as big is
+// still a pixel at the distance the level is drawn at.
+#define MAX_TILE_VERTICES 32768
+
+static uint32 TileVertices(const PartBuild parts[][2]) {
+  uint32 total = 0;
+  for (int cls = 0; cls < ALPHA_CLASSES; cls++)
+    for (int lit = 0; lit < 2; lit++)
+      total += (uint32)parts[cls][lit].clusters.size();
+  return total;
+}
+
+static void MergeTile(TileResult &res, const std::vector<TileItem> &items,
+                      const CVector &origin, float cell, float peel,
+                      const CVector &cam, bool box, bool textured,
+                      int atlasSize) {
+  PartBuild parts[ALPHA_CLASSES][2];
+  AtlasPlan plan;
+  if (textured) {
+    PlanAtlas(plan, items, atlasSize);
+    textured = plan.chart > 0;
+  }
+
+  for (int attempt = 0; attempt < 4; attempt++) {
+    for (int cls = 0; cls < ALPHA_CLASSES; cls++)
+      for (int lit = 0; lit < 2; lit++) {
+        parts[cls][lit].lookup.clear();
+        parts[cls][lit].clusters.clear();
+        parts[cls][lit].triangles.clear();
+      }
+    for (size_t i = 0; i < items.size(); i++) {
+      const TileItem &item = items[i];
+      if (item.mesh == nil || item.mesh->tri.empty())
+        continue;
+      if (box)
+        MergeBox(parts, textured ? &plan : nil, item, *item.mesh, origin, cell,
+                 peel, cam);
+      else
+        MergeSurfaces(parts, textured ? &plan : nil, item, *item.mesh, origin,
+                      cell, peel, cam, textured);
+    }
+    if (TileVertices(parts) <= MAX_TILE_VERTICES || attempt == 3)
+      break;
+    cell *= 2.0f;
+  }
+
+  res.triangles = 0;
+  for (int cls = 0; cls < ALPHA_CLASSES; cls++)
+    for (int lit = 0; lit < 2; lit++) {
+      EmitPart(res.part[cls][lit], parts[cls][lit]);
+      res.triangles += (uint32)res.part[cls][lit].tri.size();
+      parts[cls][lit].lookup.clear();
+      parts[cls][lit].clusters.clear();
+      parts[cls][lit].triangles.clear();
     }
 
-    if (outUv0) {
-      outUv0[v].u = cluster.u;
-      outUv0[v].v = cluster.v;
+  if (textured)
+    res.atlas = BuildAtlasImage(plan);
+}
+
+/*
+ * Upload: the only place a finished tile becomes RenderWare data, bounded per
+ * frame.
+ */
+
+static size_t AtlasQuota(void) {
+  size_t mb = (size_t)(AtlasMB > 0 ? AtlasMB : 0);
+  // The atlases live inside the same budget as every pool and store, so they
+  // can never take more than a share of it whatever the setting says.
+  size_t cap = PoolBudgetTotal() / 16;
+  if (mb * 1024 * 1024 > cap)
+    mb = cap / (1024 * 1024);
+  return mb * 1024 * 1024;
+}
+
+// What one atlas costs, levels and all: an RGBA level chain is a third more
+// than its base level.
+static size_t AtlasEstimate(int size) {
+  return (size_t)size * size * 4 * 4 / 3;
+}
+
+static void DestroyPart(Batch::Part &part);
+static void DestroyBatch(Batch &batch);
+
+// Drops the atlas of the farthest tile that nobody is drawing, so a tile that
+// comes into view can have one. Dropping the whole batch rather than only its
+// texture is what keeps the vertex colours honest: a tile built without an atlas
+// carries its albedo in the vertex colour, one built with it does not. The tile
+// is rebuilt (flat, and off the main thread) the next time it is wanted.
+static bool FreeFarthestAtlas(const CVector &cam) {
+  float best = -1.0f;
+  Batch *pick = nil;
+  uint32 frame = CTimer::GetRenderFrameCounter();
+  float floorDist = SwitchDistance() * 1.5f;
+  for (int level = 0; level < LEVELS; level++) {
+    if ((int)s_batches[level].size() != NUM_BLOCK_SLOTS)
+      continue;
+    for (int i = 0; i < NUM_BLOCK_SLOTS; i++) {
+      Batch &batch = s_batches[level][i];
+      if (batch.atlasBytes == 0 || batch.drawnFrame == frame)
+        continue;
+      float dx = batch.centre.x - cam.x;
+      float dy = batch.centre.y - cam.y;
+      float d = sqrtf(dx * dx + dy * dy);
+      if (d < floorDist)
+        continue;
+      if (d > best) {
+        best = d;
+        pick = &batch;
+      }
     }
   }
-  centre *= 1.0f / (float)bb.clusters.size();
+  if (pick == nil)
+    return false;
+  DestroyBatch(*pick);
+  pick->state = BATCH_EMPTY;
+  return true;
+}
 
-  RpTriangle *outTris = RpGeometryGetTriangles(geo);
-  for (size_t t = 0; t < bb.triangles.size(); t++) {
-    outTris[t].v[0] = bb.triangles[t].v[0];
-    outTris[t].v[1] = bb.triangles[t].v[1];
-    outTris[t].v[2] = bb.triangles[t].v[2];
-    outTris[t].matId = (uint16)remap[bb.triangles[t].mat];
+static RwTexture *UploadAtlas(const AtlasImage &img) {
+  RwRaster *ras = RwRasterCreate(img.size, img.size, 32,
+                                 rwRASTERTYPETEXTURE | rwRASTERFORMAT8888 |
+                                     rwRASTERFORMATMIPMAP);
+  if (ras == nil)
+    return nil;
+
+  int levels = ras->getNumLevels();
+  std::vector<uint8> level = img.rgba;
+  std::vector<uint8> next;
+  int size = img.size;
+  for (int i = 0; i < levels && size >= 1; i++) {
+    uint8 *dst =
+        ras->lock(i, rw::Raster::LOCKWRITE | rw::Raster::LOCKNOFETCH);
+    if (dst == nil)
+      break;
+    int stride = ras->stride;
+    for (int y = 0; y < size; y++) {
+      uint8 *row = dst + (size_t)y * stride;
+      const uint8 *in = &level[(size_t)y * size * 4];
+      for (int x = 0; x < size; x++) {
+#ifdef RW_D3D9
+        // A8R8G8B8 in memory is B, G, R, A.
+        row[x * 4 + 0] = in[x * 4 + 2];
+        row[x * 4 + 1] = in[x * 4 + 1];
+        row[x * 4 + 2] = in[x * 4 + 0];
+#else
+        row[x * 4 + 0] = in[x * 4 + 0];
+        row[x * 4 + 1] = in[x * 4 + 1];
+        row[x * 4 + 2] = in[x * 4 + 2];
+#endif
+        row[x * 4 + 3] = in[x * 4 + 3];
+      }
+    }
+    ras->unlock(i);
+
+    // Box filter down to the next level; a device that would generate its own
+    // gets the same picture, and one that would not still filters correctly.
+    int half = size > 1 ? size / 2 : 1;
+    if (i + 1 >= levels || size <= 1)
+      break;
+    next.assign((size_t)half * half * 4, 0);
+    for (int y = 0; y < half; y++)
+      for (int x = 0; x < half; x++)
+        for (int c = 0; c < 4; c++) {
+          int sum = 0;
+          for (int dy = 0; dy < 2; dy++)
+            for (int dx = 0; dx < 2; dx++) {
+              int sx = x * 2 + dx;
+              int sy = y * 2 + dy;
+              if (sx >= size)
+                sx = size - 1;
+              if (sy >= size)
+                sy = size - 1;
+              sum += level[((size_t)sy * size + sx) * 4 + c];
+            }
+          next[((size_t)y * half + x) * 4 + c] = (uint8)(sum / 4);
+        }
+    level.swap(next);
+    size = half;
   }
 
-  for (size_t m = 0; m < used.size(); m++)
-    geo->matList.appendMaterial(used[m]);
+  RwTexture *tex = RwTextureCreate(ras);
+  RwTextureSetFilterMode(tex, rwFILTERLINEAR);
+  return tex;
+}
 
+static void DestroyPart(Batch::Part &part) {
+  if (part.atomic != nil) {
+    RwFrame *frame = RpAtomicGetFrame(part.atomic);
+    RpAtomicDestroy(part.atomic);
+    if (frame)
+      RwFrameDestroy(frame);
+    part.atomic = nil;
+  }
+  part.geometry = nil; // owned by the atomic
+  part.tris = 0;
+}
+
+static void DestroyBatch(Batch &batch) {
+  for (int cls = 0; cls < ALPHA_CLASSES; cls++)
+    for (int lit = 0; lit < 2; lit++)
+      if (batch.part[cls][lit].atomic != nil)
+        DestroyPart(batch.part[cls][lit]);
+  // The atlas of this tile was owned by its materials, so it is gone with the
+  // last of them; the budget gets its room back here.
+  s_geomBytes -= batch.geomBytes;
+  batch.geomBytes = 0;
+  s_atlasBytes -= batch.atlasBytes;
+  if (batch.atlasBytes > 0 && s_atlasTiles > 0)
+    s_atlasTiles--;
+  batch.atlasBytes = 0;
+  batch.tris = 0;
+  batch.draws = 0;
+  batch.missing = 0;
+  batch.warned = 0;
+  batch.centre = CVector(0.0f, 0.0f, 0.0f);
+  batch.radius = 0.0f;
+  batch.bmin = CVector(0.0f, 0.0f, 0.0f);
+  batch.bmax = CVector(0.0f, 0.0f, 0.0f);
+  batch.pending.clear();
+  batch.items.clear();
+  batch.cursor = 0;
+  batch.waitSince = 0.0f;
+  batch.job = 0;
+  batch.state = BATCH_EMPTY;
+}
+
+// Starts a build of one tile: the item list and its cursor are what carry a
+// build across frames, so they are cleared here and nowhere else.
+static void DestroyCover(int slot) {
+  Cover &cover = s_cover[slot];
+  if (cover.atomic != nil) {
+    RwFrame *frame = RpAtomicGetFrame(cover.atomic);
+    RpAtomicDestroy(cover.atomic);
+    if (frame)
+      RwFrameDestroy(frame);
+    cover.atomic = nil;
+  }
+  cover.geometry = nil; // owned by the atomic
+  cover.tris = 0;
+  cover.state = COVER_NONE;
+}
+
+// The colour of a stage-0 box. Nothing about the model has been read - no
+// texture, often no geometry - so this is a hint that the tile is there, not a
+// stand-in for how it looks: a muted building tone, varied by model so a block
+// of them is not one flat sheet.
+static CVector CoverColour(int32 model) {
+  uint32 h = (uint32)model * 2654435761u;
+  float t = (float)((h >> 8) & 0xFF) / 255.0f;
+  return CVector(0.52f + 0.20f * t, 0.48f + 0.16f * t, 0.44f + 0.10f * t);
+}
+
+// Stage 0 for one tile: a box per placed instance, straight from the placement.
+// The box comes from the collision model's bounds when those are already in
+// memory (never loaded here), otherwise from the model's bounding sphere if the
+// model happens to be loaded, otherwise from a fixed default. Eight vertices a
+// box, one material, no texture, one draw for the whole tile.
+static bool BuildCover(int slot) {
+  Cover &cover = s_cover[slot];
+  if (cover.state == COVER_BUILT || cover.state == COVER_GAVEUP)
+    return true;
+  const std::vector<int32> &insts = s_tileInstances[slot];
+  if (insts.empty()) {
+    cover.state = COVER_GAVEUP;
+    return true;
+  }
+
+  int maxVerts = (int)insts.size() * 8;
+  if (maxVerts > 0xFFFF) {
+    // A tile with more placements than 8K boxes is not a tile; stop there.
+    cover.state = COVER_GAVEUP;
+    return true;
+  }
+
+  RpGeometry *geo = RpGeometryCreate(maxVerts, (int32)insts.size() * 12,
+                                     rpGEOMETRYNORMALS | rpGEOMETRYPRELIT |
+                                         rpGEOMETRYLIGHT);
+  if (geo == nil) {
+    cover.state = COVER_GAVEUP;
+    return true;
+  }
+  RpGeometryLock(geo, rpGEOMETRYLOCKVERTICES | rpGEOMETRYLOCKNORMALS |
+                          rpGEOMETRYLOCKPRELIGHT | rpGEOMETRYLOCKPOLYGONS);
+  RpMorphTarget *morph = RpGeometryGetMorphTarget(geo, 0);
+  RwV3d *verts = RpMorphTargetGetVertices(morph);
+  RwV3d *normals = RpMorphTargetGetVertexNormals(morph);
+  RwRGBA *colours = RpGeometryGetPreLightColors(geo);
+  RpTriangle *tris = RpGeometryGetTriangles(geo);
+  if (verts == nil || normals == nil || colours == nil || tris == nil) {
+    RpGeometryUnlock(geo);
+    RpGeometryDestroy(geo);
+    cover.state = COVER_GAVEUP;
+    return true;
+  }
+
+  int nv = 0, nt = 0;
+  CVector bmin(1e30f, 1e30f, 1e30f), bmax(-1e30f, -1e30f, -1e30f);
+  for (size_t k = 0; k < insts.size(); k++) {
+    const Instance &inst = s_instances[insts[k]];
+    CSimpleModelInfo *mi =
+        (CSimpleModelInfo *)CModelInfo::GetModelInfo(inst.model);
+    if (mi == nil)
+      continue;
+
+    // Half the extents of the box in model space, and where its centre is.
+    CVector half(4.0f, 4.0f, 8.0f), centre(0.0f, 0.0f, 8.0f);
+    CColModel *col = mi->GetColModel(); // nil when the collision is not resident
+    if (col != nil) {
+      CVector lo = col->boundingBox.min;
+      CVector hi = col->boundingBox.max;
+      centre = (lo + hi) * 0.5f;
+      half = (hi - lo) * 0.5f;
+    } else if (mi->m_atomics[0] != nil) {
+      RwSphere *sphere = RpAtomicGetBoundingSphere(mi->m_atomics[0]);
+      if (sphere != nil) {
+        half = CVector(sphere->radius, sphere->radius, sphere->radius);
+        centre = CVector(sphere->center.x, sphere->center.y,
+                         sphere->center.z);
+      }
+    }
+    if (half.x < 0.5f)
+      half.x = 0.5f;
+    if (half.y < 0.5f)
+      half.y = 0.5f;
+    if (half.z < 0.5f)
+      half.z = 0.5f;
+
+    CVector world[8];
+    for (int c = 0; c < 8; c++) {
+      CVector p(centre.x + ((c & 1) ? half.x : -half.x) * 0.96f,
+                centre.y + ((c & 2) ? half.y : -half.y) * 0.96f,
+                centre.z + ((c & 4) ? half.z : -half.z) * 0.96f);
+      world[c] = CVector(
+          inst.pos.x + inst.right.x * p.x + inst.forward.x * p.y +
+              inst.up.x * p.z,
+          inst.pos.y + inst.right.y * p.x + inst.forward.y * p.y +
+              inst.up.y * p.z,
+          inst.pos.z + inst.right.z * p.x + inst.forward.z * p.y +
+              inst.up.z * p.z);
+      if (world[c].x < bmin.x)
+        bmin.x = world[c].x;
+      if (world[c].y < bmin.y)
+        bmin.y = world[c].y;
+      if (world[c].z < bmin.z)
+        bmin.z = world[c].z;
+      if (world[c].x > bmax.x)
+        bmax.x = world[c].x;
+      if (world[c].y > bmax.y)
+        bmax.y = world[c].y;
+      if (world[c].z > bmax.z)
+        bmax.z = world[c].z;
+    }
+
+    CVector tone = CoverColour(inst.model);
+    uint8 r = ClampByte(tone.x * 255.0f);
+    uint8 g = ClampByte(tone.y * 255.0f);
+    uint8 b = ClampByte(tone.z * 255.0f);
+    for (int c = 0; c < 8; c++) {
+      verts[nv].x = world[c].x;
+      verts[nv].y = world[c].y;
+      verts[nv].z = world[c].z;
+      // The tile draw lights by the ambient alone, so a corner normal is only
+      // there to keep the vertex format uniform.
+      normals[nv].x = 0.0f;
+      normals[nv].y = 0.0f;
+      normals[nv].z = 1.0f;
+      colours[nv].red = r;
+      colours[nv].green = g;
+      colours[nv].blue = b;
+      colours[nv].alpha = 255;
+      nv++;
+    }
+    static const int faces[6][4] = {{0, 1, 3, 2}, {4, 6, 7, 5}, {0, 4, 5, 1},
+                                    {2, 3, 7, 6}, {0, 2, 6, 4}, {1, 5, 7, 3}};
+    int base = nv - 8;
+    for (int f = 0; f < 6 && nt + 2 <= (int)insts.size() * 12; f++) {
+      uint16 a = (uint16)(base + faces[f][0]), b2 = (uint16)(base + faces[f][1]);
+      uint16 c = (uint16)(base + faces[f][2]), d = (uint16)(base + faces[f][3]);
+      tris[nt].v[0] = a;
+      tris[nt].v[1] = b2;
+      tris[nt].v[2] = c;
+      tris[nt].matId = 0;
+      nt++;
+      tris[nt].v[0] = a;
+      tris[nt].v[1] = c;
+      tris[nt].v[2] = d;
+      tris[nt].matId = 0;
+      nt++;
+    }
+  }
+
+  if (nv == 0 || nt == 0) {
+    RpGeometryUnlock(geo);
+    RpGeometryDestroy(geo);
+    cover.state = COVER_GAVEUP;
+    return true;
+  }
+
+  // Unused capacity is left as holes; the geometry's counts are what is drawn.
+  geo->numVertices = nv;
+  geo->numTriangles = nt;
+  RpMaterial *mat = RpMaterialCreate();
+  geo->matList.appendMaterial(mat);
+  RpMaterialDestroy(mat);
   geo->calculateBoundingSphere();
   RpGeometryUnlock(geo);
 
   RpAtomic *atomic = RpAtomicCreate();
   if (atomic == nil) {
     RpGeometryDestroy(geo);
-    return false;
+    cover.state = COVER_GAVEUP;
+    return true;
   }
   RpAtomicSetGeometry(atomic, geo, 0);
-
-  // The geometry is already in world space, so the frame has to be a real
-  // identity matrix with its local-to-world cache brought up to date: a fresh
-  // frame's LTM is not valid until the frame is updated, and the pipeline reads
-  // it for every draw.
   RwFrame *frame = RwFrameCreate();
-  RwMatrix *matrix = RwFrameGetMatrix(frame);
-  RwMatrixSetIdentity(matrix);
+  RwMatrixSetIdentity(RwFrameGetMatrix(frame));
   RwFrameUpdateObjects(frame);
   RpAtomicSetFrame(atomic, frame);
 #ifdef EXTENDED_PIPELINES
   CustomPipes::AttachWorldPipe(atomic);
+  atomic->getPipeline()->instance(atomic);
 #endif
-
-  DestroyBatch(batch);
-  batch.atomic = atomic;
-  batch.geometry = geo;
-  batch.tris = (uint32)bb.triangles.size();
-  batch.draws = (uint32)used.size();
-  batch.centre = centre;
-  batch.radius = RpAtomicGetBoundingSphere(atomic)->radius;
-  batch.state = BATCH_BUILT;
-  batch.pending.clear();
-  batch.retries = 0;
-
-  s_builtBlocks[bb.level]++;
-  s_builtTris[bb.level] += (int)batch.tris;
-  s_builtDraws[bb.level] += (int)batch.draws;
+  DestroyCover(slot);
+  cover.atomic = atomic;
+  cover.geometry = geo;
+  cover.tris = (uint32)nt;
+  cover.centre = (bmin + bmax) * 0.5f;
+  float radius = (bmax - bmin).Magnitude() * 0.5f;
+  cover.radius = radius > 1.0f ? radius : 1.0f;
+  cover.state = COVER_BUILT;
   return true;
 }
+
+static void BeginTile(Batch &batch) {
+  batch.items.clear();
+  batch.cursor = 0;
+  batch.waitSince = 0.0f;
+  batch.missing = 0;
+  batch.warned = 0;
+  batch.rebuildAt = 0;
+  batch.nextAttempt = 0.0f;
+  batch.state = BATCH_WANTED;
+}
+
+// The chain's geometry is bounded, not just its pixels: a tile keeps its vertex
+// and index buffers after it is built, and a session that roams builds every
+// tile it has ever seen. Past the cap the least recently drawn tile gives its
+// buffers back; it is rebuilt (off the main thread, from the cache) when the
+// camera looks at it again.
+static bool EvictGeometry(void) {
+  if (s_geomBytes <= (size_t)GeomMB * 1024 * 1024)
+    return false;
+  Batch *pick = nil;
+  uint32 oldest = 0xFFFFFFFFu;
+  for (int level = 0; level < LEVELS; level++) {
+    if ((int)s_batches[level].size() != NUM_BLOCK_SLOTS)
+      continue;
+    for (int i = 0; i < NUM_BLOCK_SLOTS; i++) {
+      Batch &batch = s_batches[level][i];
+      if (batch.geomBytes == 0 || batch.job != 0)
+        continue;
+      if (batch.drawnFrame < oldest) {
+        oldest = batch.drawnFrame;
+        pick = &batch;
+      }
+    }
+  }
+  if (pick == nil)
+    return false;
+  DestroyBatch(*pick);
+  pick->state = BATCH_EMPTY;
+  return true;
+}
+
+static bool BatchDrawable(const Batch &batch) {
+  for (int cls = 0; cls < ALPHA_CLASSES; cls++)
+    for (int lit = 0; lit < 2; lit++)
+      if (batch.part[cls][lit].atomic != nil)
+        return true;
+  return false;
+}
+
+// Turns one worker result into atomics. The old parts stay drawn until the new
+// ones exist, so a rebuild never leaves a hole in the map.
+static bool FinishTile(Batch &batch, TileResult *res) {
+  RwTexture *atlas = nil;
+  size_t atlasBytes = 0;
+  float atlasStart = NowMs();
+  if (res->atlas != nil) {
+    atlasBytes = AtlasEstimate(res->atlas->size);
+    if (s_atlasBytes + atlasBytes > AtlasQuota()) {
+      // The budget is checked again when the tile is dispatched, so this only
+      // catches tiles that were already on their way when it filled up. The
+      // texture is uploaded anyway (without it the vertex colours would have no
+      // albedo at all) and the overspend is reported, never silent.
+      debug("lod: atlases over budget: %.0f of %.0f MB\n",
+            (double)(s_atlasBytes + atlasBytes) / (1024.0 * 1024.0),
+            (double)AtlasQuota() / (1024.0 * 1024.0));
+    }
+    atlas = UploadAtlas(*res->atlas);
+    float uploadMs = NowMs() - atlasStart;
+    if (uploadMs > 8.0f)
+      debug("lod: tile %d,%d L%d: atlas %dx%d upload took %.1f ms\n", res->bx,
+            res->by, res->level + 1, res->atlas->size, res->atlas->size,
+            uploadMs);
+    if (atlas == nil) {
+      debug("lod: tile %d,%d L%d: the atlas could not be uploaded, the tile "
+            "keeps a flat colour\n",
+            res->bx, res->by, res->level + 1);
+      atlasBytes = 0;
+    }
+  }
+
+  Batch::Part fresh[ALPHA_CLASSES][2];
+  memset(fresh, 0, sizeof(fresh));
+  int made = 0;
+  uint32 tris = 0;
+  uint32 verts = 0;
+  size_t geometryBytes = 0;
+  float geometryStart = NowMs();
+  CVector bmin(1e30f, 1e30f, 1e30f), bmax(-1e30f, -1e30f, -1e30f);
+  CVector origin((float)res->bx * BLOCK_SIZE, (float)res->by * BLOCK_SIZE, 0.0f);
+
+  for (int cls = 0; cls < ALPHA_CLASSES; cls++)
+    for (int lit = 0; lit < 2; lit++) {
+      OutPart &part = res->part[cls][lit];
+      if (part.tri.empty() || part.pos.empty())
+        continue;
+
+      uint32 flags = rpGEOMETRYNORMALS | rpGEOMETRYPRELIT;
+      if (atlas != nil)
+        flags |= rpGEOMETRYTEXTURED;
+      if (lit)
+        flags |= rpGEOMETRYLIGHT;
+
+      RpGeometry *geo =
+          RpGeometryCreate((int32)part.pos.size(), (int32)part.tri.size(), flags);
+      if (geo == nil)
+        continue;
+      RpGeometryLock(geo, rpGEOMETRYLOCKVERTICES | rpGEOMETRYLOCKNORMALS |
+                              rpGEOMETRYLOCKPRELIGHT | rpGEOMETRYLOCKPOLYGONS |
+                              rpGEOMETRYLOCKTEXCOORDS);
+      RpMorphTarget *morph = RpGeometryGetMorphTarget(geo, 0);
+      RwV3d *verts = RpMorphTargetGetVertices(morph);
+      RwV3d *normals = RpMorphTargetGetVertexNormals(morph);
+      RwRGBA *colours = RpGeometryGetPreLightColors(geo);
+      RwTexCoords *uv0 =
+          RpGeometryGetVertexTexCoords(geo, rwTEXTURECOORDINATEINDEX0);
+      for (size_t v = 0; v < part.pos.size(); v++) {
+        const CVector &p = part.pos[v];
+        verts[v].x = p.x;
+        verts[v].y = p.y;
+        verts[v].z = p.z;
+        normals[v].x = part.nrm[v].x;
+        normals[v].y = part.nrm[v].y;
+        normals[v].z = part.nrm[v].z;
+        colours[v].red = part.col[v * 4 + 0];
+        colours[v].green = part.col[v * 4 + 1];
+        colours[v].blue = part.col[v * 4 + 2];
+        colours[v].alpha = part.col[v * 4 + 3];
+        if (uv0 != nil && part.uv.size() == part.pos.size() * 2) {
+          uv0[v].u = part.uv[v * 2 + 0];
+          uv0[v].v = part.uv[v * 2 + 1];
+        } else if (uv0 != nil) {
+          uv0[v].u = 0.0f;
+          uv0[v].v = 0.0f;
+        }
+        if (p.x < bmin.x)
+          bmin.x = p.x;
+        if (p.y < bmin.y)
+          bmin.y = p.y;
+        if (p.z < bmin.z)
+          bmin.z = p.z;
+        if (p.x > bmax.x)
+          bmax.x = p.x;
+        if (p.y > bmax.y)
+          bmax.y = p.y;
+        if (p.z > bmax.z)
+          bmax.z = p.z;
+      }
+      RpTriangle *trisOut = RpGeometryGetTriangles(geo);
+      for (size_t t = 0; t < part.tri.size(); t++) {
+        trisOut[t].v[0] = part.tri[t].v[0];
+        trisOut[t].v[1] = part.tri[t].v[1];
+        trisOut[t].v[2] = part.tri[t].v[2];
+        trisOut[t].matId = 0;
+      }
+
+      RpMaterial *mat = RpMaterialCreate();
+      if (atlas != nil)
+        RpMaterialSetTexture(mat, atlas);
+      geo->matList.appendMaterial(mat);
+      RpMaterialDestroy(mat);
+
+      geo->calculateBoundingSphere();
+      RpGeometryUnlock(geo);
+
+      RpAtomic *atomic = RpAtomicCreate();
+      if (atomic == nil) {
+        RpGeometryDestroy(geo);
+        continue;
+      }
+      RpAtomicSetGeometry(atomic, geo, 0);
+      RwFrame *frame = RwFrameCreate();
+      RwMatrix *matrix = RwFrameGetMatrix(frame);
+      RwMatrixSetIdentity(matrix);
+      RwFrameUpdateObjects(frame);
+      RpAtomicSetFrame(atomic, frame);
+#ifdef EXTENDED_PIPELINES
+      CustomPipes::AttachWorldPipe(atomic);
+      // Build the vertex and index buffers here, in the budgeted upload, rather
+      // than on the first draw: after a teleport a dozen tiles appear in the
+      // same frame, and a dozen first draws would each instance their geometry
+      // in the middle of rendering.
+      atomic->getPipeline()->instance(atomic);
+#endif
+      fresh[cls][lit].atomic = atomic;
+      fresh[cls][lit].geometry = geo;
+      fresh[cls][lit].cls = (uint8)cls;
+      fresh[cls][lit].lit = (uint8)lit;
+      s_classBatches[cls]++;
+      geometryBytes += (size_t)part.pos.size() * 32 + (size_t)part.tri.size() * 8;
+      fresh[cls][lit].tris = (uint32)part.tri.size();
+      tris += (uint32)part.tri.size();
+      verts += (uint32)part.pos.size();
+      made++;
+    }
+
+  {
+    float geometryMs = NowMs() - geometryStart;
+    if (geometryMs > 8.0f)
+      debug("lod: tile %d,%d L%d: %d vertices in %d parts took %.1f ms\n",
+            res->bx, res->by, res->level + 1, verts, made, geometryMs);
+  }
+
+  if (atlas != nil) {
+    // Our own reference; the materials hold the rest.
+    RwTextureDestroy(atlas);
+  }
+  if (made == 0) {
+    batch.state = BATCH_GAVEUP;
+    return false;
+  }
+
+  // Swap in: the old parts die only now, and the atlas budget follows the
+  // texture that is really there.
+  for (int cls = 0; cls < ALPHA_CLASSES; cls++)
+    for (int lit = 0; lit < 2; lit++) {
+      DestroyPart(batch.part[cls][lit]);
+      batch.part[cls][lit] = fresh[cls][lit];
+    }
+  s_geomBytes -= batch.geomBytes;
+  batch.geomBytes = geometryBytes;
+  s_geomBytes += geometryBytes;
+  s_atlasBytes -= batch.atlasBytes;
+  if (batch.atlasBytes > 0 && s_atlasTiles > 0)
+    s_atlasTiles--;
+  batch.atlasBytes = atlasBytes;
+  s_atlasBytes += atlasBytes;
+  if (atlasBytes > 0)
+    s_atlasTiles++;
+  batch.tris = tris;
+  batch.draws = (uint32)made;
+  batch.bmin = bmin;
+  batch.bmax = bmax;
+  batch.centre = (bmin + bmax) * 0.5f;
+  float radius = (bmax - bmin).Magnitude() * 0.5f;
+  batch.radius = radius > 1.0f ? radius : 1.0f;
+  batch.builtFor = res->camera;
+  batch.state = BATCH_BUILT;
+  batch.job = 0;
+  // A staged level is here: the stage-0 box of this tile goes away, so the
+  // chain only ever goes up and a tile is never half one stage, half another.
+  {
+    int slot = SlotIndex(res->bx, res->by);
+    if (!s_cover.empty() && s_cover[slot].atomic != nil)
+      DestroyCover(slot);
+  }
+  // A tile that had to be built without models the streamer never delivered is
+  // redone once, later, so the gaps heal by themselves instead of waiting for
+  // the camera to move.
+  batch.rebuildAt = res->missing > 0 ? (uint32)(NowMs() + 8000.0f) : 0;
+  batch.pending.clear();
+  batch.items.clear();
+  batch.cursor = 0;
+  batch.waitSince = 0.0f;
+  batch.missing = 0;
+  s_builtBlocks[res->level]++;
+  s_builtTris[res->level] += (int)tris;
+  s_builtDraws[res->level] += made;
+  s_seedBuilt++;
+  return true;
+}
+
+/*
+ * Streaming helpers and the proxy table.
+ */
 
 // A tile needs the model *and* its texture dictionary: the colour of every
 // surface is read from its texture, and a model can be streamed without it.
@@ -1678,8 +3002,261 @@ static bool HasTxdForModel(int32 id) {
   return txd < 0 || CStreaming::HasTxdLoaded(txd);
 }
 
-// Builds (or finishes building) one block. Returns true when the batch is done.
-static bool BuildBatchOnce(int level, int bx, int by) {
+bool Eligible(CSimpleModelInfo *mi) {
+  if (!Generated() || mi == nil || !mi->IsBuilding())
+    return false;
+  // The authored stand-ins are not drawn at all in this mode; nothing to build.
+  if (mi->m_isLodModel)
+    return false;
+
+  CColModel *col = mi->GetColModel();
+  if (col != nil)
+    return col->boundingSphere.radius >= MIN_LOD_RADIUS;
+
+  // A mod model without collision: the loaded geometry is the only size there
+  // is, and while it is not loaded there is nothing to build a stand-in from.
+  if (mi->m_atomics[0] != nil) {
+    RwSphere *sphere = RpAtomicGetBoundingSphere(mi->m_atomics[0]);
+    return sphere != nil && sphere->radius >= MIN_LOD_RADIUS;
+  }
+  return false;
+}
+
+static void FreeLevelProxies(int level) {
+  if (level < 0 || level >= LEVELS)
+    return;
+  for (size_t i = 0; i < s_proxy[level].size(); i++)
+    s_proxy[level][i] = ProxyEntry();
+}
+
+// The same, in slices, for the idle path: a proxy holds a clustered mesh, and
+// letting go of a thousand of them at once is a frame of its own (they are
+// freed one allocation at a time by the engine's allocator).
+static void FreeProxiesSlice(int level, int count) {
+  if (level < 0 || level >= LEVELS)
+    return;
+  int done = 0;
+  while (s_proxyCursor[level] < (int)s_proxy[level].size() && done < count) {
+    s_proxy[level][s_proxyCursor[level]] = ProxyEntry();
+    s_proxyCursor[level]++;
+    done++;
+  }
+  if (s_proxyCursor[level] >= (int)s_proxy[level].size())
+    s_proxyCursor[level] = 0;
+}
+
+// The model's stand-in at this level, or nil when it is not ready yet. The disk
+// read and the clustering are handed to a worker; the source copy and the
+// texture copies stay on this thread and are budgeted per frame.
+static std::shared_ptr<const MeshData> ProxyFor(int level, int32 model) {
+  if (level < 0 || level >= LEVELS || model < 0 ||
+      model >= (int)s_proxy[level].size())
+    return nil;
+  ProxyEntry &entry = s_proxy[level][model];
+  if (entry.state == PROXY_READY)
+    return entry.mesh;
+  if (entry.state == PROXY_GAVEUP || entry.state == PROXY_QUEUED ||
+      entry.state == PROXY_CACHE)
+    return nil;
+
+  CSimpleModelInfo *mi = (CSimpleModelInfo *)CModelInfo::GetModelInfo(model);
+  if (mi == nil || !mi->IsSimple()) {
+    entry.state = PROXY_GAVEUP;
+    return nil;
+  }
+  if (!CStreaming::HasModelLoaded(model)) {
+    if (s_requests < MAX_PROXY_REQUESTS_PER_TICK) {
+      RequestBlockModel(model);
+      s_requests++;
+    }
+    return nil;
+  }
+
+  // A textured level bakes from the texture's pixels; the others only need its
+  // average colour. Asking for the cheap one first keeps a whole city of
+  // pixel copies out of memory (and out of the device locks that make them).
+  bool needPixels = AtlasSizeOfLevel(level) > 0;
+
+  // The hash of the source geometry and materials is what names the cache entry
+  // and tells a stale one from a fresh one; it is computed once per model and
+  // level and kept.
+  if (!entry.haveHash) {
+    SourceStats stats;
+    if (!CollectSource(mi, stats)) {
+      entry.state = PROXY_GAVEUP;
+      return nil;
+    }
+    entry.hash = LevelHash(stats, Detail[level]);
+    entry.haveHash = 1;
+    entry.sourceTriangles = (uint32)Min(stats.numTriangles, 0xFFFFFFFFu);
+  }
+  const char *name = mi->GetModelName();
+  uint32 hash = entry.hash;
+
+  // 1. The cache file. It is read on a worker: a few hundred kilobytes from a
+  // disk that the streamer is already hammering is a hundred milliseconds, and
+  // the main thread cannot spend that.
+  if (!entry.cacheTried) {
+    entry.cacheTried = 1;
+    entry.state = PROXY_CACHE;
+    std::string model_name(name);
+    uint32 generation = s_generation;
+    Submit([model, level, hash, model_name, generation]() {
+      ProxyDone done;
+      done.model = model;
+      done.level = level;
+      done.hash = hash;
+      done.name = model_name;
+      MeshData mesh;
+      if (s_generation == generation &&
+          ReadCache(model_name.c_str(), level, hash, mesh)) {
+        done.mesh = std::make_shared<MeshData>(std::move(mesh));
+      } else {
+        done.cacheMiss = true; // the source has to be copied on the main thread
+      }
+      std::lock_guard<std::mutex> lock(s_doneMutex);
+      s_proxyDone.push_back(done);
+    });
+    return nil;
+  }
+
+  // 2. The source itself: copied on this thread, clustered on a worker.
+  if (s_snapshots >= MAX_FRAME_SNAPSHOTS)
+    return nil;
+  // Reading the model needs its dictionary: the averages and the alpha are
+  // computed from the texels. A level that carries an atlas needed it already;
+  // one that does not needs it here, once, because the numbers are then written
+  // to the cache file and never read out of a texture again.
+  if (!HasTxdForModel(model)) {
+    if (s_requests < MAX_PROXY_REQUESTS_PER_TICK) {
+      RequestBlockModel(model);
+      s_requests++;
+    }
+    return nil;
+  }
+  // Copying a texture out of the device means locking its raster and filtering
+  // it down, which is the most expensive thing left on this thread. One new
+  // texture per frame is the budget: a model that needs more is copied a frame
+  // later, and until then its tile waits.
+  if (s_texturesThisFrame > 0)
+    return nil;
+  RwTexture *fresh = FirstFreshTexture(mi, needPixels);
+  if (fresh != nil) {
+    TextureOf(fresh, needPixels);
+    s_texturesThisFrame++;
+    return nil;
+  }
+  s_snapshots++;
+
+  std::shared_ptr<MeshData> src = std::make_shared<MeshData>();
+  if (!SnapshotModel(mi, *src)) {
+    entry.state = PROXY_GAVEUP;
+    return nil;
+  }
+  if (src->pos.size() > 0xFFFF || src->tri.size() > 0xFFFF) {
+    entry.state = PROXY_GAVEUP;
+    return nil;
+  }
+  if (!ResolveMaterialTextures(mi, *src, needPixels)) {
+    // Out of texture budget for this frame: the copy is done on a later frame
+    // and the source is snapshotted again then (the proxies are what make that
+    // cheap).
+    return nil;
+  }
+
+  float detail = Detail[level];
+  entry.state = PROXY_QUEUED;
+  std::string model_name(name);
+  uint32 generation = s_generation;
+  Submit([src, level, model, hash, detail, model_name, generation]() {
+    if (s_generation != generation)
+      return;
+    MeshData out;
+    ClusterModel(*src, detail, out);
+    ProxyDone done;
+    done.model = model;
+    done.level = level;
+    done.hash = hash;
+    done.name = model_name;
+    // An empty result is a model with no usable stand-in: it is reported so the
+    // entry does not wait for a worker that has nothing to give.
+    if (!out.tri.empty()) {
+      // The cache write is a plain file write and needs nothing from the
+      // engine, so it stays off the main thread.
+      WriteCache(model_name.c_str(), level, hash, out);
+      done.mesh = std::make_shared<MeshData>(std::move(out));
+    }
+    std::lock_guard<std::mutex> lock(s_doneMutex);
+    s_proxyDone.push_back(done);
+  });
+  return nil;
+}
+
+static void DispatchTile(int level, int bx, int by, std::vector<TileItem> items,
+                         const CVector &camera, int missing) {
+  Batch *batch = FindBatch(level, bx, by);
+  if (batch == nil)
+    return;
+  CVector origin((float)bx * BLOCK_SIZE, (float)by * BLOCK_SIZE, 0.0f);
+  float cell = s_cellSize[level];
+  bool box = BoxLevel(level);
+  int atlasSize = AtlasSizeOfLevel(level);
+  // Whether this tile can afford a texture is decided before the merge, because
+  // the vertex colour has to know: with an atlas it carries the lighting alone,
+  // without one it carries the albedo too. A tile that does not fit the budget
+  // keeps its flat colour and says so.
+  size_t have = s_atlasBytes;
+  if (batch->atlasBytes > 0)
+    have -= batch->atlasBytes; // a rebuild replaces its own atlas
+  if (atlasSize > 0 && have + AtlasEstimate(atlasSize) > AtlasQuota()) {
+    // No room: make room by dropping the atlas of the farthest tile nobody is
+    // drawing. One eviction per frame: freeing a tile means releasing its
+    // geometries and a 512x512 device texture, and a burst of those is a frame
+    // of its own. A tile near the camera always wins over one left behind.
+    if (s_atlasEvictions < 1 && FreeFarthestAtlas(camera))
+      s_atlasEvictions++;
+    have = s_atlasBytes - (batch->atlasBytes > 0 ? batch->atlasBytes : 0);
+    if (have + AtlasEstimate(atlasSize) > AtlasQuota()) {
+      atlasSize = 0;
+      if (++s_atlasSkips <= 4 || (s_atlasSkips & 63) == 0)
+        debug("lod: atlas budget spent (%.0f of %.0f MB), tile %d,%d L%d keeps "
+              "its flat colour\n",
+              (double)have / (1024.0 * 1024.0),
+              (double)AtlasQuota() / (1024.0 * 1024.0), bx, by, level + 1);
+    }
+  }
+  bool textured = atlasSize > 0;
+  // The fringe that is dropped at build time. See TILE_REBUILD_FRACTION.
+  float peel = SwitchDistance() - SwitchDistance() * TILE_REBUILD_FRACTION;
+  if (peel < 25.0f)
+    peel = 25.0f;
+  uint32 generation = s_generation;
+  batch->job = 1;
+  batch->jobFrame = CTimer::GetRenderFrameCounter();
+  batch->state = BATCH_WORKING;
+  batch->triedFrame = CTimer::GetRenderFrameCounter();
+
+  Submit([items, origin, cell, peel, camera, level, bx, by, box, textured,
+          atlasSize, generation, missing]() {
+    TileResult *res = new TileResult();
+    res->generation = generation;
+    res->level = level;
+    res->bx = bx;
+    res->by = by;
+    res->missing = missing;
+    res->camera = camera;
+    MergeTile(*res, items, origin, cell, peel, camera, box, textured, atlasSize);
+    if (s_generation == generation) {
+      std::lock_guard<std::mutex> lock(s_doneMutex);
+      s_tileDone.push_back(res);
+    } else {
+      delete res;
+    }
+  });
+}
+
+static bool TryBuildTile(int level, int bx, int by, const CVector &camera,
+                         float deadline) {
   Batch *batch = FindBatch(level, bx, by);
   if (batch == nil)
     return false;
@@ -1688,87 +3265,70 @@ static bool BuildBatchOnce(int level, int bx, int by) {
     batch->state = BATCH_EMPTY;
     return true;
   }
-  if (batch->state == BATCH_BUILT || batch->state == BATCH_GAVEUP)
-    return true;
-
-  BatchBuild bb;
-  bb.level = level;
-  bb.origin = CVector((float)bx * BLOCK_SIZE, (float)by * BLOCK_SIZE, 0.0f);
-  bb.cell = s_cellSize[level];
-  bb.textured = TexturedLevel(level);
-
-  batch->pending.clear();
-  int missing = 0;
-  int requested = 0;
-
-  for (size_t i = 0; i < s_instances.size(); i++) {
-    const Instance &inst = s_instances[i];
-    if (BlockCoord(inst.pos.x) != bx || BlockCoord(inst.pos.y) != by)
-      continue;
-
-    CSimpleModelInfo *mi =
-        (CSimpleModelInfo *)CModelInfo::GetModelInfo(inst.model);
-    if (mi == nil) {
-      missing++;
-      continue;
-    }
-    CLodProxy *proxy = s_proxy[level][inst.model];
-    if (proxy == nil) {
-      if (s_gaveUp[inst.model]) {
-        missing++;
-        continue;
-      }
-      if (!CStreaming::HasModelLoaded(inst.model) ||
-          !HasTxdForModel(inst.model)) {
-        batch->pending.push_back(inst.model);
-        requested++;
-        missing++;
-        continue;
-      }
-      SourceStats stats;
-      if (!CollectSource(mi, stats)) {
-        s_gaveUp[inst.model] = 1;
-        missing++;
-        continue;
-      }
-      uint32 hash = LevelHash(stats, Detail[level]);
-      proxy = LoadCache(mi, level, hash);
-      bool fromCache = proxy != nil;
-      if (proxy == nil)
-        proxy = BuildFromModel(mi, stats, Detail[level], level);
-      if (proxy == nil) {
-        s_gaveUp[inst.model] = 1;
-        missing++;
-        continue;
-      }
-      if (proxy->numTriangles > stats.numTriangles) {
-        // A stand-in that is not smaller is not a stand-in at all.
-        DestroyProxy(proxy);
-        s_gaveUp[inst.model] = 1;
-        missing++;
-        continue;
-      }
-      if (!fromCache)
-        WriteCache(mi, proxy, hash);
-      s_proxy[level][inst.model] = proxy;
-    }
-    MergeInstance(bb, inst, proxy);
-  }
-
-  // Only a model that is still loading is worth waiting for: a model that has
-  // no usable stand-in is skipped and the block is built without it, or nothing
-  // would ever be built on a map with one such model in it.
-  if (!batch->pending.empty() && batch->retries < MAX_BLOCK_RETRIES) {
-    batch->retries++;
-    batch->missing = (uint16)Min(missing, 65535);
-    batch->state = BATCH_WORKING;
+  if (batch->job)
     return false;
+
+  // The instance list is walked with a cursor that lives in the batch, so a
+  // tile with more models than one frame can afford continues where it stopped.
+  // Restarting from the first instance every frame was a trap: the nearest
+  // tiles are the ones with the most models, so the deadline could land before
+  // the list was finished, for ever. The cursor is only cleared where a build
+  // begins (`BeginTile`), never here: the draw re-marks a pending tile as
+  // WANTED on every frame, so the state cannot be used to tell "new" from
+  // "still the same build".
+  const std::vector<int32> &insts = s_tileInstances[slot];
+  int missing = 0;
+  while (batch->cursor < (int32)insts.size()) {
+    if (NowMs() > deadline)
+      return false; // keeps the cursor and what is already merged
+    const Instance &inst = s_instances[insts[batch->cursor]];
+    batch->cursor++;
+    std::shared_ptr<const MeshData> mesh = ProxyFor(level, inst.model);
+    if (mesh == nil) {
+      // A model with no usable stand-in at all is skipped and not waited for;
+      // one that is still on its way is what the wait below is for.
+      ProxyEntry &entry = s_proxy[level][inst.model];
+      if (entry.state != PROXY_GAVEUP)
+        missing++;
+      continue;
+    }
+    TileItem item;
+    item.right = inst.right;
+    item.forward = inst.forward;
+    item.up = inst.up;
+    item.pos = inst.pos;
+    item.mesh = mesh;
+    batch->items.push_back(item);
   }
 
-  batch->retries = 0;
-  batch->missing = 0;
-  if (!FinishBatch(*batch, bb))
-    batch->state = BATCH_GAVEUP;
+  batch->state = BATCH_WORKING;
+  batch->missing = (uint16)Min(missing, 65535);
+  if (missing > 0) {
+    // Waiting is bounded by wall-clock time, not by attempts: a counter that is
+    // only advanced on some of the return paths is a tile that waits for ever.
+    if (batch->waitSince == 0.0f)
+      batch->waitSince = NowMs();
+    if (NowMs() - batch->waitSince < (float)MAX_MODEL_WAIT_MS) {
+      batch->items.clear();
+      batch->cursor = 0;
+      // Retried after a pause, not next frame: a hundred waiting tiles that are
+      // re-asked every frame spend the whole budget on "is it loaded yet".
+      batch->nextAttempt = NowMs() + 80.0f;
+      return false;
+    }
+    if (!batch->warned) {
+      batch->warned = 1;
+      debug("lod: tile %d,%d L%d: building without %d models that never "
+            "arrived\n",
+            bx, by, level + 1, missing);
+    }
+  }
+
+  DispatchTile(level, bx, by, std::move(batch->items), camera, missing);
+  batch->items.clear();
+  batch->cursor = 0;
+  batch->waitSince = 0.0f;
+  batch->nextAttempt = 0.0f;
   return true;
 }
 
@@ -1776,20 +3336,37 @@ static bool BuildBatchOnce(int level, int bx, int by) {
  * Seed and update
  */
 
+static void EnsureTables(void) {
+  if ((int)s_proxy[LEVEL_L1].size() != MODELINFOSIZE) {
+    for (int level = 0; level < LEVELS; level++)
+      s_proxy[level].assign(MODELINFOSIZE, ProxyEntry());
+  }
+  if (s_batches[LEVEL_L1].empty()) {
+    for (int level = 0; level < LEVELS; level++)
+      s_batches[level].assign(NUM_BLOCK_SLOTS, Batch());
+  }
+  if (s_cover.empty())
+    s_cover.assign(NUM_BLOCK_SLOTS, Cover());
+}
+
 static void CollectInstances(void) {
   s_instances.clear();
-  for (int i = 0; i < NUM_BLOCK_SLOTS; i++)
+  for (int i = 0; i < NUM_BLOCK_SLOTS; i++) {
     s_blockInstances[i] = 0;
+    s_tileInstances[i].clear();
+    if (!s_cover.empty() && s_cover[i].atomic != nil)
+      DestroyCover(i);
+  }
   for (int level = 0; level < LEVELS; level++) {
     if ((int)s_batches[level].size() != NUM_BLOCK_SLOTS)
       continue;
     for (int i = 0; i < NUM_BLOCK_SLOTS; i++) {
       Batch &b = s_batches[level][i];
-      if (b.geometry != nil || b.atomic != nil)
+      if (BatchDrawable(b))
         DestroyBatch(b);
       b.state = BATCH_EMPTY;
-      b.retries = 0;
       b.pending.clear();
+      b.job = 0;
     }
   }
 
@@ -1814,23 +3391,20 @@ static void CollectInstances(void) {
 
     Instance inst;
     inst.model = id;
-    inst.area = e->m_area;
     CMatrix &m = e->GetMatrix();
     inst.right = m.GetRight();
     inst.forward = m.GetForward();
     inst.up = m.GetUp();
     inst.pos = m.GetPosition();
+    int bx = BlockCoord(inst.pos.x);
+    int by = BlockCoord(inst.pos.y);
+    if (!SlotInRange(bx, by))
+      return;
+    int slot = SlotIndex(bx, by);
     s_instances.push_back(inst);
-
-    for (int level = 0; level < LEVELS; level++) {
-      int bx = BlockCoord(inst.pos.x);
-      int by = BlockCoord(inst.pos.y);
-      if (!SlotInRange(bx, by))
-        continue;
-      int slot = SlotIndex(bx, by);
-      if (s_blockInstances[slot] < 65535)
-        s_blockInstances[slot]++;
-    }
+    s_tileInstances[slot].push_back((int32)s_instances.size() - 1);
+    if (s_blockInstances[slot] < 65535)
+      s_blockInstances[slot]++;
   };
 
   CPool<CBuilding> *buildings = CPools::GetBuildingPool();
@@ -1858,82 +3432,18 @@ static int CountBlocks(void) {
   return n;
 }
 
-// The map has to be covered before the first frame is drawn: the coarsest level
-// is built for every block of the map, loading the models it needs in batches
-// instead of waiting for the streamer frame by frame.
-static void SweepCoarsest(void) {
-  float start = NowMs();
-  const int level = LEVEL_L4;
-  int built = 0;
-
-  // Every model the coarsest blocks are made of, once each.
-  std::vector<int32> need;
-  need.reserve(s_instances.size());
-  {
-    std::vector<uint8> seen(MODELINFOSIZE, 0);
-    for (size_t i = 0; i < s_instances.size(); i++) {
-      int32 id = s_instances[i].model;
-      if (id < 0 || id >= MODELINFOSIZE || seen[id])
-        continue;
-      seen[id] = 1;
-      need.push_back(id);
-    }
-  }
-
-  // Stream them in bounded batches: nothing is drawn yet, so the streamer may
-  // work flat out, but a model that will not load must not hold the game.
-  int streamed = 0;
-  for (int round = 0; round < 4096; round++) {
-    int requested = 0;
-    for (size_t k = 0; k < need.size() && requested < LOAD_SWEEP_BATCH; k++)
-      if (!CStreaming::HasModelLoaded(need[k])) {
-        RequestBlockModel(need[k]);
-        requested++;
-        streamed++;
-      }
-    if (requested == 0)
-      break;
-    CStreaming::LoadAllRequestedModels(false);
-    if (NowMs() - start > LOAD_SWEEP_CAP_MS) {
-      debug("lod: the coarsest sweep stopped streaming at the %d ms cap, %d "
-            "models asked for\n",
-            (int)LOAD_SWEEP_CAP_MS, streamed);
-      break;
-    }
-  }
-
-  // Now build the blocks, one at a time, asking again for whatever the block
-  // still needs: the streamer cannot hold the whole map at once, but it can
-  // hold one block's models for long enough to merge them.
-  for (int by = -BLOCK_RANGE; by < BLOCK_RANGE; by++)
-    for (int bx = -BLOCK_RANGE; bx < BLOCK_RANGE; bx++) {
-      if (s_blockInstances[SlotIndex(bx, by)] == 0)
-        continue;
-      for (int round = 0; round < 64; round++) {
-        if (BuildBatchOnce(level, bx, by)) {
-          built++;
-          break;
-        }
-        Batch *block = FindBatch(level, bx, by);
-        if (block == nil || block->pending.empty())
-          break;
-        for (size_t k = 0; k < block->pending.size(); k++)
-          RequestBlockModel(block->pending[k]);
-        block->pending.clear();
-        CStreaming::LoadAllRequestedModels(false);
-        if (NowMs() - start > LOAD_SWEEP_CAP_MS) {
-          debug("lod: the coarsest sweep gave up at the %d ms cap\n",
-                (int)LOAD_SWEEP_CAP_MS);
-          return;
-        }
-      }
-    }
-
-  debug("lod: coarsest sweep: %d models, %d blocks, %d triangles, %d draw "
-        "calls, %.0f ms\n",
-        (int)need.size(), built, s_builtTris[level], s_builtDraws[level],
-        NowMs() - start);
-}
+/*
+ * Seed and update
+ *
+ * There is no loading-time sweep. The coarsest level used to be built for every
+ * tile of the map on the main thread before the first frame, streaming the whole
+ * map's models in the process: that is one long stall (8.4 s on a debug build,
+ * 1.7-3 s on a release one) and on a map with mods it grows with the map. The
+ * chain now bootstraps itself from the same per-frame budget everything else
+ * uses: the draw asks for the tiles it can see, nearest first, and they are
+ * built at two per frame. The far field fills in over the first seconds of play
+ * instead of freezing the level load, and nothing is ever built "just in case".
+ */
 
 // Asks the streamer for the map's authored stand-ins, a few at a time: after a
 // switch to original mode they are the far scenery and should not wait for the
@@ -1981,17 +3491,29 @@ void SeedAtLevelLoad(void) {
   EnsureTables();
   ClampDistances();
 
-  for (int i = 0; i < MODELINFOSIZE; i++)
-    s_gaveUp[i] = 0;
   for (int level = 0; level < LEVELS; level++) {
     FreeLevelProxies(level);
     s_builtBlocks[level] = 0;
     s_builtTris[level] = 0;
     s_builtDraws[level] = 0;
+    s_noStandIn[level] = 0;
   }
+  s_atlasSkips = 0;
+  // The coverage watch starts with the level load.
+  s_phaseStart = 0.0f;
+  s_phaseCover = s_phaseCoarse = s_phaseFine = 0;
+  s_phaseCoverMs = s_phaseCoarseMs = s_phaseFineMs = -1.0f;
 
   s_interiorInstances = 0;
-  CollectInstances();
+  {
+    // Worth a number of its own: this walks every placed entity and asks each
+    // model for its collision model (which loads a COL file on demand), so it is
+    // the one part of a level load that this system owns.
+    float collectStart = NowMs();
+    CollectInstances();
+    debug("lod: %d instances collected in %.0f ms\n", (int)s_instances.size(),
+          NowMs() - collectStart);
+  }
 
   // An authored stand-in that is not a big building is only drawn where the
   // sector scan reaches, so it is worth knowing whether the map has any.
@@ -2018,23 +3540,117 @@ void SeedAtLevelLoad(void) {
 
   s_seedStart = (uint32)NowMs();
   s_seedPending = true;
+  s_seedBuilt = 0;
 
-  debug("lod: %d instances in %d blocks: L1 %.0f+ (detail %.2f), L2 %.0f+ "
+  debug("lod: %d instances in %d tiles: L1 %.0f+ (detail %.2f), L2 %.0f+ "
         "(%.2f), L3 %.0f+ (%.2f), L4 %.0f+ (%.2f), world draw %.0f m\n",
-        s_seedInstances, s_seedBlocks[0], SwitchDistance(),
-        Detail[LEVEL_L1], FarDistanceClamped(), Detail[LEVEL_L2],
-        CoarseDistanceClamped(), Detail[LEVEL_L3], WorldDrawDistance(),
-        Detail[LEVEL_L4], WorldDrawDistance());
+        s_seedInstances, s_seedBlocks[0], SwitchDistance(), Detail[LEVEL_L1],
+        FarDistanceClamped(), Detail[LEVEL_L2], CoarseDistanceClamped(),
+        Detail[LEVEL_L3], WorldDrawDistance(), Detail[LEVEL_L4],
+        WorldDrawDistance());
   debug("lod: %d instances of the map's authored stand-in models are placed "
         "and not drawn in this mode\n",
         SkippedStandIns);
 
-  // The far map first, while the level is still loading.
-  SweepCoarsest();
-  FreeLevelProxies(LEVEL_L4);
+  // Nothing is built here: the chain bootstraps itself from the draw, nearest
+  // tile first, inside the same per-frame budget as everything else. The far
+  // field fills in over the first seconds instead of freezing the level load.
+}
+
+// Drains what the workers finished: proxy meshes and whole tiles. Bounded per
+// frame, because uploading a tile is the only part of the chain that has to be
+// on the main thread.
+static void DrainDone(void) {
+  float deadline = NowMs() + 1.5f; // the budget of one frame's uploads
+  std::vector<ProxyDone> proxies;
+  std::vector<TileResult *> tiles;
+  {
+    std::lock_guard<std::mutex> lock(s_doneMutex);
+    proxies.swap(s_proxyDone);
+    tiles.swap(s_tileDone);
+  }
+
+  for (size_t i = 0; i < proxies.size(); i++) {
+    ProxyDone &done = proxies[i];
+    if (done.level < 0 || done.level >= LEVELS ||
+        done.model >= (int)s_proxy[done.level].size())
+      continue;
+    ProxyEntry &entry = s_proxy[done.level][done.model];
+    if (done.cacheMiss) {
+      // Nothing in the cache: the source is copied next time this model is
+      // asked for, which is the expensive part that stays on this thread.
+      entry.state = PROXY_NONE;
+      continue;
+    }
+    if (done.mesh == nil) {
+      entry.state = PROXY_GAVEUP;
+      s_noStandIn[done.level]++;
+      continue;
+    }
+    if (done.mesh->tri.size() > entry.sourceTriangles) {
+      entry.state = PROXY_GAVEUP;
+      s_noStandIn[done.level]++;
+      continue;
+    }
+    // The texture copies are the main thread's business; the mesh itself came
+    // from a worker and holds no Rw object. A model whose textures do not fit
+    // this frame's copy budget waits, with its mesh, for the next one.
+    if (!ResolveMaterialTextures(
+            (CSimpleModelInfo *)CModelInfo::GetModelInfo(done.model),
+            *done.mesh, AtlasSizeOfLevel(done.level) > 0)) {
+      std::lock_guard<std::mutex> lock(s_doneMutex);
+      s_proxyDone.push_back(done);
+      break;
+    }
+    entry.mesh = done.mesh;
+    entry.state = PROXY_READY;
+    // The chain has what it needs from this model now: let the streamer take it
+    // (and its dictionary) back when it wants the room. Without this, walking
+    // the map leaves every model the chain ever read resident, because streaming
+    // has no reason to evict what nobody marked as removable.
+    CStreaming::SetModelIsDeletable(done.model);
+    CStreaming::SetModelTxdIsDeletable(done.model);
+  }
+
+  for (size_t i = 0; i < tiles.size(); i++) {
+    TileResult *res = tiles[i];
+    if (res->generation != s_generation) {
+      delete res;
+      continue;
+    }
+    Batch *batch = FindBatch(res->level, res->bx, res->by);
+    if (batch == nil) {
+      delete res;
+      continue;
+    }
+    if (s_uploads < MAX_FRAME_UPLOADS &&
+        (s_uploads == 0 || NowMs() < deadline)) {
+      float t0 = NowMs();
+      s_uploads++;
+      FinishTile(*batch, res);
+      float used = NowMs() - t0;
+      if (used > s_worstUpload)
+        s_worstUpload = used;
+      batch->job = 0;
+      delete res;
+    } else {
+      // Out of budget: put this one and everything after it back, or the batch
+      // would wait for a result that is never applied.
+      std::lock_guard<std::mutex> lock(s_doneMutex);
+      for (size_t k = i; k < tiles.size(); k++)
+        s_tileDone.push_back(tiles[k]);
+      break;
+    }
+  }
 }
 
 void Update(void) {
+  float frameMs = CTimer::GetFrameDelta() * 1000.0f;
+  // Kept even in original mode: what a teleport costs the frame is not only the
+  // chain's business, and the two have to be told apart.
+  if (frameMs > WorstFrameMs && frameMs < 2000.0f)
+    WorstFrameMs = frameMs;
+
   // Original mode after a switch: the authored stand-ins stream in over the
   // next few ticks instead of all at once.
   if (!s_warmup.empty()) {
@@ -2056,73 +3672,176 @@ void Update(void) {
   if (s_batches[LEVEL_L1].empty())
     return;
 
+  // The draw of the last frame asked for these; take them before the next one
+  // adds more.
+  s_wantList.swap(s_wantNext);
+  s_wantNext.clear();
+
   uint32 frame = CTimer::GetFrameCounter();
   if (frame != s_budgetFrame) {
     s_budgetFrame = frame;
     s_budgetSpent = 0.0f;
+    s_snapshots = 0;
+    s_uploads = 0;
+    s_requests = 0;
+    s_texturesThisFrame = 0;
+    s_atlasEvictions = 0;
   }
 
-  // The frame's draws marked what they wanted. Build those, and only those: no
-  // tick ever walks every block of the map on its own.
-  int built = 0;
-  int requested = 0;
-  uint32 startCycles = CTimer::GetCurrentTimeInCycles();
-  for (int level = 0; level < LEVELS && built < MAX_FRAME_BUILDS; level++) {
-    for (int i = 0; i < NUM_BLOCK_SLOTS && built < MAX_FRAME_BUILDS; i++) {
-      Batch &batch = s_batches[level][i];
-      if (batch.state != BATCH_WANTED && batch.state != BATCH_WORKING)
+  float drainStart = NowMs();
+  DrainDone();
+  float spent = NowMs() - drainStart;
+  s_drainMs = spent;
+  if (spent > s_worstDrain)
+    s_worstDrain = spent;
+  if (!Wanted())
+    return;
+
+  // Coverage first, then quality: sort by class and, inside a class, nearest
+  // first. The stage-0 covers cost nothing and there is one per tile, so they
+  // are all built before a single model is copied out of RenderWare.
+  std::sort(s_wantList.begin(), s_wantList.end(),
+            [](const WantSlot &a, const WantSlot &b) {
+              if (a.prio != b.prio)
+                return a.prio < b.prio;
+              return a.dist < b.dist;
+            });
+  CVector cam = TheCamera.GetPosition();
+  float start = NowMs();
+  float deadline = drainStart + BuildMs;
+  float coversStart = start;
+  for (size_t i = 0; i < s_wantList.size(); i++) {
+    if (spent + (NowMs() - start) > BuildMs)
+      break;
+    const WantSlot &want = s_wantList[i];
+    if (want.slot < 0 || want.slot >= NUM_BLOCK_SLOTS)
+      continue;
+
+    if (want.prio == WANT_COVER) {
+      if (s_cover[want.slot].state != COVER_WANTED)
         continue;
-
-      float elapsed = (CTimer::GetCurrentTimeInCycles() - startCycles) /
-                      (float)CTimer::GetCyclesPerMillisecond();
-      if (s_budgetSpent + elapsed > FRAME_BUDGET_MS)
-        return;
-      startCycles = CTimer::GetCurrentTimeInCycles();
-
-      if (!batch.pending.empty() && requested < MAX_PROXY_REQUESTS_PER_TICK) {
-        for (size_t k = 0; k < batch.pending.size() &&
-                           requested < MAX_PROXY_REQUESTS_PER_TICK;
-             k++) {
-          RequestBlockModel(batch.pending[k]);
-          requested++;
-        }
-        // Clear the list: the next attempt finds out what arrived.
-        batch.pending.clear();
-        s_budgetSpent += (CTimer::GetCurrentTimeInCycles() - startCycles) /
-                         (float)CTimer::GetCyclesPerMillisecond();
-        continue;
-      }
-
-      int by = i / BLOCK_CELLS - BLOCK_RANGE;
-      int bx = i % BLOCK_CELLS - BLOCK_RANGE;
-      if (BuildBatchOnce(level, bx, by))
-        built++;
-      s_budgetSpent += (CTimer::GetCurrentTimeInCycles() - startCycles) /
-                       (float)CTimer::GetCyclesPerMillisecond();
+      BuildCover(want.slot);
+      s_idleFrames = 0;
+      continue;
     }
+
+    if (want.level < 0 || want.level >= LEVELS)
+      continue;
+    int by = want.slot / BLOCK_CELLS - BLOCK_RANGE;
+    int bx = want.slot % BLOCK_CELLS - BLOCK_RANGE;
+    Batch &batch = s_batches[want.level][want.slot];
+    if (batch.state != BATCH_WANTED && batch.state != BATCH_WORKING)
+      continue;
+    // A tile that is waiting for models is retried after a pause, not on every
+    // frame: re-attempting a hundred waiting tiles each frame spends the whole
+    // budget on the same "is it loaded yet" and the queue tail never moves.
+    if (batch.nextAttempt != 0.0f && NowMs() < batch.nextAttempt)
+      continue;
+    if (TryBuildTile(want.level, bx, by, cam, deadline))
+      s_idleFrames = 0;
+  }
+  s_wantList.clear();
+  float coverMs = NowMs() - coversStart;
+  (void)coverMs;
+
+  s_budgetSpent = spent + (NowMs() - start);
+  s_resolveMs = spent + (NowMs() - start);
+  if (s_resolveMs - spent > s_worstResolve)
+    s_worstResolve = s_resolveMs - spent;
+  if (s_budgetSpent > WorstBuildMs && s_budgetSpent < 250.0f)
+    WorstBuildMs = s_budgetSpent;
+
+  // The merge sources are what the next rebuild needs, and a rebuild after a
+  // short walk is seconds away: giving them back the moment a level is idle
+  // meant reading every model's cache file again for every step. They are only
+  // dropped after the chain has been quiet for a while.
+  bool busy = (s_uploads > 0) || !s_wantNext.empty();
+  for (int level = 0; level < LEVELS && !busy; level++)
+    for (int i = 0; i < NUM_BLOCK_SLOTS && !busy; i++)
+      busy = s_batches[level][i].state == BATCH_WANTED ||
+             s_batches[level][i].state == BATCH_WORKING ||
+             s_batches[level][i].job != 0;
+  if (busy) {
+    s_idleFrames = 0;
+  } else if (++s_idleFrames > 600) {
+    s_idleFrames = 0;
+    // In slices: a proxy holds a clustered mesh and letting go of a thousand of
+    // them in one frame is a frame of its own.
+    for (int level = 0; level < LEVELS; level++)
+      FreeProxiesSlice(level, 256);
   }
 
-  // A level with nothing left to build gives its merge sources back.
-  if (built == 0) {
-    for (int level = 0; level < LEVELS; level++) {
-      bool busy = false;
-      for (int i = 0; i < NUM_BLOCK_SLOTS && !busy; i++)
-        busy = s_batches[level][i].state == BATCH_WANTED ||
-               s_batches[level][i].state == BATCH_WORKING;
-      if (!busy)
-        FreeLevelProxies(level);
+  // The coverage watch: the first frame after a level load or a camera jump on
+  // which every tile in front of the camera has a stage-0 box, then every one
+  // has a staged level, then the 500-1200 m band is at L1. Reported once each,
+  // with the time since the jump.
+  {
+    CVector camNow = TheCamera.GetPosition();
+    if (s_phaseStart == 0.0f) {
+      s_phaseStart = NowMs();
+      s_phaseCam = camNow;
+    } else if ((camNow - s_phaseCam).Magnitude() > 600.0f) {
+      // A teleport: a new set of tiles to cover, timed from here.
+      s_phaseStart = NowMs();
+      s_phaseCam = camNow;
+      s_phaseCover = s_phaseCoarse = s_phaseFine = 0;
+      s_phaseCoverMs = s_phaseCoarseMs = s_phaseFineMs = -1.0f;
+    }
+    if (!s_visibleTiles.empty() && s_phaseStart != 0.0f) {
+      static uint32 lastLog;
+      (void)lastLog;
+      float since = NowMs() - s_phaseStart;
+      if (!s_phaseCover || !s_phaseCoarse || !s_phaseFine) {
+        bool allCovered = true, allCoarse = true, allFine = true;
+        for (size_t k = 0; k < s_visibleTiles.size(); k++) {
+          int32 slot = s_visibleTiles[k];
+          bool staged = false;
+          for (int level = 0; level < LEVELS && !staged; level++)
+            staged = BatchDrawable(s_batches[level][slot]);
+          // A tile with nothing in it has nothing to cover: GAVEUP is covered.
+          bool cover = !s_cover.empty() &&
+                       (s_cover[slot].state == COVER_BUILT ||
+                        s_cover[slot].state == COVER_GAVEUP);
+          if (!cover && !staged)
+            allCovered = false;
+          if (!staged)
+            allCoarse = false;
+          if (!BatchDrawable(s_batches[LEVEL_L1][slot]))
+            allFine = false;
+        }
+        if (!s_phaseCover && allCovered) {
+          s_phaseCover = 1;
+          s_phaseCoverMs = since;
+          debug("lod: coverage in %.0f ms (%d tiles in view)\n", since,
+                (int)s_visibleTiles.size());
+        }
+        if (!s_phaseCoarse && allCoarse) {
+          s_phaseCoarse = 1;
+          s_phaseCoarseMs = since;
+          debug("lod: coarse stage in %.0f ms\n", since);
+        }
+        if (!s_phaseFine && allFine) {
+          s_phaseFine = 1;
+          s_phaseFineMs = since;
+          debug("lod: fine level in %.0f ms (500-1200 m band at L1)\n", since);
+        }
+      }
     }
   }
 
   if (s_seedPending) {
+    // The chain reports itself done once something has been built and nothing
+    // is queued any more: with no sweep there is nothing to report before the
+    // first draw has asked for its tiles.
     bool any = false;
     for (int level = 0; level < LEVELS && !any; level++)
       for (int i = 0; i < NUM_BLOCK_SLOTS && !any; i++)
         any = s_batches[level][i].state == BATCH_WANTED ||
-              s_batches[level][i].state == BATCH_WORKING;
-    if (!any) {
+              s_batches[level][i].state == BATCH_WORKING ||
+              s_batches[level][i].job != 0;
+    if (!any && s_seedBuilt > 0) {
       s_seedPending = false;
-      debug("lod: chain done in %u ms: L1 %d blocks/%d tris/%d draws, L2 "
+      debug("lod: chain done in %u ms: L1 %d tiles/%d tris/%d draws, L2 "
             "%d/%d/%d, L3 %d/%d/%d, L4 %d/%d/%d\n",
             (uint32)NowMs() - s_seedStart, s_builtBlocks[LEVEL_L1],
             s_builtTris[LEVEL_L1], s_builtDraws[LEVEL_L1],
@@ -2131,7 +3850,30 @@ void Update(void) {
             s_builtTris[LEVEL_L3], s_builtDraws[LEVEL_L3],
             s_builtBlocks[LEVEL_L4], s_builtTris[LEVEL_L4],
             s_builtDraws[LEVEL_L4]);
+      RefreshCounts();
+      debug("lod: %d tiles built (%d/%d/%d/%d by level), %d with an atlas "
+            "(%.0f MB), %.1f MB of texture pixels, %d/%d/%d/%d models had no "
+            "usable stand-in\n",
+            BuiltTiles, BuiltPerLevel[LEVEL_L1], BuiltPerLevel[LEVEL_L2],
+            BuiltPerLevel[LEVEL_L3], BuiltPerLevel[LEVEL_L4], AtlasTiles,
+            (double)AtlasBytes / (1024.0 * 1024.0),
+            (double)s_textureBytes / (1024.0 * 1024.0), s_noStandIn[LEVEL_L1],
+            s_noStandIn[LEVEL_L2], s_noStandIn[LEVEL_L3], s_noStandIn[LEVEL_L4]);
     }
+  }
+
+  // The geometry cap, one tile per frame: the tile that has not been drawn for
+  // the longest gives its buffers back, so a long session that roams is bounded
+  // by the cap and not by everywhere it has been. It is rebuilt, off the main
+  // thread and from the cache, when the camera looks at it again.
+  if (s_geomBytes > (size_t)GeomMB * 1024 * 1024)
+    EvictGeometry();
+
+  // The texture pixel cache follows what is being built.
+  static uint32 lastTrim;
+  if (frame - lastTrim > 120) {
+    lastTrim = frame;
+    TrimTextures();
   }
 }
 
@@ -2156,9 +3898,53 @@ static float BlockDistance(int bx, int by, const CVector &cam) {
   return sqrtf(dx * dx + dy * dy);
 }
 
+void ResetStats(void) {
+  WorstBuildMs = 0.0f;
+  WorstFrameMs = 0.0f;
+  s_worstDrain = s_worstUpload = s_worstResolve = 0.0f;
+}
+
+void RefreshCounts(void) {
+  int built = 0, atlas = 0, pending = 0;
+  for (int level = 0; level < LEVELS; level++) {
+    BuiltPerLevel[level] = 0;
+    if ((int)s_batches[level].size() != NUM_BLOCK_SLOTS)
+      continue;
+    for (int i = 0; i < NUM_BLOCK_SLOTS; i++) {
+      const Batch &b = s_batches[level][i];
+      if (BatchDrawable(b)) {
+        built++;
+        BuiltPerLevel[level]++;
+        if (b.atlasBytes > 0)
+          atlas++;
+      }
+      if (b.state == BATCH_WANTED || b.state == BATCH_WORKING)
+        pending++;
+    }
+  }
+  TimeToCoverMs = s_phaseCoverMs;
+  TimeToCoarseMs = s_phaseCoarseMs;
+  TimeToFineMs = s_phaseFineMs;
+  GeometryBytes = s_geomBytes;
+  TexturePixelBytes = s_textureBytes;
+  CoverTiles = 0;
+  if (!s_cover.empty())
+    for (int i = 0; i < NUM_BLOCK_SLOTS; i++)
+      if (s_cover[i].state == COVER_BUILT)
+        CoverTiles++;
+  TimeToCoverMs = s_phaseCoverMs;
+  TimeToCoarseMs = s_phaseCoarseMs;
+  TimeToFineMs = s_phaseFineMs;
+  BuiltTiles = built;
+  AtlasTiles = atlas;
+  PendingTiles = pending;
+  AtlasBytes = s_atlasBytes;
+}
+
 void Render(void) {
   LastFrameMs = 0.0f;
   LastFrameDraws = 0;
+  LastFrameOccluded = 0;
   if (!Wanted() || s_instances.empty())
     return;
   if (s_batches[LEVEL_L1].empty())
@@ -2167,16 +3953,19 @@ void Render(void) {
   uint32 startCycles = CTimer::GetCurrentTimeInCycles();
 
   CVector cam = TheCamera.GetPosition();
+  float switchDist = SwitchDistance();
+  float rebuild = switchDist * TILE_REBUILD_FRACTION;
+  float rebuild2 = rebuild * rebuild;
 
-  RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void *)TRUE);
-  RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void *)TRUE);
-  RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)TRUE);
-  RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)FALSE);
-  SetCullMode(rwCULLMODECULLBACK);
-  SetAmbientColours();
-  DeActivateDirectional();
-
+  static std::vector<Batch *> drawList;
+  static std::vector<Cover *> coverList;
+  drawList.clear();
+  coverList.clear();
+  s_visibleTiles.clear();
   int drew = 0;
+  int occluded = 0;
+  uint32 renderFrame = CTimer::GetRenderFrameCounter();
+
   for (int i = 0; i < NUM_BLOCK_SLOTS; i++) {
     if (s_blockInstances[i] == 0)
       continue;
@@ -2187,111 +3976,265 @@ void Render(void) {
     // smaller than the detail distance, so drawing it here would put coarse
     // surfaces on top of the walls they stand for.
     float d = BlockDistance(bx, by, cam);
-    float farCorner = sqrtf(SQR(fmaxf(Abs(cam.x - (bx * BLOCK_SIZE)),
-                                    Abs(cam.x - (bx * BLOCK_SIZE + BLOCK_SIZE))))
-                            + SQR(fmaxf(Abs(cam.y - (by * BLOCK_SIZE)),
-                                        Abs(cam.y - (by * BLOCK_SIZE + BLOCK_SIZE)))));
-    if (farCorner <= SwitchDistance())
+    float farCorner = sqrtf(
+        SQR(fmaxf(Abs(cam.x - (bx * BLOCK_SIZE)),
+                  Abs(cam.x - (bx * BLOCK_SIZE + BLOCK_SIZE)))) +
+        SQR(fmaxf(Abs(cam.y - (by * BLOCK_SIZE)),
+                  Abs(cam.y - (by * BLOCK_SIZE + BLOCK_SIZE)))));
+    if (farCorner <= switchDist)
       continue;
 
     // The level this tile's distance asks for.
-    int want = LevelAt(d < SwitchDistance() ? SwitchDistance() : d);
+    int want = LevelAt(d < switchDist ? switchDist : d);
+    // The chain only owes anything to the tiles in front of the camera; the
+    // rest are asked for when the camera turns to them. Without this the queue
+    // is the whole map and the nearest tiles share the frame budget with eight
+    // hundred tiles nobody is looking at.
+    float half = BLOCK_SIZE * 0.7072f;
+    CVector tileCentre((float)bx * BLOCK_SIZE + half,
+                       (float)by * BLOCK_SIZE + half, 100.0f);
+    bool inView = TheCamera.IsSphereVisible(tileCentre, half + 300.0f);
+    if (inView)
+      s_visibleTiles.push_back(i);
 
     // Draw the finest level that exists for this tile. A level that is not
     // built yet falls through to the coarser one, so the map is covered from
     // the first frame and never has a hole in it.
-    bool drawn = false;
-    for (int level = want; level < LEVELS && !drawn; level++) {
+    Batch *chosen = nil;
+    for (int level = want; level < LEVELS && chosen == nil; level++) {
       Batch &batch = s_batches[level][i];
-      if (batch.state != BATCH_BUILT)
+      if (!BatchDrawable(batch))
         continue;
       if (!TheCamera.IsSphereVisible(batch.centre, batch.radius))
         continue;
-      RpAtomicRender(batch.atomic);
-      drew++;
-      drawn = true;
+      chosen = &batch;
     }
-    // Whether the tile was drawn by a coarser level standing in or not, the
-    // level its distance asks for is requested: the chain has to refine.
-    Batch &wantBatch = s_batches[want][i];
-    if (wantBatch.state == BATCH_EMPTY || wantBatch.state == BATCH_GAVEUP) {
-      float half = BLOCK_SIZE * 0.7072f;
-      CVector centre((float)bx * BLOCK_SIZE + half,
-                     (float)by * BLOCK_SIZE + half, 100.0f);
-      if (TheCamera.IsSphereVisible(centre, half + 300.0f)) {
-        wantBatch.state = BATCH_WANTED;
-        wantBatch.retries = 0;
+
+    // Nothing staged for this tile yet: the stage-0 cover is what stands in, so
+    // the far field is never a void while models stream in. A tile is drawn one
+    // way or the other, never both.
+    Cover *cover = nil;
+    if (chosen == nil && !s_cover.empty()) {
+      Cover &c = s_cover[i];
+      if (c.state == COVER_BUILT && TheCamera.IsSphereVisible(c.centre, c.radius))
+        cover = &c;
+    }
+
+    // A tile that a building in front of it hides costs nothing to skip. The
+    // test is the box the tile's surfaces occupy, so a tile only half behind an
+    // occluder still draws.
+    if (chosen != nil && Occlusion) {
+      CVector mid = (chosen->bmin + chosen->bmax) * 0.5f;
+      float height = chosen->bmax.z - chosen->bmin.z;
+      if (height < 5.0f)
+        height = 5.0f;
+      if (COcclusion::IsAABoxOccluded(mid, chosen->bmax.x - chosen->bmin.x,
+                                      chosen->bmax.y - chosen->bmin.y, height)) {
+        occluded++;
+        chosen = nil;
+        cover = nil;
       }
     }
+
+    if (chosen != nil) {
+      chosen->drawnFrame = CTimer::GetRenderFrameCounter();
+      drawList.push_back(chosen);
+      drew++;
+    } else if (cover != nil) {
+      coverList.push_back(cover);
+      drew++;
+    }
+
+    bool request = false;
+    if (!inView) {
+      // Nothing is asked for a tile the camera cannot see; it is asked for when
+      // it comes into view.
+      continue;
+    }
+    // Something has to be shown here: a stage-0 cover first (it costs nothing
+    // and needs no model), then the level the distance asks for. Sorted by class
+    // before distance, so "every tile has something" comes before "the nearest
+    // tile is perfect".
+    if (!s_cover.empty() && s_cover[i].state == COVER_NONE) {
+      s_cover[i].state = COVER_WANTED;
+      WantSlot wantSlot;
+      wantSlot.slot = i;
+      wantSlot.level = -1;
+      wantSlot.prio = WANT_COVER;
+      wantSlot.dist = d;
+      s_wantNext.push_back(wantSlot);
+    }
+
+    // The level the distance asks for is requested: the chain refines. A tile
+    // whose fringe was cut for a camera that has since moved is rebuilt (the old
+    // parts stay drawn until the new ones exist).
+    Batch &wantBatch = s_batches[want][i];
+    // A merge that a worker never answered must not wedge its tile for the rest
+    // of the session: after ten seconds the tile is handed out again.
+    if (wantBatch.job != 0 && renderFrame - wantBatch.jobFrame > 600) {
+      wantBatch.job = 0;
+      wantBatch.state = BATCH_WANTED;
+    }
+    if (wantBatch.state == BATCH_EMPTY) {
+      BeginTile(wantBatch);
+      request = true;
+    } else if (wantBatch.state == BATCH_GAVEUP) {
+      // A tile that came out empty is tried again, but slowly: it cannot fill
+      // in until the models it wanted arrive, and asking every frame would cost
+      // a merge per frame for nothing.
+      if (renderFrame - wantBatch.triedFrame > 300) {
+        BeginTile(wantBatch);
+        request = true;
+      }
+    } else if (wantBatch.state == BATCH_WANTED ||
+               wantBatch.state == BATCH_WORKING) {
+      // Still being built, or waiting for a model: keep it in the queue so the
+      // tick keeps retrying it until it is done.
+      request = true;
+    } else if (wantBatch.state == BATCH_BUILT) {
+      float dx = wantBatch.builtFor.x - cam.x;
+      float dy = wantBatch.builtFor.y - cam.y;
+      bool moved = dx * dx + dy * dy > rebuild2;
+      bool gaps = wantBatch.rebuildAt != 0 && NowMs() > (float)wantBatch.rebuildAt;
+      if (moved || gaps) {
+        wantBatch.rebuildAt = 0;
+        BeginTile(wantBatch);
+        request = true;
+      }
+    }
+    if (request) {
+      wantBatch.state = BATCH_WANTED;
+      WantSlot wantSlot;
+      wantSlot.slot = i;
+      wantSlot.level = (int16)want;
+      wantSlot.prio = WANT_FINAL;
+      wantSlot.dist = d;
+      s_wantNext.push_back(wantSlot);
+    }
   }
+
+  // Opaque and cut-out first, with depth write; blended and additive after,
+  // without. A cut-out keeps its alpha test and a blended surface never writes
+  // depth as if it were solid.
+  RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void *)TRUE);
+  RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void *)TRUE);
+  RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)TRUE);
+  RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)FALSE);
+  SetCullMode(rwCULLMODECULLBACK);
+  SetAmbientColours();
+  DeActivateDirectional();
+
+  for (size_t k = 0; k < drawList.size(); k++) {
+    Batch *batch = drawList[k];
+    for (int cls = ALPHA_OPAQUE; cls <= ALPHA_CUTOUT; cls++)
+      for (int lit = 0; lit < 2; lit++)
+        if (batch->part[cls][lit].atomic != nil)
+          WorldRender::DrawTileAtomic(batch->part[cls][lit].atomic,
+                                      cls == ALPHA_CUTOUT ? WorldRender::WORLD_TILE_CUTOUT
+                                                          : WorldRender::WORLD_TILE_SOLID);
+  }
+  for (size_t k = 0; k < coverList.size(); k++)
+    if (coverList[k]->atomic != nil)
+      WorldRender::DrawTileAtomic(coverList[k]->atomic,
+                                  WorldRender::WORLD_TILE_COVER);
+
+  RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)TRUE);
+  RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)FALSE);
+  for (size_t k = 0; k < drawList.size(); k++) {
+    Batch *batch = drawList[k];
+    for (int cls = ALPHA_BLEND; cls < ALPHA_CLASSES; cls++)
+      for (int lit = 0; lit < 2; lit++)
+        if (batch->part[cls][lit].atomic != nil)
+          WorldRender::DrawTileAtomic(batch->part[cls][lit].atomic,
+                                      cls == ALPHA_ADD ? WorldRender::WORLD_TILE_ADD
+                                                       : WorldRender::WORLD_TILE_BLEND);
+  }
+  RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)TRUE);
+  RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)rwBLENDINVSRCALPHA);
+  RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)FALSE);
+
   LastFrameDraws = drew;
+  LastFrameOccluded = occluded;
   LastFrameMs = (CTimer::GetCurrentTimeInCycles() - startCycles) /
                 (float)CTimer::GetCyclesPerMillisecond();
 
   // What the chain costs, once in a while, and only when it changed.
-  static int reported;
+  static int reportedAtlas = -1;
   static uint32 lastFrame;
   uint32 frame = CTimer::GetRenderFrameCounter();
-  if (frame - lastFrame > 256) {
+  if (frame - lastFrame > 512) {
     lastFrame = frame;
-    int builtBlocks = 0, tris = 0, draws = 0;
-    for (int level = 0; level < LEVELS; level++)
-      for (int i = 0; i < NUM_BLOCK_SLOTS; i++)
-        if (s_batches[level][i].state == BATCH_BUILT) {
-          builtBlocks++;
-          tris += (int)s_batches[level][i].tris;
-          draws += (int)s_batches[level][i].draws;
-        }
-    int wanted = 0, working = 0, pending = 0, gaveUp = 0;
-    for (int level = 0; level < LEVELS; level++)
-      for (int i = 0; i < NUM_BLOCK_SLOTS; i++) {
-        const Batch &b = s_batches[level][i];
-        if (b.state == BATCH_WANTED)
-          wanted++;
-        else if (b.state == BATCH_WORKING) {
-          working++;
-          pending += (int)b.pending.size();
-        } else if (b.state == BATCH_GAVEUP)
-          gaveUp++;
-      }
-    if (builtBlocks != reported) {
-      reported = builtBlocks;
-      debug("lod: %d blocks built (%d triangles, %d draw calls), %d drawn this "
-            "frame, %d wanted, %d working (%d models), %d gave up\n",
-            builtBlocks, tris, draws, drew, wanted, working, pending, gaveUp);
+    RefreshCounts();
+    if (AtlasTiles != reportedAtlas || true) {
+      reportedAtlas = AtlasTiles;
+      debug("lod: %d tiles drawn, %d skipped as hidden, %d built (%d with an "
+            "atlas, %.0f MB), %d pending, %.1f ms submit, %.1f+%.1f ms build "
+            "(worst %.1f = drain %.1f / upload %.1f / resolve %.1f), batches "
+            "op/cut/blend/add %d/%d/%d/%d, %d cover tiles, tile ambient %.0f "
+            "%.0f %.0f\n",
+            drew, occluded, BuiltTiles, AtlasTiles,
+            (double)AtlasBytes / (1024.0 * 1024.0), PendingTiles, LastFrameMs,
+            s_drainMs, s_resolveMs, WorstBuildMs, s_worstDrain, s_worstUpload,
+            s_worstResolve, s_classBatches[ALPHA_OPAQUE],
+            s_classBatches[ALPHA_CUTOUT], s_classBatches[ALPHA_BLEND],
+            s_classBatches[ALPHA_ADD], CoverTiles,
+            pAmbient->color.red * 255.0f, pAmbient->color.green * 255.0f,
+            pAmbient->color.blue * 255.0f);
     }
   }
 }
 
 void Invalidate(void) {
+  s_generation++;
+  {
+    std::lock_guard<std::mutex> lock(s_doneMutex);
+    s_proxyDone.clear();
+    for (size_t i = 0; i < s_tileDone.size(); i++)
+      delete s_tileDone[i];
+    s_tileDone.clear();
+  }
   for (int level = 0; level < LEVELS; level++) {
     if ((int)s_batches[level].size() != NUM_BLOCK_SLOTS)
       continue;
     for (int i = 0; i < NUM_BLOCK_SLOTS; i++) {
       Batch &batch = s_batches[level][i];
-      if (batch.atomic != nil || batch.geometry != nil)
+      if (BatchDrawable(batch))
         DestroyBatch(batch);
       batch.state = BATCH_EMPTY;
-      batch.retries = 0;
       batch.pending.clear();
+      batch.job = 0;
     }
     FreeLevelProxies(level);
   }
   s_instances.clear();
+  for (int i = 0; i < NUM_BLOCK_SLOTS; i++) {
+    s_blockInstances[i] = 0;
+    s_tileInstances[i].clear();
+  }
+  s_wantList.clear();
+  s_wantNext.clear();
   s_seedPending = false;
+  s_atlasBytes = 0;
+  s_atlasTiles = 0;
+  s_atlasSkips = 0;
+  // The texture copies are kept: they are plain pixel arrays, a mode switch
+  // does not touch the dictionaries, and re-reading six hundred textures out of
+  // the device is what made a switch take half a minute to fill the map again.
+  // A level reload can reuse an address for a different texture, which the name
+  // check in TextureOf catches.
 }
 
 void Shutdown(void) {
   Invalidate();
-  for (size_t i = 0; i < s_ownedMaterials.size(); i++) {
-    if (s_ownedMaterials[i] == s_whiteMaterial)
-      s_whiteMaterial = nil;
-    RpMaterialSetTexture(s_ownedMaterials[i], nil);
-    RpMaterialDestroy(s_ownedMaterials[i]);
+  StopWorkers();
+  s_textureByPtr.clear();
+  s_textureBytes = 0;
+  {
+    std::lock_guard<std::mutex> lock(s_doneMutex);
+    s_proxyDone.clear();
+    for (size_t i = 0; i < s_tileDone.size(); i++)
+      delete s_tileDone[i];
+    s_tileDone.clear();
   }
-  s_ownedMaterials.clear();
-  s_materialByTexture.clear();
-  s_averageColour.clear();
-  s_whiteMaterial = nil;
 }
 } // namespace LodGen

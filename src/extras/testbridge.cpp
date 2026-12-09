@@ -41,6 +41,7 @@
 #include "Camera.h"
 #include "Draw.h"
 #include "AnimBlendAssociation.h"
+#include "LodGen.h"
 
 #include "testbridge.h"
 #include "../skel/win/crashdump.h"
@@ -298,6 +299,35 @@ WriteState(void)
 		        pad->GetAccelerate(), pad->GetSteeringLeftRight(), speed.Magnitude(),
 		        pad->GetMode(), pad->NewState.Cross, pad->PCTempKeyState.Cross,
 		        veh ? (int)veh->m_nRadioStation : -1);
+	}
+
+	// The generated far scenery: what it is drawing and what it cost, because a
+	// frame-rate claim is worth nothing without the draws behind it. The two
+	// worst-frame numbers are reset by "lod reset", so a teleport can be wrapped
+	// in one.
+	{
+		LodGen::RefreshCounts();
+		fprintf(f, "  \"lod\": {\"mode\": \"%s\", \"enabled\": %s, \"builtTiles\": %d, "
+		           "\"atlasTiles\": %d, \"atlasMB\": %.1f, \"pending\": %d, "
+		           "\"draws\": %d, \"hidden\": %d, \"renderMs\": %.2f, "
+		           "\"worstBuildMs\": %.2f, \"worstFrameMs\": %.1f, "
+		           "\"textureLevels\": %d, \"atlasSize\": %d, \"threads\": %d, "
+		           "\"occlusion\": %s, \"switchDistance\": %.0f, \"perLevel\": [%d, %d, %d, %d], "
+		           "\"coverTiles\": %d, \"timeToCoverMs\": %.0f, \"timeToCoarseMs\": %.0f, "
+		           "\"timeToFineMs\": %.0f, \"geomMB\": %.1f, \"texPixelsMB\": %.1f, \"geomCapMB\": %d},\n",
+		        LodGen::Generated() ? "generated" : "original",
+		        LodGen::Wanted() ? "true" : "false", LodGen::BuiltTiles,
+		        LodGen::AtlasTiles,
+		        (double)LodGen::AtlasBytes / (1024.0 * 1024.0), LodGen::PendingTiles,
+		        LodGen::LastFrameDraws, LodGen::LastFrameOccluded,
+		        LodGen::LastFrameMs, LodGen::WorstBuildMs, LodGen::WorstFrameMs,
+		        (int)LodGen::TextureLevels, (int)LodGen::AtlasSize,
+		        (int)LodGen::Threads, LodGen::Occlusion ? "true" : "false",
+		        LodGen::SwitchDistance(), LodGen::BuiltPerLevel[0], LodGen::BuiltPerLevel[1],
+		        LodGen::BuiltPerLevel[2], LodGen::BuiltPerLevel[3], LodGen::CoverTiles,
+		        LodGen::TimeToCoverMs, LodGen::TimeToCoarseMs, LodGen::TimeToFineMs,
+		        (double)LodGen::GeometryBytes / (1024.0 * 1024.0),
+		        (double)LodGen::TexturePixelBytes / (1024.0 * 1024.0), LodGen::GeomMB);
 	}
 
 	// Every vehicle, so a car that sits still says why: no driver, still held
@@ -1857,7 +1887,25 @@ RunCommand(char *line)
 			bool ok = CLuaVM::RunFile(line + 4);
 			debug("testbridge: lua file %s %s\n", line + 4, ok ? "ok" : "error");
 		}
-	}else if(strcmp(line, "models") == 0){
+	}else if(strncmp(line, "lod mode ", 9) == 0){
+		// The live switch, the same one the Lod page does.
+		LodGen::SwitchMode(strcmp(line + 9, "original") == 0 ? LOD_MODE_ORIGINAL
+		                                                    : LOD_MODE_GENERATED);
+		debug("testbridge: lod mode %s\n",
+		      LodGen::Generated() ? "generated" : "original");	}else if(strcmp(line, "lod") == 0 || strcmp(line, "lod reset") == 0){
+		if(strcmp(line, "lod reset") == 0){
+			LodGen::ResetStats();
+			debug("testbridge: lod stats reset\n");
+		}
+		LodGen::RefreshCounts();
+		debug("testbridge: lod %s, %d tiles built, %d with an atlas (%.0f MB), "
+		      "%d pending, %d draws, %d hidden, %.2f ms submit, worst build "
+		      "%.2f ms, worst frame %.1f ms, switch %.0f m\n",
+		      LodGen::Generated() ? "generated" : "original", LodGen::BuiltTiles,
+		      LodGen::AtlasTiles, (double)LodGen::AtlasBytes / (1024.0 * 1024.0),
+		      LodGen::PendingTiles, LodGen::LastFrameDraws, LodGen::LastFrameOccluded,
+		      LodGen::LastFrameMs, LodGen::WorstBuildMs, LodGen::WorstFrameMs,
+		      LodGen::SwitchDistance());	}else if(strcmp(line, "models") == 0){
 		// which slot every definition ended up in, and how many had to move
 		CModelRegistry::Dump();
 	}else if(strcmp(line, "pools") == 0){
@@ -1893,7 +1941,7 @@ RunCommand(char *line)
 		s_vehicleTrace = strcmp(line + 9, "on") == 0;
 		debug("testbridge: vehicle trace %s\n", s_vehicleTrace ? "on" : "off");
 	}else if(strcmp(line, "help") == 0){
-		debug("testbridge: state | shot | start | freemode | campaign | story <name> | save <slot> | load [story] <slot> | saves | give <weapon> [ammo] | health <n> | armour <n> | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | veh spawn <model> [x y z heading] | veh enter|exit|delete | veh autopilot x y [speed]|off | veh repair|stop|info | veh speed <m/s> | veh drive <throttle> <steer> [brake] | veh handbrake|invuln on|off | cam pos x y z | cam look x y z | cam angle yaw [pitch] | cam rotate dyaw [dpitch] | cam orbit yaw pitch [dist] | cam freecam on|off | cam fov <deg> | cam off | player invuln on|off | ped walk <heading> | ped stop | time <h> <m> | weather <n> | wanted <n> | hold forward|left|right on|off | wheel up|down [n] | pools | models | lua <file> | lua run <chunk> | scripts | scripts reload | opcodes | threads | console | console run <line> | report | menu [open|close|select n|page n|key k] | vehtrace on|off | quit\n");
+		debug("testbridge: state | shot | start | freemode | campaign | story <name> | save <slot> | load [story] <slot> | saves | give <weapon> [ammo] | health <n> | armour <n> | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | veh spawn <model> [x y z heading] | veh enter|exit|delete | veh autopilot x y [speed]|off | veh repair|stop|info | veh speed <m/s> | veh drive <throttle> <steer> [brake] | veh handbrake|invuln on|off | cam pos x y z | cam look x y z | cam angle yaw [pitch] | cam rotate dyaw [dpitch] | cam orbit yaw pitch [dist] | cam freecam on|off | cam fov <deg> | cam off | player invuln on|off | ped walk <heading> | ped stop | time <h> <m> | weather <n> | wanted <n> | hold forward|left|right on|off | wheel up|down [n] | pools | lod [reset] / lod mode generated or original | models | lua <file> | lua run <chunk> | scripts | scripts reload | opcodes | threads | console | console run <line> | report | menu [open|close|select n|page n|key k] | vehtrace on|off | quit\n");
 	}else{
 		debug("testbridge: unknown command\n");
 	}

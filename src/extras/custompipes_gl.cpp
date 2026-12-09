@@ -695,6 +695,56 @@ void RenderBlendPass(int pass) {
     teardownVertexInput(building->instHeader);
   }
 }
+
+// The GL counterpart of the D3D9 tile draw: the building path's ambient maths
+// for a world-space atomic, with the alpha class of the batch selected by the
+// caller. The depth push of the D3D9 version has no equivalent here (the
+// combined matrix is built by the device), so the state is what keeps a real
+// surface in front: an opaque tile writes depth, a blended one does not.
+void DrawTileAtomic(RpAtomic *atomic, int mode) {
+  using namespace rw;
+  using namespace rw::gl3;
+
+  if (atomic == nil || atomic->geometry == nil)
+    return;
+  atomic->getPipeline()->instance(atomic);
+  InstanceDataHeader *header = (InstanceDataHeader *)atomic->geometry->instData;
+  if (header == nil)
+    return;
+
+  WorldLights lights;
+  lights.numAmbients = 1;
+  lights.numDirectionals = 0;
+  lights.numLocals = 0;
+  if (atomic->geometry->flags & Geometry::LIGHT)
+    lights.ambient = pAmbient->color;
+  else
+    lights.ambient = black;
+
+  defaultShader->use();
+  setWorldMatrix(atomic->getFrame()->getLTM());
+  setupVertexInput(header);
+  setLights(&lights);
+
+  if (mode == WORLD_TILE_BLEND) {
+    SetRenderState(SRCBLEND, rw::BLENDSRCALPHA);
+    SetRenderState(DESTBLEND, rw::BLENDINVSRCALPHA);
+  } else if (mode == WORLD_TILE_ADD) {
+    SetRenderState(SRCBLEND, rw::BLENDSRCALPHA);
+    SetRenderState(DESTBLEND, rw::BLENDONE);
+  }
+
+  InstanceData *inst = header->inst;
+  for (rw::uint32 i = 0; i < header->numMeshes; i++, inst++) {
+    Material *m = inst->material;
+    setMaterial(atomic->geometry->flags, m->color, m->surfaceProps);
+    setTexture(0, m->texture);
+    drawInst(header, inst);
+  }
+  teardownVertexInput(header);
+  SetRenderState(SRCBLEND, rw::BLENDSRCALPHA);
+  SetRenderState(DESTBLEND, rw::BLENDINVSRCALPHA);
+}
 } // namespace WorldRender
 #endif
 

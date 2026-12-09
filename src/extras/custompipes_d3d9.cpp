@@ -683,6 +683,115 @@ void RenderBlendPass(int pass) {
     }
   }
 }
+
+// How far a generated tile is pushed away from the camera, in depth-buffer
+// units. The device applies this at rasterisation (D3DRS_DEPTHBIAS), so it is
+// independent of the vertex shader and it is what a real surface has to beat on
+// a tie. A relative bias in the projection matrix was tried first and is not
+// reliable: at 500 m and beyond the 24-bit depth buffer's resolution is coarser
+// than the fraction of NDC it produced.
+//
+//   the clustered tiles: a coarse surface is never more than a cell away from
+//   the real one, so a few depth units is already a metre at the band's start.
+//   the stage-0 boxes: an axis-aligned slab around a bounding box cuts through
+//   roofs and roads by construction, so it is pushed much further and shrunk.
+//   the blended and additive batches do not write depth at all.
+#define TILE_BIAS_UNITS 24.0f
+#define TILE_BIAS_UNITS_COVER 160.0f
+
+// D3D9's depth bias states take a float scaled by the depth range (unbiased
+// depth 0..1 in 24 bits), and the slope-scaled one is added per unit of depth
+// slope so a surface seen at a glancing angle is pushed as far as one seen face
+// on.
+static void SetTileDepthBias(float units, float slopeUnits) {
+  DWORD bits;
+  float f = units / 16777216.0f;
+  memcpy(&bits, &f, 4);
+  rw::d3d::d3ddevice->SetRenderState(D3DRS_DEPTHBIAS, bits);
+  f = slopeUnits / 16777216.0f;
+  memcpy(&bits, &f, 4);
+  rw::d3d::d3ddevice->SetRenderState(D3DRS_SLOPESCALEDEPTHBIAS, bits);
+  rw::d3d::flushCache();
+}
+
+void DrawTileAtomic(RpAtomic *atomic, int mode) {
+  using namespace rw;
+  using namespace rw::d3d;
+  using namespace rw::d3d9;
+
+  if (atomic == nil || atomic->geometry == nil)
+    return;
+  atomic->getPipeline()->instance(atomic);
+  rw::d3d9::InstanceDataHeader *header =
+      (rw::d3d9::InstanceDataHeader *)atomic->geometry->instData;
+  if (header == nil || header->platform != PLATFORM_D3D9)
+    return;
+
+  // The geometry is already in world space (its frame is the identity), so the
+  // combined matrix is view times projection.
+  RawMatrix world, worldview, combined;
+  convMatrix(&world, atomic->getFrame()->getLTM());
+  Camera *cam = engine->currentCamera;
+  RawMatrix::mult(&worldview, &world, &cam->devView);
+  RawMatrix::mult(&combined, &worldview, &cam->devProj);
+
+  setStreamSource(0, header->vertexStream[0].vertexBuffer, 0,
+                  header->vertexStream[0].stride);
+  setIndices(header->indexBuffer);
+  setVertexDeclaration(header->vertexDeclaration);
+  setVertexShader(default_amb_VS);
+  d3ddevice->SetVertexShaderConstantF(VSLOC_combined, (float *)&combined, 4);
+
+  // The building path's lighting: ambient only, and black for a surface that
+  // does not ask for it, so an unlit tile is prelit exactly like its source.
+  if (atomic->geometry->flags & Geometry::LIGHT)
+    setAmbient(pAmbient->color);
+  else
+    setAmbient(black);
+
+  bool cutout = mode == WORLD_TILE_CUTOUT;
+  bool cover = mode == WORLD_TILE_COVER;
+  float units = cover ? TILE_BIAS_UNITS_COVER : TILE_BIAS_UNITS;
+  if (mode == WORLD_TILE_BLEND || mode == WORLD_TILE_ADD)
+    units = 0.0f; // they do not write depth
+  SetTileDepthBias(units, units * 0.5f);
+
+  if (cutout) {
+    SetRenderState(ALPHATESTFUNC, ALPHAGREATEREQUAL);
+    // Half, which is Vice City's convention for a cut-out: a texel is either a
+    // leaf or a hole, and the atlas has been filtered, so the edge needs a
+    // threshold rather than "anything not exactly zero".
+    SetRenderState(ALPHATESTREF, 128);
+  } else {
+    SetRenderState(ALPHATESTFUNC, ALPHAALWAYS);
+  }
+  if (mode == WORLD_TILE_BLEND) {
+    SetRenderState(SRCBLEND, BLENDSRCALPHA);
+    SetRenderState(DESTBLEND, BLENDINVSRCALPHA);
+  } else if (mode == WORLD_TILE_ADD) {
+    SetRenderState(SRCBLEND, BLENDSRCALPHA);
+    SetRenderState(DESTBLEND, BLENDONE);
+  }
+
+  InstanceData *inst = header->inst;
+  for (rw::uint32 i = 0; i < header->numMeshes; i++, inst++) {
+    Material *m = inst->material;
+    setMaterial(atomic->geometry->flags, m->color, m->surfaceProps);
+    if (m->texture) {
+      d3d::setTexture(0, m->texture);
+      setPixelShader(default_tex_PS);
+    } else
+      setPixelShader(default_PS);
+    drawInst(header, inst);
+  }
+
+  // Leave the state the world passes expect to find.
+  SetTileDepthBias(0.0f, 0.0f);
+  SetRenderState(ALPHATESTFUNC, ALPHAGREATEREQUAL);
+  SetRenderState(ALPHATESTREF, 3);
+  SetRenderState(SRCBLEND, BLENDSRCALPHA);
+  SetRenderState(DESTBLEND, BLENDINVSRCALPHA);
+}
 } // namespace WorldRender
 #endif
 
