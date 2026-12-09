@@ -1709,7 +1709,6 @@ void CControllerConfigManager::DeleteMatching1rstPersonControls(
 
 #undef CLEAR_ACTION_IF_NEEDED
 
-#ifdef RADIO_SCROLL_TO_PREV_STATION
 #define CHECK_ACTION(action)                                                   \
   if (key == GetControllerKeyAssociatedWithAction(action, type))               \
     return true;
@@ -1750,7 +1749,6 @@ bool CControllerConfigManager::IsAnyVehicleActionAssignedToMouseKey(int32 key) {
 }
 
 #undef CHECK_ACTION
-#endif
 
 void CControllerConfigManager::DeleteMatchingActionInitiators(
     e_ControllerAction action, int32 key, eControllerType type) {

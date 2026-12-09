@@ -451,7 +451,6 @@ static_assert(
                           // vanilla versions
 #define AUDIO_REVERB // Enable audio reverb. It was disabled in PS2 and mobile
                      // versions
-#define RADIO_SCROLL_TO_PREV_STATION // Won't work without FIX_BUGS
 #define AUDIO_CACHE        // cache sound lengths to speed up the cold boot
 #define PS2_AUDIO_CHANNELS // increases the maximum number of audio channels to
                            // PS2 value of 43 (PC has 28 originally)

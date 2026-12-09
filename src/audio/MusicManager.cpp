@@ -21,10 +21,6 @@
 #include "DMAudio.h"
 #include "GenericGameStorage.h"
 
-#if !defined FIX_BUGS && (defined RADIO_SCROLL_TO_PREV_STATION || defined RADIO_OFF_TEXT)
-static_assert(false, "R*'s radio implementation is quite buggy, RADIO_SCROLL_TO_PREV_STATION and RADIO_OFF_TEXT won't work without FIX_BUGS");
-#endif
-
 enum
 {
 	MAX_RADIO_VOLUME = 100,
@@ -616,7 +612,6 @@ cMusicManager::ServiceGameMode()
 				if(ControlsManager.GetControllerKeyAssociatedWithAction(VEHICLE_CHANGE_RADIO_STATION, MOUSE) == rsMOUSEWHEELDOWNBUTTON)
 					notches = -notches;
 				if(notches < 0){
-#ifdef RADIO_SCROLL_TO_PREV_STATION
 					// Stepping back only when that wheel direction is not doing
 					// something else in the vehicle; a binding that uses it keeps
 					// its action, and the log says why the wheel does not go back.
@@ -631,9 +626,6 @@ cMusicManager::ServiceGameMode()
 						}
 						notches = 0;
 					}
-#else
-					notches = 0;
-#endif
 				}
 				if(notches != 0 && vehicle && !CPad::GetPad(0)->ArePlayerControlsDisabled()) {
 					if(!UsesPoliceRadio(vehicle) && !UsesTaxiRadio(vehicle)) {
@@ -641,16 +633,11 @@ cMusicManager::ServiceGameMode()
 						gRetuneCounter = RETUNE_TIME;
 						RadioStaticCounter = 0;
 						// one line per scroll, so a station that moves two steps
-						// says whether it saw two notches or the same one twice
+						// says whether it saw two notches or the same one twice.
+						// GetStationAfter() walks the whole ring, including the
+						// skip over USERTRACK when there is no MP3 channel, so the
+						// press count is exactly the number of notches.
 						debug("radio: %d wheel notch(es), %d presses\n", notches, gNumRetunePresses);
-						if(notches < 0){
-							int track = gNumRetunePresses + vehicle->m_nRadioStation;
-							while(track < 0) track += NUM_RADIOS + 1;
-							while(track >= NUM_RADIOS + 1) track -= NUM_RADIOS + 1;
-#ifdef GTA_PC
-							if(!DMAudio.IsMP3RadioChannelAvailable() && track == USERTRACK) gNumRetunePresses--;
-#endif
-						}
 					}
 				} else if (CPad::GetPad(0)->ChangeStationJustDown() && vehicle
 				           && !CPad::GetPad(0)->GetMouseWheelUp() && !CPad::GetPad(0)->GetMouseWheelDown()) {
@@ -729,7 +716,6 @@ cMusicManager::ServiceGameMode()
 				m_bRadioSetByScript = FALSE;
 			} else {
 				// Because when you switch radio back and forth, gNumRetunePresses will be 0 but gRetuneCounter won't.
-#ifdef RADIO_SCROLL_TO_PREV_STATION
 				if(gRetuneCounter != 0) {
 					if(gRetuneCounter > 1)
 						gRetuneCounter--;
@@ -738,14 +724,6 @@ cMusicManager::ServiceGameMode()
 						gRetuneCounter = 0;
 					}
 				}
-#else
-				if (gNumRetunePresses != 0) {
-					if (--gRetuneCounter == 0) {
-						m_bSetNextStation = TRUE;
-						gRetuneCounter = 0;
-					}
-				}
-#endif
 				if (gRetuneCounter != 0) {
 					int32 station = GetStationAfter(vehicle->m_nRadioStation, gNumRetunePresses);
 					if (station == RADIO_OFF) {
@@ -754,11 +732,7 @@ cMusicManager::ServiceGameMode()
 							RadioStaticCounter = 5;
 						}
 					} else {
-#ifdef RADIO_SCROLL_TO_PREV_STATION
 						if (vehicle->m_nRadioStation == RADIO_OFF && gRetuneCounter == RETUNE_TIME-1) // Right after turning on the radio
-#else
-						if (station == 0 && gRetuneCounter == RETUNE_TIME-1) // Right after turning on the radio
-#endif
 							AudioManager.PlayOneShot(AudioManager.m_nFrontEndEntity, SOUND_FRONTEND_RADIO_TURN_ON, 0.0f);
 						AudioManager.DoPoliceRadioCrackle();
 					}
@@ -1274,16 +1248,9 @@ cMusicManager::GetNextCarTuning()
 		if (UsesPoliceRadio(veh)) return STREAMED_SOUND_RADIO_POLICE;
 		if (UsesTaxiRadio(veh)) return STREAMED_SOUND_RADIO_TAXI;
 		if (gNumRetunePresses != 0) {
-#ifdef RADIO_SCROLL_TO_PREV_STATION
-			// m_nRadioStation is unsigned, so...
 			int station = GetStationAfter(veh->m_nRadioStation, gNumRetunePresses);
 			debug("radio: station %d %+d -> %d\n", veh->m_nRadioStation, gNumRetunePresses, station);
 			veh->m_nRadioStation = station;
-#else
-			veh->m_nRadioStation += gNumRetunePresses;
-			while(veh->m_nRadioStation >= NUM_RADIOS + 1)
-				veh->m_nRadioStation -= NUM_RADIOS + 1;
-#endif
 #ifdef GTA_PC
 			DMAudio.IsMP3RadioChannelAvailable(); // woof, just call and do nothing =P they manipulate gNumRetunePresses on DisplayRadioStationName in this case
 #endif
@@ -1434,11 +1401,7 @@ cMusicManager::DisplayRadioStationName()
 	if (!vehicle) return;
 
 	// Prev scroll needs it to be signed, and m_nFrontendTrack can be NO_TRACK thus FIX_BUGS
-#if defined RADIO_SCROLL_TO_PREV_STATION || defined FIX_BUGS
 	int track;
-#else
-	uint8 track;
-#endif
 	gStreamedSound = vehicle->m_nRadioStation;
 	if (gStreamedSound >= STREAMED_SOUND_CITY_AMBIENT && gStreamedSound <= STREAMED_SOUND_AMBSIL_AMBIENT)
 		gStreamedSound = RADIO_OFF;
