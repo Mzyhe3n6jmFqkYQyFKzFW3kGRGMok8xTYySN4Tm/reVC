@@ -1,8 +1,8 @@
 name: Build reVC.nro (Nintendo Switch)
 
+# Parked: only Windows, Linux and macOS are built on every push. The Switch
+# port is not maintained right now, so this workflow is manual only.
 on:
-  push:
-  pull_request:
   workflow_dispatch:
     inputs:
       version:
@@ -19,7 +19,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           submodules: 'recursive'
 
@@ -46,7 +46,7 @@ jobs:
         run: find build -name 'reVC.nro' -exec cp {} reVC.nro \;
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: reVC-switch
           path: reVC.nro
@@ -61,12 +61,12 @@ jobs:
 
     steps:
       - name: Download build artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: reVC-switch
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: "v${{ inputs.version }}"
           name: "reVC v${{ inputs.version }}"
