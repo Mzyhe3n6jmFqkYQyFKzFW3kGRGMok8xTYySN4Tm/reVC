@@ -111,9 +111,16 @@ void CCarGenerator::DoInternalProcessing() {
       CBike *pBike = new CBike(mi, PARKED_VEHICLE);
       pBike->bIsStanding = true;
       pVehicle = pBike;
-    } else {
+    } else if (CModelInfo::IsCarModel(mi)) {
       CAutomobile *pCar = new CAutomobile(mi, PARKED_VEHICLE);
       pVehicle = pCar;
+    } else {
+      // A generator that names a helicopter, a plane or anything else that is
+      // not a road vehicle would build an automobile with that model and then
+      // read wheel frames it does not have (GetWheelPosn). The map data does
+      // not do this; a mod can.
+      debug("CCarGenerator: model %d is not a car, no vehicle placed\n", mi);
+      return;
     }
     // pVehicle->GetDistanceFromCentreOfMassToBaseOfModel();
     pVehicle->bLightsOn = false;

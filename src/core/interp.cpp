@@ -259,6 +259,11 @@ ShouldBlend(CEntity *ent)
 static void
 FreeBoneSlot(BoneSlot *slot)
 {
+	// the entity can outlive the slot (a slot is reused for another ped), so
+	// the reference has to be taken back or the old entity would nil the new
+	// owner's pointer the day it is deleted
+	if (slot->entity != nil)
+		slot->entity->CleanUpOldReference((CEntity **)&slot->entity);
 	free(slot->prev);
 	free(slot->cur);
 	memset(slot, 0, sizeof(*slot));
@@ -367,6 +372,16 @@ ClaimBoneSlot(CEntity *ent, bool reserved)
 	}
 	memcpy(slot->cur, live, sizeof(RwMatrix) * slot->nodes);
 
+	// The entity can be deleted between the tick that recorded this pose and
+	// the frame that draws it - a mission cleanup, a script, a pool eviction -
+	// and the hierarchy lives inside it. Registering the pointer makes the
+	// engine nil it on deletion, so the blend below skips the slot instead of
+	// reading a freed clump.
+	if (slot->entity != ent) {
+		if (slot->entity != nil)
+			slot->entity->CleanUpOldReference((CEntity **)&slot->entity);
+		ent->RegisterReference((CEntity **)&slot->entity);
+	}
 	slot->entity = ent;
 	slot->hier = hier;
 	slot->reserved = reserved;
