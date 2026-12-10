@@ -485,9 +485,15 @@ without a keyboard:
   memory, the camera, the vehicles, the mods.
 - `<game>/opencode-shot.png`: written by `shot`, straight from the back buffer.
 
+The install keeps its own history: it is a git repository, so a snapshot is a
+commit, not a copy of the exe. `python tools/test_snapshot.py --dir <install>`
+stages everything the install's `.gitignore` allows and commits it with a
+timestamp (and `-m` for what it is for); an install that already matches its
+last commit is reported and left alone. `REVC_TEST` names the install when
+`--dir` is omitted.
+
 `tools/revc-mcp.py` is a file based MCP server on top of it (set `REVC_DIR` to
-the install). Besides the menu, mod and teleport tools it has:
-| tool | commands |
+the install). Besides the menu, mod and teleport tools it has:| tool | commands |
 | --- | --- |
 | `camera` | `cam pos x y z`, `cam look x y z`, `cam player x y z [yaw] [pitch]`, `cam angle yaw [pitch]`, `cam rotate dyaw [dpitch]`, `cam orbit yaw pitch [dist]`, `cam freecam on\|off`, `cam fov deg`, `cam off` |
 | `vehicle` | `veh spawn <model> [x y z heading]`, `veh enter`, `veh exit`, `veh delete`, `veh autopilot <x> <y> [speed]`, `veh autopilot off`, `veh repair`, `veh stop`, `veh speed <m/s>`, `veh drive <throttle> <steer> [brake]`, `veh handbrake on\|off`, `veh invuln on\|off`, `veh info` |
