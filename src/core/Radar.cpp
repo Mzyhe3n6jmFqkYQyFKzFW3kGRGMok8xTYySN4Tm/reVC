@@ -2546,6 +2546,19 @@ void CRadar::TransformRealWorldPointToRadarSpace(CVector2D &out,
   out.y = c * y - s * x;
 }
 
+void CRadar::GetRadarDiscScreenSpace(float &x, float &y, float &radiusX,
+                                     float &radiusY) {
+  CVector2D centre, right, up;
+  TransformRadarPointToScreenSpace(centre, CVector2D(0.0f, 0.0f));
+  TransformRadarPointToScreenSpace(right, CVector2D(1.0f, 0.0f));
+  TransformRadarPointToScreenSpace(up, CVector2D(0.0f, 1.0f));
+
+  x = centre.x;
+  y = centre.y;
+  radiusX = fabsf(right.x - centre.x);
+  radiusY = fabsf(up.y - centre.y);
+}
+
 int32 CRadar::GetRegionCount(void) { return (int32)s_radarRegions.size(); }
 
 // Tiles that have a picture right now, and how many the grid has in total.

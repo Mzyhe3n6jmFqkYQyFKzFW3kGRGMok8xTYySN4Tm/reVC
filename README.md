@@ -221,6 +221,14 @@ or on a map with no path data) it draws a direct line instead, so the marker
 always has a direction. Debug menu page `Map`: toggle the route, drop it, set a
 marker at the player.
 
+The strip begins at the player and ends at the marker, not at the first and last
+path node. The radar's part of it is cut to the radar's disc, in screen space,
+after the transform: the route is dropped where it crosses the circle the radar
+is masked with, and the strip's own width is pulled back inside it, so nothing
+is drawn over the HUD next to the radar. The width is a screen width and the
+colour is the setting below, so neither changes with the radar's zoom (its range
+grows with speed) or with the size of the map region.
+
 The route colour is a setting, `0xRRGGBB`; the line keeps its own alpha, so a
 value from the file cannot make it disappear. The default is the pink the map
 page shows, and the direct line keeps the orange it has always had:
@@ -491,6 +499,13 @@ it is eaten by the radio first: `map` logs the page, the view centre and the
 size, `map centre <x> <y>` puts the view somewhere and `map zoom <size>` sets
 the zoom (the size is half the screen width the 4000 unit picture takes, so
 smaller is further out).
+
+The GPS route has one too, because the marker is otherwise set with the pause
+map's right button: `gps marker <x> <y>` puts the target marker somewhere and
+`gps` logs the route the radar drew last frame - the nodes, the points that went
+into the strip, the vertices that came out, the draw's own time and its average,
+and the player's and the marker's radar-space position. `gps clear` drops the
+marker and `gps reset` restarts the average.
 
 The generated far scenery has a bridge command of its own: `lod` reports the
 chain's tiles, draw calls, atlas memory and its worst build and frame times,

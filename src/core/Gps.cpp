@@ -4,6 +4,7 @@
 #include "Timer.h"
 #include "PlayerInfo.h"
 #include "Sprite2d.h"
+#include <chrono>
 
 bool ReadSettingFromFile(const char *file, const char *cat, const char *key,
                          uint32 *out);
@@ -15,6 +16,11 @@ int16 CGps::ms_nNodes;
 CVector CGps::ms_vecTarget;
 CVector CGps::ms_vecStart;
 uint32 CGps::ms_nLastSearch;
+int32 CGps::ms_nDrawPoints;
+int32 CGps::ms_nDrawVertices;
+float CGps::ms_fDrawLastMs;
+float CGps::ms_fDrawTotalMs;
+uint32 CGps::ms_nDrawFrames;
 
 // A search every second is enough: the car nodes do not move, and the route is
 // only wrong after the player left the road it starts on.
@@ -27,6 +33,10 @@ uint32 CGps::ms_nLastSearch;
 #define GPS_START_SNAP_DISTANCE 200.0f
 #define GPS_TARGET_SNAP_DISTANCE 300.0f
 
+// The route's width and colour are its own and do not change with the radar's
+// zoom: the strip is built in screen space from this many pixels (scaled for
+// the resolution, like every other HUD measurement), so the widest radar range
+// and the largest region draw the same line as the narrowest.
 #define GPS_LINE_WIDTH 6.0f
 
 // How the route is coloured: [Radar] RouteColour and DirectRouteColour in
@@ -140,8 +150,10 @@ CGps::Update(void)
 // strip with mitred joints, so two segments share their outer and inner edges
 // exactly - one continuous line at any angle, and every pixel drawn once.
 
-// a clipped segment adds a point where it enters the disc, so two per node
-#define GPS_MAX_RUN_POINTS (GPS_MAX_POINTS * 2 + 2)
+// the player and the marker are the route's two ends, on top of its nodes
+#define GPS_MAX_ROUTE_POINTS (GPS_MAX_POINTS + 2)
+// a clipped segment adds a point where it enters the disc, so two per point
+#define GPS_MAX_RUN_POINTS (GPS_MAX_ROUTE_POINTS * 2)
 // a turn sharper than this is cut off instead of running out to a spike: the
 // mitre is capped at four half-widths, and no road route comes close to it
 #define GPS_MITER_LIMIT 0.25f
@@ -151,10 +163,31 @@ CGps::Update(void)
 // of the second one is more than a pixel away from the end of the first
 #define GPS_RUN_BREAK_DISTANCE_SQR 1.0f
 
+// The world points, the radar points and the strip's buffers are fixed arrays:
+// the route can be hundreds of nodes and this runs every frame, so nothing is
+// allocated per frame and nothing grows with the length of the route. A point
+// is turned into radar space once and used by the two segments it joins.
+static CVector sRouteWorld[GPS_MAX_ROUTE_POINTS];
+static CVector2D sRouteRadar[GPS_MAX_ROUTE_POINTS];
+static int sRouteCount;
+
+// one run point becomes a vertex on each side of the line
+#define GPS_MAX_RUN_VERTICES (GPS_MAX_RUN_POINTS * 2)
 static CVector2D sRunPoints[GPS_MAX_RUN_POINTS];
 static int sRunCount;
-static float sRunPositions[GPS_MAX_RUN_POINTS * 2];
-static RwIm2DVertex sRunVertices[GPS_MAX_RUN_POINTS * 2];
+static float sRunPositions[GPS_MAX_RUN_VERTICES * 2];
+static RwIm2DVertex sRunVertices[GPS_MAX_RUN_VERTICES];
+
+// the strip is mitred in these, in place
+static CVector2D sRunDir[GPS_MAX_RUN_POINTS];
+static CVector2D sRunNrm[GPS_MAX_RUN_POINTS];
+static CVector2D sRunBase[GPS_MAX_RUN_POINTS];
+static CVector2D sRunOff[GPS_MAX_RUN_POINTS];
+
+// The radar's disc in screen space, from the radar's own transform, taken once
+// per HUD draw. It is zero for the pause menu map, which is a window on the
+// world and has no disc to cut to.
+static float sDiscX, sDiscY, sDiscRadiusX, sDiscRadiusY;
 
 static void
 AddRunPoint(const CVector2D &p)
@@ -164,6 +197,40 @@ AddRunPoint(const CVector2D &p)
 		return;
 	if (sRunCount < GPS_MAX_RUN_POINTS)
 		sRunPoints[sRunCount++] = p;
+}
+
+static CVector2D
+RadarToScreen(const CVector2D &in)
+{
+	CVector2D out;
+	CRadar::TransformRadarPointToScreenSpace(out, in);
+	return out;
+}
+
+// Pushes the strip back inside the disc. Cutting the centre line is not enough
+// for that on its own: the strip is a line wide, so the last point on the edge
+// still puts half the width - and the mitre of a sharp turn, up to four half
+// widths - past it. Every vertex outside is pulled along the ray from the disc's
+// centre onto its edge, which cuts the line exactly at the circle the radar is
+// masked with; a vertex already inside is left where it is, so the shape of the
+// line away from the edge does not change.
+static void
+ClampRunPointsToDisc(int count)
+{
+	if (sDiscRadiusX <= 0.0f || sDiscRadiusY <= 0.0f)
+		return;
+
+	for (int i = 0; i < count; i++) {
+		float *const p = &sRunPositions[i * 2];
+		const float u = (p[0] - sDiscX) / sDiscRadiusX;
+		const float v = (p[1] - sDiscY) / sDiscRadiusY;
+		const float d = u * u + v * v;
+		if (d <= 1.0f)
+			continue;
+		const float k = 1.0f / sqrtf(d);
+		p[0] = sDiscX + u * k * sDiscRadiusX;
+		p[1] = sDiscY + v * k * sDiscRadiusY;
+	}
 }
 
 // Draws the points collected so far and starts a new run.
@@ -176,53 +243,52 @@ FlushRoute(const CRGBA &col, float width)
 		return;
 
 	const float half = width * 0.5f;
-	CVector2D dir[GPS_MAX_RUN_POINTS];
-	CVector2D nrm[GPS_MAX_RUN_POINTS];
-	CVector2D base[GPS_MAX_RUN_POINTS];
-	CVector2D off[GPS_MAX_RUN_POINTS];
 
 	for (int i = 0; i < count - 1; i++) {
-		dir[i] = sRunPoints[i + 1] - sRunPoints[i];
-		dir[i].Normalise();
-		nrm[i] = CVector2D(-dir[i].y, dir[i].x);
+		sRunDir[i] = sRunPoints[i + 1] - sRunPoints[i];
+		sRunDir[i].Normalise();
+		sRunNrm[i] = CVector2D(-sRunDir[i].y, sRunDir[i].x);
 	}
 
 	// both ends go half a line width past the last point, so the line ends in
 	// a square cap instead of stopping at its centre
-	base[0] = sRunPoints[0] - dir[0] * half;
-	base[count - 1] = sRunPoints[count - 1] + dir[count - 2] * half;
+	sRunBase[0] = sRunPoints[0] - sRunDir[0] * half;
+	sRunBase[count - 1] = sRunPoints[count - 1] + sRunDir[count - 2] * half;
 	for (int i = 1; i < count - 1; i++)
-		base[i] = sRunPoints[i];
+		sRunBase[i] = sRunPoints[i];
 
-	off[0] = nrm[0] * half;
-	off[count - 1] = nrm[count - 2] * half;
+	sRunOff[0] = sRunNrm[0] * half;
+	sRunOff[count - 1] = sRunNrm[count - 2] * half;
 	for (int i = 1; i < count - 1; i++) {
-		CVector2D m = nrm[i - 1] + nrm[i];
+		CVector2D m = sRunNrm[i - 1] + sRunNrm[i];
 		const float length = m.Magnitude();
 		if (length < 0.0001f) {
 			// the line doubles back on itself: there is no miter to make
-			off[i] = nrm[i] * half;
+			sRunOff[i] = sRunNrm[i] * half;
 			continue;
 		}
 		m = m / length;
-		float facing = DotProduct2D(m, nrm[i - 1]);
+		float facing = DotProduct2D(m, sRunNrm[i - 1]);
 		if (facing < GPS_MITER_LIMIT)
 			facing = GPS_MITER_LIMIT;
-		off[i] = m * (half / facing);
+		sRunOff[i] = m * (half / facing);
 	}
 
 	int n = 0;
 	for (int i = 0; i < count; i++) {
-		sRunPositions[n * 2 + 0] = base[i].x + off[i].x;
-		sRunPositions[n * 2 + 1] = base[i].y + off[i].y;
+		sRunPositions[n * 2 + 0] = sRunBase[i].x + sRunOff[i].x;
+		sRunPositions[n * 2 + 1] = sRunBase[i].y + sRunOff[i].y;
 		n++;
-		sRunPositions[n * 2 + 0] = base[i].x - off[i].x;
-		sRunPositions[n * 2 + 1] = base[i].y - off[i].y;
+		sRunPositions[n * 2 + 0] = sRunBase[i].x - sRunOff[i].x;
+		sRunPositions[n * 2 + 1] = sRunBase[i].y - sRunOff[i].y;
 		n++;
 	}
 
+	ClampRunPointsToDisc(n);
+
 	CSprite2d::SetVertices(sRunVertices, n, sRunPositions, col);
 	RwIm2DRenderPrimitive(rwPRIMTYPETRISTRIP, sRunVertices, n);
+	CGps::ms_nDrawVertices += n;
 }
 
 // The strip flips its winding with every vertex, so both sides of the line
@@ -253,22 +319,31 @@ EndRouteDraw(uint32 cull)
 	RwRenderStateSet(rwRENDERSTATESHADEMODE, (void *)rwSHADEMODEGOURAUD);
 }
 
-// Keeps the part of the segment inside the radar disc, so the route does not
-// run over the screen next to the radar.
+// Keeps the part of a radar-space segment that is inside the disc, so the route
+// is not even built where the radar is not. Radar space is the world turned and
+// scaled by the radar's range around the radar's origin, so the unit circle here
+// is a circle in the world too: this is the same cut as clipping in world
+// space, made on points the screen needs anyway. A segment with both ends inside
+// costs two magnitudes and no square root, and one that misses the disc a few
+// multiplies and no square root either.
 static bool
-ClipToRadar(CVector2D &a, CVector2D &b)
+ClipToDisc(CVector2D &a, CVector2D &b)
 {
+	const bool aInside = a.MagnitudeSqr() <= 1.0f;
+	if (aInside && b.MagnitudeSqr() <= 1.0f)
+		return true;
+
 	const CVector2D d(b.x - a.x, b.y - a.y);
 	const float A = d.x * d.x + d.y * d.y;
 	if (A < 0.0001f)
-		return a.x * a.x + a.y * a.y <= 1.0f;
+		return aInside; // a point has nowhere to cross
 
 	const float B = 2.0f * (a.x * d.x + a.y * d.y);
 	const float C = a.x * a.x + a.y * a.y - 1.0f;
 	const float disc = B * B - 4.0f * A * C;
 
 	if (disc <= 0.0f)
-		return C <= 0.0f;
+		return false;
 
 	const float root = sqrtf(disc);
 	float t0 = (-B - root) / (2.0f * A);
@@ -290,25 +365,22 @@ ClipToRadar(CVector2D &a, CVector2D &b)
 	return true;
 }
 
-// Adds one segment of the route on the radar to the run being drawn. A segment
-// that leaves the disc ends the run, and one that comes back into view starts
-// a new one, so the strip never jumps across a part that is not there.
+// Adds one segment of the route, given in radar space, to the run being drawn.
+// A segment that leaves the disc ends the run, and one that comes back into
+// view starts a new one, so the strip never jumps across a part that is not
+// there.
 static void
-AddRadarSegment(const CVector &from, const CVector &to, const CRGBA &col,
+AddRadarSegment(const CVector2D &from, const CVector2D &to, const CRGBA &col,
                 float width)
 {
-	CVector2D in1, in2;
-	CRadar::TransformRealWorldPointToRadarSpace(in1, CVector2D(from.x, from.y));
-	CRadar::TransformRealWorldPointToRadarSpace(in2, CVector2D(to.x, to.y));
-
-	if (!ClipToRadar(in1, in2)) {
+	CVector2D in1 = from, in2 = to;
+	if (!ClipToDisc(in1, in2)) {
 		FlushRoute(col, width);
 		return;
 	}
 
-	CVector2D screen1, screen2;
-	CRadar::TransformRadarPointToScreenSpace(screen1, in1);
-	CRadar::TransformRadarPointToScreenSpace(screen2, in2);
+	const CVector2D screen1 = RadarToScreen(in1);
+	const CVector2D screen2 = RadarToScreen(in2);
 
 	// the route left the disc between this segment and the last one
 	if (sRunCount > 0 &&
@@ -319,26 +391,59 @@ AddRadarSegment(const CVector &from, const CVector &to, const CRGBA &col,
 	AddRunPoint(screen2);
 }
 
+// The route in the world: the player, the car path nodes and the marker. The
+// two ends are what the strip used to be missing - the first node is on the road
+// the search snapped to and the last one is short of the marker, so the line
+// began away from the player and ended away from the target. The nodes are only
+// there when there is a road route; otherwise the two ends are the direct line.
+static void
+BuildRoutePoints(void)
+{
+	int n = 0;
+	sRouteWorld[n++] = FindPlayerCentreOfWorld_NoSniperShift();
+	if (CGps::ms_nNodes >= 2)
+		for (int16 i = 0; i < CGps::ms_nNodes && n < GPS_MAX_ROUTE_POINTS - 1; i++)
+			sRouteWorld[n++] = CGps::ms_aNodes[i]->GetPosition();
+	sRouteWorld[n++] = CGps::ms_vecTarget;
+	sRouteCount = n;
+}
+
 void
 CGps::DrawOnRadar(void)
 {
 	if (!ms_bEnabled || !ms_bHasTarget)
 		return;
 
+	ms_nDrawPoints = 0;
+	ms_nDrawVertices = 0;
+	const auto started = std::chrono::steady_clock::now();
+
 	const float width = SCREEN_SCALE_X(GPS_LINE_WIDTH);
 	const CRGBA colour = LineColour(ms_nNodes >= 2 ? RouteColour() : DirectRouteColour());
 	const uint32 cull = BeginRouteDraw(colour);
 
-	if (ms_nNodes >= 2) {
-		for (int16 i = 0; i < ms_nNodes - 1; i++)
-			AddRadarSegment(ms_aNodes[i]->GetPosition(), ms_aNodes[i + 1]->GetPosition(), colour, width);
-	} else {
-		// no road route: the marker still gets a direction
-		AddRadarSegment(FindPlayerCentreOfWorld_NoSniperShift(), ms_vecTarget, colour, width);
-	}
+	CRadar::GetRadarDiscScreenSpace(sDiscX, sDiscY, sDiscRadiusX, sDiscRadiusY);
+	BuildRoutePoints();
+	ms_nDrawPoints = sRouteCount;
+
+	for (int i = 0; i < sRouteCount; i++)
+		CRadar::TransformRealWorldPointToRadarSpace(sRouteRadar[i],
+			CVector2D(sRouteWorld[i].x, sRouteWorld[i].y));
+
+	// the marker is a blip and the radar clamps blips into the disc, so the
+	// route ends where that icon is drawn instead of off the radar
+	CRadar::LimitRadarPoint(sRouteRadar[sRouteCount - 1]);
+
+	for (int i = 0; i < sRouteCount - 1; i++)
+		AddRadarSegment(sRouteRadar[i], sRouteRadar[i + 1], colour, width);
 
 	FlushRoute(colour, width);
 	EndRouteDraw(cull);
+
+	ms_fDrawLastMs = std::chrono::duration<float, std::milli>(
+		std::chrono::steady_clock::now() - started).count();
+	ms_fDrawTotalMs += ms_fDrawLastMs;
+	ms_nDrawFrames++;
 }
 
 void
@@ -350,20 +455,17 @@ CGps::DrawOnMenuMap(void)
 	const float width = SCREEN_SCALE_X(GPS_LINE_WIDTH);
 	const CRGBA colour = LineColour(ms_nNodes >= 2 ? RouteColour() : DirectRouteColour());
 	const uint32 cull = BeginRouteDraw(colour);
-	CVector2D from, to;
 
-	if (ms_nNodes >= 2) {
-		for (int16 i = 0; i < ms_nNodes - 1; i++) {
-			CRadar::MenuMapWorldToScreen(from, CVector2D(ms_aNodes[i]->GetX(), ms_aNodes[i]->GetY()));
-			CRadar::MenuMapWorldToScreen(to, CVector2D(ms_aNodes[i + 1]->GetX(), ms_aNodes[i + 1]->GetY()));
-			AddRunPoint(from);
-			AddRunPoint(to);
-		}
-	} else {
-		// no road route: the marker still gets a direction
-		const CVector &player = FindPlayerCentreOfWorld_NoSniperShift();
-		CRadar::MenuMapWorldToScreen(from, CVector2D(player.x, player.y));
-		CRadar::MenuMapWorldToScreen(to, CVector2D(ms_vecTarget.x, ms_vecTarget.y));
+	// the pause menu map is a window on the world, not a disc: the route is
+	// drawn whole and what is off the screen is culled by the renderer
+	sDiscRadiusX = 0.0f;
+	sDiscRadiusY = 0.0f;
+
+	BuildRoutePoints();
+	for (int i = 0; i < sRouteCount - 1; i++) {
+		CVector2D from, to;
+		CRadar::MenuMapWorldToScreen(from, CVector2D(sRouteWorld[i].x, sRouteWorld[i].y));
+		CRadar::MenuMapWorldToScreen(to, CVector2D(sRouteWorld[i + 1].x, sRouteWorld[i + 1].y));
 		AddRunPoint(from);
 		AddRunPoint(to);
 	}

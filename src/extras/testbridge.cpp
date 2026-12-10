@@ -41,6 +41,7 @@
 #include "Camera.h"
 #include "Draw.h"
 #include "Radar.h"
+#include "Gps.h"
 #include "AnimBlendAssociation.h"
 #include "interp.h"
 #include "LodGen.h"
@@ -1449,6 +1450,51 @@ MapCommand(const char *arg)
 	      pixelsPerUnit);
 }
 
+// The route to the marker, and what the radar made of it. The marker is set
+// with the pause map's right button in the game, which a test has no mouse for,
+// so it is set from here; the report reads back the route the radar drew last
+// frame, including how long the draw took.
+static void
+GpsCommand(const char *arg)
+{
+	if(strncmp(arg, "marker ", 7) == 0){
+		float x, y;
+		if(sscanf(arg + 7, "%f %f", &x, &y) == 2){
+			// the toggle removes a marker rather than moving it
+			if(CRadar::TargetMarkerId != -1)
+				CRadar::ToggleTargetMarker(CRadar::TargetMarkerPos.x, CRadar::TargetMarkerPos.y);
+			CRadar::ToggleTargetMarker(x, y);
+			CGps::Update();
+		}
+	}else if(strcmp(arg, "clear") == 0){
+		if(CRadar::TargetMarkerId != -1)
+			CRadar::ToggleTargetMarker(CRadar::TargetMarkerPos.x, CRadar::TargetMarkerPos.y);
+		CGps::Clear();
+	}else if(strcmp(arg, "reset") == 0){
+		CGps::ms_fDrawTotalMs = 0.0f;
+		CGps::ms_nDrawFrames = 0;
+	}
+
+	const CVector &player = FindPlayerCentreOfWorld_NoSniperShift();
+	CVector2D playerRadar, markerRadar;
+	CRadar::TransformRealWorldPointToRadarSpace(playerRadar, CVector2D(player.x, player.y));
+	CRadar::TransformRealWorldPointToRadarSpace(markerRadar,
+		CVector2D(CRadar::TargetMarkerPos.x, CRadar::TargetMarkerPos.y));
+	CRadar::LimitRadarPoint(markerRadar);
+
+	const float average = CGps::ms_nDrawFrames > 0
+		? CGps::ms_fDrawTotalMs / (float)CGps::ms_nDrawFrames : 0.0f;
+
+	LOGD(LOGCAT_TESTBRIDGE,
+	     "testbridge: gps enabled=%d marker=%d target=%.1f %.1f nodes=%d points=%d vertices=%d "
+	     "ms=%.4f avg=%.4f frames=%u playerRadar=%.3f %.3f markerRadar=%.3f %.3f range=%.1f\n",
+	     (int)CGps::ms_bEnabled, (int)CRadar::TargetMarkerId,
+	     CRadar::TargetMarkerPos.x, CRadar::TargetMarkerPos.y, (int)CGps::ms_nNodes,
+	     (int)CGps::ms_nDrawPoints, (int)CGps::ms_nDrawVertices, CGps::ms_fDrawLastMs,
+	     average, CGps::ms_nDrawFrames, playerRadar.x, playerRadar.y, markerRadar.x,
+	     markerRadar.y, CRadar::m_radarRange);
+}
+
 // Held buttons: a command sets one of these, and every frame it is written to
 // PCTempKeyState again. That is how the game is driven somewhere without a
 // keyboard on the other end - PCTempKeyState is cleared by every UpdatePads, so
@@ -2025,6 +2071,8 @@ RunCommand(char *line)
 		}
 	}else if(strncmp(line, "map", 3) == 0){
 		MapCommand(line[3] == '\0' ? "" : line + 4);
+	}else if(strncmp(line, "gps", 3) == 0){
+		GpsCommand(line[3] == '\0' ? "" : line + 4);
 	}else if(strncmp(line, "menu", 4) == 0){
 		if(line[4] == '\0'){
 			MenuDump();
@@ -2242,7 +2290,7 @@ RunCommand(char *line)
 		s_vehicleTrace = strcmp(line + 9, "on") == 0;
 		LOGD(LOGCAT_TESTBRIDGE, "testbridge: vehicle trace %s\n", s_vehicleTrace ? "on" : "off");
 	}else if(strcmp(line, "help") == 0){
-		LOGD(LOGCAT_TESTBRIDGE, "testbridge: state | shot | start | freemode | campaign | story <name> | save <slot> | load [story] <slot> | saves | give <weapon> [ammo] | health <n> | armour <n> | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | veh spawn <model> [x y z heading] | veh enter|exit|delete | veh autopilot x y [speed]|off | veh repair|stop|info | veh speed <m/s> | veh drive <throttle> <steer> [brake] | veh handbrake|invuln on|off | cam pos x y z | cam look x y z | cam angle yaw [pitch] | cam rotate dyaw [dpitch] | cam orbit yaw pitch [dist] | cam freecam on|off | cam fov <deg> | cam off | player invuln on|off | ped walk <heading> | ped stop | time <h> <m> | weather <n> | wanted <n> | hold forward|left|right on|off | wheel up|down [n] | pools | interp [cull m] [bones on|off] [steps [n]] | interp cam steps [n] | lod [reset] / lod mode generated or original | models | lua <file> | lua run <chunk> | scripts | scripts reload | opcodes | threads | console | console run <line> | report | map [zoom <size>|centre <x> <y>] | menu [open|close|select n|page n|key k] | vehtrace on|off | quit\n");
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: state | shot | start | freemode | campaign | story <name> | save <slot> | load [story] <slot> | saves | give <weapon> [ammo] | health <n> | armour <n> | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | veh spawn <model> [x y z heading] | veh enter|exit|delete | veh autopilot x y [speed]|off | veh repair|stop|info | veh speed <m/s> | veh drive <throttle> <steer> [brake] | veh handbrake|invuln on|off | cam pos x y z | cam look x y z | cam angle yaw [pitch] | cam rotate dyaw [dpitch] | cam orbit yaw pitch [dist] | cam freecam on|off | cam fov <deg> | cam off | player invuln on|off | ped walk <heading> | ped stop | time <h> <m> | weather <n> | wanted <n> | hold forward|left|right on|off | wheel up|down [n] | pools | interp [cull m] [bones on|off] [steps [n]] | interp cam steps [n] | lod [reset] / lod mode generated or original | models | lua <file> | lua run <chunk> | scripts | scripts reload | opcodes | threads | console | console run <line> | report | map [zoom <size>|centre <x> <y>] | gps [marker <x> <y>|clear|reset] | menu [open|close|select n|page n|key k] | vehtrace on|off | quit\n");
 	}else{
 		LOGD(LOGCAT_TESTBRIDGE, "testbridge: unknown command\n");
 	}

@@ -303,6 +303,13 @@ public:
                                                const CVector2D &in);
   static void TransformRealWorldPointToRadarSpace(CVector2D &out,
                                                   const CVector2D &in);
+  // The radar's disc on screen: DrawRadarMask cuts the tiles with the unit
+  // circle in radar space, so this is what the radar's own transform makes of
+  // that circle - a circle on a square radar, an ellipse on the HUD's wider
+  // one. Taken from the transform, so a screen scale or a radar size change
+  // follows without a second copy of the numbers.
+  static void GetRadarDiscScreenSpace(float &x, float &y, float &radiusX,
+                                      float &radiusY);
   static void CalculateCachedSinCos();
   static void DrawEntityBlip(int32 blipId);
   static void DrawCoordBlip(int32 blipId);

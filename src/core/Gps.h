@@ -34,6 +34,16 @@ public:
 
   static void DrawOnRadar(void);
   static void DrawOnMenuMap(void);
+
+  // What the last draw of the route on the radar made of the route and what it
+  // cost: the points that went in, the vertices that came out, the call's own
+  // time in milliseconds and the same summed up for the average. Read back by
+  // the test bridge's "gps" command; nothing in the game uses them.
+  static int32 ms_nDrawPoints;
+  static int32 ms_nDrawVertices;
+  static float ms_fDrawLastMs;
+  static float ms_fDrawTotalMs;
+  static uint32 ms_nDrawFrames;
 };
 
 #endif
