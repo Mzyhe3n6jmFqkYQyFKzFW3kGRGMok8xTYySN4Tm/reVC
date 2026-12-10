@@ -489,8 +489,9 @@ without a keyboard:
 the install). Besides the menu, mod and teleport tools it has:
 | tool | commands |
 | --- | --- |
-| `camera` | `cam pos x y z`, `cam look x y z`, `cam angle yaw [pitch]`, `cam rotate dyaw [dpitch]`, `cam orbit yaw pitch [dist]`, `cam freecam on\|off`, `cam fov deg`, `cam off` |
+| `camera` | `cam pos x y z`, `cam look x y z`, `cam player x y z [yaw] [pitch]`, `cam angle yaw [pitch]`, `cam rotate dyaw [dpitch]`, `cam orbit yaw pitch [dist]`, `cam freecam on\|off`, `cam fov deg`, `cam off` |
 | `vehicle` | `veh spawn <model> [x y z heading]`, `veh enter`, `veh exit`, `veh delete`, `veh autopilot <x> <y> [speed]`, `veh autopilot off`, `veh repair`, `veh stop`, `veh speed <m/s>`, `veh drive <throttle> <steer> [brake]`, `veh handbrake on\|off`, `veh invuln on\|off`, `veh info` |
+| `player` | `player hover on\|off` |
 | `player_invuln` | `player invuln on\|off` |
 | `ped_walk` | `ped walk <heading>`, `ped stop` |
 
@@ -553,6 +554,29 @@ at the wanted angle and `Process_FollowPed_Rotation` keeps it there — instead 
 overwriting the camera matrix, which would fight it. `state` reports `freeCam`,
 whether the orbit is held, and the yaw/pitch/distance the camera really has.
 `cam pos`/`cam look` stay the absolute matrix override.
+
+`cam player x y z [yaw] [pitch]` is the view a player would really get, which the
+override is not: the coords become the player's position (the `tp` path, plus a
+standstill so he does not walk out of them), the player is turned to `yaw`, and
+the game's own camera is aimed at `(yaw, pitch)` through the free cam's `Source`.
+Missing angles keep the direction the view already has. Streaming, culling, the
+LOD tiles and the traffic all follow the player, so the picture is the one a
+player standing there gets; an override a few hundred metres away from the
+player can show an empty district or its far stand-ins, where this shows what is
+streamed there. The bridge then waits for that picture to fill in — up to 5 s,
+until the models the new view asked for have been read and the read channels have
+been quiet for a quarter of a second — and logs one line with the player
+position, the camera position, the yaw/pitch the camera really has and how many
+models were still missing, with the peak number the view asked for at once.
+`state.camera` reports `playerView` for this path, and the `camera` tool's
+`asPlayer` sends the same command.
+
+`player hover on` holds the player in the air for camera tests: his vertical
+speed is zeroed and his z is written back every frame (the engine re-applies
+gravity every tick), at the height he had when hover was turned on or at the one
+a following `cam player` puts him at. `player hover off` gives gravity back at
+once, and `state.player.hover`/`hoverZ` say where the hold is. The `player` tool
+is the same command.
 
 ## Settings
 

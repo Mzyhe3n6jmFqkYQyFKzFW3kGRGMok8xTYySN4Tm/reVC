@@ -96,6 +96,27 @@ static float s_orbitYaw, s_orbitPitch, s_orbitDist;
 // build starts with the mouse camera on.
 static bool s_mouseCamWasOn = true;
 static bool s_mouseCamStolen; // the bridge turned the mouse camera off, so restore it
+// Set by `cam player`: the orbit's angles are the direction the camera looks
+// instead of where it stands around the player (see ApplyCameraOrbit).
+static bool s_orbitView;
+
+// The view as the player would really see it. `cam pos` moves the camera matrix
+// only, and streaming, culling, the LOD tiles and the traffic all follow the
+// player, so a view of a district from far away is a picture a player never
+// gets. `cam player` moves the player and lets the game's own camera look, then
+// waits for the streamed models of the new view to arrive.
+static bool s_playerView;
+static bool s_playerViewWait;
+static uint32 s_playerViewStart;
+static int s_playerViewFrames;
+static int s_playerViewPeak;    // the most models the new view asked for at once
+static uint32 s_playerViewBusy; // when the stream was last still reading
+
+// `player hover`: a ped cannot stand in the air, so this holds his z and zeroes
+// the vertical speed the engine re-applies every tick, the way s_vehSpeedHold
+// holds a car's speed.
+static bool s_hoverOn;
+static float s_hoverZ;
 
 // The vehicle the veh commands act on when the player is not in one, and the
 // input they hold. The pad is the only way to accelerate and steer the player's
@@ -169,6 +190,8 @@ static void UpdateGroundSpeed(void);
 static int CollectPlayerVehicles(int *handles, int max);
 static void ReportOrbit(float *yaw, float *pitch, float *dist);
 static float OrbitMaxDist(void);
+static void PlayerViewCommand(const char *arg);
+static void PlayerHover(bool on);
 
 // The engine moves a physical by m_vecMoveSpeed * CTimer::GetTimeStep(), and a
 // time step is counted in 1/50 s (CTimer::GetTimeStepInSeconds divides by 50),
@@ -286,8 +309,10 @@ WriteState(void)
 		int handles[4];
 		int drivers = CollectPlayerVehicles(handles, 4);
 		fprintf(f, "  \"player\": {\"x\": %.1f, \"y\": %.1f, \"z\": %.1f, \"health\": %.0f, \"armour\": %.0f, "
+		           "\"hover\": %s, \"hoverZ\": %.2f, "
 		           "\"inVehicle\": %s, \"inVehicleHandle\": %d, \"inVehicleModel\": \"%s\", \"drivenVehicles\": [",
 		        pos.x, pos.y, pos.z, ped->m_fHealth, ped->m_fArmour,
+		        s_hoverOn ? "true" : "false", s_hoverZ,
 		        ped->bInVehicle ? "true" : "false",
 		        ped->bInVehicle && ped->m_pMyVehicle ? CPools::GetVehiclePool()->GetIndex(ped->m_pMyVehicle) : -1,
 		        ped->bInVehicle && ped->m_pMyVehicle && CModelInfo::GetModelInfo(ped->m_pMyVehicle->GetModelIndex())
@@ -387,12 +412,14 @@ WriteState(void)
 		ReportOrbit(&orbitYaw, &orbitPitch, &orbitDist);
 		fprintf(f, "  \"camera\": {\"override\": %s, \"fovOverride\": %s, \"freeCam\": %s, "
 		           "\"orbit\": %s, \"orbitYaw\": %.1f, \"orbitPitch\": %.1f, \"orbitDist\": %.2f, "
+		           "\"playerView\": %s, "
 		           "\"x\": %.2f, \"y\": %.2f, \"z\": %.2f, "
 		           "\"mode\": %d, \"mouseCam\": %s, "
 		           "\"fx\": %.3f, \"fy\": %.3f, \"fz\": %.3f, \"fov\": %.1f, \"yaw\": %.1f, \"pitch\": %.1f},\n",
 		        s_camOn ? "true" : "false", s_camFovOn ? "true" : "false",
 		        TheCamera.bFreeCam ? "true" : "false", s_orbitOn ? "true" : "false",
 		        orbitYaw, orbitPitch, orbitDist,
+		        s_playerView ? "true" : "false",
 		        pos.x, pos.y, pos.z,
 		        (int)TheCamera.Cams[TheCamera.ActiveCam].Mode,
 		        CCamera::m_bUseMouse3rdPerson ? "true" : "false",
@@ -542,9 +569,33 @@ CameraSeed(void)
 	s_camYaw = RADTODEG(Atan2(f.x, f.y));
 }
 
+// The free cam's rotation camera is the only camera the bridge can drive frame
+// to frame, so anything that wants the game's own camera has to take it over:
+// with the mouse camera on, Process_FollowPedWithMouse keeps the angles to
+// itself and ignores Source (Cam.cpp:190).
+static void
+TakeFreeCam(void)
+{
+	if(!TheCamera.bFreeCam)
+		s_mouseCamWasOn = CCamera::m_bUseMouse3rdPerson;
+	CCamera::m_bUseMouse3rdPerson = false;
+	s_mouseCamStolen = true;
+	TheCamera.bFreeCam = true;
+}
+
 static void
 CameraCommand(const char *arg)
 {
+	// `cam player` is not a camera override: it moves the player and lets the
+	// game's own camera do the looking, so it is its own command.
+	if(strncmp(arg, "player ", 7) == 0){
+		PlayerViewCommand(arg + 7);
+		return;
+	}
+	// everything below aims the camera itself: an override, or the plain orbit
+	s_playerView = false;
+	s_orbitView = false;
+
 	if(strncmp(arg, "pos ", 4) == 0){
 		float x, y, z;
 		if(sscanf(arg + 4, "%f %f %f", &x, &y, &z) == 3){
@@ -663,14 +714,9 @@ CameraCommand(const char *arg)
 			LOGD(LOGCAT_TESTBRIDGE, "testbridge: cam orbit needs yaw pitch [dist]\n");
 	}else if(strncmp(arg, "freecam ", 8) == 0){
 		bool on = strcmp(arg + 8, "on") == 0;
-		if(on){
-			if(!TheCamera.bFreeCam)
-				s_mouseCamWasOn = CCamera::m_bUseMouse3rdPerson;
-			// the mouse camera would keep the angles to itself and ignore the
-			// orbit's Source, so free cam means the rotation camera
-			CCamera::m_bUseMouse3rdPerson = false;
-			s_mouseCamStolen = true;
-		}else{
+		if(on)
+			TakeFreeCam();
+		else{
 			CCamera::m_bUseMouse3rdPerson = s_mouseCamWasOn;
 			s_mouseCamStolen = false;
 			s_orbitOn = false;
@@ -699,8 +745,8 @@ CameraCommand(const char *arg)
 		}else
 			LOGD(LOGCAT_TESTBRIDGE, "testbridge: cam off\n");
 	}else{
-		LOGD(LOGCAT_TESTBRIDGE, "testbridge: cam pos x y z | cam look x y z | cam angle yaw [pitch] | "
-		      "cam rotate dyaw [dpitch] | cam orbit yaw pitch [dist] | "
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: cam pos x y z | cam look x y z | cam player x y z [yaw] [pitch] | "
+		      "cam angle yaw [pitch] | cam rotate dyaw [dpitch] | cam orbit yaw pitch [dist] | "
 		      "cam freecam on|off | cam fov degrees | cam off\n");
 	}
 }
@@ -746,11 +792,21 @@ TestBridgeCameraOverride(void)
 // The free cam orbit: put the camera at the wanted angle around the ped and let
 // Process_FollowPed_Rotation keep it there. Its own math, so the numbers agree:
 //
-//   Dist = Source - (target + 0.75);  Beta = GetATanOfXY(-Dist.x, -Dist.y)
+//   Dist = Source - (target + 1.25);  Beta = GetATanOfXY(-Dist.x, -Dist.y)
 //   Alpha = GetATanOfXY(GroundDist, -Dist.z)      (Beta 0 = east, HALFPI = north)
 //
 // Source is therefore target + dist * (cos p cos b, cos p sin b, sin p), with b
-// counted from +X (90 - bridge yaw) and p up.
+// counted from +X (90 - bridge yaw) and p up. The 0.75 in the orbit's target is
+// BaseOffset; the rotation camera adds m_fSyphonModeTargetZOffSet (0.5) on top
+// of it for the angles, and takes BaseOffset off again for the direction it
+// renders.
+//
+// `cam player` asks for the opposite thing: the angles are the direction the
+// camera looks, not where it stands around the player. The engine reads Beta
+// and Alpha off -Dist, which is the direction it looks in, so that view's
+// Source is target - dist * forward. Its target is the ped plus the syphon
+// offset alone (0.5, the height the rendered view is aimed at), which is what
+// makes a requested pitch come out as that pitch.
 static float
 OrbitMaxDist(void)
 {
@@ -770,11 +826,18 @@ ApplyCameraOrbit(void)
 	CCam &cam = TheCamera.Cams[TheCamera.ActiveCam];
 	float dist = Clamp(s_orbitDist, 2.0f, OrbitMaxDist());
 	CVector target = ped->GetPosition();
-	target.z += 0.75f; // BaseOffset, so the angles come out as asked
-	float beta = DEGTORAD(90.0f - s_orbitYaw);
-	float alpha = DEGTORAD(Clamp(s_orbitPitch, -89.0f, 45.0f));
-	cam.Source = target + dist * CVector(Cos(alpha) * Cos(beta),
-	                                     Cos(alpha) * Sin(beta), Sin(alpha));
+	if(s_orbitView){
+		// where the game aims its own view: the ped's chest, not his feet
+		target.z += 0.5f;
+		cam.Source = target - dist * AnglesToForward(s_orbitYaw,
+		                                             Clamp(s_orbitPitch, -89.0f, 45.0f));
+	}else{
+		target.z += 0.75f; // BaseOffset, so the angles come out as asked
+		float beta = DEGTORAD(90.0f - s_orbitYaw);
+		float alpha = DEGTORAD(Clamp(s_orbitPitch, -89.0f, 45.0f));
+		cam.Source = target + dist * CVector(Cos(alpha) * Cos(beta),
+		                                     Cos(alpha) * Sin(beta), Sin(alpha));
+	}
 	// the mode would smooth the angle back to "behind the player" otherwise
 	cam.Rotating = false;
 	cam.BetaSpeed = 0.0f;
@@ -782,7 +845,8 @@ ApplyCameraOrbit(void)
 }
 
 // Where the orbit currently is, worked out from the free cam's own source so a
-// run can check it got what it asked for.
+// run can check it got what it asked for. In the player's view the angles are
+// the view's, so they are read back as the view's.
 static void
 ReportOrbit(float *yaw, float *pitch, float *dist)
 {
@@ -794,14 +858,15 @@ ReportOrbit(float *yaw, float *pitch, float *dist)
 	if(ped == nil)
 		return;
 	CVector target = ped->GetPosition();
-	target.z += 0.75f;
+	target.z += s_orbitView ? 0.5f : 0.75f;
 	CVector d = cam.Source - target;
 	float len = d.Magnitude();
 	if(len < 0.001f)
 		return;
 	*dist = len;
-	*yaw = 90.0f - RADTODEG(Atan2(d.y, d.x));
-	*pitch = RADTODEG(Asin(Clamp(d.z / len, -1.0f, 1.0f)));
+	*yaw = s_orbitView ? RADTODEG(Atan2(-d.x, -d.y))
+	                   : 90.0f - RADTODEG(Atan2(d.y, d.x));
+	*pitch = RADTODEG(Asin(Clamp((s_orbitView ? -d.z : d.z) / len, -1.0f, 1.0f)));
 	while(*yaw >= 360.0f) *yaw -= 360.0f;
 	while(*yaw < 0.0f) *yaw += 360.0f;
 }
@@ -1725,6 +1790,194 @@ PlayerInvuln(bool on)
 	LOGD(LOGCAT_TESTBRIDGE, "testbridge: player invuln %s\n", on ? "on" : "off");
 }
 
+// ------------------------------------------------- the player as the view
+
+// How much the stream still owes the picture: the models the renderer asked
+// for and has not read yet, plus a channel that is still reading.
+static int
+StreamingBusy(void)
+{
+	int busy = CStreaming::ms_numModelsRequested;
+	if(CStreaming::ms_bLoadingBigModel)
+		busy++;
+	for(int i = 0; i < (int)ARRAY_SIZE(CStreaming::ms_channel); i++)
+		if(CStreaming::ms_channel[i].state != CHANNELSTATE_IDLE)
+			busy++;
+	return busy;
+}
+
+// `cam player x y z [yaw] [pitch]`: the view as the player would really see it.
+// The camera matrix override of `cam pos` only moves the picture: streaming,
+// culling, the LOD tiles and the traffic keep following the player, so the far
+// stand-ins stay stand-ins. Moving the player instead and letting the game's own
+// camera look is the only way to get the frame a player would get.
+static void
+PlayerViewCommand(const char *arg)
+{
+	float x, y, z, yaw = 0.0f, pitch = 0.0f;
+	int n = sscanf(arg, "%f %f %f %f %f", &x, &y, &z, &yaw, &pitch);
+	if(n < 3){
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: cam player needs x y z [yaw] [pitch]\n");
+		return;
+	}
+	CPed *ped = FindPlayerPed();
+	if(ped == nil){
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: cam player: no player\n");
+		return;
+	}
+	if(ped->bInVehicle){
+		// a ped inside a car is not the camera's target, and the car's camera
+		// is a different one: the player has to be on foot for his view
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: cam player: taking the player out of vehicle %d first\n",
+		      ped->m_pMyVehicle ? CPools::GetVehiclePool()->GetIndex(ped->m_pMyVehicle) : -1);
+		LeaveVehicleNow();
+	}
+
+	// The same teleport `tp` uses, plus a standstill: a player who keeps his
+	// speed walks out of the coords the picture is supposed to be from.
+	TeleportAndForgetInterp(ped, CVector(x, y, z));
+	ped->SetMoveSpeed(0.0f, 0.0f, 0.0f);
+	ped->SetTurnSpeed(0.0f, 0.0f, 0.0f);
+	if(n >= 4)
+		ApplyHeading(ped, yaw);
+	// hovering: the new z is the one to hold
+	if(s_hoverOn)
+		s_hoverZ = z;
+
+	// The view the game has now, so a missing yaw or pitch keeps it instead of
+	// jumping to north or level.
+	float viewYaw, viewPitch;
+	if(s_orbitOn){
+		viewYaw = s_orbitYaw;
+		viewPitch = s_orbitPitch;
+	}else{
+		CVector f = TheCamera.GetMatrix().GetForward();
+		f.Normalise();
+		viewYaw = RADTODEG(Atan2(f.x, f.y));
+		viewPitch = RADTODEG(Asin(Clamp(f.z, -1.0f, 1.0f)));
+	}
+	if(n >= 4)
+		viewYaw = yaw;
+	if(n >= 5)
+		viewPitch = pitch;
+
+	// The game's own camera, driven through the free cam's Source the way
+	// `cam orbit` does, so it stays there frame to frame. The matrix override
+	// would be a second, competing pose.
+	TakeFreeCam();
+	if(!s_orbitOn || s_orbitDist < 2.0f)
+		s_orbitDist = 2.0f + TheCamera.m_fPedZoomValueSmooth;
+	s_orbitYaw = viewYaw;
+	s_orbitPitch = Clamp(viewPitch, -89.0f, 45.0f);
+	s_orbitOn = true;
+	s_orbitView = true;
+	s_camOn = false;
+	s_camFovOn = false;
+	s_playerView = true;
+
+	// The streamed models of the new view arrive over the next frames: the
+	// renderer only asks for them once it has drawn from here.
+	s_playerViewWait = true;
+	s_playerViewStart = CTimer::GetTimeInMilliseconds();
+	s_playerViewFrames = 0;
+	s_playerViewPeak = 0;
+	s_playerViewBusy = s_playerViewStart;
+	LOGD(LOGCAT_TESTBRIDGE, "testbridge: cam player %.1f %.1f %.1f yaw %.1f pitch %.1f, waiting for the "
+	      "streamed view (free cam %s, mode %d)\n",
+	      x, y, z, s_orbitYaw, s_orbitPitch, TheCamera.bFreeCam ? "on" : "off",
+	      (int)TheCamera.Cams[TheCamera.ActiveCam].Mode);
+	if(TheCamera.Cams[TheCamera.ActiveCam].Mode != CCam::MODE_FOLLOWPED)
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: cam player drives the follow-ped camera; mode is %d\n",
+		      (int)TheCamera.Cams[TheCamera.ActiveCam].Mode);
+}
+
+// One line when the view has filled in, or when it did not: where the player
+// and the camera ended up, the direction the camera really has, and what the
+// stream still owed. The models are what a picture depends on, so the count
+// stays even when it is zero.
+static void
+ApplyPlayerViewWait(void)
+{
+	if(!s_playerViewWait)
+		return;
+
+	s_playerViewFrames++;
+	int pending = CStreaming::ms_numModelsRequested;
+	if(pending > s_playerViewPeak)
+		s_playerViewPeak = pending;
+	uint32 now = CTimer::GetTimeInMilliseconds();
+	if(StreamingBusy() != 0)
+		s_playerViewBusy = now;
+
+	// a quiet frame is only meaningful once the renderer has had a few frames to
+	// ask for the new view at all, and a quarter of a second of quiet is what
+	// separates "read" from "between two requests"
+	bool settled = s_playerViewFrames > 8 && now - s_playerViewBusy >= 250;
+	bool timeout = now - s_playerViewStart > 5000;
+	if(!settled && !timeout)
+		return;
+	s_playerViewWait = false;
+
+	CPed *ped = FindPlayerPed();
+	CVector playerPos = ped ? ped->GetPosition() : CVector(0.0f, 0.0f, 0.0f);
+	CMatrix &m = TheCamera.GetMatrix();
+	CVector camPos = m.GetPosition();
+	CVector f = m.GetForward();
+	f.Normalise();
+	LOGD(LOGCAT_TESTBRIDGE, "testbridge: cam player: player %.1f %.1f %.1f camera %.1f %.1f %.1f "
+	      "yaw %.1f pitch %.1f, %d model%s still missing after %.1f s (peak %d requested)%s\n",
+	      playerPos.x, playerPos.y, playerPos.z, camPos.x, camPos.y, camPos.z,
+	      RADTODEG(Atan2(f.x, f.y)), RADTODEG(Asin(Clamp(f.z, -1.0f, 1.0f))),
+	      pending, pending == 1 ? "" : "s", (now - s_playerViewStart) / 1000.0f,
+	      s_playerViewPeak, settled ? "" : ", the stream had not settled");
+}
+
+// player hover on|off: hold the player where he is instead of letting gravity
+// take him.
+static void
+PlayerHover(bool on)
+{
+	CPed *ped = FindPlayerPed();
+	if(on){
+		if(ped == nil){
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: player hover: no player\n");
+			return;
+		}
+		s_hoverZ = ped->GetPosition().z;
+		s_hoverOn = true;
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: player hover on, holding %.2f%s\n", s_hoverZ,
+		      ped->bInVehicle ? " (he is in a vehicle, hover takes over when he is out)" : "");
+		return;
+	}
+	s_hoverOn = false;
+	LOGD(LOGCAT_TESTBRIDGE, "testbridge: player hover off, gravity is back\n");
+}
+
+// The hold itself, once a frame: the engine re-applies gravity every tick and
+// drops the ped the moment nothing is under him, so the z and the vertical speed
+// are written back here, the way ApplyVehicleHold does it for a car.
+static void
+ApplyPlayerHover(void)
+{
+	if(!s_hoverOn)
+		return;
+	CPed *ped = FindPlayerPed();
+	if(ped == nil || ped->bInVehicle)
+		return;
+
+	CVector pos = ped->GetPosition();
+	if(pos.z != s_hoverZ){
+		pos.z = s_hoverZ;
+		TeleportAndForgetInterp(ped, pos);
+	}
+	// zeroing the fall speed is what keeps him up between two of these writes
+	CVector speed = ped->GetMoveSpeed();
+	ped->SetMoveSpeed(speed.x, speed.y, 0.0f);
+	// without ground under him the engine would otherwise blend the fall
+	// animation in on the first tick
+	ped->bIsStanding = true;
+}
+
 static float
 AngleBetween(const CVector &a, const CVector &b)
 {
@@ -2127,6 +2380,10 @@ RunCommand(char *line)
 		CameraCommand("help");
 	}else if(strncmp(line, "player invuln ", 14) == 0){
 		PlayerInvuln(strcmp(line + 14, "on") == 0);
+	}else if(strncmp(line, "player hover ", 13) == 0){
+		PlayerHover(strcmp(line + 13, "on") == 0);
+	}else if(strcmp(line, "player") == 0){
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: player invuln on|off | player hover on|off\n");
 	}else if(strncmp(line, "ped ", 4) == 0){
 		PedCommand(line + 4);
 	}else if(strncmp(line, "time ", 5) == 0){
@@ -2290,7 +2547,7 @@ RunCommand(char *line)
 		s_vehicleTrace = strcmp(line + 9, "on") == 0;
 		LOGD(LOGCAT_TESTBRIDGE, "testbridge: vehicle trace %s\n", s_vehicleTrace ? "on" : "off");
 	}else if(strcmp(line, "help") == 0){
-		LOGD(LOGCAT_TESTBRIDGE, "testbridge: state | shot | start | freemode | campaign | story <name> | save <slot> | load [story] <slot> | saves | give <weapon> [ammo] | health <n> | armour <n> | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | veh spawn <model> [x y z heading] | veh enter|exit|delete | veh autopilot x y [speed]|off | veh repair|stop|info | veh speed <m/s> | veh drive <throttle> <steer> [brake] | veh handbrake|invuln on|off | cam pos x y z | cam look x y z | cam angle yaw [pitch] | cam rotate dyaw [dpitch] | cam orbit yaw pitch [dist] | cam freecam on|off | cam fov <deg> | cam off | player invuln on|off | ped walk <heading> | ped stop | time <h> <m> | weather <n> | wanted <n> | hold forward|left|right on|off | wheel up|down [n] | pools | interp [cull m] [bones on|off] [steps [n]] | interp cam steps [n] | lod [reset] / lod mode generated or original | models | lua <file> | lua run <chunk> | scripts | scripts reload | opcodes | threads | console | console run <line> | report | map [zoom <size>|centre <x> <y>] | gps [marker <x> <y>|clear|reset] | menu [open|close|select n|page n|key k] | vehtrace on|off | quit\n");
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: state | shot | start | freemode | campaign | story <name> | save <slot> | load [story] <slot> | saves | give <weapon> [ammo] | health <n> | armour <n> | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | veh spawn <model> [x y z heading] | veh enter|exit|delete | veh autopilot x y [speed]|off | veh repair|stop|info | veh speed <m/s> | veh drive <throttle> <steer> [brake] | veh handbrake|invuln on|off | cam pos x y z | cam look x y z | cam player x y z [yaw] [pitch] | cam angle yaw [pitch] | cam rotate dyaw [dpitch] | cam orbit yaw pitch [dist] | cam freecam on|off | cam fov <deg> | cam off | player invuln on|off | player hover on|off | ped walk <heading> | ped stop | time <h> <m> | weather <n> | wanted <n> | hold forward|left|right on|off | wheel up|down [n] | pools | interp [cull m] [bones on|off] [steps [n]] | interp cam steps [n] | lod [reset] / lod mode generated or original | models | lua <file> | lua run <chunk> | scripts | scripts reload | opcodes | threads | console | console run <line> | report | map [zoom <size>|centre <x> <y>] | gps [marker <x> <y>|clear|reset] | menu [open|close|select n|page n|key k] | vehtrace on|off | quit\n");
 	}else{
 		LOGD(LOGCAT_TESTBRIDGE, "testbridge: unknown command\n");
 	}
@@ -2307,6 +2564,8 @@ TestBridgeProcess(void)
 	ApplyVehicleHold();
 	ApplyAutopilot();
 	ApplyCameraOrbit();
+	ApplyPlayerHover();
+	ApplyPlayerViewWait();
 	UpdateGroundSpeed();
 
 	// "vehtrace on": once a second, where every vehicle is and what it is

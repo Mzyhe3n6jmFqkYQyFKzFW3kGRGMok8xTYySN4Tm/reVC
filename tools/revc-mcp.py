@@ -24,8 +24,9 @@ Register it with opencode:
 Set REVC_DIR to the game install to drive; it has no default.
 
 The tools map onto bridge commands one for one: `camera` drives cam ..., `vehicle`
-drives veh ..., `player_invuln` and `ped_walk` the safety extras, and `command`
-sends anything the list above does not name yet.
+drives veh ..., `player` holds the player in the air, `player_invuln` and
+`ped_walk` the safety extras, and `command` sends anything the list above does
+not name yet.
 """
 
 import base64
@@ -55,12 +56,14 @@ TOOLS = [
         "description": (
             "Send one raw bridge command. Commands: state, shot, start, "
             "reload mods|level|restart, mod <name> on|off, tp <x> <y> <z>, "
-            "cam pos x y z | cam look x y z | cam angle yaw [pitch] | "
+            "cam pos x y z | cam look x y z | cam player x y z [yaw] [pitch] | "
+            "cam angle yaw [pitch] | "
             "cam rotate dyaw [dpitch] | cam orbit yaw pitch [dist] | "
             "cam freecam on|off | cam fov deg | cam off, veh spawn "
             "<model> [x y z heading] | veh enter|exit|delete | veh repair|stop|info | "
             "veh speed <m/s> | veh drive <throttle> <steer> [brake] | "
             "veh handbrake|invuln on|off, player invuln on|off, "
+            "player hover on|off, "
             "ped walk <heading> | ped stop, quit."
         ),
         "inputSchema": {
@@ -120,15 +123,19 @@ TOOLS = [
             "pitch is degrees up. With freecam on, yaw/pitch/dYaw/dPitch drive "
             "the free cam's orbit around the player instead, and orbit/yaw/dist "
             "place it directly (clamped to 2.0 .. 2.0 + zoom); pos/look always "
-            "write the matrix override. The result says which path was used and "
-            "what the game is actually rendering with."
+            "write the matrix override. asPlayer: true with pos is the other "
+            "half of that: it moves the player to pos, turns him to yaw and "
+            "lets the game's own camera look, then waits for the streamed "
+            "models of the new view, because streaming, culling and traffic "
+            "follow the player and not the camera matrix. The result says which "
+            "path was used and what the game is actually rendering with."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "pos": {"type": "array", "items": {"type": "number"},
                         "minItems": 3, "maxItems": 3,
-                        "description": "camera position [x, y, z]"},
+                        "description": "camera position [x, y, z], or the player's position with asPlayer"},
                 "look": {"type": "array", "items": {"type": "number"},
                          "minItems": 3, "maxItems": 3,
                          "description": "point to look at [x, y, z]"},
@@ -143,6 +150,9 @@ TOOLS = [
                 "dist": {"type": "number", "description": "orbit distance in metres (2.0 .. 2.0 + zoom)"},
                 "freecam": {"type": "boolean", "description": "turn the game's free cam on or off"},
                 "fov": {"type": "number", "description": "vertical field of view, degrees"},
+                "asPlayer": {"type": "boolean",
+                             "description": "make pos the player's position and use his own view "
+                                            "(pos, yaw, pitch only)"},
                 "off": {"type": "boolean", "description": "drop the override and give the camera back"},
             },
         },
@@ -188,6 +198,24 @@ TOOLS = [
                 "on": {"type": "boolean"},
             },
             "required": ["action"],
+        },
+    },
+    {
+        "name": "player",
+        "description": (
+            "Hold the player in the air (hover: true) or give him back to "
+            "gravity (hover: false). While hover is on his vertical speed is "
+            "zeroed every frame and his z is held at the value it had when "
+            "hover was switched on - or at the z a following camera call with "
+            "asPlayer sets - so a camera test can sit at a height instead of "
+            "falling. The result says where he is and whether he is held."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "hover": {"type": "boolean", "description": "hold the player's height (true) or let him fall (false)"},
+            },
+            "required": ["hover"],
         },
     },
     {
@@ -361,6 +389,34 @@ def log_tail(prefix, count=1):
     return [p.strip() for p in parts if p.startswith(prefix)][-count:]
 
 
+def log_size():
+    """Where the newest log ends, so a caller can wait for what comes next."""
+    path = newest_log()
+    return os.path.getsize(path) if path else 0
+
+
+def log_wait(offset, prefix, timeout=8.0):
+    """The first line logged after `offset` that carries this prefix.
+
+    The writer puts a timestamp and a [DBG]: marker in front of the message, so
+    the prefix is looked for inside the line rather than at its start.
+    """
+    deadline = time.time() + timeout
+    while True:
+        path = newest_log()
+        text = ""
+        if path is not None and os.path.getsize(path) > offset:
+            with open(path, "r", encoding="utf-8", errors="replace") as f:
+                f.seek(offset)
+                text = f.read()
+        for line in text.splitlines():
+            if prefix in line:
+                return line[line.index(prefix):].strip()
+        if time.time() > deadline:
+            return ""
+        time.sleep(0.1)
+
+
 def camera_summary(camera):
     if not camera:
         return "camera: the state file has none"
@@ -369,6 +425,8 @@ def camera_summary(camera):
             % (camera["x"], camera["y"], camera["z"], camera["yaw"],
                camera["pitch"], camera["fx"], camera["fy"], camera["fz"],
                camera["fov"], "on" if camera["override"] else "off"))
+    if camera.get("playerView"):
+        text += "\nthe view is the player's own (his position, the game's camera)"
     if camera.get("freeCam"):
         text += ("\nfree cam on, orbit %s: yaw %.1f pitch %.1f dist %.2f"
                  % ("held" if camera.get("orbit") else "not set",
@@ -435,6 +493,35 @@ def call_tool(name, args):
             send("cam off")
             return text_result("camera override dropped\n"
                                + camera_summary(read_state().get("camera")))
+        if args.get("asPlayer"):
+            # The player's own view: his position and the game's own camera,
+            # then the bridge's settle wait for the streamed models of it.
+            if "pos" not in args:
+                raise RuntimeError("asPlayer needs pos [x, y, z]: it moves the player")
+            if args.get("look") or args.get("orbit") or args.get("freecam") \
+                    or args.get("dYaw") is not None or args.get("dPitch") is not None \
+                    or "fov" in args:
+                raise RuntimeError("asPlayer takes pos, yaw and pitch only")
+            pos = args["pos"]
+            if len(pos) != 3:
+                raise RuntimeError("pos must be [x, y, z]")
+            command = "cam player %g %g %g" % tuple(pos)
+            yaw = args.get("yaw")
+            if "pitch" in args and yaw is None:
+                # the command takes yaw before pitch: keep the yaw the view has
+                yaw = read_state().get("camera", {}).get("yaw", 0.0)
+            if yaw is not None:
+                command += " %g" % yaw
+            if "pitch" in args:
+                command += " %g" % args["pitch"]
+            offset = log_size()
+            send(command)
+            # the settle report comes a few frames later, once the streamed
+            # models of the new view are in
+            report = log_wait(offset, "testbridge: cam player:")
+            state = read_state()
+            return text_result("\n".join([command] + ([report] if report else [])
+                                         + [camera_summary(state.get("camera"))]))
         sent = []
         if "freecam" in args:
             sent.append("cam freecam %s" % ("on" if args["freecam"] else "off"))
@@ -537,6 +624,20 @@ def call_tool(name, args):
         return text_result(command + "\n"
                            + vehicle_summary(state.get("testVehicle")) + "\n"
                            + player_vehicle_text(state))
+
+    if name == "player":
+        if "hover" not in args:
+            raise RuntimeError("player needs hover: true or false")
+        state = "on" if args["hover"] else "off"
+        send("player hover " + state)
+        player = read_state().get("player")
+        if not player:
+            return text_result("player hover %s\nno player" % state)
+        text = ("player hover %s\nplayer at (%.2f, %.2f, %.2f)" %
+                (state, player["x"], player["y"], player["z"]))
+        if player.get("hover"):
+            text += ", held at z %.2f" % player.get("hoverZ", player["z"])
+        return text_result(text)
 
     if name == "player_invuln":
         state = "on" if args["on"] else "off"
