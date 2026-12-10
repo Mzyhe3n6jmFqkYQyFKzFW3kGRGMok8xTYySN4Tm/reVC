@@ -688,11 +688,14 @@ exactly the text the file gets. Levels are `trace`, `debug`, `info`, `warn`,
 
 `LogFile` is expanded with `strftime`, so the default gives every run its own
 file; a name without a `%` is used as it is (and grows until it is rotated at
-8 MB, keeping three files). Lines start with the level, and a subsystem adds its
-name: `[DBG]: [streaming] ...`, `[ERROR]: [script] ...`; the `[DBG]: ` prefix the
-`bridge.py log` tooling splits on is unchanged. A line written from a worker
-thread ends with its thread id, `(t1234)`. Whatever still prints straight to
-`stdout` goes to the companion file `<log>.out.txt`.
+8 MB, keeping three files). A file line starts with the wall clock
+(`[2026-12-10 08:13:55.123]`), then the level, and a subsystem adds its name:
+`[2026-12-10 08:13:55.123] [DBG]: [streaming] ...`,
+`[ERROR]: [script] ...`; the `[DBG]: ` prefix the `bridge.py log` tooling splits
+on is unchanged, and the in-game console shows the same line without the date.
+A line written from a worker thread ends with its thread id, `(t1234)`.
+Whatever still prints straight to `stdout` goes to the companion file
+`<log>.out.txt`.
 
 `reVC.ini` is read once on the first start after the switch and written back as
 TOML. The retail `gta_vc.set` is not read or written any more.

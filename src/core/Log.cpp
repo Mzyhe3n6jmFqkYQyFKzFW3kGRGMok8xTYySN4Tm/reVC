@@ -20,9 +20,9 @@
 #include <vector>
 
 // The backend writes the file and hands the same text to the in-game console.
-// Both are spdlog sinks so a line goes through one formatter and one lock, and
-// the pattern is just the message: the line is built in Write() so the marker
-// the tools grep stays at the start of it.
+// Both are spdlog sinks so a line goes through one formatter and one lock. The
+// file sink puts the time in front of the message; the message itself is built
+// in Write() so the marker the tools grep stays where it is.
 
 #ifdef _WIN32
 #include <direct.h>
@@ -234,11 +234,17 @@ void Log::Init(const char *logDir) {
 
   try {
     std::vector<spdlog::sink_ptr> sinks;
-    sinks.push_back(std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
-        s_path, LOG_ROTATE_SIZE, LOG_ROTATE_FILES));
-    sinks.push_back(std::make_shared<ConsoleSink>());
-    for (auto &sink : sinks)
-      sink->set_pattern("%v");
+    auto file = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
+        s_path, LOG_ROTATE_SIZE, LOG_ROTATE_FILES);
+    auto console = std::make_shared<ConsoleSink>();
+    // The file carries when the line was written; the in-game console shows the
+    // frame's own context and would only be crowded by a date on every row. The
+    // marker stays at the start of the message either way, so the tools that
+    // grep for it keep working.
+    file->set_pattern("[%Y-%m-%d %H:%M:%S.%e] %v");
+    console->set_pattern("%v");
+    sinks.push_back(file);
+    sinks.push_back(console);
 
     for (int i = 0; i < LOGCAT_COUNT; i++) {
       auto logger = std::make_shared<spdlog::logger>(
