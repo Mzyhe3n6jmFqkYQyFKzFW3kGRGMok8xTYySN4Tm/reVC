@@ -60,11 +60,14 @@
 // models are copied out of RenderWare and this many finished tiles are pushed
 // into it. The time budget (BuildMs) stops the rest, so a teleport cannot spend
 // a whole frame on the chain.
-#define MAX_FRAME_SNAPSHOTS 2
+#define MAX_FRAME_SNAPSHOTS 6
 #define MAX_FRAME_UPLOADS 2
 
-// How many models a tile may ask the streamer for in one tick.
-#define MAX_PROXY_REQUESTS_PER_TICK 12
+// How many models a tile may ask the streamer for in one tick. The chain is
+// building a handful of tiles at a time and each of them wants tens of models;
+// at twelve a tick a chunk sat unresolved for seconds and then settled for its
+// floor apron, which is what most of the air view was.
+#define MAX_PROXY_REQUESTS_PER_TICK 48
 
 // How long a tile waits for models that are still streaming before it is built
 // with what it has, so nothing stays a hole. Wall-clock time, not attempts: an
@@ -349,6 +352,9 @@ struct TileResult {
   std::shared_ptr<const AtlasImage> atlas;
   OutPart part[ALPHA_CLASSES][2];
   uint32 triangles;
+  // Nothing but the floor apron: the chunk's models were not there, so it has to
+  // be asked for again rather than counting as done.
+  bool floorOnly;
 };
 
 struct Batch {
@@ -363,6 +369,10 @@ struct Batch {
   uint32 drawnFrame; // the last render frame that drew it
   uint32 jobFrame;   // the frame the merge was handed to a worker
   uint32 triedFrame; // the last frame a build of it was attempted
+  // Built from the floor apron alone, because none of the chunk's models had
+  // arrived. Such a batch is drawable but it is not finished: the draw asks for
+  // it again instead of leaving a slab of ground colour where a district is.
+  uint8 floorOnly;
   uint32 rebuildAt;  // NowMs() after which a tile built with gaps is redone
   float nextAttempt; // NowMs() before which a waiting tile is not retried
   int32 cursor;      // how far into its instance list the item list is built
@@ -2478,6 +2488,7 @@ static void MergeTile(TileResult &res, const std::vector<TileItem> &items,
   }
 
   res.triangles = 0;
+  res.floorOnly = false;
   for (int cls = 0; cls < ALPHA_CLASSES; cls++)
     for (int lit = 0; lit < 2; lit++) {
       EmitPart(res.part[cls][lit], parts[cls][lit]);
@@ -2494,6 +2505,7 @@ static void MergeTile(TileResult &res, const std::vector<TileItem> &items,
   // Two triangles per chunk is the cheapest possible answer to "the land has to
   // be there", and the clustered geometry above it still gives the silhouette.
   if (!box && textured_level_is_coarse(res.level)) {
+    res.floorOnly = res.triangles == 0;
     CVector tone(0.0f, 0.0f, 0.0f);
     int counted = 0;
     float low = 1e30f;
@@ -2522,7 +2534,11 @@ static void MergeTile(TileResult &res, const std::vector<TileItem> &items,
     float x0 = origin.x, y0 = origin.y;
     float x1 = origin.x + BLOCK_SIZE, y1 = origin.y + BLOCK_SIZE;
     if (counted == 0) {
-      tone = CVector(0.30f, 0.27f, 0.21f); // land tone, nothing known about it
+      // A neutral land tone: this is the chunk with genuinely nothing to merge,
+      // and it must not read as anything else. (A loud marker colour was
+      // considered for this pass and dropped: it is not the apron the owner
+      // meant.)
+      tone = CVector(0.30f, 0.27f, 0.21f);
       low = 0.0f;
     } else {
       tone *= 1.0f / (float)counted;
@@ -3239,6 +3255,7 @@ static bool FinishTile(Batch &batch, TileResult *res) {
   batch.builtFor = res->camera;
   batch.state = BATCH_BUILT;
   batch.job = 0;
+  batch.floorOnly = res->floorOnly ? 1 : 0;
   // A staged level is here: the stage-0 box of this tile goes away, so the
   // chain only ever goes up and a tile is never half one stage, half another.
   {
@@ -3279,8 +3296,12 @@ struct ChainRequest {
   float since;
 };
 static std::vector<ChainRequest> s_requested;
-#define MAX_CHAIN_REQUESTS 64
-#define CHAIN_REQUEST_WAIT_MS 10000.0f
+// The cap exists so the streamer's queue does not fill with the whole map at
+// once; it has to be big enough that the tiles actually being built can ask for
+// all of their models in the same second. Every entry is released as soon as its
+// proxy exists, so this is "models in flight", not "models pinned".
+#define MAX_CHAIN_REQUESTS 160
+#define CHAIN_REQUEST_WAIT_MS 3000.0f
 
 // The model was only ever wanted for the copy: once a level has its mesh the
 // streamer may have it back. DecrementRef undoes the bookkeeping the priority
@@ -3663,14 +3684,22 @@ static bool TryBuildTile(int level, int bx, int by, const CVector &camera,
     // that happen to be resident is worth more than a perfect one that arrives
     // four seconds later.
     float wait = level == LEVEL_L4 ? 400.0f : (float)MAX_MODEL_WAIT_MS;
+    // A chunk that already settled for its apron gets the full patience this
+    // time: it is the case that has to come out with real geometry.
+    if (batch->floorOnly)
+      wait = (float)MAX_MODEL_WAIT_MS;
     if (batch->waitSince == 0.0f)
       batch->waitSince = NowMs();
     if (NowMs() - batch->waitSince < wait) {
-      batch->items.clear();
-      batch->cursor = 0;
+      // The cursor and the items collected so far are kept. Restarting the walk
+      // on every attempt is what starved the chunks: the frame's snapshot budget
+      // only reaches the first few models of the list, and a chunk that started
+      // over each time never asked for the rest of them, so it settled for its
+      // apron with most of its models never requested at all.
       // Retried after a pause, not next frame: a hundred waiting tiles that are
-      // re-asked every frame spend the whole budget on "is it loaded yet".
-      batch->nextAttempt = NowMs() + 80.0f;
+      // re-asked every frame spend the whole budget on "is it loaded yet" and the
+      // queue never moves.
+      batch->nextAttempt = NowMs() + 250.0f;
       return false;
     }
     if (!batch->warned) {
@@ -4163,7 +4192,12 @@ void Update(void) {
   float deadline = drainStart + BuildMs;
   float coversStart = start;
   for (size_t i = 0; i < s_wantList.size(); i++) {
-    if (spent + (NowMs() - start) > BuildMs)
+    // The budget is the *dispatch* time of this loop, measured from its own
+    // start. Counting the upload time spent before it meant that a frame which
+    // uploaded a 512 atlas (8 ms) had no budget left at all, so it asked for no
+    // models and dispatched no tile - and a chunk whose models were never asked
+    // for settles for its apron.
+    if ((NowMs() - start) > BuildMs)
       break;
     const WantSlot &want = s_wantList[i];
     if (want.slot < 0 || want.slot >= NUM_BLOCK_SLOTS)
@@ -4542,6 +4576,14 @@ void Render(void) {
           BeginTile(coarse);
           ask = true;
         }
+      } else if (coarse.state == BATCH_BUILT && coarse.floorOnly &&
+                 renderFrame - coarse.triedFrame > 90) {
+        // The chunk is on screen and it is nothing but its apron: that is not a
+        // finished chunk, it is a chunk whose models had not arrived when it was
+        // merged. Ask for it again, with its models, instead of leaving a slab
+        // of ground colour where a district is.
+        BeginTile(coarse);
+        ask = true;
       }
       if (ask) {
         coarse.state = BATCH_WANTED;
@@ -4594,7 +4636,11 @@ void Render(void) {
       float dy = wantBatch.builtFor.y - cam.y;
       bool moved = dx * dx + dy * dy > rebuild2;
       bool gaps = wantBatch.rebuildAt != 0 && NowMs() > (float)wantBatch.rebuildAt;
-      if (moved || gaps) {
+      // An apron-only chunk in the band the camera is looking at is not built,
+      // whatever its state says: it needs a build with its models.
+      bool apron = wantBatch.floorOnly != 0 &&
+                   renderFrame - wantBatch.triedFrame > 90;
+      if (moved || gaps || apron) {
         wantBatch.rebuildAt = 0;
         BeginTile(wantBatch);
         request = true;
@@ -4696,30 +4742,37 @@ void DumpLevels(void) {
         "%.0f m\n",
         RwCameraGetFarClipPlane(TheCamera.m_pRwCamera), WorldDrawDistance());
   for (int level = 0; level < LEVELS; level++) {
-    int tiles = 0, draws = 0, flat = 0;
+    int tiles = 0, draws = 0, flat = 0, apron = 0, missing = 0;
     size_t atlasBytes = 0;
     uint32 tris = 0;
     if ((int)s_batches[level].size() == NUM_BLOCK_SLOTS) {
       for (int i = 0; i < NUM_BLOCK_SLOTS; i++) {
         const Batch &b = s_batches[level][i];
-        if (!BatchDrawable(b))
+        if (s_blockInstances[i] == 0)
           continue;
+        if (!BatchDrawable(b)) {
+          missing++;
+          continue;
+        }
         tiles++;
         draws += (int)b.draws;
         tris += b.tris;
         atlasBytes += b.atlasBytes;
+        if (b.floorOnly)
+          apron++;
         if (b.atlasBytes == 0)
           flat++;
       }
     }
-    LOGD(LOGCAT_LOD, "lod: L%d %.0f+ m: cell %.1f m, atlas %d texels, %d tiles, %d "
-          "draws, %u triangles, %.1f MB of atlas, %d tiles without one\n",
+    LOGD(LOGCAT_LOD, "lod: L%d %.0f+ m: cell %.1f m, atlas %d texels, %d tiles with "
+          "geometry (%d of them apron only), %d missing, %d draws, %u triangles, "
+          "%.1f MB of atlas, %d without one\n",
           level + 1, level == 0 ? SwitchDistance()
                                 : (level == 1 ? FarDistanceClamped()
                                               : (level == 2 ? CoarseDistanceClamped()
                                                             : WorldDrawDistance())),
-          s_cellSize[level], AtlasSizeOfLevel(level), tiles, draws, tris,
-          (double)atlasBytes / (1024.0 * 1024.0), flat);
+          s_cellSize[level], AtlasSizeOfLevel(level), tiles, apron, missing, draws,
+          tris, (double)atlasBytes / (1024.0 * 1024.0), flat);
   }
 }
 
