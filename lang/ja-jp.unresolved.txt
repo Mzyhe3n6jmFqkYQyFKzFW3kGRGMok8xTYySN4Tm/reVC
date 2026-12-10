@@ -1,0 +1,12 @@
+# Cells the Japanese derivation could not name.
+# One per line: cell, row and column of the 56x28 grid of 18x18
+# cells at the top left of fontJAP in models/fonts.txd.
+# Fill a cell in by editing sources/ja-jp.charset.txt.
+469	r8c21
+527	r9c23
+572	r10c12
+582	r10c22
+787	r14c3
+892	r15c52
+1218	r21c42
+1280	r22c48
