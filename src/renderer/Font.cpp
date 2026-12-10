@@ -712,6 +712,16 @@ void CFont::PrintChar(float x, float y, wchar c, bool latinGlyph) {
   }
 #endif
 
+#ifdef MORE_LANGUAGES
+  // The wanted level prints '>' six times and the cell for it is the star in the
+  // PC font. The Japanese install's font keeps the PS2 icons in those cells -
+  // its '>' cell is a triangle - and has the star at 61, which is the cell the
+  // remap below advances by ("wanted star"). Drawing that cell gives the
+  // Japanese wanted level the same star the English one has.
+  if (IsJapanese() && !latinHalfTexture && c == 30)
+    c = 61;
+#endif
+
   float w = GetCharacterWidth(c) / 32.0f;
   if (latinHalfTexture && c == 208)
     c = '\0';
