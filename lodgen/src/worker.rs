@@ -1,0 +1,427 @@
+use std::collections::{BTreeMap, VecDeque};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Condvar, Mutex, RwLock};
+use std::thread::{self, JoinHandle};
+
+use crate::atlas::TextureEntry;
+use crate::cache::{compute_level_hash, compute_source_hash, write_cache_file};
+use crate::cluster::cluster_model;
+use crate::merge::{
+    merge_tile, ResolvedItemSource, ResolvedTileItem, TileBuildOutput, TileMergeParams,
+    WaterMaskGrid,
+};
+use crate::silhouette::{silhouette_to_mesh, ColSilhouette};
+use crate::types::{
+    LodMemoryStats, LodTileInstance, LodVec3, MeshData, LOD_LEVELS,
+};
+
+#[derive(Clone, Debug)]
+pub struct QueuedTileJob {
+    pub generation: u32,
+    pub level: i32,
+    pub bx: i32,
+    pub by: i32,
+    pub priority: u8,
+    pub textured: bool,
+    pub emit_floor: bool,
+    pub atlas_size: u32,
+    pub block_size: f32,
+    pub cell_size: f32,
+    pub peel_radius: f32,
+    pub inset: f32,
+    pub camera: LodVec3,
+    pub ambient: LodVec3,
+    pub instances: Vec<LodTileInstance>,
+}
+
+struct SharedStore {
+    cache_dir: Option<PathBuf>,
+    water_mask: Option<WaterMaskGrid>,
+    silhouettes: BTreeMap<u32, Arc<ColSilhouette>>,
+    silhouette_meshes: BTreeMap<u32, Arc<MeshData>>,
+    textures: BTreeMap<u32, Arc<TextureEntry>>,
+    proxies: [BTreeMap<u32, Arc<MeshData>>; LOD_LEVELS],
+}
+
+impl Default for SharedStore {
+    fn default() -> Self {
+        Self {
+            cache_dir: None,
+            water_mask: None,
+            silhouettes: BTreeMap::new(),
+            silhouette_meshes: BTreeMap::new(),
+            textures: BTreeMap::new(),
+            proxies: [
+                BTreeMap::new(),
+                BTreeMap::new(),
+                BTreeMap::new(),
+                BTreeMap::new(),
+            ],
+        }
+    }
+}
+
+struct JobQueue {
+    stop: bool,
+    jobs: VecDeque<QueuedTileJob>,
+}
+
+pub struct LodContext {
+    generation: AtomicU32,
+    stopped: AtomicBool,
+    store: Arc<RwLock<SharedStore>>,
+    queue: Arc<(Mutex<JobQueue>, Condvar)>,
+    completed: Arc<Mutex<VecDeque<Box<TileBuildOutput>>>>,
+    workers: Vec<JoinHandle<()>>,
+}
+
+impl LodContext {
+    pub fn new(num_threads: u32, cache_dir: Option<PathBuf>) -> Self {
+        let count = if num_threads == 0 {
+            let hw = thread::available_parallelism()
+                .map(|n| n.get() as u32)
+                .unwrap_or(2);
+            hw.saturating_sub(2).clamp(1, 4)
+        } else {
+            num_threads.clamp(1, 8)
+        };
+
+        let store = Arc::new(RwLock::new(SharedStore {
+            cache_dir,
+            ..SharedStore::default()
+        }));
+        let queue = Arc::new((
+            Mutex::new(JobQueue {
+                stop: false,
+                jobs: VecDeque::new(),
+            }),
+            Condvar::new(),
+        ));
+        let completed = Arc::new(Mutex::new(VecDeque::new()));
+        let generation = AtomicU32::new(1);
+
+        let mut workers = Vec::with_capacity(count as usize);
+        for idx in 0..count {
+            let q_clone = Arc::clone(&queue);
+            let s_clone = Arc::clone(&store);
+            let c_clone = Arc::clone(&completed);
+            let handle = thread::Builder::new()
+                .name(format!("lodgen-worker-{}", idx))
+                .spawn(move || {
+                    Self::worker_loop(q_clone, s_clone, c_clone);
+                })
+                .expect("failed to spawn lodgen worker thread");
+            workers.push(handle);
+        }
+
+        Self {
+            generation,
+            stopped: AtomicBool::new(false),
+            store,
+            queue,
+            completed,
+            workers,
+        }
+    }
+
+    fn worker_loop(
+        queue: Arc<(Mutex<JobQueue>, Condvar)>,
+        store: Arc<RwLock<SharedStore>>,
+        completed: Arc<Mutex<VecDeque<Box<TileBuildOutput>>>>,
+    ) {
+        let (lock, cv) = &*queue;
+        loop {
+            let job = {
+                let mut q = match lock.lock() {
+                    Ok(g) => g,
+                    Err(p) => p.into_inner(),
+                };
+                while !q.stop && q.jobs.is_empty() {
+                    q = match cv.wait(q) {
+                        Ok(g) => g,
+                        Err(p) => p.into_inner(),
+                    };
+                }
+                if q.stop && q.jobs.is_empty() {
+                    return;
+                }
+                // Pick the highest priority job (lowest priority number first).
+                let mut best_idx = 0usize;
+                let mut best_prio = u8::MAX;
+                for (i, j) in q.jobs.iter().enumerate() {
+                    if j.priority < best_prio {
+                        best_prio = j.priority;
+                        best_idx = i;
+                    }
+                }
+                q.jobs.remove(best_idx).unwrap()
+            };
+
+            let out = Self::execute_tile_job(&store, &job);
+            if let Ok(mut done) = completed.lock() {
+                done.push_back(Box::new(out));
+            }
+        }
+    }
+
+    fn execute_tile_job(store: &Arc<RwLock<SharedStore>>, job: &QueuedTileJob) -> TileBuildOutput {
+        let level_idx = (job.level as usize).min(LOD_LEVELS - 1);
+        let mut resolved_items = Vec::with_capacity(job.instances.len());
+        let mut ordered_textures = Vec::new();
+        let water_mask_clone;
+
+        {
+            let guard = match store.read() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            water_mask_clone = guard.water_mask.clone();
+
+            for inst in &job.instances {
+                if let Some(proxy) = guard.proxies[level_idx].get(&inst.model_id) {
+                    if job.textured {
+                        for mat in &proxy.materials {
+                            if mat.texture_id != 0 {
+                                if let Some(tex) = guard.textures.get(&mat.texture_id) {
+                                    ordered_textures.push(Arc::clone(tex));
+                                }
+                            }
+                        }
+                    }
+                    resolved_items.push(ResolvedTileItem {
+                        instance: *inst,
+                        source: ResolvedItemSource::DffMesh(Arc::clone(proxy)),
+                    });
+                } else if let Some(sil_mesh) = guard.silhouette_meshes.get(&inst.model_id) {
+                    resolved_items.push(ResolvedTileItem {
+                        instance: *inst,
+                        source: ResolvedItemSource::ColSilhouette(Arc::clone(sil_mesh)),
+                    });
+                }
+            }
+        }
+
+        let params = TileMergeParams {
+            generation: job.generation,
+            level: job.level,
+            bx: job.bx,
+            by: job.by,
+            block_size: job.block_size,
+            cell_size: job.cell_size,
+            peel_radius: job.peel_radius,
+            inset: job.inset,
+            camera: job.camera,
+            ambient: job.ambient,
+            textured: job.textured,
+            atlas_size: job.atlas_size,
+            emit_floor: job.emit_floor,
+            items: &resolved_items,
+            ordered_textures: &ordered_textures,
+            water_mask: water_mask_clone.as_ref(),
+        };
+
+        merge_tile(&params)
+    }
+
+    pub fn build_tile_sync(&self, job: &QueuedTileJob) -> TileBuildOutput {
+        Self::execute_tile_job(&self.store, job)
+    }
+
+    pub fn submit_tile_job(&self, job: QueuedTileJob) {
+        let (lock, cv) = &*self.queue;
+        if let Ok(mut q) = lock.lock() {
+            q.jobs.push_back(job);
+            cv.notify_one();
+        }
+    }
+
+    pub fn poll_tile_result(&self) -> Option<Box<TileBuildOutput>> {
+        let cur_gen = self.generation.load(Ordering::Acquire);
+        let mut done = self.completed.lock().ok()?;
+        while let Some(res) = done.pop_front() {
+            if res.generation == cur_gen || res.generation == 0 {
+                return Some(res);
+            }
+        }
+        None
+    }
+
+    pub fn invalidate(&self) {
+        self.generation.fetch_add(1, Ordering::AcqRel);
+        if let Ok(mut q) = self.queue.0.lock() {
+            q.jobs.clear();
+        }
+        if let Ok(mut done) = self.completed.lock() {
+            done.clear();
+        }
+        if let Ok(mut guard) = self.store.write() {
+            for p in &mut guard.proxies {
+                p.clear();
+            }
+        }
+    }
+
+    pub fn set_water_mask(&self, mask: WaterMaskGrid) {
+        if let Ok(mut guard) = self.store.write() {
+            guard.water_mask = Some(mask);
+        }
+    }
+
+    pub fn register_silhouette(&self, model_id: u32, sil: ColSilhouette) {
+        let sil_mesh = Arc::new(silhouette_to_mesh(&sil, model_id));
+        let sil_arc = Arc::new(sil);
+        if let Ok(mut guard) = self.store.write() {
+            guard.silhouettes.insert(model_id, sil_arc);
+            guard.silhouette_meshes.insert(model_id, sil_mesh);
+        }
+    }
+
+    pub fn register_texture(&self, tex: TextureEntry) {
+        let id = tex.id;
+        let arc = Arc::new(tex);
+        if let Ok(mut guard) = self.store.write() {
+            guard.textures.insert(id, arc);
+        }
+    }
+
+    pub fn submit_model_snapshot(
+        &self,
+        model_id: u32,
+        model_name: &str,
+        src: &MeshData,
+        details: [f32; LOD_LEVELS],
+    ) {
+        let source_hash = compute_source_hash(src);
+        let cache_dir = self
+            .store
+            .read()
+            .ok()
+            .and_then(|g| g.cache_dir.clone());
+
+        let mut clustered_levels: [Option<Arc<MeshData>>; LOD_LEVELS] =
+            [None, None, None, None];
+        for level in 0..LOD_LEVELS {
+            let detail = details[level];
+            let clustered = cluster_model(src, detail);
+            if !clustered.tri.is_empty() {
+                if let Some(ref dir) = cache_dir {
+                    let h = compute_level_hash(source_hash, detail);
+                    let _ = write_cache_file(dir, model_name, level as i32, h, &clustered);
+                }
+                clustered_levels[level] = Some(Arc::new(clustered));
+            }
+        }
+
+        if let Ok(mut guard) = self.store.write() {
+            for (level, opt) in clustered_levels.into_iter().enumerate() {
+                if let Some(m) = opt {
+                    guard.proxies[level].insert(model_id, m);
+                }
+            }
+        }
+    }
+
+    pub fn trim_caches(&self, max_texture_bytes: usize, max_proxy_slice: u32) {
+        if let Ok(mut guard) = self.store.write() {
+            let mut total_tex_bytes: usize = guard
+                .textures
+                .values()
+                .map(|t| t.pixel_bytes())
+                .sum();
+
+            if total_tex_bytes > max_texture_bytes {
+                let ids: Vec<u32> = guard.textures.keys().copied().collect();
+                for id in ids {
+                    if total_tex_bytes <= max_texture_bytes {
+                        break;
+                    }
+                    if let Some(entry) = guard.textures.get(&id) {
+                        if Arc::strong_count(entry) == 1 && !entry.rgba.is_empty() {
+                            let freed = entry.pixel_bytes();
+                            let bare = TextureEntry {
+                                id: entry.id,
+                                width: 0,
+                                height: 0,
+                                has_alpha: entry.has_alpha,
+                                avg_rgb: entry.avg_rgb,
+                                rgba: Vec::new(),
+                                name: entry.name.clone(),
+                            };
+                            guard.textures.insert(id, Arc::new(bare));
+                            total_tex_bytes = total_tex_bytes.saturating_sub(freed);
+                        }
+                    }
+                }
+            }
+
+            if max_proxy_slice > 0 {
+                // Trim L1..L3 proxies in slices when idle; keep L4 proxies pinned.
+                for level in 0..3 {
+                    let keys: Vec<u32> = guard.proxies[level].keys().copied().collect();
+                    for k in keys.into_iter().take(max_proxy_slice as usize) {
+                        guard.proxies[level].remove(&k);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn memory_stats(&self) -> LodMemoryStats {
+        let mut stats = LodMemoryStats::default();
+        if let Ok(guard) = self.store.read() {
+            stats.registered_silhouettes = guard.silhouettes.len() as u32;
+            stats.silhouette_bytes = guard
+                .silhouettes
+                .values()
+                .map(|s| s.byte_size())
+                .sum::<usize>()
+                + guard
+                    .silhouette_meshes
+                    .values()
+                    .map(|m| m.byte_size())
+                    .sum::<usize>();
+
+            stats.registered_textures = guard.textures.len() as u32;
+            stats.texture_pixel_bytes = guard.textures.values().map(|t| t.pixel_bytes()).sum();
+
+            for level in 0..LOD_LEVELS {
+                stats.ready_proxies[level] = guard.proxies[level].len() as u32;
+                stats.proxy_mesh_bytes += guard.proxies[level]
+                    .values()
+                    .map(|m| m.byte_size())
+                    .sum::<usize>();
+            }
+        }
+        if let Ok(q) = self.queue.0.lock() {
+            stats.pending_jobs = q.jobs.len() as u32;
+        }
+        if let Ok(c) = self.completed.lock() {
+            stats.completed_jobs = c.len() as u32;
+        }
+        stats
+    }
+
+    pub fn shutdown(&mut self) {
+        if self.stopped.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        {
+            let (lock, cv) = &*self.queue;
+            if let Ok(mut q) = lock.lock() {
+                q.stop = true;
+                q.jobs.clear();
+                cv.notify_all();
+            }
+        }
+        for handle in self.workers.drain(..) {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for LodContext {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
