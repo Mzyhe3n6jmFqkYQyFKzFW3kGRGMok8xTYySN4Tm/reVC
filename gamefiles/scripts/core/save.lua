@@ -505,4 +505,173 @@ end, function(data)
     end
 end)
 
+-- The engine's own state, which the sections above only half cover: the world
+-- sections are what the scripts made this session, and these are the systems
+-- the engine keeps for them.
+--
+--   garages   the doors, their timers, what each garage does and the counters
+--   pickups   every pickup slot that holds something, and what was taken
+--   zones     the zone values a mission changed, against the world's own setup
+--   cranes    what each activated crane is doing and the car it holds
+--   generators  how many spawns each car generator has left
+--   stats     the player's record, every number of it
+--   pedTypes  the player's ped type and skin, and the threat table
+--   restart   the restart points a mission added
+--   sounds    the looping sounds a script started
+--
+-- Each of these is one call into the module that owns the system, and a record
+-- is a value per garage, pickup, zone, crane or generator rather than a dump of
+-- the struct. A section the save does not have is never asked for: an older
+-- save leaves the state its own world start made, and nothing here runs.
+
+-- Which garage doors are open and how far, which garage is a bomb shop and
+-- which a respray (its type), whether it is deactivated, the car it waits for,
+-- and the timer a spray or a bomb is on. The doors themselves are map entities
+-- that come back with the world, so only their height is written.
+--
+--   garages = {
+--       bombsFree = false, respraysFree = false,
+--       carsCollected = 3, bankVans = 0, policeCars = 1,
+--       carTypes = { 1, 0, 0, 0 },
+--       list = { { index = 4, type = 5, state = 1, doorPos = 4.0, ... } },
+--   }
+save.register("garages", function()
+    return world.garages()
+end, function(data)
+    world.setGarages(data)
+end)
+
+-- The pickups in the world and the record of what was taken, so a taken one is
+-- not put back in the street when the save is loaded. The list is one entry per
+-- slot that holds a pickup: its model, type, how much of it is left, its unique
+-- id, the time left on it and where it is (the shop and asset pickups also carry
+-- their flags and revenue). `taken` is the ring buffer of collected ids the
+-- collectable code reads, and the two package counts are what the hidden-package
+-- scripts report.
+--
+-- Every pickup in this game is placed by a script (the world's own start lays
+-- out the map's), so the list is all of them: a pickup is only left out when the
+-- slot holds nothing (PICKUP_NONE), which is also how a taken one stays taken.
+--
+--   pickups = {
+--       list = { { slot = 3, model = 292, type = 3, quantity = 0,
+--                  index = 7, timer = 12500, removed = false,
+--                  pos = { x, y, z } } },
+--       taken = { 3 | (7 << 16), 0, ... }, takenIndex = 1,
+--       packages = 12, packagesTotal = 100,
+--   }
+save.register("pickups", function()
+    return pickups.state()
+end, function(data)
+    pickups.setState(data)
+end)
+
+-- The zone values a mission changes: how much traffic and how many people, the
+-- gang and cop densities and the ped group, for the zone entries that differ
+-- from what the game itself set up. The zone names and coordinates are the
+-- map's and are never written, and an untouched zone is not in the list at all.
+--
+-- The game's own levels set the whole zone table as their story starts (the
+-- converted main.scm does), so the comparison is not against the zone file: the
+-- baseline is taken when this world's first save has a started game to compare
+-- against, and CTheZones drops it when a level is built. That keeps the section
+-- to what a mission changed after the world was set up.
+--
+--   zones = { list = { { index = 41,
+--                        car = { density = 8, cop = 2, gangs = {...},
+--                                classes = {...}, boats = {...} },
+--                        ped = { density = 6, cop = 1, gangs = {...} },
+--                        group = 3 } } }
+save.register("zones", function()
+    return zones.state()
+end, function(data)
+    zones.setState(data)
+end)
+
+-- What each activated crane is doing and the car it has picked up. The car is
+-- a handle the load cannot keep, so it comes back only when the pool still
+-- holds that model in that slot; a crane whose car did not come back is left
+-- idle rather than reaching for whatever took its place.
+--
+--   cranes = { count = 3, list = { { index = 0, status = 1, state = 1,
+--                                  collected = 2,
+--                                  car = { handle = 41, model = 140 } } } }
+save.register("cranes", function()
+    return cranes.state()
+end, function(data)
+    cranes.setState(data)
+end)
+
+-- The parked cars the map's car generators place: how many spawns each has
+-- left, the time left until the next one, and the car it placed, so a generator
+-- that already put its car down does not put a second one on top of it.
+--
+--   generators = { count = 180,
+--                  list = { { index = 4, uses = 65535, timer = 400,
+--                             handle = 120, model = 152 } } }
+save.register("generators", function()
+    return vehicles.generators()
+end, function(data)
+    vehicles.setGenerators(data)
+end)
+
+-- The player's record: every number the front end and the stats page read, as
+-- the fields they are in the engine, plus the arrays (peds killed by type, the
+-- fastest times, the highest scores, the properties owned, the radio stations)
+-- and the name of the last mission passed, which the slot list shows.
+--
+--   stats = { DaysPassed = 4, PeopleKilledByPlayer = 47, ...
+--             FastestTimes = { -1, 0, ... }, PropertyOwned = { false, ... } }
+save.register("stats", function()
+    return stats.state()
+end, function(data)
+    stats.setState(data)
+end)
+
+-- The player's own ped type and the skin his model is built with, and the threat
+-- table a mission changes (a gang made to attack the player, a type made to
+-- leave him alone). The ped's model *index* is the player model whatever he
+-- wears - a change of clothes is a streamed special model set on the same ped -
+-- so what is kept is the skin, which is what the front end and a mission set.
+--
+--   pedTypes = { type = 0, skin = "player", threats = { 0, 0, 1024, ... } }
+save.register("pedTypes", function()
+    if not player.isPlaying(0) then
+        return nil
+    end
+    return player.pedTypes(0)
+end, function(data)
+    if not player.isPlaying(0) then
+        return
+    end
+    player.setPedTypes(0, data)
+end)
+
+-- The restart points a mission added, which are otherwise only in memory: the
+-- hospital and police lists as they were, and the restart that overrides the
+-- next death or arrest. The lists are the whole list, so a load replaces the
+-- ones the world's start added instead of adding to them.
+--
+--   restart = {
+--       hospital = { { x, y, z, heading }, ... },
+--       police   = { { x, y, z, heading }, ... },
+--       override = { x, y, z, heading },
+--   }
+save.register("restart", function()
+    return script.restartPoints()
+end, function(data)
+    script.setRestartPoints(data)
+end)
+
+-- The looping sounds a script started (a fire, a machine, a phone). A sound is
+-- an id and where it is; the load stops whatever the world's start left and
+-- starts these again, so no loop is left playing at nothing.
+--
+--   sounds = { { id = 20, pos = { x, y, z } }, ... }
+save.register("sounds", function()
+    return audio.sounds()
+end, function(data)
+    audio.setSounds(data)
+end)
+
 return save

@@ -87,6 +87,22 @@ public:
   }
   static void PostZoneCreation(void);
   static void CheckZonesForOverlap(void);
+
+  // The zone values a script can set, for the save. NumZoneInfos is how many
+  // there are (day and night are entries of their own) and GetZoneInfoAt one of
+  // them. CaptureZoneInfoBaseline copies the whole table: a save writes only
+  // the entries that differ from it, which is what keeps the section to what a
+  // mission actually changed instead of the map's own densities.
+  //
+  // The game's levels set their zone table as the story starts (the converted
+  // main.scm does, for the whole map), so the baseline is not the zone file: it
+  // is taken when the first save of a world has a started game to compare
+  // against, and dropped when a level is built (PostZoneCreation).
+  static uint16 NumZoneInfos(void) { return TotalNumberOfZoneInfos; }
+  static CZoneInfo *GetZoneInfoAt(uint16 i) { return &ZoneInfoArray[i]; }
+  static void CaptureZoneInfoBaseline(void);
+  static void ForgetZoneInfoBaseline(void);
+  static const CZoneInfo *GetZoneInfoDefaultAt(uint16 i);
   static void InsertZoneIntoZoneHierarchy(CZone *zone);
   static bool InsertZoneIntoZoneHierRecursive(CZone *z1, CZone *z2);
   static bool ZoneIsEntirelyContainedWithinOtherZone(CZone *z1, CZone *z2);

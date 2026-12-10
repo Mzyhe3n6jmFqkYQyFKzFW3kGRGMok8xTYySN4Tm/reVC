@@ -33,6 +33,20 @@ public:
   bool CheckForBlockage(int32 mi);
   bool CheckIfWithinRangeOfAnyPlayers();
   void SetUsesRemaining(uint16 uses) { m_nUsesRemaining = uses; }
+
+  // What a save keeps of one generator: how many spawns it has left, when the
+  // next one is due and which car it put in the world. The car is a pool handle
+  // and outlives nothing, so a load only takes it back when the pool still
+  // holds that model in that slot.
+  int32 GetModelIndex(void) { return m_nModelIndex; }
+  uint16 GetUsesRemaining(void) { return m_nUsesRemaining; }
+  uint32 GetTimer(void) { return m_nTimer; }
+  int32 GetVehicleHandle(void) { return m_nVehicleHandle; }
+  void SetSavedState(uint16 uses, uint32 timer, int32 handle) {
+    m_nUsesRemaining = uses;
+    m_nTimer = timer;
+    m_nVehicleHandle = handle;
+  }
 };
 
 class CTheCarGenerators {

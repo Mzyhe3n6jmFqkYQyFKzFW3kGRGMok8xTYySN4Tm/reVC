@@ -96,7 +96,8 @@ public:
                               bool highPriority = false, const char *pText = nil);
   static int32 GenerateNewOne_WeaponType(CVector pos, eWeaponType weaponType,
                                          uint8 type, uint32 quantity);
-  static void RemovePickUp(int32 pickupIndex);
+  // true when a pickup was there and is now gone (the handle is resolved here)
+  static bool RemovePickUp(int32 pickupIndex);
   static void AddToCollectedPickupsArray(int32 index);
   static bool IsPickUpPickedUp(int32 pickupId);
   static int32 ModelForWeapon(eWeaponType weaponType);
@@ -122,6 +123,16 @@ public:
 
   static void RemoveAllPickupsOfACertainWeaponGroupWithNoAmmo(eWeaponType);
   static CPickup *FindPickUpForThisObject(CEntity *);
+
+  // The collectable-pickup record, for the save: the packed ids of the pickups
+  // that were taken (the ring buffer IsPickUpPickedUp reads), how far it has
+  // filled, and one slot of the array itself.
+  static int32 CollectedPickupAt(int32 i) { return aPickUpsCollected[i]; }
+  static void SetCollectedPickup(int32 i, int32 id) {
+    aPickUpsCollected[i] = id;
+  }
+  static int16 CollectedCount(void) { return CollectedPickUpIndex; }
+  static void SetCollectedCount(int16 count) { CollectedPickUpIndex = count; }
 };
 
 extern uint16 AmmoForWeapon[WEAPONTYPE_TOTALWEAPONS + 1];

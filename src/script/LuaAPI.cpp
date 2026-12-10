@@ -1206,4 +1206,8 @@ void OpenGameAPI(lua_State *L) {
   // vehicles.setCruiseSpeed, ...). Cmd.NAME is Lua (scripts/core/cmd.lua)
   // and its wrappers call these.
   OpenCmdExports(L);
+
+  // The engine state a save keeps (LuaEngineState.cpp). It adds to the modules
+  // above, so it runs last.
+  OpenEngineStateAPI(L);
 }

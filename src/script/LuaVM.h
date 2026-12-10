@@ -40,6 +40,10 @@ void OpenAudioAPI(lua_State *L);
 void OpenMissionsAPI(lua_State *L);
 void OpenPlaybackAPI(lua_State *L);
 void OpenSaveAPI(lua_State *L);
+// The engine state a save keeps: garages, pickups, zones, cranes, car
+// generators, stats, ped types, restart points and the script sounds, one
+// getter and one setter each on the module that owns them (LuaEngineState.cpp).
+void OpenEngineStateAPI(lua_State *L);
 
 class CLuaVM {
 public:

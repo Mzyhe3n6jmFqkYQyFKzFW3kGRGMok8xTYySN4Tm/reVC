@@ -852,10 +852,10 @@ bool CPickups::GivePlayerGoodiesWithPickUpMI(int16 modelIndex,
   return false;
 }
 
-void CPickups::RemovePickUp(int32 pickupIndex) {
+bool CPickups::RemovePickUp(int32 pickupIndex) {
   int32 index = GetActualPickupIndex(pickupIndex);
   if (index == -1)
-    return;
+    return false;
 
   if (aPickUps[index].m_pObject) {
     CWorld::Remove(aPickUps[index].m_pObject);
@@ -869,6 +869,10 @@ void CPickups::RemovePickUp(int32 pickupIndex) {
   }
   aPickUps[index].m_eType = PICKUP_NONE;
   aPickUps[index].m_bRemoved = true;
+  // its handle has to go with it, or a second remove would resolve the same
+  // slot again and report another removal
+  aPickUps[index].m_nIndex = 0;
+  return true;
 }
 
 int32 CPickups::GenerateNewOne(CVector pos, uint32 modelIndex, uint8 type,

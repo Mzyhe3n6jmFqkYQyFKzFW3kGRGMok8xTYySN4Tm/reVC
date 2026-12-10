@@ -65,9 +65,14 @@ static int l_pickups_money(lua_State *L) {
 }
 
 static int l_pickups_remove(lua_State *L) {
-  CPickups::RemovePickUp(
-      CPickups::GetActualPickupIndex((int32)luaL_checkinteger(L, 1)));
-  return 0;
+  // RemovePickUp resolves the handle itself; doing it here first would hand it
+  // an already-resolved index, which it then looks up as a handle - the reason
+  // remove used to do nothing.
+  int32 handle = (int32)luaL_checkinteger(L, 1);
+  bool removed = CPickups::RemovePickUp(handle);
+  debug("pickups: remove %d -> %s\n", handle, removed ? "removed" : "nothing");
+  lua_pushboolean(L, removed);
+  return 1;
 }
 
 static int l_pickups_iscollected(lua_State *L) {

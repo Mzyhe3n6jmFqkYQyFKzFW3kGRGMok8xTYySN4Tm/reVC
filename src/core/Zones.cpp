@@ -27,6 +27,38 @@ int32 CTheZones::ms_maxInfoZones = DEFAULT_INFO_ZONES;
 int32 CTheZones::ms_maxMapZones = DEFAULT_MAP_ZONES;
 int32 CTheZones::ms_maxAudioZones = DEFAULT_AUDIO_ZONES;
 
+// The zone values a save compares against: only what differs from this is
+// written, so it is the table as the running game leaves it once the story has
+// set up its world, not the zone file's own values (every level script sets
+// densities over the whole map at start). It is captured when the first save of
+// a world asks for it - a save needs a started game, so by then the world's own
+// setup is done - and forgotten when a new world starts.
+static CZoneInfo *ms_aZoneInfoDefaults;
+static uint16 ms_nZoneInfoDefaults;
+static bool ms_bZoneInfoDefaultsValid;
+
+void CTheZones::CaptureZoneInfoBaseline(void) {
+  if (ms_nZoneInfoDefaults != CTheZones::NumZoneInfos()) {
+    delete[] ms_aZoneInfoDefaults;
+    ms_aZoneInfoDefaults = new CZoneInfo[CTheZones::NumZoneInfos()];
+    ms_nZoneInfoDefaults = CTheZones::NumZoneInfos();
+  }
+  for (uint16 i = 0; i < ms_nZoneInfoDefaults; i++)
+    ms_aZoneInfoDefaults[i] = *CTheZones::GetZoneInfoAt(i);
+  ms_bZoneInfoDefaultsValid = true;
+}
+
+void CTheZones::ForgetZoneInfoBaseline(void) {
+  ms_bZoneInfoDefaultsValid = false;
+}
+
+const CZoneInfo *CTheZones::GetZoneInfoDefaultAt(uint16 i) {
+  if (!ms_bZoneInfoDefaultsValid || ms_aZoneInfoDefaults == nil ||
+      i >= ms_nZoneInfoDefaults)
+    return nil;
+  return &ms_aZoneInfoDefaults[i];
+}
+
 bool CTheZones::EnsureZones(int32 nav, int32 info, int32 map, int32 audio,
                             int32 zoneInfos) {
   // The DEFAULT_* ceilings are compiled in, and a settings value could only
@@ -284,6 +316,11 @@ void CTheZones::PostZoneCreation(void) {
 #ifndef MASTER
   CheckZonesForOverlap();
 #endif
+  // a world that starts gets no baseline of its own until its first save: the
+  // table it is built with is the zone file's, and the game's own levels set
+  // their densities over it (CaptureZoneInfoBaseline takes that as the
+  // baseline)
+  ForgetZoneInfoBaseline();
 }
 
 void CTheZones::CheckZonesForOverlap(void) {
