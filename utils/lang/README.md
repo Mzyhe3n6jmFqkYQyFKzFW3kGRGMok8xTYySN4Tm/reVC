@@ -34,6 +34,8 @@ inheritance and no `base` field. A variant is a full table of its own, and its
 | `ru-ru.toml` | `<install>/text/russian.gxt` | converted, patched Cyrillic font |
 | `ja-jp.toml` | the Japanese release's `TEXT/Japanese.gxt` | converted, atlas cells |
 | `zh-cn.toml` | `sources/zh-cn.gxt` (MIT, WMHHZ/VC.SA.Plugin) | converted, plain UTF-16 |
+| `pl-pl.toml` | `sources/polish.gxt` (the Cenega Polish patch) | converted, Latin, Polish letter cells |
+| `pt-br.toml` | `sources/pt-br.gxt` (community translation) | converted, Latin |
 | `zh-tw.toml` | `zh-cn.toml` | OpenCC `s2twp`, machine converted |
 | `zh-hk.toml` | `zh-cn.toml` | OpenCC `s2hk`, machine converted |
 | `zh-sg.toml` | `zh-cn.toml` | the Singapore wording table, machine converted |
@@ -43,9 +45,13 @@ inheritance and no `base` field. A variant is a full table of its own, and its
 
 `zh-tw`, `zh-hk` and `zh-sg` need OpenCC, and `zh-tw`/`zh-hk` are left out when
 it is not installed (`pip install opencc-python-reimplemented`) rather than
-guessed at. The other language codes the game's own files might use later
-(`fr-ca`, `es-419`, `pt-br`, `de-at`, ...) are not generated: the format needs
-no changes for them, they are waiting for someone to supply the wording.
+guessed at. `pl-pl` and `pt-br` are not part of a retail install: their `.gxt`
+sits in `sources/` and the tool finds it there, so `--all` converts them from a
+checkout with no game files. Their `[meta] note` says where the wording comes
+from, because it is somebody else's file and not the retail text folder's. The
+other language codes the game's own files might use later (`fr-ca`, `es-419`,
+`de-at`, ...) are not generated: the format needs no changes for them, they are
+waiting for someone to supply the wording.
 
 ## The file format
 
@@ -126,6 +132,18 @@ accented block was read off the retail `MODELS/FONTS.TXD` at cells 96..143:
 That reproduces the French, Italian and Spanish tables exactly (é is code 158,
 ñ is 173, ¿ is 175, ...). The German table has four cells replaced by real
 umlauts - 131 Ä, 145 Ö, 154 ä, 168 ö - and is otherwise an ASCII transliteration.
+
+The Polish table keeps the same block but replaces nine cells of each case run
+with the Polish letters, in this order, which the table's own words confirm:
+
+```
+128..131, 133..137   Ś Ź Ł Ą Ć Ę Ń Ó Ż
+151..154, 156..160   ś ź ł ą ć ę ń ó ż
+```
+
+Code 132 and code 155 are not used by any Polish string. The letters are
+lowercase and uppercase as the run says, so `GŁÓWNE MENU` is codes 130 and 136
+and `Całkowity czas grania` is codes 153 and 152.
 
 ## The Russian table
 
