@@ -102,6 +102,34 @@ void CText::Load(void) {
   }
 
   file = CFileMgr::OpenFile(filename, "rb");
+#ifdef MORE_LANGUAGES
+  // A Japanese install has no Latin table: the converter deletes
+  // american.gxt and the rest, so the Japanese table is the only one there.
+  // A settings file from another install would ask for a table that is not
+  // here, and the game would come up with no text at all; it starts in
+  // Japanese instead, and the front end reloads the fonts for it.
+  if (file == 0 && strcmp(filename, "JAPANESE.GXT") != 0) {
+    bool japaneseTable = false;
+    int probe = CFileMgr::OpenFile("JAPANESE.GXT", "rb");
+    if (probe) {
+      CFileMgr::CloseFile(probe);
+      japaneseTable = true;
+    }
+    if (japaneseTable) {
+      WARN("text: %s is missing, this install has the Japanese table",
+           filename);
+      FrontEndMenuManager.m_PrefsLanguage = CMenuManager::LANGUAGE_JAPANESE;
+      FrontEndMenuManager.m_bFrontEnd_ReloadObrTxtGxt = true;
+      strcpy(filename, "JAPANESE.GXT");
+      file = CFileMgr::OpenFile(filename, "rb");
+    }
+  }
+#endif
+  if (file == 0) {
+    WARN("text: %s could not be opened, no text is loaded", filename);
+    CFileMgr::SetDir("");
+    return;
+  }
 
   offset = 0;
   while (!tkey_loaded || !tdat_loaded) {
@@ -126,6 +154,10 @@ void CText::Load(void) {
   keyArray.Update(data.chars);
   CFileMgr::CloseFile(file);
   CFileMgr::SetDir("");
+#ifdef MORE_LANGUAGES
+  if (FrontEndMenuManager.m_PrefsLanguage == CMenuManager::LANGUAGE_JAPANESE)
+    INFO("text: TEXT/%s loaded, %d keys", filename, keyArray.numEntries);
+#endif
 
   // after the table, so a mod's fake text is on top of it
   LoadExtraText();
@@ -724,6 +756,15 @@ void CData::Load(size_t length, int file, size_t *offset) {
 
   CFileMgr::Read(file, rawbytes, length);
   *offset += length;
+#ifdef MORE_LANGUAGES
+  // The Japanese table marks its '~' tokens with the top bit of the character
+  // (its glyph codes stop far below 0x8000), and the rest of the engine reads a
+  // token from a plain '~': the flag is taken off once, here, for the table and
+  // for the mission tables that go through the same loader.
+  if (FrontEndMenuManager.m_PrefsLanguage == CMenuManager::LANGUAGE_JAPANESE)
+    for (int i = 0; i < numChars; i++)
+      chars[i] &= 0x7FFF;
+#endif
 }
 
 void CData::Unload(void) {

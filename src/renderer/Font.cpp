@@ -1,11 +1,10 @@
 #include "common.h"
 
+#include "FileMgr.h"
 #include "Font.h"
+#include "Frontend.h"
 #include "Sprite2d.h"
 #include "TxdStore.h"
-#ifdef BUTTON_ICONS
-#include "FileMgr.h"
-#endif
 #include "Timer.h"
 
 void AsciiToUnicode(const char *src, wchar *dst) {
@@ -46,13 +45,20 @@ void UnicodeMakeUpperCase(wchar *dst,
 
 CFontDetails CFont::Details;
 bool16 CFont::NewLine;
-CSprite2d CFont::Sprite[MAX_FONTS];
+CSprite2d CFont::Sprite[MAX_FONT_SPRITES];
 CFontRenderState CFont::RenderState;
 
 #ifdef MORE_LANGUAGES
 uint8 CFont::LanguageSet = FONT_LANGSET_EFIGS;
 int32 CFont::Slot = -1;
+bool CFont::JapaneseFontLoaded = false;
 #define JAP_TERMINATION (0x8000 | '~')
+
+// The cell size of the Japanese font in the pixels of the reference texture
+// (models/fonts_j.txd, 1024x512). Only the shape of a cell matters: the
+// corners are turned into texture coordinates by the grid size.
+#define JP_FONT_CELL_W (1024.0f / JP_FONT_CELLS_X)
+#define JP_FONT_CELL_H (512.0f / JP_FONT_CELLS_Y)
 
 int16 CFont::Size[LANGSET_MAX][MAX_FONTS][210] = {
     {
@@ -230,22 +236,101 @@ int16 CFont::Size[MAX_FONTS][210] = {
 };
 
 #ifdef MORE_LANGUAGES
-int16 Size_jp[] = {15, 14, 16, 20, 19, 26, 22, 11, 18, 18, 27, 26, 13, //; 0
-                   19, 20, 27, 19, 15, 19, 19, 21, 19, 20, 18, 19, 15, //; 13
-                   13, 28, 15, 32, 15, 35, 15, 19, 19, 19, 19, 17, 16, //; 26
-                   19, 20, 15, 19, 20, 14, 17, 19, 19, 19, 19, 19, 19, //; 39
-                   19, 19, 20, 25, 20, 19, 19, 33, 31, 39, 37, 39, 37, //; 52
-                   21, 21, 21, 19, 17, 15, 23, 21, 15, 19, 20, 16, 19, //; 65
-                   19, 19, 20, 20, 17, 22, 19, 22, 22, 19, 22, 22, 23, //; 78
-                   35, 35, 35, 35, 37, 19, 19, 19, 19, 29, 19, 19, 19, //; 91
-                   19, 19, 9,  9,  9,  9,  19, 19, 19, 19, 19, 19, 19,
-                   19,                                                 //; 104
-                   19, 19, 19, 19, 19, 30, 19, 19, 19, 19, 19, 10, 10, //; 118
-                   10, 10, 19, 19, 19, 19, 19, 19, 19, 19, 19, 23, 35, //; 131
-                   12, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, //; 144
-                   19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, //; 157
-                   19, 19, 19, 11, 19, 19, 19, 19, 19, 19, 19, 19, 19, //; 170
-                   19, 19, 19, 19, 19, 19, 19, 19, 19, 21};
+// The font texture of a language set and the file it comes from. The Russian
+// and Polish sets are extra files next to the Latin one; the Japanese set is
+// the atlas the Japanese install ships, which holds the Latin range and the
+// Japanese glyphs in one image and has no font2 at all.
+struct FontLanguage {
+  const char *file;
+};
+
+static FontLanguage FontLanguageFor(uint8 set) {
+  switch (set) {
+  case FONT_LANGSET_RUSSIAN:
+    return {"MODELS/FONTS_R.TXD"};
+  case FONT_LANGSET_POLISH:
+    return {"MODELS/FONTS_P.TXD"};
+  case FONT_LANGSET_EFIGS:
+  default:
+    return {"MODELS/FONTS.TXD"};
+  }
+}
+
+// LoadTxd waits for a file forever when it cannot open it, and a set whose
+// texture this install does not have must not hang the game, so every path is
+// asked for first.
+static bool FontFileExists(const char *path) {
+  int file = CFileMgr::OpenFile(path, "rb");
+  if (file == 0)
+    return false;
+  CFileMgr::CloseFile(file);
+  return true;
+}
+
+// The sprite a style prints through. The Japanese install has no font2: its
+// atlas is both the text font and the bank font, and the standard font it ships
+// is the one the Latin game uses.
+static void SetFontSprites(bool japanese) {
+  if (japanese) {
+    CFont::Sprite[FONT_BANK].SetTexture("fontJAP", "fontJAPm");
+    CFont::Sprite[FONT_STANDARD].SetTexture("font1", "font1m");
+    CFont::Sprite[FONT_JAPANESE].SetTexture("fontJAP", "fontJAPm");
+  } else {
+    CFont::Sprite[FONT_BANK].SetTexture("font2", "font2m");
+    CFont::Sprite[FONT_STANDARD].SetTexture("font1", "font1m");
+  }
+}
+
+// The Japanese atlas, out of the extra models/fonts_j.txd when an install has
+// one and out of the models/fonts.txd the converter patches otherwise. Returns
+// false when neither has a fontJAP texture in it.
+static bool LoadJapaneseAtlas(int slot) {
+  const char *path = FontFileExists("MODELS/FONTS_J.TXD") ? "MODELS/FONTS_J.TXD"
+                                                          : "MODELS/FONTS.TXD";
+  if (!FontFileExists(path))
+    return false;
+
+  CTxdStore::LoadTxd(slot, path);
+  CTxdStore::SetCurrentTxd(slot);
+  CFont::Sprite[FONT_JAPANESE].SetTexture("fontJAP", "fontJAPm");
+  if (CFont::Sprite[FONT_JAPANESE].m_pTexture != nil) {
+    SetFontSprites(true);
+    return true;
+  }
+
+  CFont::Sprite[FONT_JAPANESE].Delete();
+  CTxdStore::RemoveTxd(slot);
+  WARN("fonts: %s has no fontJAP, the Latin fonts are used instead", path);
+  return false;
+}
+
+// Loads a language set into the slot and reports the set that is really there,
+// which is the Latin one whenever the requested textures are not.
+static uint8 LoadFonts(int slot, uint8 set, bool &japanese) {
+  japanese = false;
+  if (set == FONT_LANGSET_JAPANESE) {
+    if (LoadJapaneseAtlas(slot)) {
+      japanese = true;
+      return set;
+    }
+    set = FONT_LANGSET_EFIGS;
+  }
+
+  FontLanguage font = FontLanguageFor(set);
+  if (!FontFileExists(font.file)) {
+    if (set != FONT_LANGSET_EFIGS)
+      WARN("fonts: %s is missing, the Latin fonts are used instead", font.file);
+    set = FONT_LANGSET_EFIGS;
+    font = FontLanguageFor(set);
+  }
+  if (!FontFileExists(font.file))
+    return set;
+
+  CTxdStore::LoadTxd(slot, font.file);
+  CTxdStore::SetCurrentTxd(slot);
+  SetFontSprites(false);
+  return set;
+}
 #endif
 
 wchar foreign_table[128] = {
@@ -285,35 +370,21 @@ void CFont::Initialise(void) {
   slot = CTxdStore::AddTxdSlot("fonts");
 #ifdef MORE_LANGUAGES
   Slot = slot;
-  switch (LanguageSet) {
-  case FONT_LANGSET_EFIGS:
-  default:
-    CTxdStore::LoadTxd(slot, "MODELS/FONTS.TXD");
-    break;
-  case FONT_LANGSET_POLISH:
-    CTxdStore::LoadTxd(slot, "MODELS/FONTS_P.TXD");
-    break;
-  case FONT_LANGSET_RUSSIAN:
-    CTxdStore::LoadTxd(slot, "MODELS/FONTS_R.TXD");
-    break;
-  case FONT_LANGSET_JAPANESE:
-    CTxdStore::LoadTxd(slot, "MODELS/FONTS_J.TXD");
-    break;
-  }
+  LanguageSet = LanguageSetForLanguage(FrontEndMenuManager.m_PrefsLanguage);
+  CTxdStore::AddRef(slot);
+  CTxdStore::PushCurrentTxd();
+  LanguageSet = LoadFonts(slot, LanguageSet, JapaneseFontLoaded);
+  if (JapaneseFontLoaded)
+    INFO("fonts: the Japanese atlas is loaded, %d by %d glyph cells",
+         JP_FONT_CELLS_X, JP_FONT_CELLS_Y);
 #else
   CTxdStore::LoadTxd(slot, "MODELS/FONTS.TXD");
-#endif
   CTxdStore::AddRef(slot);
   CTxdStore::PushCurrentTxd();
   CTxdStore::SetCurrentTxd(slot);
   Sprite[0].SetTexture("font2", "font2m");
-#ifdef MORE_LANGUAGES
-  if (IsJapanese()) {
-    Sprite[1].SetTexture("FONTJAP", "FONTJAP_mask");
-    Sprite[3].SetTexture("FONTJAP", "FONTJAP_mask");
-  }
-#endif // MORE_LANGUAGES
   Sprite[1].SetTexture("font1", "font1m");
+#endif
   SetScale(1.0f, 1.0f);
   SetSlantRefPoint(SCREEN_WIDTH, 0.0f);
   SetSlant(0.0f);
@@ -384,38 +455,35 @@ void CFont::LoadButtons(const char *txdPath) {
 #endif // BUTTON_ICONS
 
 #ifdef MORE_LANGUAGES
-void CFont::ReloadFonts(uint8 set) {
-  if (Slot != -1 && LanguageSet != set) {
-    Sprite[0].Delete();
-    Sprite[1].Delete();
-    if (IsJapanese())
-      Sprite[2].Delete();
-    CTxdStore::PushCurrentTxd();
-    CTxdStore::RemoveTxd(Slot);
-    switch (set) {
-    case FONT_LANGSET_EFIGS:
-    default:
-      CTxdStore::LoadTxd(Slot, "MODELS/FONTS.TXD");
-      break;
-    case FONT_LANGSET_POLISH:
-      CTxdStore::LoadTxd(Slot, "MODELS/FONTS_P.TXD");
-      break;
-    case FONT_LANGSET_RUSSIAN:
-      CTxdStore::LoadTxd(Slot, "MODELS/FONTS_R.TXD");
-      break;
-    case FONT_LANGSET_JAPANESE:
-      CTxdStore::LoadTxd(Slot, "MODELS/FONTS_J.TXD");
-      break;
-    }
-    CTxdStore::SetCurrentTxd(Slot);
-    Sprite[0].SetTexture("font2", "font2_mask");
-    if (set == FONT_LANGSET_JAPANESE) {
-      Sprite[2].SetTexture("FONTJAP", "FONTJAP_mask");
-    }
-    Sprite[1].SetTexture("font1", "font1_mask");
-    CTxdStore::PopCurrentTxd();
+uint8 CFont::LanguageSetForLanguage(int8 language) {
+  switch (language) {
+  case CMenuManager::LANGUAGE_RUSSIAN:
+    return FONT_LANGSET_RUSSIAN;
+  case CMenuManager::LANGUAGE_POLISH:
+    return FONT_LANGSET_POLISH;
+  case CMenuManager::LANGUAGE_JAPANESE:
+    return FONT_LANGSET_JAPANESE;
+  default:
+    return FONT_LANGSET_EFIGS;
   }
-  LanguageSet = set;
+}
+
+void CFont::ReloadFonts(uint8 set) {
+  if (Slot == -1) {
+    LanguageSet = FONT_LANGSET_EFIGS;
+    return;
+  }
+
+  for (int i = 0; i < MAX_FONT_SPRITES; i++)
+    Sprite[i].Delete();
+  CTxdStore::PushCurrentTxd();
+  CTxdStore::RemoveTxd(Slot);
+  LanguageSet = LoadFonts(Slot, set, JapaneseFontLoaded);
+  CTxdStore::PopCurrentTxd();
+
+  if (JapaneseFontLoaded)
+    INFO("fonts: the Japanese atlas is loaded, %d by %d glyph cells",
+         JP_FONT_CELLS_X, JP_FONT_CELLS_Y);
 }
 #endif
 
@@ -428,11 +496,9 @@ void CFont::Shutdown(void) {
     ButtonsSlot = -1;
   }
 #endif
-  Sprite[0].Delete();
-  Sprite[1].Delete();
+  for (int i = 0; i < MAX_FONT_SPRITES; i++)
+    Sprite[i].Delete();
 #ifdef MORE_LANGUAGES
-  if (IsJapanese())
-    Sprite[3].Delete();
   CTxdStore::RemoveTxdSlot(Slot);
   Slot = -1;
 #else
@@ -486,18 +552,32 @@ void CFont::PrintChar(float x, float y, wchar c) {
     return;
 
   bDontPrint = c == '\0';
+#ifdef MORE_LANGUAGES
+  if (IsJapaneseFont()) {
+    // A Japanese character is a cell of the atlas, so the whole glyph is the
+    // rectangle below and its corners are the cell's own borders: nothing here
+    // comes from the Latin 16x12.8 grid.
+    if (bDontPrint || c >= JP_FONT_CELLS_X * JP_FONT_CELLS_Y)
+      return;
+    int col = c % JP_FONT_CELLS_X;
+    int row = c / JP_FONT_CELLS_X;
+    float u0 = (float)col / JP_FONT_CELLS_X;
+    float u1 = (float)(col + 1) / JP_FONT_CELLS_X;
+    float v0 = (float)row / JP_FONT_CELLS_Y;
+    float v1 = (float)(row + 1) / JP_FONT_CELLS_Y;
+    CSprite2d::AddToBuffer(
+        CRect(x, y, x + JP_FONT_CELL_W * RenderState.scaleX,
+              y + JP_FONT_CELL_H * RenderState.scaleY * 0.5f),
+        RenderState.color, u0, v0, u1, v0, u0, v1, u1, v1);
+    return;
+  }
+#endif
+
   float w = GetCharacterWidth(c) / 32.0f;
   if (Details.bFontHalfTexture && c == 208)
     c = '\0';
   float xoff = c % 16;
   float yoff = c / 16;
-#ifdef MORE_LANGUAGES
-  if (IsJapaneseFont()) {
-    w = 21.0f;
-    xoff = (float)(c % 48);
-    yoff = c / 48;
-  }
-#endif
 
   if (RenderState.style == FONT_BANK || RenderState.style == FONT_STANDARD) {
     if (bDontPrint)
@@ -568,24 +648,38 @@ void CFont::PrintChar(float x, float y, wchar c) {
 }
 
 #ifdef MORE_LANGUAGES
-bool CFont::IsJapanesePunctuation(wchar *str) {
-  return (*str == 0xE7 || *str == 0x124 || *str == 0x126 || *str == 0x128 ||
-          *str == 0x104 || *str == ',' || *str == '>' || *str == '!' ||
-          *str == 0x99 || *str == '?' || *str == ':');
+// A line may not start with these: the punctuation marks of the Japanese
+// table (the glyphs the game's own table puts at 0x94 and 0x95), the closing
+// marks, and the ASCII ones the table reuses for the Latin range. The set is
+// what the table can name, not a full kinsoku table.
+bool CFont::IsJapaneseNoLineStart(wchar c) {
+  switch (c) {
+  case 0x94: // 、
+  case 0x95: // 。
+  case 0x98: // 」
+  case ',':
+  case '.':
+  case ':':
+  case ';':
+  case '!':
+  case '?':
+  case ')':
+    return true;
+  default:
+    return false;
+  }
 }
 
-bool CFont::IsAnsiCharacter(wchar *s) {
-  if (*s >= 'A' && *s <= 'Z')
+// A line may not end with these: the opening marks and the small kana, which
+// belong with the character after them.
+bool CFont::IsJapaneseNoLineEnd(wchar c) {
+  switch (c) {
+  case 0x97: // 「
+  case '(':
     return true;
-  if (*s >= 'a' && *s <= 'z')
-    return true;
-  if (*s >= '0' && *s <= ':')
-    return true;
-  if (*s == '(' || *s == ')')
-    return true;
-  if (*s == 'D' || *s == '$')
-    return true;
-  return false;
+  default:
+    return false;
+  }
 }
 #endif
 
@@ -652,10 +746,20 @@ void CFont::RenderFontBuffer() {
     }
     wchar c = *pRenderStateBufPointer.pStr;
     c -= ' ';
-    if (RenderState.bFontHalfTexture)
-      c = FindNewCharacter(c);
-    else if (c > 155)
-      c = '\0';
+#ifdef MORE_LANGUAGES
+    // The Japanese atlas holds every character the table can name, the ASCII
+    // ones included, so a code is not clamped to the Latin glyph count.
+    if (!IsJapaneseFont()) {
+#endif
+      if (RenderState.bFontHalfTexture)
+        c = FindNewCharacter(c);
+      else if (c > 155)
+        // A Japanese table drawn with the Latin font has no glyph for these
+        // codes; a question mark says so instead of printing nothing at all.
+        c = IsJapanese() ? (wchar)('?' - ' ') : '\0';
+#ifdef MORE_LANGUAGES
+    }
+#endif
 
     if (RenderState.slant != 0.0f)
       textPosY = (RenderState.slantRefX - textPosX) * RenderState.slant +
@@ -679,50 +783,6 @@ void CFont::RenderFontBuffer() {
   FontRenderStatePointer.pRenderState = (CFontRenderState *)FontRenderStateBuf;
 }
 
-#if 0 // def MORE_LANGUAGES
-bool
-CFont::PrintString(float x, float y, wchar *start, wchar *&end, float spwidth, float japX)
-{
-	wchar *s, c, unused;
-
-	if (IsJapanese()) {
-		float jx = 0.0f;
-		for (s = start; s < end; s++) {
-			if (*s == JAP_TERMINATION || *s == '~')
-				s = ParseToken(s, &unused, true);
-			if (NewLine) {
-				NewLine = false;
-				break;
-			}
-			jx += GetCharacterSize(*s - ' ');
-		}
-		s = start;
-		if (Details.centre)
-			x = japX - jx / 2.0f;
-		else if (Details.rightJustify)
-			x = japX - jx;
-	}
-
-	for (s = start; s < end; s++) {
-		if (*s == '~' || (IsJapanese() && *s == JAP_TERMINATION))
-			s = ParseToken(s, &unused);
-		if (NewLine && IsJapanese()) {
-			NewLine = false;
-			end = s;
-			return true;
-		}
-		c = *s - ' ';
-		if (Details.slant != 0.0f && !IsJapanese())
-			y = (Details.slantRefX - x) * Details.slant + Details.slantRefY;
-
-		PrintChar(x, y, c);
-		x += GetCharacterSize(c);
-		if (c == 0 && (!NewLine || !IsJapanese()))	// space
-			x += spwidth;
-	}
-	return false;
-}
-#else
 void CFont::PrintString(float x, float y, uint32, wchar *start, wchar *end,
                         float spwidth) {
   wchar *s;
@@ -794,7 +854,6 @@ void CFont::PrintString(float x, float y, uint32, wchar *start, wchar *end,
   *(FontRenderStatePointer.pStr++) = '\0';
   FontRenderStatePointer.Align();
 }
-#endif
 
 void CFont::PrintStringFromBottom(float x, float y, wchar *str) {
   y -= (32.0f * Details.scaleY / 2.0f + 2.0f * Details.scaleY) *
@@ -825,6 +884,16 @@ void CFont::PrintString(float xstart, float ystart, wchar *s) {
     CSprite2d::DrawRect(rect, Details.backgroundColor);
   }
 
+#ifdef MORE_LANGUAGES
+  // A Japanese line breaks between characters, not between words, so the loop
+  // below - which walks to the next space and then measures again - is not the
+  // one this text wants.
+  if (IsJapaneseFont()) {
+    PrintStringJapanese(xstart, ystart, s);
+    return;
+  }
+#endif
+
   lineLength = 0.0f;
   numSpaces = 0;
   first = true;
@@ -844,15 +913,7 @@ void CFont::PrintString(float xstart, float ystart, wchar *s) {
         float xend = Details.centre         ? Details.centreSize
                      : Details.rightJustify ? xstart - Details.rightJustifyWrap
                                             : Details.wrapX;
-#ifdef MORE_LANGUAGES
-        if (IsJapaneseFont())
-          xend -= SCREEN_SCALE_X(21.0f * 2.0f);
-#endif
         if (x + GetStringWidth(s) > xend && !first) {
-#ifdef MORE_LANGUAGES
-          if (IsJapanese() && IsJapanesePunctuation(s))
-            s--;
-#endif
           // flush line
           float spaceWidth = !Details.justify || Details.centre
                                  ? 0.0f
@@ -860,11 +921,7 @@ void CFont::PrintString(float xstart, float ystart, wchar *s) {
           float xleft = Details.centre         ? xstart - x / 2
                         : Details.rightJustify ? xstart - x
                                                : xstart;
-#if 0 // def MORE_LANGUAGES
-					PrintString(xleft, y, start, s, spaceWidth, xstart);
-#else
           PrintString(xleft, y, Details.anonymous_25, start, s, spaceWidth);
-#endif
           // reset things
           lineLength = 0.0f;
           numSpaces = 0;
@@ -873,12 +930,7 @@ void CFont::PrintString(float xstart, float ystart, wchar *s) {
             x = 0.0f;
           else
             x = xstart;
-#ifdef MORE_LANGUAGES
-          if (IsJapaneseFont())
-            y += 32.0f * Details.scaleY / 2.75f + 2.0f * Details.scaleY;
-          else
-#endif
-            y += 32.0f * Details.scaleY * 0.5f + 2.0f * Details.scaleY;
+          y += 32.0f * Details.scaleY * 0.5f + 2.0f * Details.scaleY;
           start = s;
         } else
           break;
@@ -891,35 +943,8 @@ void CFont::PrintString(float xstart, float ystart, wchar *s) {
         numSpaces++;
       first = false;
       x += GetStringWidth(s) + GetCharacterSize(*t - ' ');
-#ifdef MORE_LANGUAGES
-      if (IsJapaneseFont() && IsAnsiCharacter(s))
-        x += 21.0f;
-#endif
       lineLength = x;
       s = t + 1;
-#if 0 // def MORE_LANGUAGES
-			if (IsJapaneseFont() && !*s) {
-				x += GetStringWidth(s);
-				if (IsAnsiCharacter(s))
-					x += 21.0f;
-				float xleft = Details.centre ? xstart - x / 2 :
-					Details.rightJustify ? xstart - x :
-					xstart;
-				if (PrintString(xleft, y, start, s, 0.0f, xstart))
-				{
-					start = s;
-					if (!Details.centre && !Details.rightJustify)
-						x = xstart;
-					else
-						x = 0.0f;
-
-					y += 32.0f * Details.scaleY / 2.75f + 2.0f * Details.scaleY;
-					numSpaces = 0;
-					first = true;
-					lineLength = 0.0f;
-				}
-			}
-#endif
     }
     // print rest
     if (t[0] == ' ' && t[1] == '\0')
@@ -929,23 +954,79 @@ void CFont::PrintString(float xstart, float ystart, wchar *s) {
     float xleft = Details.centre         ? xstart - x / 2
                   : Details.rightJustify ? xstart - x
                                          : xstart;
-#if 0 // def MORE_LANGUAGES
-		if (PrintString(xleft, y, start, s, 0.0f, xstart) && IsJapaneseFont()) {
-			start = s;
-			if (!Details.centre && !Details.rightJustify)
-				x = xstart;
-			else
-				x = 0.0f;
-			y += 32.0f * Details.scaleY / 2.75f + 2.0f * Details.scaleY;
-			numSpaces = 0;
-			first = true;
-			lineLength = 0.0f;
-		}
-#else
     PrintString(xleft, y, Details.anonymous_25, start, s, 0.0f);
-#endif
   }
 }
+
+#ifdef MORE_LANGUAGES
+// Where a Japanese line that starts at s ends, given the width it may use. The
+// characters are one cell wide each, so this is a plain count until the cell
+// no longer fits, minus the marks that may not open or close a line.
+static wchar *JapaneseLineEnd(wchar *s, float budget) {
+  float width = 0.0f;
+  wchar *e = s;
+
+  while (*e != '\0') {
+    if (*e == '~') {
+      // A token takes no room; it is printed by the render buffer.
+      wchar *tokenEnd = e + 1;
+      while (*tokenEnd != '\0' && *tokenEnd != '~')
+        tokenEnd++;
+      if (*tokenEnd == '~')
+        tokenEnd++;
+      e = tokenEnd;
+      continue;
+    }
+    float advance = CFont::GetCharacterSize(*e - ' ');
+    if (width + advance > budget && e != s) {
+      wchar *cut = e;
+      while (cut > s + 1 && CFont::IsJapaneseNoLineStart(*cut) &&
+             *(cut - 1) != '~')
+        cut--;
+      while (cut > s + 1 && CFont::IsJapaneseNoLineEnd(*(cut - 1)))
+        cut--;
+      return cut;
+    }
+    width += advance;
+    e++;
+  }
+  return e;
+}
+
+// Lays a Japanese string out by character: a line holds as many characters as
+// fit between the start and the wrap point, and every line is printed with the
+// centring or right justification the details ask for.
+void CFont::PrintStringJapanese(float xstart, float ystart, wchar *s) {
+  float x, y;
+
+  if (Details.centre || Details.rightJustify)
+    x = 0.0f;
+  else
+    x = xstart;
+  y = ystart;
+
+  for (;;) {
+    float xend = Details.centre         ? Details.centreSize
+                 : Details.rightJustify ? xstart - Details.rightJustifyWrap
+                                        : Details.wrapX;
+    float xleft = Details.centre         ? xstart - x / 2
+                  : Details.rightJustify ? xstart - x
+                                         : xstart;
+    wchar *lineEnd = JapaneseLineEnd(s, xend - x);
+
+    PrintString(xleft, y, Details.anonymous_25, s, lineEnd, 0.0f);
+    if (*lineEnd == '\0')
+      return;
+
+    if (Details.centre || Details.rightJustify)
+      x = 0.0f;
+    else
+      x = xstart;
+    y += JP_FONT_CELL_H * Details.scaleY * 0.5f + 2.0f * Details.scaleY;
+    s = lineEnd;
+  }
+}
+#endif
 
 int CFont::GetNumberLines(float xstart, float ystart, wchar *s) {
   int n;
@@ -953,25 +1034,24 @@ int CFont::GetNumberLines(float xstart, float ystart, wchar *s) {
   wchar *t;
   n = 0;
 
-#if 0 // def MORE_LANGUAGES
-	bool bSomeJapBool = false;
-
-	if (IsJapanese()) {
-		t = s;
-		wchar unused;
-		while (*t) {
-			if (*t == JAP_TERMINATION || *t == '~')
-				t = ParseToken(t, &unused, true);
-			if (NewLine) {
-				n++;
-				NewLine = false;
-				bSomeJapBool = true;
-			}
-			t++;
-		}
-	}
-
-	if (bSomeJapBool) n--;
+#ifdef MORE_LANGUAGES
+  // The lines of a Japanese string are the ones the layout above would print:
+  // characters, not words, and the same width on every line.
+  if (IsJapaneseFont()) {
+    float budget =
+        (Details.centre         ? Details.centreSize
+         : Details.rightJustify ? xstart - Details.rightJustifyWrap
+                                : Details.wrapX) -
+        (Details.centre || Details.rightJustify ? 0.0f : xstart);
+    while (*s != '\0') {
+      wchar *lineEnd = JapaneseLineEnd(s, budget);
+      n++;
+      if (lineEnd == s)
+        break;
+      s = lineEnd;
+    }
+    return n;
+  }
 #endif
 
   if (Details.centre || Details.rightJustify)
@@ -989,18 +1069,7 @@ int CFont::GetNumberLines(float xstart, float ystart, wchar *s) {
     float f = (Details.centre ? Details.centreSize : Details.wrapX);
 #endif
 
-#ifdef MORE_LANGUAGES
-    if (IsJapaneseFont())
-      f -= SCREEN_SCALE_X(21.0f * 2.0f);
-#endif
-
     if (x + GetStringWidth(s) > f) {
-#ifdef MORE_LANGUAGES
-      if (IsJapanese()) {
-        if (IsJapanesePunctuation(s))
-          s--;
-      }
-#endif
       // reached end of line
       if (Details.centre || Details.rightJustify)
         x = 0.0f;
@@ -1008,36 +1077,19 @@ int CFont::GetNumberLines(float xstart, float ystart, wchar *s) {
         x = xstart;
       n++;
       // Why even?
-#ifdef MORE_LANGUAGES
-      if (IsJapanese())
-        y += 32.0f * Details.scaleY / 2.75f + 2.0f * Details.scaleY;
-      else
-#endif
-        y += 32.0f * Details.scaleY * 0.5f + 2.0f * Details.scaleY;
+      y += 32.0f * Details.scaleY * 0.5f + 2.0f * Details.scaleY;
     } else {
       // still space in current line
       t = GetNextSpace(s);
       if (*t == '\0') {
         // end of string
         x += GetStringWidth(s);
-#ifdef MORE_LANGUAGES
-        if (IsJapanese() && IsAnsiCharacter(s))
-          x += 21.0f;
-#endif
         n++;
         s = t;
       } else {
         x += GetStringWidth(s);
-#ifdef MORE_LANGUAGES
-        if (IsJapanese() && IsAnsiCharacter(s))
-          x += 21.0f;
-#endif
         s = t + 1;
         x += GetCharacterSize(*t - ' ');
-#ifdef MORE_LANGUAGES
-        if (IsJapanese() && !*s)
-          n++;
-#endif
       }
     }
   }
@@ -1054,9 +1106,41 @@ void CFont::GetTextRect(CRect *rect, float xstart, float ystart, wchar *s) {
   maxlength = 0;
   numLines = 0;
 
+  // The height of a line of the font in use: the Japanese cell is the glyph,
+  // the Latin glyphs sit in half of a taller cell.
+  float lineHeight =
 #ifdef MORE_LANGUAGES
-  if (IsJapanese()) {
-    numLines = GetNumberLines(xstart, ystart, s);
+      IsJapaneseFont()
+          ? JP_FONT_CELL_H * Details.scaleY * 0.5f + 2.0f * Details.scaleY
+          :
+#endif
+                         32.0f * Details.scaleY * 0.5f + 2.0f * Details.scaleY;
+
+#ifdef MORE_LANGUAGES
+  if (IsJapaneseFont()) {
+    float budget =
+        (Details.centre         ? Details.centreSize
+         : Details.rightJustify ? xstart - Details.rightJustifyWrap
+                                : Details.wrapX) -
+        (Details.centre || Details.rightJustify ? 0.0f : xstart);
+    while (*s != '\0') {
+      wchar *lineEnd = JapaneseLineEnd(s, budget);
+      float width = 0.0f;
+      for (wchar *c = s; c < lineEnd; c++) {
+        if (*c == '~') {
+          while (c < lineEnd && *c != '~')
+            c++;
+          continue;
+        }
+        width += GetCharacterSize(*c - ' ');
+      }
+      if (width > maxlength)
+        maxlength = (int16)width;
+      numLines++;
+      if (lineEnd == s)
+        break;
+      s = lineEnd;
+    }
   } else {
 #endif
     if (Details.centre || Details.rightJustify)
@@ -1108,147 +1192,68 @@ void CFont::GetTextRect(CRect *rect, float xstart, float ystart, wchar *s) {
     if (Details.backgroundOnlyText) {
       rect->left = xstart - maxlength / 2 - 4.0f;
       rect->right = xstart + maxlength / 2 + 4.0f;
-#ifdef MORE_LANGUAGES
-      if (IsJapaneseFont()) {
-        rect->bottom =
-            (32.0f * Details.scaleY / 2.75f + 2.0f * Details.scaleY) *
-                numLines +
-            ystart + (4.0f / 2.75f);
-        rect->top = ystart - (4.0f / 2.75f);
-      } else {
-#endif
-        rect->bottom =
-            (32.0f * Details.scaleY * 0.5f + 2.0f * Details.scaleY) * numLines +
-            ystart + 2.0f;
-        rect->top = ystart - 2.0f;
-#ifdef MORE_LANGUAGES
-      }
-#endif
+      rect->bottom = lineHeight * numLines + ystart + 2.0f;
+      rect->top = ystart - 2.0f;
     } else {
       rect->left = xstart - Details.centreSize * 0.5f - 4.0f;
       rect->right = xstart + Details.centreSize * 0.5f + 4.0f;
-#ifdef MORE_LANGUAGES
-      if (IsJapaneseFont()) {
-        rect->bottom =
-            (32.0f * Details.scaleY / 2.75f + 2.0f * Details.scaleY) *
-                numLines +
-            ystart + (4.0f / 2.75f);
-        rect->top = ystart - (4.0f / 2.75f);
-      } else {
-#endif
-        rect->bottom =
-            (32.0f * Details.scaleY * 0.5f + 2.0f * Details.scaleY) * numLines +
-            ystart + 2.0f;
-        rect->top = ystart - 2.0f;
-#ifdef MORE_LANGUAGES
-      }
-#endif
+      rect->bottom = lineHeight * numLines + ystart + 2.0f;
+      rect->top = ystart - 2.0f;
     }
   } else {
     rect->left = xstart - 4.0f;
     rect->right = Details.wrapX;
     // WTF?
     rect->bottom = ystart - 4.0f + 4.0f;
-#ifdef MORE_LANGUAGES
-    if (IsJapaneseFont())
-      rect->top =
-          (32.0f * Details.scaleY / 2.75f + 2.0f * Details.scaleY) * numLines +
-          ystart + 2.0f + (4.0f / 2.75f);
-    else
-#endif
-      rect->top =
-          (32.0f * Details.scaleY * 0.5f + 2.0f * Details.scaleY) * numLines +
-          ystart + 2.0f + 2.0f;
+    rect->top = lineHeight * numLines + ystart + 2.0f + 2.0f;
   }
 }
 
 float CFont::GetCharacterWidth(wchar c) {
 #ifdef MORE_LANGUAGES
-  if (IsJapanese()) {
-    if (!RenderState.proportional)
-      return Size[0][Details.style][192];
-    if (c <= 94 || Details.style == FONT_HEADING ||
-        RenderState.style == FONT_BANK) {
-      switch (RenderState.style) {
-      case FONT_JAPANESE:
-        return Size_jp[c];
-      default:
-        return Size[0][RenderState.style][c];
-      }
-    }
+  // One cell of the Japanese atlas is the whole character, so the width of a
+  // glyph and the room it takes are the same number.
+  if (IsJapaneseFont())
+    return c < JP_FONT_CELLS_X * JP_FONT_CELLS_Y ? JP_FONT_CELL_W : 0.0f;
 
-    switch (RenderState.style) {
-    case FONT_JAPANESE:
-      return 29.4f;
-    case FONT_BANK:
-      return 10.0f;
-    default:
-      return Size[0][RenderState.style][c];
-    }
-  }
-
-  else if (RenderState.proportional)
+  if (RenderState.proportional)
     return Size[LanguageSet][RenderState.style][c];
   else
     return Size[LanguageSet][RenderState.style][209];
 #else
-
   if (RenderState.proportional)
     return Size[RenderState.style][c];
   else
     return Size[RenderState.style][209];
-#endif // MORE_LANGUAGES
+#endif
 }
 
 float CFont::GetCharacterSize(wchar c) {
 #ifdef MORE_LANGUAGES
-
-  if (IsJapanese()) {
-    if (!Details.proportional)
-      return Size[0][Details.style][209] * Details.scaleX;
-    if (c <= 94 || Details.style == FONT_HEADING ||
-        Details.style == FONT_BANK) {
-      switch (Details.style) {
-      case FONT_JAPANESE:
-        return Size_jp[c] * Details.scaleX;
-      default:
-        return Size[0][Details.style][c] * Details.scaleX;
-      }
-    }
-
-    switch (Details.style) {
-    case FONT_JAPANESE:
-      return 29.4f * Details.scaleX;
-    case FONT_BANK:
-      return 10.0f * Details.scaleX;
-    default:
-      return Size[0][Details.style][c] * Details.scaleX;
-    }
-  } else {
-    if (!Details.bFontHalfTexture && c == 30)
-      c = 61; // wanted star
-    if (Details.bFontHalfTexture)
-      c = FindNewCharacter(c);
-    if (Details.proportional)
-      return Size[LanguageSet][Details.style][c] * Details.scaleX;
-    else
-      return Size[LanguageSet][Details.style][209] * Details.scaleX;
-  }
-#else
+  if (IsJapaneseFont())
+    return (c < JP_FONT_CELLS_X * JP_FONT_CELLS_Y ? JP_FONT_CELL_W : 0.0f) *
+           Details.scaleX;
+#endif
 
 #ifdef FIX_BUGS
-  // PS2 don't call FindNewCharacter in here at all, and also uses different
+  // PS2 doesn't call FindNewCharacter in here at all, and also uses different
   // chars for some symbols
   if (!Details.bFontHalfTexture && c == 30)
     c = 61; // wanted star
 #endif
   if (Details.bFontHalfTexture)
     c = FindNewCharacter(c);
+#ifdef MORE_LANGUAGES
+  if (Details.proportional)
+    return Size[LanguageSet][Details.style][c] * Details.scaleX;
+  else
+    return Size[LanguageSet][Details.style][209] * Details.scaleX;
+#else
   if (Details.proportional)
     return Size[Details.style][c] * Details.scaleX;
   else
     return Size[Details.style][209] * Details.scaleX;
-#endif // MORE_LANGUAGES
+#endif
 }
 
 float CFont::GetStringWidth(wchar *s, bool spaces) {
@@ -1256,46 +1261,23 @@ float CFont::GetStringWidth(wchar *s, bool spaces) {
 
   w = 0.0f;
 #ifdef MORE_LANGUAGES
-  if (IsJapanese()) {
-    do {
-      if ((*s != ' ' || spaces) && *s != '\0') {
-        do {
-          while (*s == '~' || *s == JAP_TERMINATION) {
-            s++;
-#ifdef BUTTON_ICONS
-            switch (*s) {
-            case 'U':
-            case 'D':
-            case '<':
-            case '>':
-            case 'X':
-            case 'O':
-            case 'Q':
-            case 'T':
-            case 'K':
-            case 'M':
-            case 'A':
-            case 'J':
-            case 'V':
-            case 'C':
-            case '(':
-            case ')':
-              w += 17.0f * Details.scaleY;
-              break;
-            default:
-              break;
-            }
-#endif
-            while (!(*s == '~' || *s == JAP_TERMINATION))
-              s++;
-            s++;
-          }
-          w += GetCharacterSize(*s - ' ');
-          ++s;
-        } while (*s == '~' || *s == JAP_TERMINATION);
+  // A Japanese string has no words to measure up to: every character is one
+  // cell, whatever the caller wants to know.
+  if (IsJapaneseFont()) {
+    for (; *s != '\0';) {
+      if (*s == '~') {
+        s++;
+        while (*s != '\0' && *s != '~')
+          s++;
+        if (*s == '~')
+          s++;
+      } else {
+        w += GetCharacterSize(*s - ' ');
+        s++;
       }
-    } while (IsAnsiCharacter(s));
-  } else
+    }
+    return w;
+  }
 #endif
   {
     for (wchar c = *s; (c != ' ' || spaces) && c != '\0'; c = *(++s)) {
@@ -1337,43 +1319,15 @@ float CFont::GetStringWidth(wchar *s, bool spaces) {
 }
 
 #ifdef MORE_LANGUAGES
-float CFont::GetStringWidth_Jap(wchar *s) {
-  float w;
-
-  w = 0.0f;
-  for (; *s != '\0';) {
-    do {
-      while (*s == '~' || *s == JAP_TERMINATION) {
-        s++;
-        while (!(*s == '~' || *s == JAP_TERMINATION))
-          s++;
-        s++;
-      }
-      w += GetCharacterSize(*s - ' ');
-      ++s;
-    } while (*s == '~' || *s == JAP_TERMINATION);
-  }
-  return w;
-}
+float CFont::GetStringWidth_Jap(wchar *s) { return GetStringWidth(s, true); }
 #endif
 
 wchar *CFont::GetNextSpace(wchar *s) {
 #ifdef MORE_LANGUAGES
-  if (IsJapanese()) {
-    do {
-      if (*s != ' ' && *s != '\0') {
-        do {
-          while (*s == '~' || *s == JAP_TERMINATION) {
-            s++;
-            while (!(*s == '~' || *s == JAP_TERMINATION))
-              s++;
-            s++;
-          }
-          ++s;
-        } while (*s == '~' || *s == JAP_TERMINATION);
-      }
-    } while (IsAnsiCharacter(s));
-  } else
+  // Japanese lines break between any two characters, so there is no "next
+  // word" to find: the end of the string is the only stop.
+  if (IsJapaneseFont())
+    return s + UnicodeStrlen(s);
 #endif
   {
     for (; *s != ' ' && *s != '\0'; s++)
@@ -1532,57 +1486,6 @@ wchar *CFont::ParseToken(wchar *str, CRGBA &color, bool &flash, bool &bold) {
   return s;
 }
 
-#if 0 // def MORE_LANGUAGES
-wchar*
-CFont::ParseToken(wchar *s, bool japShit)
-{
-	s++;
-	if ((Details.color.r || Details.color.g || Details.color.b) && !japShit) {
-		wchar c = *s;
-		if (IsJapanese())
-			c &= 0x7FFF;
-		switch (c) {
-		case 'N':
-		case 'n':
-			NewLine = true;
-			break;
-		case 'b': SetColor(CRGBA(128, 167, 243, 255)); break;
-		case 'g': SetColor(CRGBA(95, 160, 106, 255)); break;
-		case 'h': SetColor(CRGBA(225, 225, 225, 255)); break;
-		case 'l': SetColor(CRGBA(0, 0, 0, 255)); break;
-		case 'p': SetColor(CRGBA(168, 110, 252, 255)); break;
-		case 'r': SetColor(CRGBA(113, 43, 73, 255)); break;
-		case 'w': SetColor(CRGBA(175, 175, 175, 255)); break;
-		case 'y': SetColor(CRGBA(210, 196, 106, 255)); break;
-#ifdef BUTTON_ICONS
-		case 'U': PS2Symbol = BUTTON_UP; break;
-		case 'D': PS2Symbol = BUTTON_DOWN; break;
-		case '<': PS2Symbol = BUTTON_LEFT; break;
-		case '>': PS2Symbol = BUTTON_RIGHT; break;
-		case 'X': PS2Symbol = BUTTON_CROSS; break;
-		case 'O': PS2Symbol = BUTTON_CIRCLE; break;
-		case 'Q': PS2Symbol = BUTTON_SQUARE; break;
-		case 'T': PS2Symbol = BUTTON_TRIANGLE; break;
-		case 'K': PS2Symbol = BUTTON_L1; break;
-		case 'M': PS2Symbol = BUTTON_L2; break;
-		case 'A': PS2Symbol = BUTTON_L3; break;
-		case 'J': PS2Symbol = BUTTON_R1; break;
-		case 'V': PS2Symbol = BUTTON_R2; break;
-		case 'C': PS2Symbol = BUTTON_R3; break;
-		case 'H': PS2Symbol = BUTTON_RSTICK_UP; break;
-		case 'L': PS2Symbol = BUTTON_RSTICK_DOWN; break;
-		case '(': PS2Symbol = BUTTON_RSTICK_LEFT; break;
-		case ')': PS2Symbol = BUTTON_RSTICK_RIGHT; break;
-#endif
-		}
-	} else if (IsJapanese()) {
-		if ((*s & 0x7FFF) == 'N' || (*s & 0x7FFF) == 'n')
-			NewLine = true;
-	}
-	while ((!IsJapanese() || (*s != JAP_TERMINATION)) && *s != '~') s++;
-	return s + 1;
-}
-#else
 wchar *CFont::ParseToken(wchar *s) {
   Details.anonymous_23 = false;
   s++;
@@ -1741,7 +1644,6 @@ wchar *CFont::ParseToken(wchar *s) {
     s = ParseToken(s);
   return s;
 }
-#endif
 
 void CFont::FilterOutTokensFromString(wchar *str) {
   int newIdx = 0;
@@ -1838,6 +1740,13 @@ void CFont::SetPropOff(void) { Details.proportional = false; }
 void CFont::SetPropOn(void) { Details.proportional = true; }
 
 void CFont::SetFontStyle(int16 style) {
+#ifdef MORE_LANGUAGES
+  // The Japanese install ships one font and the table names every glyph in it,
+  // so a style the caller asks for is that font in this language. This is what
+  // makes the call sites that do not go through FONT_LOCALE work too.
+  if (IsJapanese() && style != FONT_JAPANESE)
+    style = FONT_JAPANESE;
+#endif
   if (style == FONT_HEADING) {
     Details.style = FONT_STANDARD;
     Details.bFontHalfTexture = true;

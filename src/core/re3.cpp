@@ -120,6 +120,20 @@ void LangJapSelect(int8 action) {
     FrontEndMenuManager.SaveSettings();
   }
 }
+
+// The Japanese option is not a row of the static pages: the text table is the
+// Japanese install's, so it is only offered when that install's text and font
+// are both there. Its label is a custom key because the Japanese table itself
+// has no name for Japanese - the menu it ships has no such row.
+static void JapaneseMenuText(void) {
+  wchar wide[32];
+  const char *ascii = "JAPANESE";
+  int i = 0;
+  for (; i < 31 && ascii[i] != '\0'; i++)
+    wide[i] = (unsigned char)ascii[i];
+  wide[i] = '\0';
+  TheText.AddCustomKey("FEL_JAP", wide);
+}
 #endif
 
 void CustomFrontendOptionsPopulate(void) {
@@ -193,15 +207,18 @@ void CustomFrontendOptionsPopulate(void) {
     CFileMgr::CloseFile(fd);
   }
 
-#if 0
-	if (fd = CFileMgr::OpenFile("text/japanese.gxt")) {
-		if (fd2 = CFileMgr::OpenFile("models/fonts_j.txd")) {
-			FrontendOptionAddDynamic("FEL_JAP", 0, 0, MENUALIGN_CENTER, nil, nil, LangJapSelect, nil, nil);
-			CFileMgr::CloseFile(fd2);
-		}
-		CFileMgr::CloseFile(fd);
-	}
-#endif
+  // The Japanese option is only offered by an install that has both the table
+  // and the font: the label comes from a custom key, because the Japanese
+  // table the install ships has no word for Japanese.
+  if ((fd = CFileMgr::OpenFile("text/japanese.gxt")) != 0) {
+    if ((fd2 = CFileMgr::OpenFile("models/fonts_j.txd")) != 0) {
+      JapaneseMenuText();
+      FrontendOptionAddDynamic("FEL_JAP", 0, 0, MENUALIGN_CENTER, nil, nil,
+                               LangJapSelect, nil, nil);
+      CFileMgr::CloseFile(fd2);
+    }
+    CFileMgr::CloseFile(fd);
+  }
 #endif
 }
 #endif

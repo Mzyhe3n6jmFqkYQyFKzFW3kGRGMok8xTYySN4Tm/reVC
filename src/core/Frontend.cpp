@@ -3509,58 +3509,34 @@ int CMenuManager::GetStartOptionsCntrlConfigScreens() {
 }
 
 void CMenuManager::InitialiseChangedLanguageSettings() {
-  if (m_bFrontEnd_ReloadObrTxtGxt) {
-    m_bFrontEnd_ReloadObrTxtGxt = false;
-#ifdef FIX_BUGS
-    if (gGameState > GS_INIT_ONCE)
-#endif
-      CTimer::Stop();
-    TheText.Unload();
-    TheText.Load();
-#ifdef FIX_BUGS
-    if (gGameState > GS_INIT_ONCE)
-#endif
-      CTimer::Update();
-    CGame::frenchGame = false;
-    CGame::germanGame = false;
+  // The flags say which language the game is in right now, so they follow the
+  // setting every time this is called, not only when something was reloaded:
+  // the first call after a settings file was read has nothing to reload but the
+  // script side already asks.
+  CGame::frenchGame = m_PrefsLanguage == LANGUAGE_FRENCH;
+  CGame::germanGame = m_PrefsLanguage == LANGUAGE_GERMAN;
 #ifdef MORE_LANGUAGES
-    CGame::russianGame = false;
-    CGame::japaneseGame = false;
-    switch (m_PrefsLanguage) {
-    case LANGUAGE_POLISH:
-      CFont::ReloadFonts(FONT_LANGSET_POLISH);
-      break;
-    case LANGUAGE_RUSSIAN:
-      CFont::ReloadFonts(FONT_LANGSET_RUSSIAN);
-      break;
-    case LANGUAGE_JAPANESE:
-      CFont::ReloadFonts(FONT_LANGSET_JAPANESE);
-      break;
-    default:
-      CFont::ReloadFonts(FONT_LANGSET_EFIGS);
-      break;
-    }
+  CGame::russianGame = m_PrefsLanguage == LANGUAGE_RUSSIAN;
+  CGame::japaneseGame = m_PrefsLanguage == LANGUAGE_JAPANESE;
 #endif
 
-    switch (m_PrefsLanguage) {
-    case LANGUAGE_FRENCH:
-      CGame::frenchGame = true;
-      break;
-    case LANGUAGE_GERMAN:
-      CGame::germanGame = true;
-      break;
-#ifdef MORE_LANGUAGES
-    case LANGUAGE_RUSSIAN:
-      CGame::russianGame = true;
-      break;
-    case LANGUAGE_JAPANESE:
-      CGame::japaneseGame = true;
-      break;
+  if (!m_bFrontEnd_ReloadObrTxtGxt)
+    return;
+
+  m_bFrontEnd_ReloadObrTxtGxt = false;
+#ifdef FIX_BUGS
+  if (gGameState > GS_INIT_ONCE)
 #endif
-    default:
-      break;
-    }
-  }
+    CTimer::Stop();
+  TheText.Unload();
+  TheText.Load();
+#ifdef FIX_BUGS
+  if (gGameState > GS_INIT_ONCE)
+#endif
+    CTimer::Update();
+#ifdef MORE_LANGUAGES
+  CFont::ReloadFonts(CFont::LanguageSetForLanguage(m_PrefsLanguage));
+#endif
 }
 
 void CMenuManager::LoadAllTextures() {
@@ -5290,6 +5266,12 @@ void CMenuManager::ProcessUserInput(uint8 goDown, uint8 goUp,
 #ifdef MORE_LANGUAGES
     case MENUACTION_LANG_POR:
       m_PrefsLanguage = LANGUAGE_PORTUGUESE;
+      m_bFrontEnd_ReloadObrTxtGxt = true;
+      InitialiseChangedLanguageSettings();
+      SaveSettings();
+      break;
+    case MENUACTION_LANG_JAP:
+      m_PrefsLanguage = LANGUAGE_JAPANESE;
       m_bFrontEnd_ReloadObrTxtGxt = true;
       InitialiseChangedLanguageSettings();
       SaveSettings();

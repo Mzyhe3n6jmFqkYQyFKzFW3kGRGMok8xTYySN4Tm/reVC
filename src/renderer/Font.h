@@ -71,6 +71,15 @@ enum {
   MAX_FONTS = FONT_HEADING
 };
 
+// One CSprite2d per style, and the Japanese style is above MAX_FONTS because
+// it shares the engine's way of addressing the fonts (a style number) without
+// being one of the Latin fonts.
+#ifdef MORE_LANGUAGES
+enum { MAX_FONT_SPRITES = FONT_JAPANESE + 1 };
+#else
+enum { MAX_FONT_SPRITES = MAX_FONTS };
+#endif
+
 enum {
   ALIGN_LEFT,
   ALIGN_CENTER,
@@ -85,6 +94,14 @@ enum {
   FONT_LANGSET_JAPANESE,
   LANGSET_MAX
 };
+
+// The Japanese font texture is a grid: 56 columns by 28 rows of one glyph each,
+// eighteen and two sevenths pixels on a side in the 1024x512 texture the
+// Japanese install ships. A character in the Japanese table is the cell number
+// plus 0x20, so the ASCII range covers the first 95 cells and the Japanese
+// characters follow it, and a cell is where the printing code reads a glyph.
+#define JP_FONT_CELLS_X 56
+#define JP_FONT_CELLS_Y 28
 
 #define FONT_LOCALE(style) (CFont::IsJapanese() ? FONT_JAPANESE : style)
 #else
@@ -121,13 +138,17 @@ class CFont {
   static int16 Size[LANGSET_MAX][MAX_FONTS][210];
   static uint8 LanguageSet;
   static int32 Slot;
+  // The Japanese font is only usable when the install has models/fonts_j.txd.
+  // Without it the Latin font is loaded and Japanese text is not printed as
+  // blank, one warning says why.
+  static bool JapaneseFontLoaded;
 #else
   static int16 Size[MAX_FONTS][210];
 #endif
   static bool16 NewLine;
 
 public:
-  static CSprite2d Sprite[MAX_FONTS];
+  static CSprite2d Sprite[MAX_FONT_SPRITES];
   static CFontDetails Details;
   static CFontRenderState RenderState;
 
@@ -205,13 +226,21 @@ public:
   static void FilterOutTokensFromString(wchar *);
 #ifdef MORE_LANGUAGES
   static void ReloadFonts(uint8 set);
+  // The font a language wants, which is the Latin set unless the language has
+  // its own textures.
+  static uint8 LanguageSetForLanguage(int8 language);
 
   // japanese stuff
-  static bool IsAnsiCharacter(wchar *s);
-  static bool IsJapanesePunctuation(wchar *str);
+  static void PrintStringJapanese(float x, float y, wchar *s);
+  static bool IsJapaneseNoLineStart(wchar c);
+  static bool IsJapaneseNoLineEnd(wchar c);
   static bool IsJapanese() { return LanguageSet == FONT_LANGSET_JAPANESE; }
   static bool IsJapaneseFont() {
-    return IsJapanese() && (Details.style == FONT_JAPANESE);
+    return IsJapanese() && JapaneseFontLoaded &&
+           (Details.style == FONT_JAPANESE);
+  }
+  static bool IsJapaneseFontAvailable() {
+    return IsJapanese() && JapaneseFontLoaded;
   }
 #endif
 };

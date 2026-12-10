@@ -683,13 +683,14 @@ l_vehicles_disarmbomb(lua_State *L)
 }
 
 // IS_JAPANESE_GAME: whether the game was started in Japanese, which the script
-// asks before it shows a key or a voice.
+// asks before it shows a key or a voice. CGame::japaneseGame follows the
+// language the front end applied, so a switch at runtime answers here too.
 #if (defined GTAVC_JP_PATCH || defined SUPPORT_JAPANESE_SCRIPT)
 static int
 l_game_isjapanesegame(lua_State *L)
 {
 #ifdef MORE_LANGUAGES
-	lua_pushboolean(L, FrontEndMenuManager.m_PrefsLanguage == CMenuManager::LANGUAGE_JAPANESE);
+	lua_pushboolean(L, CGame::japaneseGame);
 #elif (defined GTAVC_JP_PATCH)
 	lua_pushboolean(L, true);
 #else
