@@ -1,13 +1,23 @@
 # Translation sources
 
-`gxt2toml.py` converts a Vice City `text/*.gxt` into `lang/<code>.toml`. The
-files here are the inputs that are not part of a normal install.
+`gxt2toml.py` converts a Vice City `text/*.gxt` into
+`gamefiles/lang/<code>.toml`. The files here are the conversion inputs, never
+game data: the engine loads the `.toml` tables and nothing else, and a `.gxt`
+here is kept only so a table can be rebuilt or re-checked.
+
+## The retail tables
+
+`american.gxt`, `french.gxt`, `german.gxt`, `italian.gxt`, `spanish.gxt` and
+`russian.gxt` are the retail PC tables the six converted languages are made
+from. They used to sit in the game data next to the frontend TXDs, where it
+looked as if the game still read them; it does not, so they live here with the
+other sources and `--gxt-dir utils/lang/sources` converts from them.
 
 ## zh-cn.gxt
 
 The Simplified Chinese text, converted from the translation in **WMHHZ/VC.SA.Plugin**
 (<https://github.com/WMHHZ/VC.SA.Plugin>), MIT licensed. The licence text is next
-to this file in `LICENSE-WMHHZ.txt`; the generated `lang/zh-cn.toml` keeps the
+to this file in `LICENSE-WMHHZ.txt`; the generated `gamefiles/lang/zh-cn.toml` keeps the
 attribution in its `[meta] source`.
 
 The archive it came from also carries a 33 MB font atlas and an ASI plugin for
@@ -24,7 +34,7 @@ converted from the retail files with `gxt2toml.py --lang ja-jp --gxt ...
 `ja-jp.charset.txt` is what that conversion needs: the character fontJAP holds
 in cells 96..1316 of its 56x28 grid, one character per line, in the atlas's own
 order (which is code point order). A line that is `?` is a cell the derivation
-could not name; those cells are also listed in `lang/ja-jp.unresolved.txt`, and
+could not name; those cells are also listed in `gamefiles/lang/ja-jp.unresolved.txt`, and
 editing the line here is how one gets filled in later. `utils/lang/README.md`
 describes the atlas and how the order was established.
 
@@ -73,7 +83,7 @@ glyphs of its own - so only the text table is kept here.
 
 There is no licence either. A fan translation of a commercial game has no
 licence of its own, and nobody asked Rockstar; the wording belongs to the people
-who wrote it and the rest to Rockstar Games. The generated `lang/pt-br.toml`
+who wrote it and the rest to Rockstar Games. The generated `gamefiles/lang/pt-br.toml`
 keeps the credit in its `[meta] note`, and the table itself still carries it in
 the `FEL_ENG` slot, because the translation was made to overwrite
 `american.gxt` and turned the English language name into its own signature.
@@ -82,6 +92,6 @@ A newer revision exists - v1.5+ by MJay, distributed from
 <https://www.mixmods.com.br/2020/08/vc-traducao-pt-br-para-gta-vice-city-pc-android-revc2021/>
 as `VC_-_Traducao_PT-BR_reVC.7z`. That page and its ShareMods mirror only serve
 a browser session that runs a Cloudflare challenge, so the file could not be
-fetched from here; the older revision above is what `lang/pt-br.toml` was made
+fetched from here; the older revision above is what `gamefiles/lang/pt-br.toml` was made
 from. Someone with a browser can drop the newer `.gxt` in as `pt-br.gxt` and run
 the tool again.

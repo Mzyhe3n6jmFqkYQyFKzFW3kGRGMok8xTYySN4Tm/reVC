@@ -1,22 +1,26 @@
 # Language text tables
 
-`gxt2toml.py` turns Vice City `.gxt` text tables into `lang/<code>.toml`. It is
-a standalone Python 3 script: it reads the GXT (and, for Japanese, the glyph
-atlas) and writes TOML. Nothing in `src/`, the build or the game is involved.
+`gxt2toml.py` turns Vice City `.gxt` text tables into
+`gamefiles/lang/<code>.toml`. It is a standalone Python 3 script: it reads the
+GXT (and, for Japanese, the glyph atlas) and writes TOML. Nothing in `src/`,
+the build or the game is involved, and the `.gxt` files themselves are not
+loaded by the game: the tables beside this script are conversion sources only,
+and editing a table means editing the `.toml`.
 
 ```
-python utils/lang/gxt2toml.py --lang en-us --gxt-dir <install>/text
+python utils/lang/gxt2toml.py --lang en-us --gxt-dir utils/lang/sources
 python utils/lang/gxt2toml.py --lang ja-jp --gxt <install>/TEXT/Japanese.gxt \
     --atlas <install>/MODELS/FONTS.TXD
-python utils/lang/gxt2toml.py --all --gxt-dir <install>/text --variants
+python utils/lang/gxt2toml.py --all --gxt-dir utils/lang/sources --variants
 ```
 
-`--gxt-dir` is the folder that holds the retail `AMERICAN.GXT`, `FRENCH.GXT`,
-... (`--game-dir` is the install root, used to find `models/fonts.txd` for the
-Japanese check). `--out-dir` defaults to `lang/`. `--all` converts every
-language whose source it can find and says which ones it skipped, so a clean
-checkout (no retail files) still runs. `--strict` makes a failed check exit non
-zero. `--variants` also writes the machine-derived files below.
+`--gxt-dir` is the folder that holds `american.gxt`, `french.gxt`, ... (the
+retail tables, kept in `utils/lang/sources/`; `--game-dir` is the install root,
+used to find `models/fonts.txd` for the Japanese check). `--out-dir` defaults to
+`gamefiles/lang/`. `--all` converts every language whose source it can find and
+says which ones it skipped, so a clean checkout still runs. `--strict` makes a
+failed check exit non zero. `--variants` also writes the machine-derived files
+below.
 
 ## The files
 
@@ -24,14 +28,20 @@ A language file is self-contained: it holds every key it has, there is no
 inheritance and no `base` field. A variant is a full table of its own, and its
 `[meta] note` says it is machine converted and needs review.
 
+The shipped tables are **edited in place**: `gamefiles/lang/*.toml` is the
+game data, and a correction, a terminology fix or a retranslated line goes
+straight into the `.toml`. The converter is for a fresh table from a source
+that has not been converted yet; running it again over a shipped language
+throws the edits away, so the two are not mixed.
+
 | file | source | how |
 | --- | --- | --- |
-| `en-us.toml` | `<install>/text/american.gxt` | converted, Latin |
-| `fr-fr.toml` | `<install>/text/french.gxt` | converted, Latin |
-| `de-de.toml` | `<install>/text/german.gxt` | converted, Latin, German umlaut cells |
-| `it-it.toml` | `<install>/text/italian.gxt` | converted, Latin |
-| `es-es.toml` | `<install>/text/spanish.gxt` | converted, Latin |
-| `ru-ru.toml` | `<install>/text/russian.gxt` | converted, patched Cyrillic font |
+| `en-us.toml` | `sources/american.gxt` | converted, Latin |
+| `fr-fr.toml` | `sources/french.gxt` | converted, Latin |
+| `de-de.toml` | `sources/german.gxt` | converted, Latin, German umlaut cells |
+| `it-it.toml` | `sources/italian.gxt` | converted, Latin |
+| `es-es.toml` | `sources/spanish.gxt` | converted, Latin |
+| `ru-ru.toml` | `sources/russian.gxt` | converted, patched Cyrillic font |
 | `ja-jp.toml` | the Japanese release's `TEXT/Japanese.gxt` | converted, atlas cells |
 | `zh-cn.toml` | `sources/zh-cn.gxt` (MIT, WMHHZ/VC.SA.Plugin) | converted, plain UTF-16 |
 | `pl-pl.toml` | `sources/polish.gxt` (the Cenega Polish patch) | converted, Latin, Polish letter cells |
@@ -113,7 +123,7 @@ each a four byte magic, a little endian int32 size and that many bytes:
 After the main `TDAT` come the mission tables, each an eight byte name, a
 `TKEY` and a `TDAT`, on a four byte boundary. The tool converts the main table;
 `Gxt.mission` parses the mission tables too, but they are not part of
-`lang/<code>.toml`, whose key set is the main table's.
+`gamefiles/lang/<code>.toml`, whose key set is the main table's.
 
 ## The Latin tables
 

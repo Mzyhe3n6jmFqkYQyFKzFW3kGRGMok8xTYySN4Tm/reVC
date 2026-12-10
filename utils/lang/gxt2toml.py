@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Convert Vice City ``.gxt`` text tables into the project's ``lang/<code>.toml``.
+"""Convert Vice City ``.gxt`` text tables into the project's ``gamefiles/lang/<code>.toml``.
 
 The tool runs outside the game: it reads a GXT (and, for Japanese, the glyph
 atlas) and writes TOML.  No engine code, no build step.
@@ -21,7 +21,9 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 SOURCES = os.path.join(HERE, 'sources')
-LANG_DIR = os.path.join(REPO, 'lang')
+# The tables are game data, not source: they are installed next to the other
+# gamefiles and live there in the repository too.
+LANG_DIR = os.path.join(REPO, 'gamefiles', 'lang')
 
 # ---------------------------------------------------------------------------
 # The GXT container.
@@ -1137,7 +1139,7 @@ def convert_variant(args, code, base_text, report):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description='Convert Vice City .gxt text tables into lang/<code>.toml.')
+        description='Convert Vice City .gxt text tables into gamefiles/lang/<code>.toml.')
     parser.add_argument('--lang', help='language code, e.g. en-us or ja-jp')
     parser.add_argument('--all', action='store_true',
                         help='convert every language that can be found')
