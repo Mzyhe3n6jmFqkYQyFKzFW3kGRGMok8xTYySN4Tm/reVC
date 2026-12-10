@@ -230,13 +230,13 @@ colour is the setting below, so neither changes with the radar's zoom (its range
 grows with speed) or with the size of the map region.
 
 The route colour is a setting, `0xRRGGBB`; the line keeps its own alpha, so a
-value from the file cannot make it disappear. The default is the pink the map
-page shows, and the direct line keeps the orange it has always had:
+value from the file cannot make it disappear. The same colour is used for the
+road route and for the straight line drawn when no path connects the player to
+the marker. The default is the pink the map page shows:
 
     # revc.toml
     [Radar]
     RouteColour = 0xFF69B4
-    DirectRouteColour = 0xFFBE5A
 
 ## Mods
 
@@ -687,7 +687,6 @@ beyond which nothing at all is drawn (3000 m at 1.0, default 1.5).
 
     [Radar]
     RouteColour = 0xFF69B4
-    DirectRouteColour = 0xFFBE5A
 
     [Budgets]
     TotalMB = 4096

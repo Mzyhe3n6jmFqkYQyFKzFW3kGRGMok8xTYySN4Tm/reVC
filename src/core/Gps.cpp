@@ -39,15 +39,14 @@ uint32 CGps::ms_nDrawFrames;
 // and the largest region draw the same line as the narrowest.
 #define GPS_LINE_WIDTH 6.0f
 
-// How the route is coloured: [Radar] RouteColour and DirectRouteColour in
-// revc.toml are 0xRRGGBB, and the alpha is the line's own, so a value from the
-// file can never make the route disappear.
+// How the route is coloured: [Radar] RouteColour in revc.toml is 0xRRGGBB, and
+// the alpha is the line's own, so a value from the file can never make the
+// route disappear. One colour covers both the road route and the straight line
+// drawn when no path connects the player to the marker.
 #define GPS_LINE_ALPHA 235
-#define GPS_ROUTE_COLOUR_DEFAULT 0xFF69B4  // the pink the map page asks for
-#define GPS_DIRECT_COLOUR_DEFAULT 0xFFBE5A // the orange the direct line had
+#define GPS_ROUTE_COLOUR_DEFAULT 0xFF69B4 // the pink the map page asks for
 
 static uint32 ms_nRouteColour = GPS_ROUTE_COLOUR_DEFAULT;
-static uint32 ms_nDirectColour = GPS_DIRECT_COLOUR_DEFAULT;
 static bool ms_bColoursRead;
 
 static CRGBA
@@ -66,8 +65,6 @@ CGps::LoadSettings(void)
 	uint32 value;
 	if (ReadSettingFromFile("revc.toml", "Radar", "RouteColour", &value))
 		ms_nRouteColour = value & 0xFFFFFF;
-	if (ReadSettingFromFile("revc.toml", "Radar", "DirectRouteColour", &value))
-		ms_nDirectColour = value & 0xFFFFFF;
 }
 
 uint32
@@ -75,13 +72,6 @@ CGps::RouteColour(void)
 {
 	LoadSettings();
 	return ms_nRouteColour;
-}
-
-uint32
-CGps::DirectRouteColour(void)
-{
-	LoadSettings();
-	return ms_nDirectColour;
 }
 
 void
@@ -419,7 +409,7 @@ CGps::DrawOnRadar(void)
 	const auto started = std::chrono::steady_clock::now();
 
 	const float width = SCREEN_SCALE_X(GPS_LINE_WIDTH);
-	const CRGBA colour = LineColour(ms_nNodes >= 2 ? RouteColour() : DirectRouteColour());
+	const CRGBA colour = LineColour(RouteColour());
 	const uint32 cull = BeginRouteDraw(colour);
 
 	CRadar::GetRadarDiscScreenSpace(sDiscX, sDiscY, sDiscRadiusX, sDiscRadiusY);
@@ -453,7 +443,7 @@ CGps::DrawOnMenuMap(void)
 		return;
 
 	const float width = SCREEN_SCALE_X(GPS_LINE_WIDTH);
-	const CRGBA colour = LineColour(ms_nNodes >= 2 ? RouteColour() : DirectRouteColour());
+	const CRGBA colour = LineColour(RouteColour());
 	const uint32 cull = BeginRouteDraw(colour);
 
 	// the pause menu map is a window on the world, not a disc: the route is
