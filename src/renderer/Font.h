@@ -39,6 +39,12 @@ struct CFontDetails {
   int nFlashTimer;
   bool8 anonymous_23;
   uint32 anonymous_25;
+#ifdef MORE_LANGUAGES
+  // The Latin font a Japanese string falls back to for its ASCII characters,
+  // which is the style the caller asked for before it became the Japanese one.
+  int16 latinStyle;
+  bool8 latinHalfTexture;
+#endif
 };
 
 struct CFontRenderState {
@@ -57,6 +63,10 @@ struct CFontRenderState {
   bool8 proportional;
   bool8 anonymous_14;
   int16 style;
+#ifdef MORE_LANGUAGES
+  int16 latinStyle;
+  bool8 latinHalfTexture;
+#endif
 };
 
 class CSprite2d;
@@ -103,7 +113,10 @@ enum {
 #define JP_FONT_CELLS_X 56
 #define JP_FONT_CELLS_Y 28
 
-#define FONT_LOCALE(style) (CFont::IsJapanese() ? FONT_JAPANESE : style)
+// The caller asks for the style it wants and SetFontStyle turns that into the
+// Japanese font when the language is Japanese, keeping the requested style for
+// the ASCII characters of the line, so this is the style itself.
+#define FONT_LOCALE(style) (style)
 #else
 #define FONT_LOCALE(style) (style)
 #endif
@@ -164,7 +177,9 @@ public:
   static void Initialise(void);
   static void Shutdown(void);
   static void InitPerFrame(void);
-  static void PrintChar(float x, float y, wchar c);
+  // latinGlyph: the character is an ASCII one of a Japanese line, which is
+  // drawn from the Latin font of the string rather than from the atlas.
+  static void PrintChar(float x, float y, wchar c, bool latinGlyph = false);
   static void PrintString(float x, float y, wchar *s);
 #ifdef XBOX_SUBTITLES
   static void PrintStringFromBottom(float x, float y, wchar *str);
@@ -229,18 +244,17 @@ public:
   // The font a language wants, which is the Latin set unless the language has
   // its own textures.
   static uint8 LanguageSetForLanguage(int8 language);
+  static bool JapaneseFontAvailable(void);
 
   // japanese stuff
   static void PrintStringJapanese(float x, float y, wchar *s);
+  static float JapaneseLineWidth(wchar *s, wchar *end);
   static bool IsJapaneseNoLineStart(wchar c);
   static bool IsJapaneseNoLineEnd(wchar c);
   static bool IsJapanese() { return LanguageSet == FONT_LANGSET_JAPANESE; }
   static bool IsJapaneseFont() {
     return IsJapanese() && JapaneseFontLoaded &&
            (Details.style == FONT_JAPANESE);
-  }
-  static bool IsJapaneseFontAvailable() {
-    return IsJapanese() && JapaneseFontLoaded;
   }
 #endif
 };

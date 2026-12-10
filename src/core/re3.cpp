@@ -22,6 +22,7 @@
 #include "Credits.h"
 #include "Debug.h"
 #include "FileMgr.h"
+#include "Font.h"
 #include "Frontend.h"
 #include "Gps.h"
 #include "Heli.h"
@@ -208,16 +209,17 @@ void CustomFrontendOptionsPopulate(void) {
   }
 
   // The Japanese option is only offered by an install that has both the table
-  // and the font: the label comes from a custom key, because the Japanese
-  // table the install ships has no word for Japanese.
+  // and the font, and the font may be the extra models/fonts_j.txd or the
+  // models/fonts.txd the converter patches. The label comes from a custom key,
+  // because the Japanese table the install ships has no word for Japanese.
   if ((fd = CFileMgr::OpenFile("text/japanese.gxt")) != 0) {
-    if ((fd2 = CFileMgr::OpenFile("models/fonts_j.txd")) != 0) {
+    CFileMgr::CloseFile(fd);
+    if (CFont::JapaneseFontAvailable()) {
       JapaneseMenuText();
       FrontendOptionAddDynamic("FEL_JAP", 0, 0, MENUALIGN_CENTER, nil, nil,
                                LangJapSelect, nil, nil);
-      CFileMgr::CloseFile(fd2);
+      INFO("menu: Japanese is offered, the table and the font are both here");
     }
-    CFileMgr::CloseFile(fd);
   }
 #endif
 }
