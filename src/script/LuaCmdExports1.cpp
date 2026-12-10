@@ -703,14 +703,18 @@ l_messages_addpager(lua_State *L)
 }
 
 // 334 DISPLAY_ONSCREEN_TIMER: the clock in a variable slot, counting down when
-// the second argument is set. The body's non-direct branch read the slot number
+// the second argument is set. The clock owns its number now (the variable space
+// the offset pointed into is Lua's), so a call may hand the value to start from
+// as a third argument; the command bodies in scripts/core/cmd/game.lua take it
+// from the script's variable. The body's non-direct branch read the slot number
 // as the flag; a Lua call is the direct one.
 static int
 l_game_displayonscreentimer(lua_State *L)
 {
-	uint16 offset = (uint16)luaL_checkinteger(L, 1);
+	int32 id = (int32)luaL_checkinteger(L, 1);
 	bool countDown = luaL_checkinteger(L, 2) != 0;
-	CUserDisplay::OnscnTimer.AddClock(offset, nil, countDown);
+	int32 value = (int32)luaL_optinteger(L, 3, 0);
+	CUserDisplay::OnscnTimer.AddClock(id, value, nil, countDown);
 	return 0;
 }
 
@@ -718,18 +722,19 @@ l_game_displayonscreentimer(lua_State *L)
 static int
 l_game_clearonscreentimer(lua_State *L)
 {
-	CUserDisplay::OnscnTimer.ClearClock((uint16)luaL_checkinteger(L, 1));
+	CUserDisplay::OnscnTimer.ClearClock((int32)luaL_checkinteger(L, 1));
 	return 0;
 }
 
 // 336 DISPLAY_ONSCREEN_COUNTER: a counter in a variable slot, with the display
-// type the second argument names.
+// type the second argument names and, as a third argument, the number to show.
 static int
 l_script_displayonscreencounter(lua_State *L)
 {
-	int16 counter = (int16)luaL_checkinteger(L, 1);
+	int32 id = (int32)luaL_checkinteger(L, 1);
 	uint16 type = (uint16)luaL_checkinteger(L, 2);
-	CUserDisplay::OnscnTimer.AddCounter(counter, type, nil, 0);
+	int32 value = (int32)luaL_optinteger(L, 3, 0);
+	CUserDisplay::OnscnTimer.AddCounter(id, value, type, nil, 0);
 	return 0;
 }
 
@@ -737,7 +742,7 @@ l_script_displayonscreencounter(lua_State *L)
 static int
 l_script_clearonscreencounter(lua_State *L)
 {
-	CUserDisplay::OnscnTimer.ClearCounter((uint16)luaL_checkinteger(L, 1));
+	CUserDisplay::OnscnTimer.ClearCounter((int32)luaL_checkinteger(L, 1));
 	return 0;
 }
 

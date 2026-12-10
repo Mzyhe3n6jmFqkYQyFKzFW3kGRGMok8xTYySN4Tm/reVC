@@ -93,13 +93,6 @@ struct tCollectiveData {
   int32 pedIndex;
 };
 
-enum { USED_OBJECT_NAME_LENGTH = 24 };
-
-struct tUsedObject {
-  char name[USED_OBJECT_NAME_LENGTH];
-  int32 index;
-};
-
 struct tBuildingSwap {
   CBuilding *m_pBuilding;
   int32 m_nNewModel;
@@ -107,18 +100,7 @@ struct tBuildingSwap {
 };
 
 enum {
-#ifdef PS2
-  SIZE_MAIN_SCRIPT = 205512,
-#else
-  SIZE_MAIN_SCRIPT = 225512,
-#endif
-  SIZE_MISSION_SCRIPT = 35000,
-  SIZE_SCRIPT_SPACE = SIZE_MAIN_SCRIPT + SIZE_MISSION_SCRIPT
-};
-
-enum {
   MAX_NUM_SCRIPT_SRPITES = 16,
-  MAX_NUM_USED_OBJECTS = 220,
   MAX_NUM_BUILDING_SWAPS = 25,
   MAX_NUM_INVISIBILITY_SETTINGS = 20,
   MAX_NUM_STORED_LINES = 1024
@@ -126,11 +108,7 @@ enum {
 
 class CTheScripts {
 public:
-  // The onscreen timer's counters and nothing else: no byte code image is read
-  // into it any more, so it stays zero unless VariableSlot writes a clock.
-  static uint8 ScriptSpace[SIZE_SCRIPT_SPACE];
   static CSprite2d ScriptSprites[MAX_NUM_SCRIPT_SRPITES];
-  static tUsedObject UsedObjectArray[MAX_NUM_USED_OBJECTS];
   static tBuildingSwap BuildingSwapArray[MAX_NUM_BUILDING_SWAPS];
   static CEntity *InvisibilitySettingArray[MAX_NUM_INVISIBILITY_SETTINGS];
   static CStoredLine aStoredLines[MAX_NUM_STORED_LINES];
@@ -174,13 +152,6 @@ public:
 
   static bool IsDebugOn() { return DbgFlag; };
   static void InvertDebugFlag() { DbgFlag = !DbgFlag; }
-
-  // The int32 a command keeps a running number in, named by its byte offset
-  // in the variable space (an onscreen clock).
-  static int32 *VariableSlot(int32 offset) {
-    assert(offset >= 8 && offset < (int32)SIZE_SCRIPT_SPACE);
-    return (int32 *)&ScriptSpace[offset];
-  }
 
   // The text key a command was called with, kept as the eight characters the
   // old script space held. A command that takes a key is called by name from

@@ -870,6 +870,37 @@ function game.setClock(hours, minutes) end
 ---@return integer weather id
 function game.weather() end
 
+--- Everything the on-screen timers are, which is the save's `timers` section:
+--- the clock in the HUD's corner and the counters beside it. A timer owns its id
+--- (the script's variable slot, the stable key a save names it by) and the
+--- number it shows; `value` is milliseconds for a clock and a plain number for a
+--- counter, `text` is the key of its label when it has one.
+---
+---   { frozen = false,
+---     clocks = { { id = 100, value = 45000, goingDown = true, text = "TIMER" } },
+---     counters = { { id = 200, value = 7, type = 0, pos = 0 } } }
+---@return table
+function game.onscreenTimers() end
+
+--- Puts the timers back as the table says, which is the whole of what is on
+--- screen: a timer the table does not have is cleared. Every field defaults, so a
+--- short or malformed record puts up a timer with what it does have.
+---@param data table
+function game.setOnscreenTimers(data) end
+
+--- The number the timer with this id shows, or nil when no timer has that id.
+---@param id integer
+---@return integer|nil
+function game.onscreenTimerValue(id) end
+
+--- Moves the number the timer with this id shows, which is what a script's write
+--- to the variable it displays does (core/vars.lua over core/timers.lua). False
+--- when no timer has that id.
+---@param id integer
+---@param value integer
+---@return boolean found
+function game.setOnscreenTimerValue(id, value) end
+
 ---@param name string model name, e.g. "infernus"
 ---@return integer script model id
 function game.modelId(name) end

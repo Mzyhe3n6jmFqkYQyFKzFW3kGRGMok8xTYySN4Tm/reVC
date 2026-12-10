@@ -32,6 +32,7 @@ LimitAngleOnCircle(float angle)
 #include "General.h"
 #include "Heli.h"
 #include "Hud.h"
+#include "LuaModels.h"
 #include "Messages.h"
 #include "ModelIndices.h"
 #include "ModelInfo.h"
@@ -1334,13 +1335,13 @@ l_camera_nospecialforthisgarage(lua_State *L)
 
 // CREATE_PICKUP_WITH_AMMO: a pickup with the given type and amount at the
 // coordinate, and its handle. A z at or below the map floor gets the pickup
-// placement offset.
+// placement offset. The model may be a script's negative special-model id, which
+// is the same lookup a converted script's model argument takes: the slot the id
+// names, by name (LuaScriptModelSlot).
 static int
 l_weapons_createpickupwithammo(lua_State *L)
 {
-	int16 model = (int16)luaL_checkinteger(L, 1);
-	if (model < 0)
-		model = CTheScripts::UsedObjectArray[-model].index;
+	int32 model = LuaScriptModelSlot((int16)luaL_checkinteger(L, 1));
 	int32 type = (int32)luaL_checkinteger(L, 2);
 	int32 ammo = (int32)luaL_checkinteger(L, 3);
 	CVector pos;
@@ -1482,16 +1483,17 @@ l_script_isicecreamjingle(lua_State *L)
 }
 
 // DISPLAY_ONSCREEN_COUNTER_WITH_STRING: a counter for a variable slot, drawn
-// as a number or a bar. The clock and the counter both take the slot as a
-// 16-bit offset, as the body cast it.
+// as a number or a bar, with the text its key names under it. The counter owns
+// its number now, so the value to show is the fourth argument.
 static int
 l_script_displayonscreencounterwithstring(lua_State *L)
 {
-	uint16 var = (uint16)luaL_checkinteger(L, 1);
+	int32 var = (int32)luaL_checkinteger(L, 1);
 	int32 flag = (int32)luaL_checkinteger(L, 2);
 	char key[KEY_LENGTH_IN_SCRIPT];
 	TextKey(L, 3, key);
-	CUserDisplay::OnscnTimer.AddCounter(var, flag, key, 0);
+	int32 value = (int32)luaL_optinteger(L, 4, 0);
+	CUserDisplay::OnscnTimer.AddCounter(var, value, flag, key, 0);
 	return 0;
 }
 
@@ -1829,8 +1831,7 @@ l_objects_setvisibilityofclosestoftype(lua_State *L)
 	if (pos.z <= MAP_Z_LOW_LIMIT)
 		pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
 	float range = (float)luaL_checknumber(L, 4);
-	int32 scriptModel = (int32)luaL_checkinteger(L, 5);
-	int mi = scriptModel < 0 ? CTheScripts::UsedObjectArray[-scriptModel].index : scriptModel;
+	int32 mi = LuaScriptModelSlot((int32)luaL_checkinteger(L, 5));
 	bool visible = Flag(L, 6) != 0;
 	int16 total;
 	CEntity* apEntities[16];
@@ -2127,10 +2128,8 @@ l_streaming_swapnearestbuilding(lua_State *L)
 	if (pos.z <= MAP_Z_LOW_LIMIT)
 		pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
 	float radius = (float)luaL_checknumber(L, 4);
-	int32 scriptModel1 = (int32)luaL_checkinteger(L, 5);
-	int32 scriptModel2 = (int32)luaL_checkinteger(L, 6);
-	int mi1 = scriptModel1 >= 0 ? scriptModel1 : CTheScripts::UsedObjectArray[-scriptModel1].index;
-	int mi2 = scriptModel2 >= 0 ? scriptModel2 : CTheScripts::UsedObjectArray[-scriptModel2].index;
+	int mi1 = LuaScriptModelSlot((int32)luaL_checkinteger(L, 5));
+	int mi2 = LuaScriptModelSlot((int32)luaL_checkinteger(L, 6));
 	int16 total;
 	CEntity* apEntities[16];
 	CWorld::FindObjectsOfTypeInRange(mi1, pos, radius, true, &total, 16, apEntities, true, false, false, false, false);
@@ -2453,15 +2452,17 @@ l_game_freezeonscreentimer(lua_State *L)
 }
 
 // DISPLAY_ONSCREEN_TIMER_WITH_STRING: a clock for a variable slot, counting up
-// or down.
+// or down, with the text its key names beside it. The value to start from is
+// the fourth argument.
 static int
 l_game_displayonscreentimerwithstring(lua_State *L)
 {
-	uint16 var = (uint16)luaL_checkinteger(L, 1);
+	int32 var = (int32)luaL_checkinteger(L, 1);
 	int32 flag = (int32)luaL_checkinteger(L, 2);
 	char key[KEY_LENGTH_IN_SCRIPT];
 	TextKey(L, 3, key);
-	CUserDisplay::OnscnTimer.AddClock(var, key, flag != 0);
+	int32 value = (int32)luaL_optinteger(L, 4, 0);
+	CUserDisplay::OnscnTimer.AddClock(var, value, key, flag != 0);
 	return 0;
 }
 

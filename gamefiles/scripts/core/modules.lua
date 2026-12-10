@@ -18,6 +18,7 @@ require("core.dialogue")
 require("core.serialize")
 
 -- core.text, core.vars, core.spheres, core.rects and core.vehiclechecks are
--- loaded by core.cmd, which is required before this file
+-- loaded by core.cmd, which is required before this file; core.timers comes in
+-- with core.vars, which uses it for the variables the HUD shows
 
 return true

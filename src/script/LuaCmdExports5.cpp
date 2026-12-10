@@ -764,16 +764,18 @@ static int l_player_setcharasfriend(lua_State *L) {
 }
 
 // 1272 DISPLAY_NTH_ONSCREEN_COUNTER_WITH_STRING: one of the counters in the
-// corner of the screen, with the text its key names under it. The counter's
-// number is the first argument, the text's the second, and the position on
-// screen is the third, from one.
+// corner of the screen, with the text its key names under it. The counter's id
+// is the first argument, the display type the second, the text's the third, the
+// position on screen the fourth (from one), and the number to show the fifth.
 static int l_script_displaynthonscreencounterwithstring(lua_State *L) {
   char onscreen_str[12];
-  uint16 var = (uint16)luaL_checkinteger(L, 1);
+  int32 var = (int32)luaL_checkinteger(L, 1);
   int32 counter = (int32)luaL_checkinteger(L, 2);
   int32 order = (int32)luaL_checkinteger(L, 3);
   TextKey(L, 4, onscreen_str);
-  CUserDisplay::OnscnTimer.AddCounter(var, counter, onscreen_str, order - 1);
+  int32 value = (int32)luaL_optinteger(L, 5, 0);
+  CUserDisplay::OnscnTimer.AddCounter(var, value, counter, onscreen_str,
+                                      order - 1);
   return 0;
 }
 
@@ -1834,13 +1836,15 @@ static int l_peds_setobjstealanycarevenmissioncar(lua_State *L) {
 }
 
 // 1270 DISPLAY_NTH_ONSCREEN_COUNTER: one of the counters in the corner of the
-// screen, with no label of its own. The number is the first argument and the
-// position on screen the third, from one.
+// screen, with no label of its own. The id is the first argument, the display
+// type the second, the position on screen the third (from one), and the number
+// to show the fourth.
 static int l_script_displaynthonscreencounter(lua_State *L) {
-  uint16 var = (uint16)luaL_checkinteger(L, 1);
+  int32 var = (int32)luaL_checkinteger(L, 1);
   int32 counter = (int32)luaL_checkinteger(L, 2);
   int32 order = (int32)luaL_checkinteger(L, 3);
-  CUserDisplay::OnscnTimer.AddCounter(var, counter, nil, order - 1);
+  int32 value = (int32)luaL_optinteger(L, 4, 0);
+  CUserDisplay::OnscnTimer.AddCounter(var, value, counter, nil, order - 1);
   return 0;
 }
 

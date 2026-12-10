@@ -5,6 +5,8 @@
 
 local common = require("core.cmd.common")
 local degrees = common.degrees
+local vars = require("core.vars")
+local timers = require("core.timers")
 
 -- The player. The first number is the player index, the way the opcodes take
 -- it; everything else follows it.
@@ -125,8 +127,7 @@ end
 -- SET_ZONE_CIVILIAN_CAR_INFO (CTheZones), 1263 HAS_ANIMATION_LOADED
 -- (CAnimManager::GetAnimationBlock(key)->isLoaded), 1268
 -- SET_CHAR_SHUFFLE_INTO_DRIVERS_SEAT (PedShuffle), 1269 ATTACH_CHAR_TO_OBJECT
--- (AttachPedToEntity), 1272 DISPLAY_NTH_ONSCREEN_COUNTER_WITH_STRING
--- (CUserDisplay's counter, added with order - 1), 1273 ADD_SET_PIECE
+-- (AttachPedToEntity), 1273 ADD_SET_PIECE
 -- (CSetPieces), 1274 SET_EXTRA_COLOURS and 1275 CLEAR_EXTRA_COLOURS
 -- (CTimeCycle, the first one with its index one lower), 1279 BURST_CAR_TYRE (a
 -- bike has its tyre 2 and 3 folded onto 0 and 1 first), 1284 CREATE_SWAT_ROPE
@@ -141,11 +142,14 @@ end
 -- GET_NUMBER_OF_SONY_CDS_READ, 1229 ADD_SHORT_RANGE_BLIP_FOR_COORD_OLD, 1230
 -- ADD_SHORT_RANGE_BLIP_FOR_COORD, 1237 GET_NTH_CLOSEST_CHAR_NODE, 1245
 -- HAS_PHOTOGRAPH_BEEN_TAKEN, 1257 SET_CHAR_OBJ_STEAL_ANY_CAR_EVEN_MISSION_CAR,
--- 1271 DISPLAY_NTH_ONSCREEN_COUNTER, 1276 CLOSE_CAR_BOOT, 1278 DISARM_CHAR,
+-- 1276 CLOSE_CAR_BOOT, 1278 DISARM_CHAR,
 -- 1285 SET_FIRST_PERSON_CONTROL_CAMERA, 1286 GET_NEAREST_TYRE_TO_POINT, 1293
 -- SET_FIRST_PERSON_WEAPON_CAMERA, 1296 GET_MAX_WANTED_LEVEL and 1298
 -- PRINT_HELP_WITH_NUMBER. An empty Lua function would make that nothing
 -- permanent, so they keep the generated wrapper.
+--
+-- 1270..1272, the on-screen counters, are neither: core/cmd/script.lua has
+-- them, over core/timers.lua and the timer's own number.
 --
 -- 1200..1208, SET_LVAR_INT_TO_CONSTANT and the eight comparisons against a
 -- constant, have no case in the switch at all, and in a converted script they
@@ -181,4 +185,32 @@ end
 -- check. A constant is the whole body, the way IS_PC_VERSION is.
 function cmd.IS_AUSTRALIAN_GAME()
     return false
+end
+
+-- 334 DISPLAY_ONSCREEN_TIMER / DISPLAY_ONSCREEN_TIMER_WITH_STRING: the clock in
+-- the corner of the screen, counting down when the second argument is set and up
+-- when it is not, showing the number in `variable`.
+--
+-- The timer owns the number it shows (core/timers.lua, src/control/OnscreenTimer)
+-- and the script keeps the number in its variable (core/vars.lua), so the call
+-- hands over what the variable holds and the two stay in step from then on: the
+-- clock counts in the slot, and a script that reads the slot reads the clock.
+-- The string form takes the key of the label.
+function cmd.DISPLAY_ONSCREEN_TIMER(variable, countDown)
+    timers.displayClock(variable, vars.int(variable), countDown ~= 0, nil)
+end
+
+function cmd.DISPLAY_ONSCREEN_TIMER_WITH_STRING(variable, countDown, text)
+    timers.displayClock(variable, vars.int(variable), countDown ~= 0, text)
+end
+
+-- 335 CLEAR_ONSCREEN_TIMER: the clock showing that variable goes away.
+function cmd.CLEAR_ONSCREEN_TIMER(variable)
+    timers.clearClock(variable)
+end
+
+-- 919 FREEZE_ONSCREEN_TIMER: the engine's one flag for the clock and every
+-- counter, so it freezes the lot rather than one timer.
+function cmd.FREEZE_ONSCREEN_TIMER(frozen)
+    timers.freeze(frozen ~= 0)
 end

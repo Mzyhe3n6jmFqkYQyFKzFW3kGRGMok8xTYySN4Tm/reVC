@@ -10,9 +10,15 @@
 -- A slot holds one number; a script that reads a float wrote a float and a
 -- script that reads an integer gets the floor of it. A slot nobody wrote reads
 -- as 0, the way the byte code's space did.
+--
+-- One exception, and it is the one the byte code had: a slot an on-screen clock
+-- or counter is showing is that timer's number (core/timers.lua). The timer
+-- counts in it, so reading the slot reads the clock and writing it moves the
+-- counter.
 
 local vars = {}
 local slots = {}
+local timers = require("core.timers")
 -- The mission flag slot is a global: the opcode that names it (cmd.lua) and
 -- the writes that set it (here) can be in different chunks.
 local flagSlot = nil
@@ -20,6 +26,12 @@ local flagSlot = nil
 ---@param index integer byte offset in the shared space
 ---@return integer
 function vars.int(index)
+    if timers.shows(index) then
+        local shown = timers.value(index)
+        if shown ~= nil then
+            return math.floor(shown)
+        end
+    end
     local value = slots[index]
     if value == nil then
         return 0
@@ -33,6 +45,12 @@ end
 ---@param index integer
 ---@return number
 function vars.float(index)
+    if timers.shows(index) then
+        local shown = timers.value(index)
+        if shown ~= nil then
+            return shown
+        end
+    end
     return slots[index] or 0.0
 end
 
@@ -43,6 +61,9 @@ function vars.setInt(index, value)
     if index == missionFlagSlot then
         missions.setFlag(value ~= 0)
     end
+    if timers.shows(index) then
+        timers.setValue(index, value)
+    end
 end
 
 ---@param index integer
@@ -51,6 +72,9 @@ function vars.setFloat(index, value)
     slots[index] = value
     if index == missionFlagSlot then
         missions.setFlag(value ~= 0)
+    end
+    if timers.shows(index) then
+        timers.setValue(index, value)
     end
 end
 

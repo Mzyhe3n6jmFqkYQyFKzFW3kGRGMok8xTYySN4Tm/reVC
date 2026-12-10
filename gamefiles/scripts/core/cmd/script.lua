@@ -9,6 +9,7 @@ local missionsApi = require("core.missions")
 local rects = require("core.rects")
 local vars = require("core.vars")
 local spheres = require("core.spheres")
+local timers = require("core.timers")
 
 -- The mission flag is the Lua side's now. The opcode used to name a slot in
 -- the byte code's variable space; here it records the slot, and writing that
@@ -36,6 +37,34 @@ end
 -- the one with a result
 function cmd.GET_PROGRESS_PERCENTAGE()
     return stats.progress()
+end
+
+-- 336 DISPLAY_ONSCREEN_COUNTER / 1270 DISPLAY_NTH_ONSCREEN_COUNTER: one of the
+-- counters in the corner of the screen, showing the number in `variable`. The
+-- timer owns that number now (core/timers.lua) and the script keeps it in its
+-- variable, so the call hands over what the variable holds and the timer follows
+-- it from then on: the second argument is the display type (a number or a bar),
+-- and the nth form's third is the row, from one. The string forms take the key
+-- of the label.
+function cmd.DISPLAY_ONSCREEN_COUNTER(variable, kind)
+    timers.displayCounter(variable, vars.int(variable), kind, nil, 0)
+end
+
+function cmd.DISPLAY_ONSCREEN_COUNTER_WITH_STRING(variable, kind, text)
+    timers.displayCounter(variable, vars.int(variable), kind, text, 0)
+end
+
+function cmd.DISPLAY_NTH_ONSCREEN_COUNTER(variable, kind, order)
+    timers.displayCounter(variable, vars.int(variable), kind, nil, order - 1)
+end
+
+function cmd.DISPLAY_NTH_ONSCREEN_COUNTER_WITH_STRING(variable, kind, order, text)
+    timers.displayCounter(variable, vars.int(variable), kind, text, order - 1)
+end
+
+-- 337 CLEAR_ONSCREEN_COUNTER: the counter showing that variable goes away.
+function cmd.CLEAR_ONSCREEN_COUNTER(variable)
+    timers.clearCounter(variable)
 end
 
 function cmd.ADD_SPHERE(x, y, z, radius)

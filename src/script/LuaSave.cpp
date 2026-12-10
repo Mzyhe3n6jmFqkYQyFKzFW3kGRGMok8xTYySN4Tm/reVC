@@ -35,6 +35,7 @@ extern "C" {
 //   Save.exists(slot)
 //   Save.remove(slot)
 //   Save.storyName()                 -- the story the saves belong to
+//   Save.path(slot)                  -- the file that slot is, for the log
 //   Save.slots()                     -- { {slot=, mission=, date=, money=}, ...
 //   }
 //
@@ -42,6 +43,12 @@ extern "C" {
 // the "main" story in the game's scripts/manifest.toml, freeroam-slot1.vsav for
 // "freeroam". Two stories have two lists and cannot overwrite each other, and
 // an old GTAVCsf*.b is never read or written.
+//
+// The header carries SAVE_VERSION, and this build reads exactly that version:
+// the file format has not been released, so a file with another version (or a
+// shorter one, or one that is not a save at all) is refused rather than guessed
+// at. Refused means the slot is empty for the run and one line in the log names
+// the file and the reason; the file itself is left where it is.
 //
 // Slot 0 is the mission-replay quicksave: it is written and read like any other
 // slot but has a name of its own, saves/main-quicksave.vsav, and Save.slots()
@@ -51,7 +58,11 @@ extern "C" {
 #define SAVE_EXT "vsav"
 
 #define SAVE_MAGIC "VSAV"
-#define SAVE_VERSION 1
+// The format this build writes. A file with any other version is not read: it
+// is somebody else's (or an older build's) and the slot it occupies is empty as
+// far as this run is concerned. The container is not version-stable on purpose,
+// so the number is bumped whenever a section or a value changes shape.
+#define SAVE_VERSION 2
 #define STORY_LENGTH 24
 #define MISSION_LENGTH 48
 
@@ -134,18 +145,65 @@ static bool SavePath(char *out, int32 size, const char *story, int32 slot) {
   return RootPath(out, size, tail);
 }
 
-static bool ReadHeader(const char *path, SaveFileHeader *header) {
+// Why a file could not be read as a save of this build. Only SAVE_READ_OK is a
+// save; every other answer leaves the slot it was found in empty.
+enum SaveReadStatus {
+  SAVE_READ_OK,
+  SAVE_READ_MISSING,
+  SAVE_READ_OTHER_FILE,
+  SAVE_READ_TRUNCATED,
+  SAVE_READ_OLDER,
+  SAVE_READ_NEWER,
+};
+
+// Reads the header and says what it is. The file is left alone whatever the
+// answer: it is not this build's to rewrite or remove, and the next run reads it
+// exactly as this one did.
+static SaveReadStatus ReadHeader(const char *path, SaveFileHeader *header) {
   FILE *f = fopen(path, "rb");
   if (f == nil)
-    return false;
+    return SAVE_READ_MISSING;
   size_t got = fread(header, 1, sizeof(*header), f);
   fclose(f);
-  if (got != sizeof(*header) || memcmp(header->magic, SAVE_MAGIC, 4) != 0 ||
-      header->version != SAVE_VERSION)
-    return false;
+  if (got != sizeof(*header))
+    return SAVE_READ_TRUNCATED;
+  if (memcmp(header->magic, SAVE_MAGIC, 4) != 0)
+    return SAVE_READ_OTHER_FILE;
   header->story[STORY_LENGTH - 1] = '\0';
   header->mission[MISSION_LENGTH - 1] = '\0';
-  return true;
+  if (header->version < SAVE_VERSION)
+    return SAVE_READ_OLDER;
+  if (header->version > SAVE_VERSION)
+    return SAVE_READ_NEWER;
+  return SAVE_READ_OK;
+}
+
+// One line for a file this build cannot read, naming it and why. An unreadable
+// save is not deleted or renamed - it is simply not this build's to load, and
+// the slot it holds is empty for the run.
+static void LogUnreadable(const char *path, SaveReadStatus status) {
+  char why[96];
+  switch (status) {
+  case SAVE_READ_OTHER_FILE:
+    snprintf(why, sizeof(why), "it is not a save of this game");
+    break;
+  case SAVE_READ_TRUNCATED:
+    snprintf(why, sizeof(why), "it is shorter than a save's header");
+    break;
+  case SAVE_READ_OLDER:
+    snprintf(why, sizeof(why),
+             "it is an older save format, and this build writes version %d",
+             SAVE_VERSION);
+    break;
+  case SAVE_READ_NEWER:
+    snprintf(why, sizeof(why),
+             "it is a newer save format than this build's version %d",
+             SAVE_VERSION);
+    break;
+  default:
+    return;
+  }
+  LOGW(LOGCAT_SCRIPT, "save: %s is not loaded: %s\n", path, why);
 }
 
 static const char *MissionText(lua_State *L, int32 index) {
@@ -202,9 +260,24 @@ static int l_save_write(lua_State *L) {
   size_t wroteHeader = fwrite(&header, 1, sizeof(header), f);
   size_t written = fwrite(data, 1, length, f);
   fclose(f);
-  if (wroteHeader != sizeof(header) || written != length)
-    return luaL_error(L, "Save.write: wrote %d of %d bytes", (int32)written,
-                      (int32)length);
+  if (wroteHeader != sizeof(header) || written != length) {
+    LOGW(LOGCAT_SCRIPT, "save: %s is short: %d of %d bytes\n", path,
+         (int32)written, (int32)length);
+    lua_pushboolean(L, false);
+    return 1;
+  }
+
+  // What was just written has to read back: a file this build cannot read is
+  // not a save, and a failure now is one the player sees instead of one the next
+  // load trips over. The file is not removed - it is reported, and the slot it
+  // holds is empty.
+  SaveFileHeader check;
+  SaveReadStatus status = ReadHeader(path, &check);
+  if (status != SAVE_READ_OK || check.payloadSize != header.payloadSize) {
+    LOGW(LOGCAT_SCRIPT, "save: %s does not read back as written\n", path);
+    lua_pushboolean(L, false);
+    return 1;
+  }
 
   lua_pushboolean(L, true);
   return 1;
@@ -222,7 +295,9 @@ static int l_save_read(lua_State *L) {
   }
 
   SaveFileHeader header;
-  if (!ReadHeader(path, &header)) {
+  SaveReadStatus status = ReadHeader(path, &header);
+  if (status != SAVE_READ_OK) {
+    LogUnreadable(path, status);
     lua_pushnil(L);
     return 1;
   }
@@ -242,6 +317,14 @@ static int l_save_read(lua_State *L) {
   }
   size_t got = fread(buffer, 1, length, f);
   fclose(f);
+  if ((long)got != length) {
+    // the header says how much there is, and the file does not hold it
+    free(buffer);
+    LOGW(LOGCAT_SCRIPT, "save: %s holds %d of its %d bytes\n", path, (int32)got,
+         (int32)length);
+    lua_pushnil(L);
+    return 1;
+  }
   lua_pushlstring(L, buffer, got);
   free(buffer);
   return 1;
@@ -252,10 +335,13 @@ static int l_save_exists(lua_State *L) {
   char story[STORY_LENGTH];
   StoryName(story, sizeof(story));
 
-  char path[FILEMGR_PATH_SIZE];
+  char path[FILEMGR_PATH_SIZE] = {0};
   SaveFileHeader header;
-  lua_pushboolean(L, SavePath(path, sizeof(path), story, slot) &&
-                         ReadHeader(path, &header));
+  SaveReadStatus status =
+      SavePath(path, sizeof(path), story, slot) ? ReadHeader(path, &header)
+                                                : SAVE_READ_MISSING;
+  LogUnreadable(path, status);
+  lua_pushboolean(L, status == SAVE_READ_OK);
   return 1;
 }
 
@@ -280,6 +366,22 @@ static int l_save_storyname(lua_State *L) {
   return 1;
 }
 
+// The file a slot is, for a line in the log: a slot that does not exist yet has
+// the name it would be written under.
+static int l_save_path(lua_State *L) {
+  int32 slot = (int32)luaL_checkinteger(L, 1);
+  char story[STORY_LENGTH];
+  StoryName(story, sizeof(story));
+
+  char path[FILEMGR_PATH_SIZE];
+  if (!SavePath(path, sizeof(path), story, slot)) {
+    lua_pushstring(L, "");
+    return 1;
+  }
+  lua_pushstring(L, path);
+  return 1;
+}
+
 static int l_save_slots(lua_State *L) {
   char story[STORY_LENGTH];
   StoryName(story, sizeof(story));
@@ -290,7 +392,7 @@ static int l_save_slots(lua_State *L) {
     char path[FILEMGR_PATH_SIZE];
     SaveFileHeader header;
     if (!SavePath(path, sizeof(path), story, slot) ||
-        !ReadHeader(path, &header))
+        ReadHeader(path, &header) != SAVE_READ_OK)
       continue;
     lua_newtable(L);
     lua_pushinteger(L, slot);
@@ -328,7 +430,7 @@ bool LuaSaveHeader(const char *story, int32 slot, LuaSaveInfo *info) {
   char path[FILEMGR_PATH_SIZE];
   SaveFileHeader header;
   if (info == nil || !SavePath(path, sizeof(path), story, slot) ||
-      !ReadHeader(path, &header))
+      ReadHeader(path, &header) != SAVE_READ_OK)
     return false;
   memset(info, 0, sizeof(*info));
   snprintf(info->mission, sizeof(info->mission), "%s", header.mission);
@@ -347,6 +449,7 @@ void OpenSaveAPI(lua_State *L) {
                                        {"exists", l_save_exists},
                                        {"remove", l_save_remove},
                                        {"storyName", l_save_storyname},
+                                       {"path", l_save_path},
                                        {"slots", l_save_slots},
                                        {nil, nil}};
 

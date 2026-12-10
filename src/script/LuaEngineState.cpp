@@ -8,6 +8,7 @@
 #include "Garages.h"
 #include "LuaCmdExports.h"
 #include "ModelInfo.h"
+#include "OnscreenTimer.h"
 #include "Ped.h"
 #include "PedType.h"
 #include "Pickups.h"
@@ -17,6 +18,7 @@
 #include "Stats.h"
 #include "Streaming.h"
 #include "Timer.h"
+#include "User.h"
 #include "Vehicle.h"
 #include "World.h"
 #include "Zones.h"
@@ -38,6 +40,7 @@ extern "C" {
 //   player.pedTypes(0)       / player.setPedTypes(0, t)
 //   script.restartPoints()   / script.setRestartPoints(t)
 //   audio.sounds()           / audio.setSounds(t)
+//   game.onscreenTimers()    / game.setOnscreenTimers(t)
 //
 // scripts/core/save.lua turns each pair into a save section, so the shape here
 // is the shape of the file. Everything is a value, never a pointer or a struct:
@@ -47,7 +50,10 @@ extern "C" {
 // state the new game started with.
 //
 // Nothing here changes the world when there is no save: the getters only read,
-// and the setters are only reachable through save.lua's sections.
+// and the setters are only reachable through save.lua's sections. The one pair
+// that is not a save section is the on-screen timer's value
+// (game.setOnscreenTimerValue / game.onscreenTimerValue): scripts/core/timers.lua
+// keeps a script's variable and the clock that shows it in step with it.
 
 // ---------------------------------------------------------------- table reads
 
@@ -82,6 +88,18 @@ static bool BoolField(lua_State *L, int table, const char *name,
   bool value = lua_isnil(L, -1) ? fallback : lua_toboolean(L, -1) != 0;
   lua_pop(L, 1);
   return value;
+}
+
+// A string field, into a fixed buffer: a label is a text key, and the buffer
+// the HUD looks it up from is shorter than most keys. A field that is not a
+// string leaves an empty buffer.
+static void TextField(lua_State *L, int table, const char *name, char *out,
+                      int size) {
+  out[0] = '\0';
+  lua_getfield(L, table, name);
+  if (lua_isstring(L, -1))
+    snprintf(out, size, "%s", lua_tostring(L, -1));
+  lua_pop(L, 1);
 }
 
 // A field that is a table of numbers, into a fixed buffer. A field the save
@@ -1155,6 +1173,152 @@ static int l_audio_setsounds(lua_State *L) {
   return 0;
 }
 
+// ------------------------------------------------------------ onscreen timers
+
+// The clock in the corner of the HUD and the three counters beside it. A timer
+// owns both the id the script knows it by and the number it shows
+// (OnscreenTimer.h), so a record is one timer, and the section is everything
+// that is on screen:
+//
+//   timers = {
+//       frozen = false,
+//       clocks = {
+//           { id = 100, value = 45000, goingDown = true, text = "TIMER" },
+//       },
+//       counters = {
+//           { id = 200, value = 7, type = 0, pos = 0, text = "PKGS" },
+//       },
+//   }
+//
+// `id` is the slot a converted script passes as the variable (a stable number a
+// save can name, unlike the byte offset it used to be), `value` is what the
+// clock or counter shows - milliseconds for a clock, a plain number for a
+// counter - and `text` is the key the HUD looks the label up by, absent when
+// the timer has no label. Freezing is the engine's one flag for every timer
+// (FREEZE_ONSCREEN_TIMER), so it is the section's, not a record's.
+static int l_game_onscreentimers(lua_State *L) {
+  COnscreenTimer &timer = CUserDisplay::OnscnTimer;
+  lua_createtable(L, 0, 3);
+  PutBool(L, "frozen", timer.m_bDisabled);
+
+  lua_createtable(L, 0, NUMONSCREENCLOCKS);
+  int count = 0;
+  for (uint32 i = 0; i < NUMONSCREENCLOCKS; i++) {
+    COnscreenTimerEntry &clock = timer.m_sClocks[i];
+    if (clock.m_nId == 0)
+      continue;
+    lua_createtable(L, 0, 4);
+    PutInt(L, "id", clock.m_nId);
+    PutInt(L, "value", clock.m_nValue);
+    PutBool(L, "goingDown", clock.m_bClockGoingDown);
+    if (clock.m_aClockText[0] != '\0') {
+      lua_pushstring(L, clock.m_aClockText);
+      lua_setfield(L, -2, "text");
+    }
+    lua_rawseti(L, -2, ++count);
+  }
+  lua_setfield(L, -2, "clocks");
+
+  lua_createtable(L, 0, NUMONSCREENCOUNTERS);
+  count = 0;
+  for (uint32 i = 0; i < NUMONSCREENCOUNTERS; i++) {
+    COnscreenCounterEntry &counter = timer.m_sCounters[i];
+    if (counter.m_nId == 0)
+      continue;
+    lua_createtable(L, 0, 5);
+    PutInt(L, "id", counter.m_nId);
+    PutInt(L, "value", counter.m_nValue);
+    PutInt(L, "type", counter.m_nType);
+    PutInt(L, "pos", i);
+    if (counter.m_aCounterText[0] != '\0') {
+      lua_pushstring(L, counter.m_aCounterText);
+      lua_setfield(L, -2, "text");
+    }
+    lua_rawseti(L, -2, ++count);
+  }
+  lua_setfield(L, -2, "counters");
+  return 1;
+}
+
+// The section is the whole of what is on screen, so the setter clears the
+// timers first: a clock the save does not have is a clock that is not on screen.
+// Every field is optional, and an id of 0 is a slot that holds nothing.
+static int l_game_setonscreentimers(lua_State *L) {
+  if (!lua_istable(L, 1))
+    return 0;
+
+  COnscreenTimer &timer = CUserDisplay::OnscnTimer;
+  timer.Init();
+  timer.m_bDisabled = BoolField(L, 1, "frozen", false);
+
+  lua_getfield(L, 1, "clocks");
+  if (lua_istable(L, -1)) {
+    int list = lua_absindex(L, -1);
+    int count = (int)lua_rawlen(L, list);
+    for (int i = 1; i <= count; i++) {
+      lua_rawgeti(L, list, i);
+      if (lua_istable(L, -1)) {
+        int32 id = IntField(L, -1, "id", 0);
+        if (id != 0) {
+          char text[ARRAY_SIZE(timer.m_sClocks[0].m_aClockText)];
+          TextField(L, -1, "text", text, sizeof(text));
+          timer.AddClock(id, IntField(L, -1, "value", 0),
+                         text[0] != '\0' ? text : nil,
+                         BoolField(L, -1, "goingDown", true));
+        }
+      }
+      lua_pop(L, 1);
+    }
+  }
+  lua_pop(L, 1);
+
+  lua_getfield(L, 1, "counters");
+  if (lua_istable(L, -1)) {
+    int list = lua_absindex(L, -1);
+    int count = (int)lua_rawlen(L, list);
+    for (int i = 1; i <= count; i++) {
+      lua_rawgeti(L, list, i);
+      if (lua_istable(L, -1)) {
+        int32 id = IntField(L, -1, "id", 0);
+        int32 pos = IntField(L, -1, "pos", 0);
+        if (id != 0 && pos >= 0 && pos < (int32)NUMONSCREENCOUNTERS) {
+          char text[ARRAY_SIZE(timer.m_sCounters[0].m_aCounterText)];
+          TextField(L, -1, "text", text, sizeof(text));
+          timer.AddCounter(id, IntField(L, -1, "value", 0),
+                           (uint16)IntField(L, -1, "type",
+                                            COUNTER_DISPLAY_NUMBER),
+                           text[0] != '\0' ? text : nil, (uint16)pos);
+        }
+      }
+      lua_pop(L, 1);
+    }
+  }
+  lua_pop(L, 1);
+  return 0;
+}
+
+// The number one of the timers shows, and the write that puts a new one there.
+// A script's variables are scripts/core/vars.lua, and the timer owns the number
+// a timer shows: these two are the bridge, so a converted script that writes
+// "the variable a counter counts" moves the counter, and one that reads it reads
+// what is on the HUD.
+static int l_game_setonscreentimervalue(lua_State *L) {
+  int32 id = (int32)luaL_checkinteger(L, 1);
+  int32 value = (int32)luaL_checkinteger(L, 2);
+  lua_pushboolean(L, CUserDisplay::OnscnTimer.SetValue(id, value));
+  return 1;
+}
+
+static int l_game_onscreentimervalue(lua_State *L) {
+  int32 id = (int32)luaL_checkinteger(L, 1);
+  int32 value = 0;
+  if (CUserDisplay::OnscnTimer.GetValue(id, &value))
+    lua_pushinteger(L, value);
+  else
+    lua_pushnil(L);
+  return 1;
+}
+
 void OpenEngineStateAPI(lua_State *L) {
   AddCmdExport(L, "world", "garages", l_world_garages);
   AddCmdExport(L, "world", "setGarages", l_world_setgarages);
@@ -1174,4 +1338,8 @@ void OpenEngineStateAPI(lua_State *L) {
   AddCmdExport(L, "script", "setRestartPoints", l_script_setrestartpoints);
   AddCmdExport(L, "audio", "sounds", l_audio_sounds);
   AddCmdExport(L, "audio", "setSounds", l_audio_setsounds);
+  AddCmdExport(L, "game", "onscreenTimers", l_game_onscreentimers);
+  AddCmdExport(L, "game", "setOnscreenTimers", l_game_setonscreentimers);
+  AddCmdExport(L, "game", "setOnscreenTimerValue", l_game_setonscreentimervalue);
+  AddCmdExport(L, "game", "onscreenTimerValue", l_game_onscreentimervalue);
 }

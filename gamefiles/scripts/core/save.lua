@@ -29,12 +29,17 @@
 --
 -- The old format and its files (GTAVCsf*.b) are not read or written at all.
 local serialize = require("core.serialize")
+local timers = require("core.timers")
 
 local save = save
 local rawWrite, rawRead = save.write, save.read
 local rawExists, rawRemove = save.exists, save.remove
+local rawPath = save.path
 
-save.version = 1
+-- The format the file carries. The header in LuaSave.cpp has the same number
+-- and reads exactly it: this one is the payload's own check (the table inside
+-- the file), and a mismatch is refused the same way - one line, an empty slot.
+save.version = 2
 save.format = "revc-save"
 
 ---@type table<string, SaveSection>
@@ -75,14 +80,18 @@ function save.snapshot()
 end
 
 --- Restores every section the save holds. A section the save does not have is
---- left alone, so an older save still loads after a new system is added.
+--- left alone, so what it would have put back keeps what the world's start made
+--- (a save without the timers section loads with no timers on screen).
 ---@param data table
+---@return boolean ok
+---@return string|nil why
 function save.restore(data)
     if type(data) ~= "table" or data.format ~= save.format then
-        return false, "not a save of this game"
+        return false, "it is not a save of this game"
     end
-    if type(data.version) ~= "number" or data.version > save.version then
-        return false, "a newer save than this build"
+    if type(data.version) ~= "number" or data.version ~= save.version then
+        return false, "it is save format " .. tostring(data.version) ..
+                          ", and this build reads " .. save.version
     end
     for _, name in ipairs(order) do
         local section = sections[name]
@@ -95,6 +104,18 @@ function save.restore(data)
         end
     end
     return true
+end
+
+--- A file that is there but cannot be read: one line in the log naming it and
+--- why, and the slot is empty for the rest of the run. Nothing is deleted,
+--- renamed or rewritten - the file is not this build's to load, and the next
+--- build reads it exactly the same way.
+---@param slot integer
+---@param why string
+---@return boolean ok always false
+function save.refuse(slot, why)
+    print("save: " .. rawPath(slot) .. " is not loaded: " .. why)
+    return false
 end
 
 --- Writes the current state to a slot.
@@ -117,18 +138,19 @@ end
 function save.read(slot)
     local bytes = rawRead(slot)
     if bytes == nil then
+        -- no file there, or the engine refused it and said which and why
         return false
     end
     local data, err = serialize.decode(bytes)
     if data == nil then
-        print("save: " .. tostring(err))
-        return false
+        return save.refuse(slot, "it does not parse: " .. tostring(err))
     end
-    local ok = save.restore(data)
-    if ok then
-        game.emit("load")
+    local ok, why = save.restore(data)
+    if not ok then
+        return save.refuse(slot, tostring(why))
     end
-    return ok
+    game.emit("load")
+    return true
 end
 
 ---@param slot integer
@@ -185,6 +207,38 @@ end, function(data)
     if data.hours ~= nil then
         game.setClock(data.hours, data.minutes or 0)
     end
+end)
+
+-- The clock in the corner of the HUD and the counters beside it. The SCM kept
+-- their numbers in its variable space and nothing carried them across a load,
+-- so a mission that was mid-countdown after a load had no timer at all. A timer
+-- owns its number now (src/control/OnscreenTimer.h), so what is written is the
+-- timer and not a variable:
+--
+--   timers = {
+--       frozen = false,
+--       clocks = {
+--           { id = 100, value = 45000, goingDown = true, text = "TIMER" },
+--       },
+--       counters = {
+--           { id = 200, value = 7, type = 0, pos = 0, text = "PKGS" },
+--       },
+--   }
+--
+-- `id` is the slot of the variable the script shows, which is the stable key a
+-- save can name (the byte offset it used to key them by means nothing now);
+-- `value` is what is on screen (milliseconds for a clock, a plain number for a
+-- counter); `goingDown` is which way the clock counts; `type` is a number or a
+-- bar and `pos` the row a counter is drawn in; `text` is the key of the label,
+-- absent when the timer has none. Freezing is the engine's one flag for every
+-- timer, so it is the section's.
+--
+-- A save without the section loads with no timers, which is what the world's
+-- start makes: nothing here runs, and the HUD is as bare as a new game's.
+save.register("timers", function()
+    return timers.snapshot()
+end, function(data)
+    timers.restore(data)
 end)
 
 -- Story progress: ids and flags, never code. core/mission.lua writes the

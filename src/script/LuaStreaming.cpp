@@ -3,9 +3,9 @@
 #include <ctype.h>
 
 #include "AnimManager.h"
+#include "LuaModels.h"
 #include "ModelIndices.h"
 #include "ModelInfo.h"
-#include "Script.h"
 #include "Streaming.h"
 #include "Timer.h"
 
@@ -22,19 +22,15 @@ extern "C" {
 //   Streaming.requestSpecialChar(0, "csplay")   -- slot, model name
 //   if Streaming.hasSpecialCharLoaded(0) then ... end
 //
-// The script ids come from the object table in the script (the negative ones
-// name an entry in UsedObjectArray), which is why Model() resolves them here
-// instead of leaving it to every caller.
-//
-// A special character is a normal ped model whose name is a slot: the two calls
+// The script ids come from the object table in the script; a negative one is a
+// LOAD_SPECIAL_MODEL slot, and LuaScriptModelSlot resolves it the same way the
+// converted scripts' own model arguments are resolved (a name, looked up). A
+// special character is a normal ped model whose name is a slot: the two calls
 // rename the model in that slot to the key and then stream it, which is what
 // the missions' own character loads do.
 
 static int32 Model(lua_State *L, int index) {
-  int32 model = (int32)luaL_checkinteger(L, index);
-  if (model < 0)
-    model = CTheScripts::UsedObjectArray[-model].index;
-  return model;
+  return LuaScriptModelSlot((int32)luaL_checkinteger(L, index));
 }
 
 static int l_streaming_request(lua_State *L) {

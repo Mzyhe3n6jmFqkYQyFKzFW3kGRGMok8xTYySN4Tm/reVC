@@ -5,25 +5,29 @@
 #include "Hud.h"
 #include "OnscreenTimer.h"
 #include "Replay.h"
-#include "Script.h"
 #include "Timer.h"
 
 void COnscreenTimer::Init() {
   m_bDisabled = false;
+  m_bProcessed = false;
   for (uint32 i = 0; i < NUMONSCREENCOUNTERS; i++) {
-    m_sCounters[i].m_nCounterOffset = 0;
+    m_sCounters[i].m_nId = 0;
+    m_sCounters[i].m_nValue = 0;
 
     for (uint32 j = 0; j < ARRAY_SIZE(m_sCounters[0].m_aCounterText); j++)
       m_sCounters[i].m_aCounterText[j] = '\0';
+    m_sCounters[i].m_aCounterBuffer[0] = '\0';
 
     m_sCounters[i].m_nType = COUNTER_DISPLAY_NUMBER;
     m_sCounters[i].m_bCounterProcessed = false;
   }
   for (uint32 i = 0; i < NUMONSCREENCLOCKS; i++) {
-    m_sClocks[i].m_nClockOffset = 0;
+    m_sClocks[i].m_nId = 0;
+    m_sClocks[i].m_nValue = 0;
 
     for (uint32 j = 0; j < ARRAY_SIZE(m_sClocks[0].m_aClockText); j++)
       m_sClocks[i].m_aClockText[j] = '\0';
+    m_sClocks[i].m_aClockBuffer[0] = '\0';
 
     m_sClocks[i].m_bClockProcessed = false;
     m_sClocks[i].m_bClockGoingDown = true;
@@ -41,7 +45,7 @@ void COnscreenTimer::ProcessForDisplay() {
     m_bProcessed = false;
     for (uint32 i = 0; i < NUMONSCREENCLOCKS; i++) {
       m_sClocks[i].m_bClockProcessed = false;
-      if (m_sClocks[i].m_nClockOffset != 0) {
+      if (m_sClocks[i].m_nId != 0) {
         m_sClocks[i].ProcessForDisplayClock();
         m_sClocks[i].m_bClockProcessed = true;
         m_bProcessed = true;
@@ -49,7 +53,7 @@ void COnscreenTimer::ProcessForDisplay() {
     }
     for (uint32 i = 0; i < NUMONSCREENCOUNTERS; i++) {
       m_sCounters[i].m_bCounterProcessed = false;
-      if (m_sCounters[i].m_nCounterOffset != 0) {
+      if (m_sCounters[i].m_nId != 0) {
         m_sCounters[i].ProcessForDisplayCounter();
         m_sCounters[i].m_bCounterProcessed = true;
         m_bProcessed = true;
@@ -58,10 +62,11 @@ void COnscreenTimer::ProcessForDisplay() {
   }
 }
 
-void COnscreenTimer::ClearCounter(uint32 offset) {
+void COnscreenTimer::ClearCounter(int32 id) {
   for (uint32 i = 0; i < NUMONSCREENCOUNTERS; i++) {
-    if (offset == m_sCounters[i].m_nCounterOffset) {
-      m_sCounters[i].m_nCounterOffset = 0;
+    if (id == m_sCounters[i].m_nId) {
+      m_sCounters[i].m_nId = 0;
+      m_sCounters[i].m_nValue = 0;
       m_sCounters[i].m_aCounterText[0] = '\0';
       m_sCounters[i].m_nType = COUNTER_DISPLAY_NUMBER;
       m_sCounters[i].m_bCounterProcessed = false;
@@ -69,39 +74,45 @@ void COnscreenTimer::ClearCounter(uint32 offset) {
   }
 }
 
-void COnscreenTimer::ClearClock(uint32 offset) {
+void COnscreenTimer::ClearClock(int32 id) {
   for (uint32 i = 0; i < NUMONSCREENCLOCKS; i++)
-    if (offset == m_sClocks[i].m_nClockOffset) {
-      m_sClocks[i].m_nClockOffset = 0;
+    if (id == m_sClocks[i].m_nId) {
+      m_sClocks[i].m_nId = 0;
+      m_sClocks[i].m_nValue = 0;
       m_sClocks[i].m_aClockText[0] = '\0';
       m_sClocks[i].m_bClockProcessed = false;
       m_sClocks[i].m_bClockGoingDown = true;
     }
 }
 
-void COnscreenTimer::AddCounter(uint32 offset, uint16 type, const char *text,
-                                uint16 pos) {
-  if (m_sCounters[pos].m_aCounterText[0] != '\0')
+void COnscreenTimer::AddCounter(int32 id, int32 value, uint16 type,
+                                const char *text, uint16 pos) {
+  if (pos >= NUMONSCREENCOUNTERS)
+    return;
+  if (m_sCounters[pos].m_nId != 0)
     return;
 
-  m_sCounters[pos].m_nCounterOffset = offset;
+  m_sCounters[pos].m_nId = id;
+  m_sCounters[pos].m_nValue = value;
   if (text)
-    strncpy(m_sCounters[pos].m_aCounterText, text,
-            ARRAY_SIZE(m_sCounters[0].m_aCounterText));
+    snprintf(m_sCounters[pos].m_aCounterText,
+             ARRAY_SIZE(m_sCounters[0].m_aCounterText), "%s", text);
   else
     m_sCounters[pos].m_aCounterText[0] = '\0';
 
   m_sCounters[pos].m_nType = type;
 }
 
-void COnscreenTimer::AddClock(uint32 offset, const char *text, bool bGoingDown) {
+void COnscreenTimer::AddClock(int32 id, int32 value, const char *text,
+                              bool bGoingDown) {
   for (uint32 i = 0; i < NUMONSCREENCLOCKS; i++) {
-    if (m_sClocks[i].m_nClockOffset == 0) {
-      m_sClocks[i].m_nClockOffset = offset;
+    if (m_sClocks[i].m_nId == 0) {
+      m_sClocks[i].m_nId = id;
+      m_sClocks[i].m_nValue = value;
       m_sClocks[i].m_bClockGoingDown = bGoingDown;
       if (text)
-        strncpy(m_sClocks[i].m_aClockText, text,
-                ARRAY_SIZE(m_sClocks[0].m_aClockText));
+        snprintf(m_sClocks[i].m_aClockText,
+                 ARRAY_SIZE(m_sClocks[0].m_aClockText), "%s", text);
       else
         m_sClocks[i].m_aClockText[0] = '\0';
       break;
@@ -109,21 +120,57 @@ void COnscreenTimer::AddClock(uint32 offset, const char *text, bool bGoingDown) 
   }
 }
 
+bool COnscreenTimer::SetValue(int32 id, int32 value) {
+  if (id == 0)
+    return false;
+  bool found = false;
+  for (uint32 i = 0; i < NUMONSCREENCLOCKS; i++) {
+    if (m_sClocks[i].m_nId == id) {
+      m_sClocks[i].m_nValue = value;
+      found = true;
+    }
+  }
+  for (uint32 i = 0; i < NUMONSCREENCOUNTERS; i++) {
+    if (m_sCounters[i].m_nId == id) {
+      m_sCounters[i].m_nValue = value;
+      found = true;
+    }
+  }
+  return found;
+}
+
+bool COnscreenTimer::GetValue(int32 id, int32 *value) {
+  if (id == 0)
+    return false;
+  for (uint32 i = 0; i < NUMONSCREENCLOCKS; i++) {
+    if (m_sClocks[i].m_nId == id) {
+      *value = m_sClocks[i].m_nValue;
+      return true;
+    }
+  }
+  for (uint32 i = 0; i < NUMONSCREENCOUNTERS; i++) {
+    if (m_sCounters[i].m_nId == id) {
+      *value = m_sCounters[i].m_nValue;
+      return true;
+    }
+  }
+  return false;
+}
+
 void COnscreenTimerEntry::Process() {
-  if (m_nClockOffset == 0)
+  if (m_nId == 0)
     return;
 
   // One tick's worth of time: this runs from CGame::Process, once per logic
   // tick. The frame delta belongs to the code that draws it, not to the clock.
-  int32 *timerPtr = CTheScripts::VariableSlot(m_nClockOffset);
-  int32 oldTime = *timerPtr;
+  int32 oldTime = m_nValue;
   if (m_bClockGoingDown) {
     int32 newTime = oldTime - int32(CTimer::GetTimeStepInMilliseconds());
-    *timerPtr = newTime;
+    m_nValue = newTime;
     if (newTime < 0) {
-      *timerPtr = 0;
+      m_nValue = 0;
       m_bClockProcessed = 0;
-      m_nClockOffset = 0;
+      m_nId = 0;
       m_aClockText[0] = 0;
     } else {
       int32 oldTimeSeconds = oldTime / 1000;
@@ -133,16 +180,15 @@ void COnscreenTimerEntry::Process() {
       }
     }
   } else
-    *timerPtr = oldTime + int32(CTimer::GetTimeStepInMilliseconds());
+    m_nValue = oldTime + int32(CTimer::GetTimeStepInMilliseconds());
 }
 
 void COnscreenTimerEntry::ProcessForDisplayClock() {
-  uint32 time = *CTheScripts::VariableSlot(m_nClockOffset);
+  uint32 time = (uint32)m_nValue;
   sprintf(m_aClockBuffer, "%02d:%02d", time / 1000 / 60 % 100,
           time / 1000 % 60);
 }
 
 void COnscreenCounterEntry::ProcessForDisplayCounter() {
-  uint32 counter = *CTheScripts::VariableSlot(m_nCounterOffset);
-  sprintf(m_aCounterBuffer, "%d", counter);
+  sprintf(m_aCounterBuffer, "%d", m_nValue);
 }

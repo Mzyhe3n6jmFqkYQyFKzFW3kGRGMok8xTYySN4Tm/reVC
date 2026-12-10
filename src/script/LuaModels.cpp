@@ -69,6 +69,27 @@ int32 LuaModelSlot(lua_State *L, int index, const char *where) {
   return slot;
 }
 
+int32 LuaScriptModelSlot(int32 id) {
+  int32 slot = id;
+  const char *name = nil;
+  if (id < 0) {
+    // every negative id is within the model table, and a wild one is not a
+    // model slot at all rather than a number to negate into one
+    if (id <= -MODELINFOSIZE)
+      return id;
+    slot = -id;
+    CBaseModelInfo *info = CModelInfo::GetModelInfo(slot);
+    name = info != nil ? info->GetModelName() : nil;
+  } else {
+    name = CModelRegistry::BaseName(slot);
+  }
+  // The name resolves the model the script meant; the slot itself is what a
+  // LOAD_SPECIAL_MODEL rename leaves, because the rename does not reach the
+  // registry (the model is still in the slot it was streamed into).
+  int32 found = name != nil ? CModelRegistry::Find(name) : -1;
+  return found >= 0 ? found : slot;
+}
+
 // models.baseName(id): the name the base game's data gives the model with that
 // number. nil when the number is not a base model's, which is what a script
 // that made up an id gets.
@@ -89,9 +110,15 @@ static int l_models_basename(lua_State *L) {
 // opcode that fills the slot (LOAD_SPECIAL_MODEL) renames the model in it
 // (CStreaming::RequestSpecialModel), so the slot's own name is the answer, and
 // that is what the converted script's "-index" model id means.
+//
+// The slot is a model slot, not a byte offset into anything, so the only bound
+// is the model table's. An id the byte code's used-object table named without a
+// LOAD_SPECIAL_MODEL in front of it (the yacht's -8, the office's -89) has no
+// name left: that table was main.scm's, and each slot then answers with the
+// model that lives in it.
 static int l_models_usedname(lua_State *L) {
   int32 index = (int32)luaL_optinteger(L, 1, 0);
-  if (index <= 0 || index >= MAX_NUM_USED_OBJECTS) {
+  if (index <= 0) {
     lua_pushnil(L);
     return 1;
   }

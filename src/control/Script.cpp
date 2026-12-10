@@ -54,9 +54,7 @@
 #include "TxdStore.h"
 #include "Bike.h"
 
-uint8 CTheScripts::ScriptSpace[SIZE_SCRIPT_SPACE];
 CSprite2d CTheScripts::ScriptSprites[MAX_NUM_SCRIPT_SRPITES];
-tUsedObject CTheScripts::UsedObjectArray[MAX_NUM_USED_OBJECTS];
 tBuildingSwap CTheScripts::BuildingSwapArray[MAX_NUM_BUILDING_SWAPS];
 CEntity* CTheScripts::InvisibilitySettingArray[MAX_NUM_INVISIBILITY_SETTINGS];
 CStoredLine CTheScripts::aStoredLines[MAX_NUM_STORED_LINES];
@@ -461,21 +459,14 @@ const char *CTheScripts::s_textKey;
 
 void CTheScripts::Init()
 {
-	// no byte code image is read into the script space any more: the commands
-	// are methods on Lua modules (src/script/LuaCmdExports*.cpp). The buffer
-	// is only what an onscreen timer counts in (VariableSlot), so it starts
-	// empty.
-	for (int i = 0; i < SIZE_SCRIPT_SPACE; i++)
-		ScriptSpace[i] = 0;
+	// no byte code image is read into a script space any more: the commands
+	// are methods on Lua modules (src/script/LuaCmdExports*.cpp), and the
+	// variables the scripts share are scripts/core/vars.lua
 	MissionCleanUp.Init();
 	StoreVehicleIndex = -1;
 	StoreVehicleWasRandom = true;
 	LastMissionPassedTime = (uint32)-1;
 	LastRandomPedId = -1;
-	for (int i = 0; i < MAX_NUM_USED_OBJECTS; i++){
-		memset(&UsedObjectArray[i].name, 0, sizeof(UsedObjectArray[i].name));
-		UsedObjectArray[i].index = 0;
-	}
 	FailCurrentMission = 0;
 	DbgFlag = false;
 	NumScriptDebugLines = 0;
