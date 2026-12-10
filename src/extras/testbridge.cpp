@@ -2317,6 +2317,12 @@ RunCommand(char *line)
 				TeleportAndForgetInterp(ped, CVector(x, y, z));
 				if(n == 4)
 					ped->SetHeading(h);
+				// The hover holds a height, and the height it holds has to be the
+				// new one: a hover that pins the ground height the player was
+				// standing at before the teleport drops him the moment the frame
+				// after it runs.
+				if(s_hoverOn)
+					s_hoverZ = z;
 				CVector at = ped->GetPosition();
 				LOGD(LOGCAT_TESTBRIDGE, "testbridge: tp state %d attached %d inVehicle %d -> %.1f %.1f %.1f\n",
 				      (int)ped->GetPedState(), ped->m_attachedTo != nil ? 1 : 0,
@@ -2499,7 +2505,14 @@ RunCommand(char *line)
 		LodGen::SwitchMode(strcmp(line + 9, "original") == 0 ? LOD_MODE_ORIGINAL
 		                                                    : LOD_MODE_GENERATED);
 		LOGD(LOGCAT_TESTBRIDGE, "testbridge: lod mode %s\n",
-		      LodGen::Generated() ? "generated" : "original");	}else if(strcmp(line, "lod") == 0 || strcmp(line, "lod reset") == 0){
+		      LodGen::Generated() ? "generated" : "original");	}else if(strncmp(line, "lod tiles", 9) == 0){
+		LodGen::DumpTiles(32);
+	}else if(strncmp(line, "lod levels", 10) == 0){
+		LodGen::RefreshCounts();
+		LodGen::DumpLevels();
+	}else if(strncmp(line, "lod inset ", 10) == 0){
+		LodGen::SetInset((float)atof(line + 10));
+	}else if(strcmp(line, "lod") == 0 || strcmp(line, "lod reset") == 0){
 		if(strcmp(line, "lod reset") == 0){
 			LodGen::ResetStats();
 			LOGD(LOGCAT_TESTBRIDGE, "testbridge: lod stats reset\n");

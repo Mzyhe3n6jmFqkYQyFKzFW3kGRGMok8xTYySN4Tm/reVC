@@ -740,6 +740,7 @@ bool LoadINISettings() {
   ReadIniIfExists("Lod", "Detail3", &LodGen::Detail[LodGen::LEVEL_L3]);
   ReadIniIfExists("Lod", "Detail4", &LodGen::Detail[LodGen::LEVEL_L4]);
   ReadIniIfExists("Lod", "Fade", &LodGen::Fade);
+  ReadIniIfExists("Lod", "Inset", &LodGen::Inset);
   ReadIniIfExists("Lod", "TextureLevels", &LodGen::TextureLevels);
   ReadIniIfExists("Lod", "AtlasSize", &LodGen::AtlasSize);
   ReadIniIfExists("Lod", "AtlasMB", &LodGen::AtlasMB);

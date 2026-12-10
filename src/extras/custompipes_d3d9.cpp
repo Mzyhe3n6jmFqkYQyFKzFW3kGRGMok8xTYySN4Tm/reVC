@@ -691,11 +691,13 @@ void RenderBlendPass(int pass) {
 // reliable: at 500 m and beyond the 24-bit depth buffer's resolution is coarser
 // than the fraction of NDC it produced.
 //
-//   the clustered tiles: a coarse surface is never more than a cell away from
-//   the real one, so a few depth units is already a metre at the band's start.
-//   the stage-0 boxes: an axis-aligned slab around a bounding box cuts through
-//   roofs and roads by construction, so it is pushed much further and shrunk.
-//   the blended and additive batches do not write depth at all.
+// The ordinary tile gets none: it is built a little smaller than the model it
+// stands for ([Lod] Inset), so it is already behind the real surface and the
+// bias is only a second, invisible nudge on top of it. What still needs one is
+// a surface that is coplanar with something real whatever the shrink - a road
+// or a ground plane inside a flat tile - and the stage-0 box, which is an
+// axis-aligned slab around a building and cuts through roofs by construction.
+// The blended and additive batches do not write depth at all.
 #define TILE_BIAS_UNITS 24.0f
 #define TILE_BIAS_UNITS_COVER 160.0f
 
@@ -751,7 +753,8 @@ void DrawTileAtomic(RpAtomic *atomic, int mode) {
 
   bool cutout = mode == WORLD_TILE_CUTOUT;
   bool cover = mode == WORLD_TILE_COVER;
-  float units = cover ? TILE_BIAS_UNITS_COVER : TILE_BIAS_UNITS;
+  bool flat = mode == WORLD_TILE_FLAT;
+  float units = cover ? TILE_BIAS_UNITS_COVER : (flat ? TILE_BIAS_UNITS : 0.0f);
   if (mode == WORLD_TILE_BLEND || mode == WORLD_TILE_ADD)
     units = 0.0f; // they do not write depth
   SetTileDepthBias(units, units * 0.5f);

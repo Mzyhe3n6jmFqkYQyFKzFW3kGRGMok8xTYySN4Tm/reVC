@@ -133,14 +133,21 @@ void RenderBlendPass(int pass);
 // the geometry has Geometry::LIGHT, black otherwise, no directional light, and
 // the prelit vertex colour - the same maths AtomicFirstPass uses, which is why
 // a generated tile and the building it stands for shade alike at noon and at
-// midnight. The depth is pushed a hair away from the camera so a real surface
-// wins a tie against the stand-in that covers it.
+// midnight.
+//
+// Depth: a stand-in is built a little smaller than the model it stands for (see
+// [Lod] Inset), which is what keeps it behind the real surface, so the ordinary
+// tile is drawn with no depth push at all. The two that still get one are the
+// surfaces that are coplanar with something real whatever the shrink - a road
+// or a ground plane - and the crude stage-0 box, which is an axis-aligned slab
+// around a building and cuts through its roof by construction.
 enum {
   WORLD_TILE_SOLID = 0, // depth write, alpha test off
   WORLD_TILE_CUTOUT,    // depth write, alpha tested
   WORLD_TILE_BLEND,     // no depth write, src alpha / inv src alpha
   WORLD_TILE_ADD,       // no depth write, additive
   WORLD_TILE_COVER,     // solid, and pushed much further: a stage-0 box slab
+  WORLD_TILE_FLAT,      // solid, pushed: a stand-in coplanar with the ground
 };
 void DrawTileAtomic(RpAtomic *atomic, int mode);
 } // namespace WorldRender

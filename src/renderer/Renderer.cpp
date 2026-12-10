@@ -915,8 +915,9 @@ int32 CRenderer::SetupEntityVisibility(CEntity *ent) {
                  : VIS_INVISIBLE;
   }
 
-  // Original mode: an authored stand-in is the far scenery and is drawn
-  // wherever it is, at any distance; everything else is drawn as authored.
+  // Generated mode: the stand-in is not drawn at all, because the chain covers
+  // the far map for it. This is the mode test and not Wanted(), so a disabled
+  // chain does not leave a hole where the authored far scenery used to be.
   if (LodGen::Generated() && mi->m_isLodModel)
     return VIS_INVISIBLE;
 
@@ -1040,32 +1041,12 @@ int32 CRenderer::SetupBigBuildingVisibility(CEntity *ent) {
   if (LodGen::Wanted() && LodGen::Eligible(mi) && dist >= LOD_DISTANCE)
     return VIS_INVISIBLE;
 
-  // Original mode: an authored stand-in is drawn wherever it is, without the
-  // distance test its IDE entry was authored with. That is how the game's own
-  // far scenery covers the map.
-  if (mi->m_isLodModel) {
-    RpAtomic *lod = mi->m_atomics[0];
-    if (lod == nil) {
-      if (request)
-        return VIS_STREAMME;
-      return VIS_INVISIBLE;
-    }
-    if (ent->m_rwObject == nil)
-      ent->CreateRwObject();
-    if (ent->m_rwObject == nil)
-      return VIS_INVISIBLE;
-    RpAtomic *rwobj = (RpAtomic *)ent->m_rwObject;
-    if (RpAtomicGetGeometry(lod) != RpAtomicGetGeometry(rwobj))
-      RpAtomicSetGeometry(rwobj, RpAtomicGetGeometry(lod),
-                          rpATOMICSAMEBOUNDINGSPHERE);
-    mi->m_alpha = 255;
-    if (!ent->IsVisible() || !ent->GetIsOnScreenComplex() ||
-        ent->IsEntityOccluded()) {
-      mi->m_alpha = 255;
-      return VIS_INVISIBLE;
-    }
-    return VIS_VISIBLE;
-  }
+  // An authored stand-in takes the ordinary path below, exactly as in the retail
+  // engine: its near distance is the draw distance of the model it stands in for
+  // (see CSimpleModelInfo::SetAuthoredStandIn), so the test right below keeps it
+  // off screen while the real model is drawn, and its own IDE draw distance is
+  // what lets it cover the far map once that model stops. There is no rule of
+  // its own that would let it appear at any distance.
 
   // Find out whether to draw below near distance.
   // This is only the case if there is a non-LOD which is either not

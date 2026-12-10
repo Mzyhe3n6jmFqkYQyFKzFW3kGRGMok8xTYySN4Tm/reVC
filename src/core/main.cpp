@@ -18,6 +18,7 @@
 #include "Draw.h"
 #include "Sprite2d.h"
 #include "Renderer.h"
+#include "LodGen.h"
 #include "Coronas.h"
 #include "WaterLevel.h"
 #include "Weather.h"
@@ -350,6 +351,10 @@ void
 DoRWStuffEndOfFrame(void)
 {
 	RwCameraEndUpdate(Scene.camera);
+	// The harness reads the camera's raster, which is the buffer that has just
+	// been drawn into. Read after the flip and it is the other, empty one, which
+	// is a black screenshot; this runs before RsCameraShowRaster for that reason.
+	TestBridgeEndOfFrame();
 	RsCameraShowRaster(Scene.camera);
 #ifndef MASTER
 	char s[48];
@@ -363,7 +368,6 @@ DoRWStuffEndOfFrame(void)
 		RwGrabScreen(Scene.camera, s);
 	}
 #endif // !MASTER
-	TestBridgeEndOfFrame();
 }
 
 static RwBool 
@@ -968,6 +972,12 @@ RenderScene_new(void)
 	PUSH_RENDERGROUP("RenderScene_new");
 	CClouds::Render();
 	DoRWRenderHorizon();
+
+	// The generated far scenery goes first, for the same reason it does in the
+	// classic path: it is opaque, it is farther away than everything else, and a
+	// real building then always wins the depth test over the coarser stand-in
+	// that covers the same place.
+	LodGen::Render();
 
 	MattRenderScene();
 	DefinedState();

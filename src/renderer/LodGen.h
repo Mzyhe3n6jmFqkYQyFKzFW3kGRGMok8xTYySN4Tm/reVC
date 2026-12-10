@@ -43,6 +43,12 @@ extern float FarDistance;
 extern float CoarseDistance;
 // Metres of fade band at the L0/L1 switch.
 extern float Fade;
+// How much smaller than the model it stands for a generated stand-in is drawn,
+// about the object's own centre, so its surfaces sit inside the real volume and
+// a real wall wins the depth test instead of flickering against the stand-in.
+// 1.0 is off; at 0.99 a ten-metre object is pulled in five centimetres on each
+// side, which is a couple of depth units at the switch distance.
+extern float Inset;
 
 // How many levels of the chain carry a baked texture. Each textured tile is one
 // extra texture (512x512 for L1 by default, half that for every level after),
@@ -111,6 +117,17 @@ void Update(void);
 // Draws the stand-ins of the levels that are visible right now. Called from the
 // scene render, after the horizon and before the world bodies.
 void Render(void);
+// Logs one line per tile near the camera: what level it wants, what each level
+// has built, whether its sphere passes the frustum test, and what the cover
+// says. This is the diagnostic that separates "never built" from "built but not
+// drawn" from "built and drawn but empty", which are three different bugs.
+void DumpTiles(int maxTiles);
+// One line per level: the merge cell, the atlas edge, tiles, draws, triangles
+// and the atlas memory, for the report and for `lod levels`.
+void DumpLevels(void);
+// Changes the shrink factor and rebuilds the chain from it, so the parameter can
+// be judged live instead of at the next start.
+void SetInset(float inset);
 // What the last drawn frame cost: batches drawn, tiles skipped as hidden, and
 // milliseconds spent submitting them, for the renderer's frame profile.
 extern float LastFrameMs;
