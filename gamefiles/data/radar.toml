@@ -1,0 +1,57 @@
+# The radar's map: the grid the minimap and the pause menu map are drawn from.
+#
+# A region is a rectangle of the world cut into tiles, each tile one picture.
+# The minimap streams the tiles around the player and drops the rest; the pause
+# menu map draws every tile of the region the view is over. [sea] is what shows
+# wherever no region has land, including the edge of the radar disc.
+#
+#   [sea]
+#   colour = [r, g, b]         0..255
+#   # texture = "radar/sea.png"  optional, tiled in world space
+#   # scale = 500.0             world units per repeat of that picture
+#
+#   [[region]]
+#   name = "vice"              regions are matched by name across files
+#   min_x = -2000.0            world x of the west edge
+#   min_y = -2000.0            world y of the south edge
+#   tile_size = 500.0          one square tile, world units
+#   tiles_x = 8
+#   tiles_y = 8
+#   priority = 0               higher wins where two regions overlap
+#   txd = "radar%02d"          the TXD of each tile; a name without a % is one
+#                              dictionary shared by all of them
+#   texture = "radar%02d"      the texture inside it, default the first one
+#   # sea = [r, g, b]          optional, this region's own sea
+#
+# A tile can name its own picture instead of the region's TXD: a .png is read
+# from data/ (a mod's copy resolves to the mod's file), and a missing one is a
+# hole in the map, not a crash.
+#
+#   [[tile]]
+#   region = "vice"
+#   x = 3
+#   y = 4
+#   png = "radar/beach.png"
+#
+# [[region.tile]] inside a region is the same, for that region. Tile (0, 0) is
+# the north-west corner, x grows east and y grows south.
+#
+# This is the Vice City grid the game has always had: 8x8 tiles of 500 units
+# over the 4000 unit map, one TXD per tile, named radar00 .. radar63. It is also
+# what the engine falls back to when the file is missing, so removing it changes
+# nothing.
+
+[sea]
+colour = [147, 202, 255]
+scale = 500.0
+
+[[region]]
+name = "vice"
+min_x = -2000.0
+min_y = -2000.0
+tile_size = 500.0
+tiles_x = 8
+tiles_y = 8
+priority = 0
+txd = "radar%02d"
+texture = "radar%02d"

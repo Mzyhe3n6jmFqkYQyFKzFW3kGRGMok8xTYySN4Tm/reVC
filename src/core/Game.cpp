@@ -113,7 +113,7 @@ static std::chrono::steady_clock::time_point s_loadMark;
 static void LoadPhase(const char *name) {
   auto now = std::chrono::steady_clock::now();
   if (s_loadMark.time_since_epoch().count() != 0)
-    debug("load: %-22s %5lld ms\n", name,
+    LOGI(LOGCAT_DEFAULT, "load: %-22s %5lld ms\n", name,
           (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
               now - s_loadMark)
               .count());
@@ -804,6 +804,8 @@ void CGame::Process(void) {
 
   CModLoader::PollReload();
   CModLoader::ProcessMapReload();
+  // the pause menu map's tiles cannot stream while the game is paused
+  CRadar::MenuMapServiceLoading();
 
   CPad::UpdatePads();
 #ifdef USE_CUSTOM_ALLOCATOR

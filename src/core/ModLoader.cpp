@@ -22,6 +22,7 @@
 #include "Population.h"
 #include "CarCtrl.h"
 #include "ModelInfo.h"
+#include "Radar.h"
 #include "toml.hpp"
 
 #include <fstream>
@@ -892,7 +893,7 @@ static void ApplyProfile(toml::table &config) {
   s_exclusiveActive.clear();
   ApplyProfileTable(config, s_profile, 0);
   ApplyExclusive(config);
-  LOGD(LOGCAT_MODS, "mods: profile %s applied\n", s_profile.c_str());
+  LOGI(LOGCAT_MODS, "mods: profile %s applied\n", s_profile.c_str());
 }
 
 // The table under this key, created when it is missing or not a table.
@@ -1060,7 +1061,7 @@ void CModLoader::Initialise(void) {
   if (s_watchEnabled)
     ModWatchStart(Rooted(MODS_DIR).c_str());
 
-  LOGD(LOGCAT_MODS, "mods: %d mods, %d files, %d level files, %d images, %d songs\n",
+  LOGI(LOGCAT_MODS, "mods: %d mods, %d files, %d level files, %d images, %d songs\n",
         s_numMods, (int)s_files.size(), (int)s_levelFiles.size(),
         (int)GetImageCount(), (int)s_musicFiles.size());
 
@@ -1103,7 +1104,7 @@ void CModLoader::Reload(void) {
   // alone by RegisterLooseFile
   RegisterLooseFiles();
 
-  LOGD(LOGCAT_MODS, "mods: reloaded, %d mods, %d files, %d level files\n", s_numMods,
+  LOGI(LOGCAT_MODS, "mods: reloaded, %d mods, %d files, %d level files\n", s_numMods,
         (int)s_files.size(), (int)s_levelFiles.size());
 
   // With no level loaded there is nothing to rebuild: the level load that
@@ -1149,6 +1150,10 @@ static void ReloadModData(void) {
   CPed::LoadFightData();
   CSurfaceTable::Initialise("DATA\\SURFACE.DAT");
   mod_ParticleSystemManager.LoadParticleData();
+
+  // the radar grid and its pictures: a mod's data/radar.toml comes and goes
+  // with the mod, and the map it came with has to come back with it
+  CRadar::ReloadRegions();
 
   // the GXT a mod replaced, and every .fxt/.json on top of it. Load unloads
   // the table itself, and that includes the mission table a running mission

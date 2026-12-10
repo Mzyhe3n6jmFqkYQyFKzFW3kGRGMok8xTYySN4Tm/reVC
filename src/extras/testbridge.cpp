@@ -40,6 +40,7 @@
 #include "crossplatform.h"
 #include "Camera.h"
 #include "Draw.h"
+#include "Radar.h"
 #include "AnimBlendAssociation.h"
 #include "interp.h"
 #include "LodGen.h"
@@ -246,11 +247,14 @@ WriteState(void)
 	        CPools::GetPtrNodePool() ? CPools::GetObjectPool()->GetNoOfUsedSpaces() : 0,
 	        CPools::GetPtrNodePool() ? CPools::GetPedPool()->GetNoOfUsedSpaces() : 0,
 	        CPools::GetPtrNodePool() ? CPools::GetVehiclePool()->GetNoOfUsedSpaces() : 0);
-	fprintf(f, "  \"memory\": {\"budgetMB\": %u, \"totalMB\": %u, \"poolsMB\": %u, \"heapMB\": %u, \"videoMB\": %u, \"audioMB\": %u, \"streamMB\": %u},\n",
+	fprintf(f, "  \"memory\": {\"budgetMB\": %u, \"totalMB\": %u, \"poolsMB\": %u, \"heapMB\": %u, \"videoMB\": %u, \"audioMB\": %u, \"streamMB\": %u, \"radarMB\": %.1f, \"radarTiles\": %d, \"radarTotalTiles\": %d, \"radarPng\": %d, \"radarRegions\": %d},\n",
 	        (uint32)(PoolBudgetUsed() / MB), (uint32)(PoolBudgetTotal() / MB),
 	        (uint32)((PoolBudgetUsed() - PoolBudgetRwUsed() - PoolBudgetVideoUsed() - PoolBudgetAudioUsed()) / MB),
 	        (uint32)(PoolBudgetRwUsed() / MB), (uint32)(PoolBudgetVideoUsed() / MB),
-	        (uint32)(PoolBudgetAudioUsed() / MB), (uint32)(CStreaming::ms_memoryUsed / MB));
+	        (uint32)(PoolBudgetAudioUsed() / MB), (uint32)(CStreaming::ms_memoryUsed / MB),
+	        CRadar::GetTextureMemory() / (double)MB, CRadar::GetLoadedTileCount(),
+	        CRadar::GetLoadedTileTotal(), CRadar::GetLoadedPngCount(),
+	        CRadar::GetRegionCount());
 	// The population, because "no pedestrians anywhere" is either the density a
 	// script set or the population deciding not to create any. Before a level is
 	// loaded the zone table is not there, so only report the multipliers.
@@ -1420,6 +1424,31 @@ MenuDump(void)
 #endif
 }
 
+// The pause menu map's own view, written directly: the wheel that normally
+// zooms it belongs to the radio first, so a test that wants an exact zoom
+// level asks for it here instead of counting notches.
+static void
+MapCommand(const char *arg)
+{
+	if(strncmp(arg, "zoom ", 5) == 0){
+		float size = (float)atof(arg + 5);
+		if(size > 0.0f)
+			FrontEndMenuManager.m_fMapSize = size;
+	}else if(strncmp(arg, "centre ", 7) == 0 || strncmp(arg, "center ", 7) == 0){
+		float x, y;
+		if(sscanf(arg + 7, "%f %f", &x, &y) == 2){
+			FrontEndMenuManager.m_fMapWorldX = x;
+			FrontEndMenuManager.m_fMapWorldY = y;
+		}
+	}
+
+	float pixelsPerUnit = 2.0f * FrontEndMenuManager.m_fMapSize / 4000.0f;
+	LOGD(LOGCAT_TESTBRIDGE, "testbridge: map screen=%d centre=%.1f %.1f size=%.1f ppu=%.4f\n",
+	      FrontEndMenuManager.m_nCurrScreen, FrontEndMenuManager.m_fMapWorldX,
+	      FrontEndMenuManager.m_fMapWorldY, FrontEndMenuManager.m_fMapSize,
+	      pixelsPerUnit);
+}
+
 // Held buttons: a command sets one of these, and every frame it is written to
 // PCTempKeyState again. That is how the game is driven somewhere without a
 // keyboard on the other end - PCTempKeyState is cleared by every UpdatePads, so
@@ -1994,6 +2023,8 @@ RunCommand(char *line)
 				      ped->bInVehicle ? 1 : 0, at.x, at.y, at.z);
 			}
 		}
+	}else if(strncmp(line, "map", 3) == 0){
+		MapCommand(line[3] == '\0' ? "" : line + 4);
 	}else if(strncmp(line, "menu", 4) == 0){
 		if(line[4] == '\0'){
 			MenuDump();
@@ -2211,7 +2242,7 @@ RunCommand(char *line)
 		s_vehicleTrace = strcmp(line + 9, "on") == 0;
 		LOGD(LOGCAT_TESTBRIDGE, "testbridge: vehicle trace %s\n", s_vehicleTrace ? "on" : "off");
 	}else if(strcmp(line, "help") == 0){
-		LOGD(LOGCAT_TESTBRIDGE, "testbridge: state | shot | start | freemode | campaign | story <name> | save <slot> | load [story] <slot> | saves | give <weapon> [ammo] | health <n> | armour <n> | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | veh spawn <model> [x y z heading] | veh enter|exit|delete | veh autopilot x y [speed]|off | veh repair|stop|info | veh speed <m/s> | veh drive <throttle> <steer> [brake] | veh handbrake|invuln on|off | cam pos x y z | cam look x y z | cam angle yaw [pitch] | cam rotate dyaw [dpitch] | cam orbit yaw pitch [dist] | cam freecam on|off | cam fov <deg> | cam off | player invuln on|off | ped walk <heading> | ped stop | time <h> <m> | weather <n> | wanted <n> | hold forward|left|right on|off | wheel up|down [n] | pools | interp [cull m] [bones on|off] [steps [n]] | interp cam steps [n] | lod [reset] / lod mode generated or original | models | lua <file> | lua run <chunk> | scripts | scripts reload | opcodes | threads | console | console run <line> | report | menu [open|close|select n|page n|key k] | vehtrace on|off | quit\n");
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: state | shot | start | freemode | campaign | story <name> | save <slot> | load [story] <slot> | saves | give <weapon> [ammo] | health <n> | armour <n> | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | veh spawn <model> [x y z heading] | veh enter|exit|delete | veh autopilot x y [speed]|off | veh repair|stop|info | veh speed <m/s> | veh drive <throttle> <steer> [brake] | veh handbrake|invuln on|off | cam pos x y z | cam look x y z | cam angle yaw [pitch] | cam rotate dyaw [dpitch] | cam orbit yaw pitch [dist] | cam freecam on|off | cam fov <deg> | cam off | player invuln on|off | ped walk <heading> | ped stop | time <h> <m> | weather <n> | wanted <n> | hold forward|left|right on|off | wheel up|down [n] | pools | interp [cull m] [bones on|off] [steps [n]] | interp cam steps [n] | lod [reset] / lod mode generated or original | models | lua <file> | lua run <chunk> | scripts | scripts reload | opcodes | threads | console | console run <line> | report | map [zoom <size>|centre <x> <y>] | menu [open|close|select n|page n|key k] | vehtrace on|off | quit\n");
 	}else{
 		LOGD(LOGCAT_TESTBRIDGE, "testbridge: unknown command\n");
 	}

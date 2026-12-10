@@ -251,7 +251,7 @@ static bool ReadSettings(void) {
     cfg = toml::parse_file(SettingsFile());
     return true;
   } catch (const toml::parse_error &error) {
-    debug("settings: %s: %s\n", SettingsFile(), error.description().data());
+    LOGW(LOGCAT_DEFAULT, "settings: %s: %s\n", SettingsFile(), error.description().data());
   }
   return false;
 }
@@ -1599,7 +1599,7 @@ void DebugMenuPopulate(void) {
 #ifdef USE_CUSTOM_ALLOCATOR
     DebugMenuAddCmd("Debug", "Parse Heap", ParseHeap);
     DebugMenuAddCmd("Debug", "Log memory budget", [] {
-      debug("memory: %u of %u MB committed\n",
+      LOGI(LOGCAT_DEFAULT, "memory: %u of %u MB committed\n",
             (uint32)(PoolBudgetUsed() / (1024 * 1024)),
             (uint32)(PoolBudgetTotal() / (1024 * 1024)));
     });

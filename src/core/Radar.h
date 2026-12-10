@@ -219,9 +219,14 @@ public:
 #endif
 
   static void InitFrontEndMap();
-  // Defines the world rectangle the radar map covers. Defaults to the Vice
-  // City extents; call this before the radar is used to describe a bigger map.
+  // Defines the world rectangle the radar map covers. This only affects the
+  // built-in region; data/radar.toml, when it is there, describes the grid and
+  // wins.
   static void SetMapRect(float minX, float minY, float maxX, float maxY);
+  // Reads data/radar.toml (the game's, then every mod's) again and drops what
+  // the old one held: the mod reload calls this, so switching a mod off puts
+  // the original grid back.
+  static void ReloadRegions(void);
   // The pause menu map is a window on the world, not a picture of Vice City:
   // center is the world position in the middle of the screen and the scale is
   // screen pixels per world unit. Everything that draws through the radar
@@ -229,9 +234,17 @@ public:
   static void SetMenuMapView(CVector2D center, float pixelsPerUnit);
   static void MenuMapWorldToScreen(CVector2D &out, const CVector2D &in);
   static void MenuMapScreenToWorld(CVector2D &out, const CVector2D &in);
-  // Draws one copy of the radar picture, placed at a world offset, into the
-  // menu map view. The tiles are the same 8x8 grid the radar uses, so the
-  // picture and the blips cannot drift apart.
+  // What shows where no region has land: the configured colour, or its picture
+  // tiled over the world.
+  static void MenuMapDrawSea(uint8 alpha);
+  // Draws the tiles of every region the view is over, at a picture offset, into
+  // the menu map view. Begin/End wrap all the pictures of one frame so the
+  // tiles of one offset are not dropped by the next.
+  static void MenuMapStreamBegin(void);
+  static void MenuMapStreamEnd(void);
+  // Loads the tiles the menu map asked for. Called from the logic tick, because
+  // the streamer does nothing while the game is paused.
+  static void MenuMapServiceLoading(void);
   static void MenuMapDrawTiles(float offsetX, float offsetY, uint8 alpha);
   static void DrawYouAreHereSprite(float, float);
 #ifdef MAP_ENHANCEMENTS
@@ -251,7 +264,8 @@ public:
   static void DrawMap();
   static void DrawRadarMap();
   static void DrawRadarMask();
-  static void DrawRadarSection(int32 x, int32 y);
+  static void DrawRadarSea(uint8 alpha);
+  static void DrawRadarSection(int32 regionIndex, int32 x, int32 y);
   static void DrawRadarSprite(uint16 sprite, float x, float y, uint8 alpha);
   static void DrawRotatingRadarSprite(CSprite2d *sprite, float x, float y,
                                       float angle, int32 alpha);
@@ -276,10 +290,13 @@ public:
                                        uint8 mode);
   static void Shutdown();
   static void StreamRadarSections(const CVector &posn);
-  static void StreamRadarSections(int32 x, int32 y);
-  static void TransformRealWorldToTexCoordSpace(CVector2D &out,
-                                                const CVector2D &in, int32 x,
-                                                int32 y);
+  // What the radar holds right now: tiles with a picture, pictures it read
+  // itself, and the bytes those pictures and the streamed TXDs take.
+  static int32 GetLoadedTileCount(void);
+  static int32 GetLoadedTileTotal(void);
+  static int32 GetLoadedPngCount(void);
+  static size_t GetTextureMemory(void);
+  static int32 GetRegionCount(void);
   static void TransformRadarPointToRealWorldSpace(CVector2D &out,
                                                   const CVector2D &in);
   static void TransformRadarPointToScreenSpace(CVector2D &out,

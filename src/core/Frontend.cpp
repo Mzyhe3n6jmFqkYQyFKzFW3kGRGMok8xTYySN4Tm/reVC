@@ -6450,16 +6450,17 @@ void CMenuManager::PrintMap(void) {
 
   RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void *)rwFILTERLINEAR);
 
-  // Anything no picture covers is sea.
-  CSprite2d::DrawRect(CRect(0.0f, 0.0f, SCREEN_WIDTH, SCREEN_HEIGHT),
-                      CRGBA(147, 202, 255, FadeIn(255)));
+  // Anything no region covers is sea, painted by data/radar.toml.
+  CRadar::MenuMapDrawSea(FadeIn(255));
 
   if (!MenuMapPicturesLoaded)
     LoadMenuMapPictures();
 
+  CRadar::MenuMapStreamBegin();
   for (int32 i = 0; i < MenuMapPictureCount; i++)
     CRadar::MenuMapDrawTiles(MenuMapPictures[i].x, MenuMapPictures[i].y,
                              FadeIn(255));
+  CRadar::MenuMapStreamEnd();
 
   CGps::Update();
   CGps::DrawOnMenuMap();

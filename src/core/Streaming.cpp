@@ -421,7 +421,7 @@ CStreaming::Init2(void)
 	ms_pStreamingBuffer[2] = ms_pStreamingBuffer[1] + ms_streamingBufferSize*CDSTREAM_SECTOR_SIZE;
 	ms_pStreamingBuffer[3] = ms_pStreamingBuffer[2] + ms_streamingBufferSize*CDSTREAM_SECTOR_SIZE;
 #endif
-	LOGD(LOGCAT_STREAMING, "Streaming buffer size is %d sectors", ms_streamingBufferSize);
+	LOGI(LOGCAT_STREAMING, "Streaming buffer size is %d sectors", ms_streamingBufferSize);
 
 	// PC only, figure out how much memory we got
 #ifdef GTA_PC
@@ -430,7 +430,7 @@ CStreaming::Init2(void)
 	desiredNumVehiclesLoaded = (int32)((ms_memoryAvailable / MB - 65) / 3 + 12);
 	if(desiredNumVehiclesLoaded > MAXVEHICLESLOADED)
 		desiredNumVehiclesLoaded = MAXVEHICLESLOADED;
-	LOGD(LOGCAT_STREAMING, "Memory allocated to Streaming is %zuMB, %d vehicles\n", ms_memoryAvailable/MB, desiredNumVehiclesLoaded);
+	LOGI(LOGCAT_STREAMING, "Memory allocated to Streaming is %zuMB, %d vehicles\n", ms_memoryAvailable/MB, desiredNumVehiclesLoaded);
 #undef MB
 #endif
 

@@ -410,7 +410,7 @@ void CFileMgr::ChangeDir(const char *dir) {
       strcat(ms_dirName, "\\");
 #endif
   }
-  debug("CFileMgr::ChangeDir: %s", ms_dirName);
+  LOGT(LOGCAT_DEFAULT, "CFileMgr::ChangeDir: %s", ms_dirName);
   mychdir(ms_dirName);
 }
 
@@ -424,7 +424,7 @@ void CFileMgr::SetDir(const char *dir) {
       strcat(ms_dirName, "\\");
 #endif
   }
-  debug("CFileMgr::SetDir: %s", ms_dirName);
+  LOGT(LOGCAT_DEFAULT, "CFileMgr::SetDir: %s", ms_dirName);
   mychdir(ms_dirName);
 }
 
@@ -464,12 +464,12 @@ int CFileMgr::OpenFile(const char *file, const char *mode) {
   if (mode[0] == 'r' && CModLoader::Resolve(file, modPath, sizeof(modPath)))
     file = modPath;
 
-  debug("CFileMgr::OpenFile: %s", file);
+  LOGT(LOGCAT_STREAMING, "CFileMgr::OpenFile: %s", file);
   return myfopen(file, mode);
 }
 
 int CFileMgr::OpenFileForWriting(const char *file) {
-  debug("CFileMgr::OpenFileForWriting: %s", file);
+  LOGT(LOGCAT_STREAMING, "CFileMgr::OpenFileForWriting: %s", file);
   return OpenFile(file, "wb");
 }
 

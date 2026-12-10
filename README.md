@@ -102,6 +102,70 @@ per copy:
     x = -201.0
     y = -1502.0
 
+## Radar
+
+The minimap and the pause menu map draw the tiles `data/radar.toml` describes.
+The file that ships is the Vice City grid; with no file at all the engine builds
+the same grid itself, so a vanilla install looks the same either way:
+
+    # data/radar.toml
+    [sea]
+    colour = [147, 202, 255]      # what shows where no region has land
+    # texture = "radar/sea.png"   optional, tiled in world space
+    # scale = 500.0               world units per repeat
+
+    [[region]]
+    name = "vice"                 # regions are matched by name across files
+    min_x = -2000.0               # world x of the west edge
+    min_y = -2000.0               # world y of the south edge
+    tile_size = 500.0
+    tiles_x = 8
+    tiles_y = 8
+    priority = 0                  # higher wins where regions overlap
+    txd = "radar%02d"             # the TXD of each tile; without a % one
+                                  # dictionary holds them all
+    texture = "radar%02d"         # the texture inside it (default the first)
+    # sea = [r, g, b]             optional, this region's own sea
+
+Tile (0, 0) is the north-west corner, x grows east and y south. A region is not
+limited to 8x8: a total conversion can describe an 8000 unit map as 16x16 tiles
+and the minimap streams the ones around the player.
+
+A tile can name a `.png` instead of a TXD texture; the path is relative to
+`data/`, and a mod's own copy resolves to the mod's file:
+
+    [[region]]
+    name = "island"
+    ...
+    png = "radar16/tile%03d.png"  # every tile, numbered
+
+    [[tile]]                      # one tile of any region, any file
+    region = "island"
+    x = 3
+    y = 4
+    png = "radar16/harbour.png"   # or txd = ... texture = ...
+
+Files are read in the mod loader's order: the game's own `data/radar.toml`, then
+every mod's. A region with the same name replaces the earlier one and a `[[tile]]`
+entry replaces that one tile, so a mod can add a region, replace a tile of the
+vanilla one, or (listing `data/radar.toml` in its `override.toml`) replace the
+grid outright. Turning the mod off and reloading puts the original back. A file
+that is malformed (a bad number, 0 tiles, a tile naming nothing or an unknown
+region) is dropped whole: the vanilla grid comes back and one log line says what
+was wrong.
+
+The minimap picks the region under the player, the pause menu map every region
+its view touches, and the higher `priority` is the one on top where two overlap.
+A point outside every region is sea.
+
+Tiles are streamed and dropped by distance like the TXD ones they replace;
+PNG tiles are read on demand and dropped again, with their own 64 MB ceiling
+(`RADAR_PNG_BUDGET_MB` in `src/core/Radar.cpp`) so a zoomed out total conversion
+map cannot take the pool budget with it. What the radar holds is on the debug
+overlay's memory page and in `state.memory` of the test bridge (`radarMB`,
+`radarTiles`, `radarPng`, `radarRegions`). A tile whose file is missing is a
+hole and is logged once; the sea shows through.
+
 ## Frame pacing and physics
 
     # revc.toml
@@ -421,6 +485,12 @@ the install). Besides the menu, mod and teleport tools it has:
 | `vehicle` | `veh spawn <model> [x y z heading]`, `veh enter`, `veh exit`, `veh delete`, `veh autopilot <x> <y> [speed]`, `veh autopilot off`, `veh repair`, `veh stop`, `veh speed <m/s>`, `veh drive <throttle> <steer> [brake]`, `veh handbrake on\|off`, `veh invuln on\|off`, `veh info` |
 | `player_invuln` | `player invuln on\|off` |
 | `ped_walk` | `ped walk <heading>`, `ped stop` |
+
+The pause menu map has its own commands, because the wheel that normally zooms
+it is eaten by the radio first: `map` logs the page, the view centre and the
+size, `map centre <x> <y>` puts the view somewhere and `map zoom <size>` sets
+the zoom (the size is half the screen width the 4000 unit picture takes, so
+smaller is further out).
 
 The generated far scenery has a bridge command of its own: `lod` reports the
 chain's tiles, draw calls, atlas memory and its worst build and frame times,
