@@ -23,6 +23,7 @@
 #include "MBlur.h"
 #include "Timecycle.h"
 #include "ModLoader.h"
+#include "Language.h"
 #include "ModelInfo.h"
 #include "PCSave.h"
 #include "Pad.h"
@@ -455,7 +456,7 @@ wchar *DetectJoystickDraw(bool *disabled, bool userHovering) {
                              // MS) so this is a temp variable to be used below
   if (CPad::XInputJoy1 == -1)
 #endif
-    AsciiToUnicode("Not found", selectedJoystickUnicode);
+    TextCopy(selectedJoystickUnicode, TheText.Get("MEN_NFD"));
   else
     AsciiToUnicode(gSelectedJoystickName, selectedJoystickUnicode);
 
@@ -504,28 +505,36 @@ static int PageRow(CMenuScreenCustom::CMenuEntry *rows, int count,
   return count;
 }
 
-// A custom key: the labels the frontend does not have a string for.
-static void PageText(const char *key, const char *ascii) {
-  wchar wide[64];
+// The engine's own characters from ASCII digits and punctuation: the words of a
+// row are keys now, and only the numbers are made here.
+static wchar *AsciiWide(wchar *out, int size, const char *ascii) {
   int i = 0;
-  for (; i < 63 && ascii[i] != '\0'; i++)
-    wide[i] = (unsigned char)ascii[i];
-  wide[i] = '\0';
-  TheText.AddCustomKey(key, wide);
+  for (; i < size - 1 && ascii[i] != '\0'; i++)
+    out[i] = (unsigned char)ascii[i];
+  out[i] = '\0';
+  return out;
 }
 
-// The three LOD rows on the Display page. The game's text table has no words
-// for them, so they are added here; the distance row says what it measures.
-void LodMenuTextInit(void) {
-  PageText("FED_LOD", "LOD");
-  PageText("FED_LDM", "LOD MODE");
-  PageText("FED_LDG", "GENERATED");
-  PageText("FED_LDO", "ORIGINAL");
-  PageText("FED_FCS", "FAR CLIP SCALE");
-  PageText("FED_LDL", "LOD DETAIL DISTANCE");
-  PageText("FED_LDF", "LOD FAR DISTANCE");
-  PageText("FED_LDC", "LOD COARSE DISTANCE");
+// A row's word from the table with a number after it: "Slot 3", "Page 1/3".
+// The word is a key like every other one; what is put together here is a space,
+// digits and a slash.
+static wchar *NumberedText(wchar *out, int size, const char *key,
+                           const char *number) {
+  const wchar *word = TheText.Get(key);
+  int c = 0;
+  for (; c < size - 16 && word[c] != '\0'; c++)
+    out[c] = word[c];
+  out[c++] = ' ';
+  for (int i = 0; number[i] != '\0' && c < size - 1; i++)
+    out[c++] = (wchar)(unsigned char)number[i];
+  out[c] = '\0';
+  return out;
+}
 
+// The three LOD rows on the Display page and the two interpolation rows on the
+// Graphics page are this fork's own settings; their words are in the language
+// files like the game's.
+void LodMenuTextInit(void) {
   // The mode and level count come from the settings file, and
   // CMenuManager::LoadSettings has already read them by now.
   CMenuScreenCustom &page = aScreens[MENUPAGE_DISPLAY_SETTINGS];
@@ -541,21 +550,203 @@ void LodMenuTextInit(void) {
   }
 }
 
-// The two interpolation rows on the Graphics page. They are the same kind of
-// custom key: the game's text table has no words for them.
-void InterpMenuTextInit(void) {
-  PageText("FED_IPB", "BONE INTERPOLATION");
-  PageText("FED_IPC", "INTERPOLATION CULL");
+// MENUPAGE_LANGUAGE_SETTINGS: one row per lang/*.toml of the game, named in the
+// language that is in use and sorted by that name, because the list a player
+// reads is the one in their own words. The rows are built by
+// LanguageMenuRefresh before the page is drawn and again when the language
+// changes, and a file that says its text was machine converted says so as the
+// helper text of its row.
+//
+// The list is however long the language folder is - twelve files today and a
+// mod may add its own - so it is one column that scrolls: the frontend's own
+// scrollbar, the arrow keys, the pad and the wheel move it, and the row that
+// closes the page is the last row of the list, so every language is reachable.
+// The rows are centred like the other menu items, so a language is one line of
+// the menu and not an entry of a table.
+#define LANG_FIRST_Y 86
+#define LANG_LINE_HEIGHT 29
+#define LANG_CENTRE_X 320
+
+static CMenuScreenCustom::CMenuEntry languageBackEntry;
+static bool languageCaptured;
+// The language each row of the page stands for; -1 for the row that closes it.
+static int languageRows[NUM_MENUROWS];
+
+// UTF-8 from the language files into the engine's own characters.
+static void Utf8ToEngine(const char *text, wchar *out, int size) {
+  LanguageText wide;
+  Utf8ToWide(text, wide);
+
+  int count = (int)wide.size();
+  if (count > size - 1)
+    count = size - 1;
+  for (int i = 0; i < count; i++)
+    out[i] = (wchar)wide[i];
+  out[count] = '\0';
 }
 
-// The right side of a page row: the direction the page has in front of it.
-static wchar pageRight[32];
-static wchar *PageRight(const char *ascii) {
-  int i = 0;
-  for (; i < 31 && ascii[i] != '\0'; i++)
-    pageRight[i] = (unsigned char)ascii[i];
-  pageRight[i] = '\0';
-  return pageRight;
+// The languages in the order the page shows them: by the name the selected
+// language gives them, and by code where two names read the same.
+struct LanguageOrder {
+  int index;
+  const char *name;
+
+  static bool Before(const LanguageOrder &a, const LanguageOrder &b) {
+    int order = cpstricmp(a.name, b.name);
+    if (order != 0)
+      return order < 0;
+    return strcmp(TheLanguages.At(a.index).code.c_str(),
+                  TheLanguages.At(b.index).code.c_str()) < 0;
+  }
+};
+
+void LanguageMenuRefresh(void) {
+  CMenuScreenCustom &screen = aScreens[MENUPAGE_LANGUAGE_SETTINGS];
+
+  if (!languageCaptured) {
+    // the page is defined with its back row alone
+    languageBackEntry = screen.m_aEntries[0];
+    languageCaptured = true;
+  }
+
+  int languages = TheLanguages.Count();
+  // the array of a page holds NUM_MENUROWS rows, and the row that closes this
+  // one is one of them
+  if (languages > NUM_MENUROWS - 1) {
+    WARN("menu: %d languages, a page holds %d\n", languages, NUM_MENUROWS - 1);
+    languages = NUM_MENUROWS - 1;
+  }
+
+  LanguageOrder order[NUM_MENUROWS];
+  for (int i = 0; i < languages; i++) {
+    order[i].index = i;
+    order[i].name = TheLanguages.DisplayName(i);
+  }
+  // an insertion sort over at most a page's worth of languages
+  for (int i = 1; i < languages; i++) {
+    LanguageOrder key = order[i];
+    int at = i;
+    while (at > 0 && LanguageOrder::Before(key, order[at - 1])) {
+      order[at] = order[at - 1];
+      at--;
+    }
+    order[at] = key;
+  }
+
+  CMenuScreenCustom::CMenuEntry rows[NUM_MENUROWS];
+  memset(rows, 0, sizeof(rows));
+  for (int i = 0; i < NUM_MENUROWS; i++)
+    languageRows[i] = -1;
+
+  int count = 0;
+  for (int i = 0; i < languages; i++) {
+    int index = order[i].index;
+
+    char key[8];
+    snprintf(key, sizeof(key), "LAN_%02d", i + 1);
+
+    wchar name[96];
+    Utf8ToEngine(TheLanguages.DisplayName(index), name, ARRAY_SIZE(name));
+    TheText.AddCustomKey(key, name);
+
+    const LanguageInfo &language = TheLanguages.At(index);
+    if (!language.note.empty()) {
+      char noteKey[8];
+      snprintf(noteKey, sizeof(noteKey), "LAN_N%02d", index + 1);
+      // The helper line belongs to the menu, not to the file: a note that goes
+      // on with the details of a conversion is cut at the first part of it, so
+      // the line stays a line.
+      std::string noteText = language.note;
+      size_t cut = noteText.find_first_of(";\n");
+      if (cut != std::string::npos)
+        noteText = noteText.substr(0, cut);
+      if (noteText.size() > 56)
+        noteText = noteText.substr(0, 53) + "...";
+      wchar note[128];
+      Utf8ToEngine(noteText.c_str(), note, ARRAY_SIZE(note));
+      TheText.AddCustomKey(noteKey, note);
+    }
+
+    CMenuScreenCustom::CMenuEntry &row = rows[count];
+    row.m_Action = MENUACTION_LANG_LIST;
+    strncpy(row.m_EntryName, key, sizeof(row.m_EntryName) - 1);
+    // the language is named by its key, not by a field of the row: m_SaveSlot
+    // is what the frontend reads as a save slot, and a language number in it
+    // would draw the row as one
+    row.m_SaveSlot = SAVESLOT_NONE;
+    row.m_TargetMenu = MENUPAGE_LANGUAGE_SETTINGS;
+    row.m_X = LANG_CENTRE_X;
+    row.m_Y = (uint16)(LANG_FIRST_Y + count * LANG_LINE_HEIGHT);
+    row.m_Align = MENUALIGN_CENTER;
+    languageRows[count] = index;
+    count++;
+  }
+
+  PageRow(rows, count++, languageBackEntry, LANG_CENTRE_X,
+          (uint16)(LANG_FIRST_Y + count * LANG_LINE_HEIGHT), MENUALIGN_CENTER);
+
+  for (int i = count; i < NUM_MENUROWS; i++)
+    rows[i].m_Action = MENUACTION_NOTHING;
+  memcpy(screen.m_aEntries, rows, sizeof(rows));
+
+  // The list is as long as it is: when it does not fit the frontend draws its
+  // scrollbar beside it and moves the window with the cursor. The cursor is on
+  // the language that is in use - a switch rebuilds the page in the new
+  // language, whose names put that row somewhere else - and the window is moved
+  // so the row is on screen.
+  FrontEndMenuManager.m_nTotalListRow = count;
+  int currentRow = 0;
+  for (int i = 0; i < count; i++)
+    if (languageRows[i] == TheLanguages.CurrentIndex()) {
+      currentRow = i;
+      break;
+    }
+  FrontEndMenuManager.m_nCurrOption = currentRow;
+  FrontEndMenuManager.m_nSelectedListRow = currentRow;
+  if (FrontEndMenuManager.m_nFirstVisibleRowOnList > currentRow)
+    FrontEndMenuManager.m_nFirstVisibleRowOnList = currentRow;
+  if (FrontEndMenuManager.m_nFirstVisibleRowOnList <
+      currentRow - LANGUAGE_VISIBLE_ROWS + 1)
+    FrontEndMenuManager.m_nFirstVisibleRowOnList =
+        Max(0, currentRow - LANGUAGE_VISIBLE_ROWS + 1);
+  FrontEndMenuManager.m_nScrollbarTopMargin =
+      (SCROLLBAR_MAX_HEIGHT / count) *
+      FrontEndMenuManager.m_nFirstVisibleRowOnList;
+  if (FrontEndMenuManager.m_nCurrScreen == MENUPAGE_LANGUAGE_SETTINGS &&
+      FrontEndMenuManager.m_nOptionMouseHovering >= count)
+    FrontEndMenuManager.m_nOptionMouseHovering = -1;
+}
+
+int LanguageRowIndex(int row) {
+  if (row < 0 || row >= NUM_MENUROWS)
+    return -1;
+  if (aScreens[MENUPAGE_LANGUAGE_SETTINGS].m_aEntries[row].m_Action !=
+      MENUACTION_LANG_LIST)
+    return -1;
+  return languageRows[row];
+}
+
+const char *LanguageRowNoteKey(int row) {
+  static char key[8];
+  int index = LanguageRowIndex(row);
+  if (index < 0 || TheLanguages.At(index).note.empty())
+    return nil;
+
+  snprintf(key, sizeof(key), "LAN_N%02d", index + 1);
+  return key;
+}
+
+// The right side of a page row: the direction the page has in front of it, by
+// the key the language files give that word.
+static wchar *PageRight(const char *key) { return TheText.Get(key); }
+
+// The word on the left of the row that turns a page: "Previous Page" when there
+// is a page behind, and nothing on the first page, where the key is the empty
+// one.
+static void PageBackText(CMenuScreenCustom::CMenuEntry &entry, bool back) {
+  strncpy(entry.m_EntryName, back ? "MEN_PRV" : "MEN_NON",
+          sizeof(entry.m_EntryName) - 1);
+  entry.m_EntryName[sizeof(entry.m_EntryName) - 1] = '\0';
 }
 
 // What a press on a page row means: LEFT goes back a page, RIGHT goes forward,
@@ -681,8 +872,11 @@ void ModsMenuRefresh(void) {
     PageRow(rows, count++, modsEntries[MODS_ROW_PAGE], 40, MENU_FOOT_PAGE_Y,
             MENUALIGN_LEFT);
     modsPageRow = count;
-    PageRow(rows, count++, modsEntries[MODS_ROW_PAGEROW], 40,
-            MENU_FOOT_PAGE_ROW_Y, MENUALIGN_LEFT);
+    // the row that turns the page says there is a page behind it, or nothing on
+    // the first page; the word itself is in the language files
+    CMenuScreenCustom::CMenuEntry pageRow = modsEntries[MODS_ROW_PAGEROW];
+    PageBackText(pageRow, modsPage > 0);
+    PageRow(rows, count++, pageRow, 40, MENU_FOOT_PAGE_ROW_Y, MENUALIGN_LEFT);
   }
 
   PageRow(rows, count++, modsEntries[MODS_ROW_RELOAD], 40, MENU_FOOT_EXTRA_Y,
@@ -706,7 +900,8 @@ void ModsMenuRefresh(void) {
       FrontEndMenuManager.m_nOptionMouseHovering >= count)
     FrontEndMenuManager.m_nOptionMouseHovering = -1;
 
-  PageText("MEN_SPP", modsPage > 0 ? "PREVIOUS PAGE" : "");
+  // every label of the page is a key now; the mod names are the only text made
+  // here
   CModLoader::UpdateMenuText(modsPage);
 }
 
@@ -742,10 +937,12 @@ static wchar *ModsRowDraw(int slot, bool *disabled, bool) {
     return ModsWide(slot, "");
   }
 
-  char text[32];
-  sprintf(text, "%s  %d", CModLoader::GetModEnabled(mod) ? "ON" : "OFF",
-          modsPending[slot]);
-  return ModsWide(slot, text);
+  // on or off is the game's own word for it, and the priority is a number
+  char number[16];
+  sprintf(number, "%d", modsPending[slot]);
+  return NumberedText(
+      modsText[slot], 64,
+      CModLoader::GetModEnabled(mod) ? "FEM_ON" : "FEM_OFF", number);
 }
 
 static void ModsRowPress(int slot, int8 action) {
@@ -796,7 +993,7 @@ static void ModsPageStep(int step) {
 }
 
 static wchar *ModsPageRowDraw(bool *, bool) {
-  return PageRight(modsPage < ModsPageCount() - 1 ? "NEXT PAGE" : "");
+  return PageRight(modsPage < ModsPageCount() - 1 ? "MEN_NXT" : "MEN_NON");
 }
 
 static void ModsPageRowPress(int8 action) {
@@ -949,14 +1146,6 @@ static int StoryAtSlot(int list, int slot) {
   return index < CScriptManager::StoryCount() ? index : -1;
 }
 
-static wchar *AsciiWide(wchar *out, int size, const char *ascii) {
-  int i = 0;
-  for (; i < size - 1 && ascii[i] != '\0'; i++)
-    out[i] = (unsigned char)ascii[i];
-  out[i] = '\0';
-  return out;
-}
-
 static wchar *StoryWide(int slot, const char *ascii) {
   return AsciiWide(storyText[slot], 64, ascii);
 }
@@ -1006,8 +1195,10 @@ static void StoryMenuRefreshList(int list, int screen) {
     PageRow(rows, count++, storyEntries[list][STORY_ROW_PAGE], 40,
             MENU_FOOT_PAGE_Y, MENUALIGN_LEFT);
     storyPageRow[list] = count;
-    PageRow(rows, count++, storyEntries[list][STORY_ROW_PAGEROW], 40,
-            MENU_FOOT_PAGE_ROW_Y, MENUALIGN_LEFT);
+    CMenuScreenCustom::CMenuEntry pageRow =
+        storyEntries[list][STORY_ROW_PAGEROW];
+    PageBackText(pageRow, storyPage[list] > 0);
+    PageRow(rows, count++, pageRow, 40, MENU_FOOT_PAGE_ROW_Y, MENUALIGN_LEFT);
   }
 
   // a new game starts what its page picked, so that page has the row that
@@ -1034,30 +1225,21 @@ static void StoryMenuRefreshList(int list, int screen) {
       FrontEndMenuManager.m_nOptionMouseHovering >= count)
     FrontEndMenuManager.m_nOptionMouseHovering = -1;
 
-  // the titles and the fixed labels are not strings in the GXT
-  wchar wide[128];
-  TheText.AddCustomKey("MEN_SPG", AsciiWide(wide, 128, "PAGE"));
-  TheText.AddCustomKey("MEN_SPP", AsciiWide(
-      wide, 128, storyPage[list] > 0 ? "PREVIOUS PAGE" : ""));
-  if (list == STORY_LIST_NEW_GAME) {
-    TheText.AddCustomKey("FET_STO", AsciiWide(wide, 128, "NEW GAME"));
-    TheText.AddCustomKey("MEN_SST", AsciiWide(wide, 128, "START GAME"));
-  } else {
-    TheText.AddCustomKey("FET_LST", AsciiWide(wide, 128, "LOAD GAME"));
-  }
-
+  // the titles and the fixed labels are not given per story: the page number
+  // and the row that turns the page have their words in the language files, and
+  // a row of the story list is the title the manifest gives it
   for (int slot = 0; slot < STORY_PAGE_ROWS; slot++) {
     int index = StoryAtSlot(list, slot);
-    const char *text = "";
+    wchar *text = nil;
     if (!any && slot == 0)
-      text = "(NO STORY SCRIPTS)";
+      text = TheText.Get("MEN_NSS");
     else if (index >= 0)
-      text = CScriptManager::StoryTitleAt(index);
+      text = AsciiWide(storyText[slot], 64, CScriptManager::StoryTitleAt(index));
 
     char key[8];
     // the two pages register the same rows, so each needs its own keys
     sprintf(key, "%s%02d", list == STORY_LIST_LOAD ? "LS" : "MS", slot + 1);
-    TheText.AddCustomKey(key, AsciiWide(storyText[slot], 64, text));
+    TheText.AddCustomKey(key, text != nil ? text : AsciiWide(storyText[slot], 64, ""));
   }
 }
 
@@ -1086,7 +1268,10 @@ static wchar *StoryRowDraw(int slot, bool *disabled, bool) {
   const char *current = list == STORY_LIST_LOAD
                             ? SlotMenuStory()
                             : CScriptManager::SelectedStory();
-  return StoryWide(slot, strcmp(name, current) == 0 ? "(CURRENT)" : "");
+  if (strcmp(name, current) != 0)
+    return StoryWide(slot, "");
+  // the word for the story the game is set to is a key like the rest
+  return TheText.Get("MEN_CUR");
 }
 
 static void StoryRowPress(int slot, int8 action) {
@@ -1144,8 +1329,8 @@ static void StoryPageStep(int step) {
 
 static wchar *StoryPageRowDraw(bool *, bool) {
   int list = StoryListOfScreen(FrontEndMenuManager.m_nCurrScreen);
-  return PageRight(storyPage[list] < StoryPageCount() - 1 ? "NEXT PAGE"
-                                                            : "");
+  return PageRight(storyPage[list] < StoryPageCount() - 1 ? "MEN_NXT"
+                                                          : "MEN_NON");
 }
 
 static void StoryPageRowPress(int8 action) {
@@ -1351,8 +1536,9 @@ void SlotMenuRefresh(void) {
     PageRow(rows, count++, slotEntries[list][SLOT_ROW_PAGE], 40,
             MENU_FOOT_PAGE_Y, MENUALIGN_LEFT);
     slotPageRow = count;
-    PageRow(rows, count++, slotEntries[list][SLOT_ROW_PAGEROW], 40,
-            MENU_FOOT_PAGE_ROW_Y, MENUALIGN_LEFT);
+    CMenuScreenCustom::CMenuEntry pageRow = slotEntries[list][SLOT_ROW_PAGEROW];
+    PageBackText(pageRow, slotPage > 0);
+    PageRow(rows, count++, pageRow, 40, MENU_FOOT_PAGE_ROW_Y, MENUALIGN_LEFT);
   }
 
   PageRow(rows, count++, slotEntries[list][SLOT_ROW_LAST], 320,
@@ -1373,18 +1559,14 @@ void SlotMenuRefresh(void) {
       FrontEndMenuManager.m_nOptionMouseHovering >= count)
     FrontEndMenuManager.m_nOptionMouseHovering = -1;
 
-  // the empty slots have no name of their own and the GXT only names the
-  // first eight, so a row is labelled with its slot number
-  wchar wide[128];
-  TheText.AddCustomKey("MEN_SPG", AsciiWide(wide, 128, "PAGE"));
-  TheText.AddCustomKey("MEN_SPP", AsciiWide(
-      wide, 128, slotPage > 0 ? "PREVIOUS PAGE" : ""));
+  // a slot that holds no save has no name of its own, so a row says which slot
+  // it is: the word comes from the table and the number is made here
   for (int i = 0; i < slots; i++) {
-    char text[32];
-    sprintf(text, "SLOT %d", SlotAtRow(i) + 1);
+    char number[16];
+    sprintf(number, "%d", SlotAtRow(i) + 1);
     char key[8];
     sprintf(key, "SL%02d", i + 1);
-    TheText.AddCustomKey(key, SlotWide(i, text));
+    TheText.AddCustomKey(key, NumberedText(slotText[i], 128, "MEN_SLT", number));
   }
 }
 
@@ -1469,7 +1651,7 @@ static void SlotPageStep(int step) {
 }
 
 static wchar *SlotPageRowDraw(bool *, bool) {
-  return PageRight(slotPage < SlotPageCount() - 1 ? "NEXT PAGE" : "");
+  return PageRight(slotPage < SlotPageCount() - 1 ? "MEN_NXT" : "MEN_NON");
 }
 
 static void SlotPageRowPress(int8 action) {
@@ -1795,45 +1977,19 @@ CMenuScreenCustom aScreens[] = {
 #endif
 
     // MENUPAGE_LANGUAGE_SETTINGS = 5
+    // One row per lang/*.toml: LanguageMenuRefresh builds them before the page
+    // is shown, in one centred column that scrolls; this is where the first row
+    // sits and how far apart they are, and the back row, which is the last row
+    // of the list.
     {
         "FEH_LAN",
         MENUPAGE_OPTIONS,
+        new CCustomScreenLayout({320, 86, 29, false, true}),
         nil,
-        nil,
-        MENUACTION_LANG_ENG,
-        "FEL_ENG",
-        {nil, SAVESLOT_NONE, MENUPAGE_LANGUAGE_SETTINGS},
-        320,
-        132,
-        MENUALIGN_CENTER,
-        MENUACTION_LANG_FRE,
-        "FEL_FRE",
-        {nil, SAVESLOT_NONE, MENUPAGE_LANGUAGE_SETTINGS},
-        0,
-        0,
-        MENUALIGN_CENTER,
-        MENUACTION_LANG_GER,
-        "FEL_GER",
-        {nil, SAVESLOT_NONE, MENUPAGE_LANGUAGE_SETTINGS},
-        0,
-        0,
-        MENUALIGN_CENTER,
-        MENUACTION_LANG_ITA,
-        "FEL_ITA",
-        {nil, SAVESLOT_NONE, MENUPAGE_LANGUAGE_SETTINGS},
-        0,
-        0,
-        MENUALIGN_CENTER,
-        MENUACTION_LANG_SPA,
-        "FEL_SPA",
-        {nil, SAVESLOT_NONE, MENUPAGE_LANGUAGE_SETTINGS},
-        0,
-        0,
-        MENUALIGN_CENTER,
         MENUACTION_GOBACK,
         "FEDS_TB",
         {nil, SAVESLOT_NONE, MENUPAGE_NONE},
-        0,
+        320,
         0,
         MENUALIGN_CENTER,
     },
@@ -1897,7 +2053,7 @@ CMenuScreenCustom aScreens[] = {
         0,
         MENUALIGN_LEFT,
         MENUACTION_CFO_DYNAMIC,
-        "MEN_SPP",
+        "MEN_PRV",
         {new CCFODynamic(nil, nil, nil, SlotPageRowDraw, SlotPageRowPress)},
         0,
         0,
@@ -1927,7 +2083,7 @@ CMenuScreenCustom aScreens[] = {
         0,
         MENUALIGN_LEFT,
         MENUACTION_CFO_DYNAMIC,
-        "MEN_SPP",
+        "MEN_PRV",
         {new CCFODynamic(nil, nil, nil, SlotPageRowDraw, SlotPageRowPress)},
         0,
         0,
@@ -2047,7 +2203,7 @@ CMenuScreenCustom aScreens[] = {
         0,
         MENUALIGN_LEFT,
         MENUACTION_CFO_DYNAMIC,
-        "MEN_SPP",
+        "MEN_PRV",
         {new CCFODynamic(nil, nil, nil, SlotPageRowDraw, SlotPageRowPress)},
         0,
         0,
@@ -2920,7 +3076,7 @@ CMenuScreenCustom aScreens[] = {
         0,
         MENUALIGN_LEFT,
         MENUACTION_CFO_DYNAMIC,
-        "MEN_SPP",
+        "MEN_PRV",
         {new CCFODynamic(nil, nil, nil, ModsPageRowDraw, ModsPageRowPress)},
         0,
         0,
@@ -2958,7 +3114,7 @@ CMenuScreenCustom aScreens[] = {
         0,
         MENUALIGN_LEFT,
         MENUACTION_CFO_DYNAMIC,
-        "MEN_SPP",
+        "MEN_PRV",
         {new CCFODynamic(nil, nil, nil, StoryPageRowDraw, StoryPageRowPress)},
         0,
         0,
@@ -2995,7 +3151,7 @@ CMenuScreenCustom aScreens[] = {
         0,
         MENUALIGN_LEFT,
         MENUACTION_CFO_DYNAMIC,
-        "MEN_SPP",
+        "MEN_PRV",
         {new CCFODynamic(nil, nil, nil, StoryPageRowDraw, StoryPageRowPress)},
         0,
         0,

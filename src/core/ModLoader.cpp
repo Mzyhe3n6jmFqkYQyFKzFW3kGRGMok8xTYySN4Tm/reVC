@@ -333,16 +333,10 @@ static void ScanMods(void) {
             [](const ModInfo &a, const ModInfo &b) { return a.name < b.name; });
 }
 
-// Every text file under this folder, recursive. .fxt is fake text and can live
-// anywhere; .json is only read inside a folder called "text", so a mod's own
-// JSON data is not mistaken for a text table.
+// Every text file under this folder, recursive: the .fxt fake text files a mod
+// adds on top of the language table can live anywhere.
 static void CollectTextFiles(const std::string &dir,
-                             std::vector<std::string> &out, int depth = 0,
-                             bool inText = false) {
-  size_t slash = dir.find_last_of("\\/");
-  std::string base = slash == std::string::npos ? dir : dir.substr(slash + 1);
-  inText = inText || cpstricmp(base.c_str(), "text") == 0;
-
+                             std::vector<std::string> &out, int depth = 0) {
   for (CPDirectoryIterator files(dir.c_str()); files.Next();) {
     const CPFileInfo &found = files.Entry();
     if (found.name[0] == '.')
@@ -351,7 +345,7 @@ static void CollectTextFiles(const std::string &dir,
     std::string path = dir + "\\" + found.name;
     if (found.directory) {
       if (depth < MAX_SCAN_DEPTH)
-        CollectTextFiles(path, out, depth + 1, inText);
+        CollectTextFiles(path, out, depth + 1);
       continue;
     }
 
@@ -359,8 +353,6 @@ static void CollectTextFiles(const std::string &dir,
     if (dot == nil)
       continue;
     if (cpstricmp(dot, ".fxt") == 0)
-      out.push_back(path);
-    else if (cpstricmp(dot, ".json") == 0 && inText)
       out.push_back(path);
   }
 }
@@ -1155,14 +1147,8 @@ static void ReloadModData(void) {
   // with the mod, and the map it came with has to come back with it
   CRadar::ReloadRegions();
 
-  // the GXT a mod replaced, and every .fxt/.json on top of it. Load unloads
-  // the table itself, and that includes the mission table a running mission
-  // needs, so remember it and put it back.
-  char missionText[8];
-  TheText.GetNameOfLoadedMissionText(missionText);
+  // the language table a mod replaced, and every .fxt on top of it
   TheText.Load();
-  if (missionText[0] != '\0')
-    TheText.LoadMissionText(missionText);
 
   LOGD(LOGCAT_MODS, "mods: data files reloaded\n");
 }
@@ -1729,26 +1715,11 @@ bool CModLoader::SelectProfile(int index) {
 
 bool CModLoader::IsProfileLocked(void) { return s_profileFromCommandLine; }
 
-// The Mods page needs a key for every row before the list is drawn. Only the
-// rows on the page that is about to be shown matter; the title and the row
-// labels stay the same.
+// The Mods page needs a key for every row before the list is drawn. The labels
+// of the page are keys of the language files like the game's own; only the names
+// of the mods are made here.
 void CModLoader::UpdateMenuText(int page) {
-  static const struct {
-    const char *key;
-    const char *text;
-  } fixed[] = {
-      {"FET_MOD", "MODS"}, {"FEO_MOD", "MODS"},        {"MEN_MPF", "PROFILE"},
-      {"MEN_MPG", "PAGE"}, {"MEN_MPR", "RELOAD MODS"},
-  };
-
   wchar wide[128];
-  for (size_t i = 0; i < sizeof(fixed) / sizeof(fixed[0]); i++) {
-    int c = 0;
-    for (; c < 127 && fixed[i].text[c] != '\0'; c++)
-      wide[c] = (unsigned char)fixed[i].text[c];
-    wide[c] = '\0';
-    TheText.AddCustomKey(fixed[i].key, wide);
-  }
 
   // the page size is shared with MenuScreensCustom.cpp, which draws the rows
   for (int row = 0; row < MODS_PAGE_ROWS; row++) {

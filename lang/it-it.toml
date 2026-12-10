@@ -4,10 +4,10 @@
 # ~ formatting codes.
 
 [meta]
-code    = "it-it"
-name    = "Italiano"
-font    = "standard"
-source  = "text/italian.gxt"
+code      = "it-it"
+name      = "Italiano"
+font      = "standard"
+source    = "text/italian.gxt"
 
 [text]
 ACCURA         = "Precisione"

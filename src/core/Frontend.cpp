@@ -39,10 +39,12 @@
 #include "main.h"
 #include "platform.h"
 #include "sampman.h"
+#include "Language.h"
 #include "toml.hpp"
 
 // The settings file, read the way the rest of the engine reads it.
 bool ReadIniIfExists(const char *cat, const char *key, bool *out);
+bool ReadIniIfExists(const char *cat, const char *key, char *out, int size);
 
 // Similar story to Hud.cpp:
 // Game has colors inlined in code.
@@ -74,18 +76,24 @@ const CRGBA SCROLLBAR_COLOR = LABEL_COLOR;
 #define MENU_MAP_MAX_PICTURES 32
 
 #define MAX_VISIBLE_LIST_ROW 30
-#define SCROLLBAR_MAX_HEIGHT 263.0f // not in end result
 #define SCROLLABLE_PAGES
 
 #define hasNativeList(screen)                                                  \
   (screen == MENUPAGE_SKIN_SELECT || screen == MENUPAGE_KEYBOARD_CONTROLS)
 
 #ifdef SCROLLABLE_PAGES
-#define MAX_VISIBLE_OPTION 12
+// The language page has a row per language file, so it scrolls at
+// LANGUAGE_VISIBLE_ROWS (Frontend.h) and every other page at MAX_VISIBLE_OPTION.
+#define VISIBLE_OPTIONS(screen)                                                \
+  ((screen) == MENUPAGE_LANGUAGE_SETTINGS ? LANGUAGE_VISIBLE_ROWS              \
+                                          : MAX_VISIBLE_OPTION)
+
 #define MAX_VISIBLE_OPTION_ON_SCREEN                                           \
-  (hasNativeList(m_nCurrScreen) ? MAX_VISIBLE_LIST_ROW : MAX_VISIBLE_OPTION)
+  (hasNativeList(m_nCurrScreen) ? MAX_VISIBLE_LIST_ROW                         \
+                                : VISIBLE_OPTIONS(m_nCurrScreen))
 #define SCREEN_HAS_AUTO_SCROLLBAR                                              \
-  (m_nTotalListRow > MAX_VISIBLE_OPTION && !hasNativeList(m_nCurrScreen))
+  (m_nTotalListRow > MAX_VISIBLE_OPTION_ON_SCREEN &&                           \
+   !hasNativeList(m_nCurrScreen))
 
 int GetOptionCount(int screen) {
   int i = 0;
@@ -99,7 +107,7 @@ int GetOptionCount(int screen) {
 #define SETUP_SCROLLING(screen)                                                \
   if (!hasNativeList(screen)) {                                                \
     m_nTotalListRow = GetOptionCount(screen);                                  \
-    if (m_nTotalListRow > MAX_VISIBLE_OPTION) {                                \
+    if (m_nTotalListRow > VISIBLE_OPTIONS(screen)) {                           \
       m_nSelectedListRow = 0;                                                  \
       m_nFirstVisibleRowOnList = 0;                                            \
       m_nScrollbarTopMargin = 0;                                               \
@@ -512,6 +520,11 @@ void CMenuManager::SwitchToNewScreen(int8 screen) {
     SlotMenuRefresh();
   else if (m_nCurrScreen == MENUPAGE_NEW_GAME)
     NewGameMenuRefresh();
+  else if (m_nCurrScreen == MENUPAGE_LANGUAGE_SETTINGS) {
+    // the rows are the language files, and the cursor lands on the language
+    // that is in use
+    LanguageMenuRefresh();
+  }
 #endif
 
 #ifdef CUSTOM_FRONTEND_OPTIONS
@@ -647,8 +660,9 @@ bool PauseSaveEnabled(void) {
 void CMenuManager::Initialise(void) {
   DoRWStuffStartOfFrame(0, 0, 0, 0, 0, 0, 255);
   DoRWStuffEndOfFrame();
+  // The Display page's LOD row shows the mode from the settings file, which is
+  // read before the menu exists.
   LodMenuTextInit();
-  InterpMenuTextInit();
   m_AllowNavigation = false;
   m_firstStartCounter = -50; // to start from black
   m_nMenuFadeAlpha = 0;
@@ -1193,7 +1207,7 @@ void CMenuManager::DrawStandardMenus(bool activeScreen) {
     int scrollOffset = aScreens[m_nCurrScreen].m_aEntries[firstOption].m_Y -
                        aScreens[m_nCurrScreen].m_aEntries[0].m_Y;
     for (int i = firstOption;
-         i < firstOption + MAX_VISIBLE_OPTION && i < NUM_MENUROWS; ++i) {
+         i < firstOption + MAX_VISIBLE_OPTION_ON_SCREEN && i < NUM_MENUROWS; ++i) {
 #else
 for (int i = 0; i < NUM_MENUROWS; ++i) {
 #endif
@@ -1714,22 +1728,12 @@ for (int i = 0; i < NUM_MENUROWS; ++i) {
             }
           }
 
-          static uint32 lastBlendChange = 0;
-          if (m_nOptionHighlightTransitionBlend <= 255) {
-            static uint32 blendChangeCounter = 0;
-            if (CTimer::GetTimeInMillisecondsPauseMode() - lastBlendChange >
-                    20 ||
-                blendChangeCounter > 20) {
-              m_nOptionHighlightTransitionBlend += 50;
-              lastBlendChange = CTimer::GetTimeInMillisecondsPauseMode();
-              blendChangeCounter = 0;
-            }
-#ifdef FIX_BUGS
-            blendChangeCounter += CTimer::GetLogicalFramesPassed();
-#else
-        ++blendChangeCounter;
-#endif
-          }
+          // The highlight moves with the frames that draw it. The menu is drawn
+          // while the game is paused, where no logical frame passes and the
+          // pause clock stands still: a highlight that waited for either stayed
+          // on the row it was on before a page was laid out again.
+          if (m_nOptionHighlightTransitionBlend < 255)
+            m_nOptionHighlightTransitionBlend += 50;
         }
 
         if (section == 1) {
@@ -1917,7 +1921,7 @@ for (int i = 0; i < NUM_MENUROWS; ++i) {
         CRGBA(30, 30, 30, FadeIn(150)));
 
     float scrollbarHeight =
-        SCROLLBAR_MAX_HEIGHT / (m_nTotalListRow / (float)MAX_VISIBLE_OPTION);
+        SCROLLBAR_MAX_HEIGHT / (m_nTotalListRow / (float)MAX_VISIBLE_OPTION_ON_SCREEN);
     float scrollbarBottom, scrollbarTop;
 
     scrollbarBottom =
@@ -1960,6 +1964,15 @@ for (int i = 0; i < NUM_MENUROWS; ++i) {
       DisplayHelperText("FEA_NAH");
     break;
 #ifdef CUSTOM_FRONTEND_OPTIONS
+  case MENUPAGE_LANGUAGE_SETTINGS: {
+    // A language that says its text was machine converted says so here; a
+    // language with no note has no helper text, and the stale "left/right to
+    // adjust" line of a setting page does not belong on a list.
+    const char *note = LanguageRowNoteKey(m_nCurrOption);
+    if (note != nil)
+      DisplayHelperText(note);
+    break;
+  }
   default:
     if (aScreens[m_nCurrScreen].layout) {
       if (aScreens[m_nCurrScreen].layout->showLeftRightHelper) {
@@ -3508,16 +3521,50 @@ int CMenuManager::GetStartOptionsCntrlConfigScreens() {
   return number;
 }
 
+// The rest of the frontend and the script side ask which language the game is
+// in by the engine's own numbers: French and German change what the game says,
+// the Russian and Japanese ones change how it is drawn. The number is derived
+// from the selected language's code, so a file that is added or removed cannot
+// change which language one of them behaves as.
+int32 LanguageNumberForCode(const char *code) {
+  if (code == nil)
+    return CMenuManager::LANGUAGE_AMERICAN;
+
+  if (cpstricmp(code, "fr-ca") == 0 || strncmp(code, "fr", 2) == 0)
+    return CMenuManager::LANGUAGE_FRENCH;
+  if (strncmp(code, "de", 2) == 0)
+    return CMenuManager::LANGUAGE_GERMAN;
+  if (strncmp(code, "it", 2) == 0)
+    return CMenuManager::LANGUAGE_ITALIAN;
+  if (strncmp(code, "es", 2) == 0)
+    return CMenuManager::LANGUAGE_SPANISH;
+  if (strncmp(code, "ru", 2) == 0)
+    return CMenuManager::LANGUAGE_RUSSIAN;
+  if (strncmp(code, "pl", 2) == 0)
+    return CMenuManager::LANGUAGE_POLISH;
+  if (strncmp(code, "ja", 2) == 0)
+    return CMenuManager::LANGUAGE_JAPANESE;
+  if (strncmp(code, "pt", 2) == 0)
+    return CMenuManager::LANGUAGE_PORTUGUESE;
+
+  // English and every language the engine has no behaviour for: Chinese, for
+  // one, is drawn by its font like the Latin ones are and has no voice lines of
+  // its own to switch off.
+  return CMenuManager::LANGUAGE_AMERICAN;
+}
+
 void CMenuManager::InitialiseChangedLanguageSettings() {
   // The flags say which language the game is in right now, so they follow the
   // setting every time this is called, not only when something was reloaded:
   // the first call after a settings file was read has nothing to reload but the
   // script side already asks.
-  CGame::frenchGame = m_PrefsLanguage == LANGUAGE_FRENCH;
-  CGame::germanGame = m_PrefsLanguage == LANGUAGE_GERMAN;
+  int32 language = LanguageNumberForCode(TheLanguages.CurrentCode());
+  m_PrefsLanguage = language;
+  CGame::frenchGame = language == LANGUAGE_FRENCH;
+  CGame::germanGame = language == LANGUAGE_GERMAN;
 #ifdef MORE_LANGUAGES
-  CGame::russianGame = m_PrefsLanguage == LANGUAGE_RUSSIAN;
-  CGame::japaneseGame = m_PrefsLanguage == LANGUAGE_JAPANESE;
+  CGame::russianGame = language == LANGUAGE_RUSSIAN;
+  CGame::japaneseGame = language == LANGUAGE_JAPANESE;
 #endif
 
   if (!m_bFrontEnd_ReloadObrTxtGxt)
@@ -3537,6 +3584,24 @@ void CMenuManager::InitialiseChangedLanguageSettings() {
 #ifdef MORE_LANGUAGES
   CFont::ReloadFonts(CFont::LanguageSetForLanguage(m_PrefsLanguage));
 #endif
+}
+
+// The language a row of the language page picks: the table is reloaded, the
+// fonts with it, and the names on the page are the new language's, so the page
+// is laid out again. Nothing here needs the game to be restarted.
+void CMenuManager::SelectLanguage(int index) {
+  if (!TheLanguages.SelectIndex(index))
+    return;
+
+  m_bFrontEnd_ReloadObrTxtGxt = true;
+  InitialiseChangedLanguageSettings();
+  LanguageMenuRefresh();
+  SaveSettings();
+
+  INFO("lang: %s is now in use\n", TheLanguages.CurrentCode());
+  if (TheLanguages.Current().bitmap.empty())
+    INFO("lang: %s has no bitmap font of its own, the text font draws it\n",
+         TheLanguages.CurrentCode());
 }
 
 void CMenuManager::LoadAllTextures() {
@@ -3608,6 +3673,26 @@ void CMenuManager::LoadAllTextures() {
   CTimer::Update();
 }
 
+// A settings file written by the build that stored the language as the number
+// of the engine's language list. The numbers are positions in that list; a code
+// that is not a number is a code already.
+static const char *LanguageCodeFromSetting(const char *text) {
+  static const char *numbers[] = {"en-us", "fr-fr", "de-de",     "it-it", "es-es",
+                                  "pl-pl", "ru-ru", "ja-jp",     "pt-br"};
+  if (text == nil || text[0] == '\0')
+    return nil;
+
+  int number = 0;
+  for (const char *c = text; *c != '\0'; c++) {
+    if (*c < '0' || *c > '9')
+      return text;
+    number = number * 10 + (*c - '0');
+  }
+  if (number < 0 || number >= (int)ARRAY_SIZE(numbers))
+    return text;
+  return numbers[number];
+}
+
 void CMenuManager::LoadSettings() {
   // The settings are revc.toml. The binary gta_vc.set of the retail build is
   // not read: it was a dump of a fixed struct, this build never writes one,
@@ -3617,9 +3702,24 @@ void CMenuManager::LoadSettings() {
   MousePointerStateHelper.bInvertVertically = true;
   CMBlur::BlurOn = false;
 
+  // The languages are the language files. They are read before the setting is,
+  // because the setting is the code of the one that is in use and the code is
+  // looked up in the list the directory gave.
+  TheLanguages.Load();
+
   if (LoadINISettings()) {
     LoadINIControllerSettings();
   }
+
+  {
+    char languageCode[32];
+    if (ReadIniIfExists("General", "Language", languageCode,
+                        sizeof(languageCode)) &&
+        languageCode[0] != '\0') {
+      TheLanguages.Select(LanguageCodeFromSetting(languageCode));
+    }
+  }
+  m_PrefsLanguage = LanguageNumberForCode(TheLanguages.CurrentCode());
 
 #ifdef FIX_BUGS
   TheCamera.m_fMouseAccelVertical = TheCamera.m_fMouseAccelHorzntl + 0.0005f;
@@ -4737,7 +4837,7 @@ void CMenuManager::UserInput(void) {
   int scrollOffset = aScreens[m_nCurrScreen].m_aEntries[firstOption].m_Y -
                      aScreens[m_nCurrScreen].m_aEntries[0].m_Y;
   for (int rowToCheck = firstOption;
-       rowToCheck < firstOption + MAX_VISIBLE_OPTION &&
+       rowToCheck < firstOption + MAX_VISIBLE_OPTION_ON_SCREEN &&
        rowToCheck < NUM_MENUROWS;
        ++rowToCheck) {
 #else
@@ -4884,7 +4984,7 @@ void CMenuManager::UserInput(void) {
     }
 
 #ifdef SCROLLABLE_PAGES
-    if (m_nTotalListRow > MAX_VISIBLE_OPTION) {
+    if (m_nTotalListRow > MAX_VISIBLE_OPTION_ON_SCREEN) {
       bool temp = false;
 
       m_nSelectedListRow = m_nCurrOption;
@@ -4902,7 +5002,7 @@ void CMenuManager::UserInput(void) {
     }
 
     // Prevent sound on scroll. Mouse wheel is now belongs to us!
-    if (!(m_nTotalListRow > MAX_VISIBLE_OPTION &&
+    if (!(m_nTotalListRow > MAX_VISIBLE_OPTION_ON_SCREEN &&
           (CPad::GetPad(0)->GetMouseWheelUpJustDown() ||
            CPad::GetPad(0)->GetMouseWheelDownJustDown())))
 #endif
@@ -5233,50 +5333,13 @@ void CMenuManager::ProcessUserInput(uint8 goDown, uint8 goUp,
     case MENUACTION_RADIO:
       ChangeRadioStation(1);
       break;
-    case MENUACTION_LANG_ENG:
-      m_PrefsLanguage = LANGUAGE_AMERICAN;
-      m_bFrontEnd_ReloadObrTxtGxt = true;
-      InitialiseChangedLanguageSettings();
-      SaveSettings();
+    case MENUACTION_LANG_LIST: {
+      // the row's key names the language it is
+      int language = LanguageRowIndex(m_nCurrOption);
+      if (language >= 0)
+        SelectLanguage(language);
       break;
-    case MENUACTION_LANG_FRE:
-      m_PrefsLanguage = LANGUAGE_FRENCH;
-      m_bFrontEnd_ReloadObrTxtGxt = true;
-      InitialiseChangedLanguageSettings();
-      SaveSettings();
-      break;
-    case MENUACTION_LANG_GER:
-      m_PrefsLanguage = LANGUAGE_GERMAN;
-      m_bFrontEnd_ReloadObrTxtGxt = true;
-      InitialiseChangedLanguageSettings();
-      SaveSettings();
-      break;
-    case MENUACTION_LANG_ITA:
-      m_PrefsLanguage = LANGUAGE_ITALIAN;
-      m_bFrontEnd_ReloadObrTxtGxt = true;
-      InitialiseChangedLanguageSettings();
-      SaveSettings();
-      break;
-    case MENUACTION_LANG_SPA:
-      m_PrefsLanguage = LANGUAGE_SPANISH;
-      m_bFrontEnd_ReloadObrTxtGxt = true;
-      InitialiseChangedLanguageSettings();
-      SaveSettings();
-      break;
-#ifdef MORE_LANGUAGES
-    case MENUACTION_LANG_POR:
-      m_PrefsLanguage = LANGUAGE_PORTUGUESE;
-      m_bFrontEnd_ReloadObrTxtGxt = true;
-      InitialiseChangedLanguageSettings();
-      SaveSettings();
-      break;
-    case MENUACTION_LANG_JAP:
-      m_PrefsLanguage = LANGUAGE_JAPANESE;
-      m_bFrontEnd_ReloadObrTxtGxt = true;
-      InitialiseChangedLanguageSettings();
-      SaveSettings();
-      break;
-#endif
+    }
     case MENUACTION_CHECKSAVE: {
       int saveSlot =
           aScreens[m_nCurrScreen].m_aEntries[m_nCurrOption].m_SaveSlot;

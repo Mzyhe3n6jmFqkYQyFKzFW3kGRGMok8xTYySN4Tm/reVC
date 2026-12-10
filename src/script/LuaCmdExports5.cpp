@@ -1352,11 +1352,13 @@ static int l_objects_attachcutscenetovehicle(lua_State *L) {
   return 0;
 }
 
-// 1356 LOAD_MISSION_TEXT: the GXT section the mission's own text lives in.
+// 1356 LOAD_MISSION_TEXT: the game's GXT held a section per mission, and a
+// mission loaded it before its own text was there. The language tables hold
+// every key of the language at once, so there is nothing left to load and the
+// command only has to accept its key.
 static int l_messages_loadmission(lua_State *L) {
   char key[KEY_LENGTH_IN_SCRIPT];
   TextKey(L, 1, key);
-  TheText.LoadMissionText(key);
   return 0;
 }
 

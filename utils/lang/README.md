@@ -54,8 +54,16 @@ no changes for them, they are waiting for someone to supply the wording.
 code    = "en-us"
 name    = "English"
 font    = "standard"        # "standard" or "japanese"
+bitmap  = "models/fonts.txd" # optional: the bitmap font this language draws with
+texture = "font2"           # the texture in it
+cells   = "lang/en-us.cells.toml" # optional: character -> atlas cell
+columns = 16                # the atlas grid the cells belong to
+rows    = 16
 source  = "text/american.gxt"
 note    = "..."             # only on machine-converted files
+
+[names]                     # optional: what this language calls the others
+ja-jp   = "Japanese"
 
 [text]
 ST_TIME = "Playing Time"
@@ -65,6 +73,23 @@ ST_TIME = "Playing Time"
 are escaped where TOML needs it. The game's own formatting codes (`~h~`,
 `~w~`, `~n~`, `~g~`, `~1~`, `~k~~PED_SPRINT~`) are kept as they are; the
 converter checks that every code of a converted value is unchanged.
+
+`[names]` is what the language page of the menu shows: the name of each
+language in this language's words. A code that is not there falls back to that
+language's own `[meta] name`, so a language nobody translated still reads
+correctly in its own menu.
+
+`bitmap`, `texture`, `cells`, `columns` and `rows` say how the language is
+drawn before a text font is loaded for it. A language with no `bitmap` has no
+bitmap font of its own. `cells` is a table of character to atlas cell, used both
+to draw the language's own text and to know which glyphs the atlases have.
+
+The engine's own strings that never existed in the retail table - the mods
+page, the LOD and interpolation rows, the paging labels of the list pages - are
+at the end of `en-us.toml` and `en-gb.toml` under a comment saying so. Every
+other language leaves them out: a key a language does not have is answered with
+the en-us value, which is what puts them on screen in English in a Japanese or
+Chinese menu.
 
 ## What a GXT looks like
 

@@ -4,11 +4,28 @@
 # ~ formatting codes.
 
 [meta]
-code    = "zh-sg"
-name    = "简体中文（新加坡）"
-font    = "standard"
-source  = "sources/zh-cn.gxt with the Singapore wording table"
-note    = "machine converted, needs review; Singapore wording applied for 出租车->德士, 计程车->德士, 市场->巴刹, 公寓->组屋, 老年人->乐龄人; review the rest by hand"
+code      = "zh-sg"
+name      = "简体中文（新加坡）"
+font      = "standard"
+source    = "sources/zh-cn.gxt with the Singapore wording table"
+note      = "machine converted, needs review; Singapore wording applied for 出租车->德士, 计程车->德士, 市场->巴刹, 公寓->组屋, 老年人->乐龄人; review the rest by hand"
+
+# What this language calls the others, for the menu of the
+# language that is selected. A code that is not here shows
+# the language's own name instead.
+[names]
+de-de     = "德语"
+en-gb     = "英式英语"
+en-us     = "英语"
+es-es     = "西班牙语"
+fr-fr     = "法语"
+it-it     = "意大利语"
+ja-jp     = "日语"
+ru-ru     = "俄语"
+zh-cn     = "简体中文"
+zh-hk     = "中文（香港）"
+zh-sg     = "中文（新加坡）"
+zh-tw     = "繁体中文"
 
 [text]
 ACCURA         = "命中率"

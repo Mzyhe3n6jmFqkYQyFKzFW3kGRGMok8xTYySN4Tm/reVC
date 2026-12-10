@@ -400,17 +400,43 @@ def toml_key(key):
     return toml_string(key)
 
 
-def write_toml(path, meta, text, header):
+def write_toml(path, meta, text, header, names=None, fork=None):
     lines = [u'# ' + line if line else u'#' for line in header.splitlines()]
     lines.append(u'')
     lines.append(u'[meta]')
-    for key in ('code', 'name', 'font', 'source', 'note'):
+    for key in ('code', 'name', 'font', 'bitmap', 'texture', 'cells', 'columns',
+                'rows', 'source', 'note'):
         if meta.get(key) is not None:
-            lines.append(u'%-7s = %s' % (key, toml_string(meta[key])))
+            value = meta[key]
+            if key in ('columns', 'rows'):
+                lines.append(u'%-9s = %d' % (key, value))
+            else:
+                lines.append(u'%-9s = %s' % (key, toml_string(value)))
+    if names:
+        lines.append(u'')
+        lines.append(u'# What this language calls the others, for the menu of the')
+        lines.append(u'# language that is selected. A code that is not here shows')
+        lines.append(u'# the language\'s own name instead.')
+        lines.append(u'[names]')
+        for code in sorted(names):
+            lines.append(u'%-9s = %s' % (toml_key(code), toml_string(names[code])))
     lines.append(u'')
     lines.append(u'[text]')
     for key in sorted(text):
         lines.append(u'%-14s = %s' % (toml_key(key), toml_string(text[key])))
+    if fork:
+        lines.append(u'')
+        lines.append(u'# Strings this fork added: the retail table has no entry for')
+        lines.append(u'# them, so they are written here. A language that does not')
+        lines.append(u'# translate one reads the en-us value.')
+        for key in sorted(fork[0]):
+            lines.append(u'%-14s = %s' % (toml_key(key), toml_string(fork[0][key])))
+    if fork:
+        lines.append(u'')
+        lines.append(u'# Keys the console release had and the PC table never did; the')
+        lines.append(u'# engine still asks for them.')
+        for key in sorted(fork[1]):
+            lines.append(u'%-14s = %s' % (toml_key(key), toml_string(fork[1][key])))
     with open(path, 'w', encoding='utf-8', newline='\n') as f:
         f.write(u'\n'.join(lines) + u'\n')
     return len(text)
@@ -421,13 +447,24 @@ def write_toml(path, meta, text, header):
 # ---------------------------------------------------------------------------
 
 class Language(object):
-    def __init__(self, code, name, font, mode, default, source):
+    def __init__(self, code, name, font, mode, default, source,
+                 bitmap=None, texture=None, cells=None, columns=None, rows=None,
+                 cell=None):
         self.code = code
         self.name = name
         self.font = font
         self.mode = mode
         self.default = default
         self.source = source
+        # The bitmap font the language is drawn with, and the table that maps
+        # its characters to that atlas. A language with no bitmap is drawn by
+        # the text font alone.
+        self.bitmap = bitmap
+        self.texture = texture
+        self.cells = cells
+        self.columns = columns
+        self.rows = rows
+        self.cell = cell
 
 
 LANGUAGES = [
@@ -437,13 +474,121 @@ LANGUAGES = [
     Language('it-it', u'Italiano', 'standard', 'latin', 'ITALIAN.GXT', 'text/italian.gxt'),
     Language('es-es', u'Espa\u00f1ol', 'standard', 'latin', 'SPANISH.GXT', 'text/spanish.gxt'),
     Language('ru-ru', u'\u0420\u0443\u0441\u0441\u043a\u0438\u0439', 'standard', 'russian',
-             'RUSSIAN.GXT', 'text/russian.gxt'),
+             'RUSSIAN.GXT', 'text/russian.gxt',
+             bitmap='models/fonts_r.txd', texture='font2',
+             cells='lang/ru-ru.cells.toml', columns=16, rows=16, cell=32),
     Language('ja-jp', u'\u65e5\u672c\u8a9e', 'japanese', 'japanese', 'JAPANESE.GXT',
-             'TEXT/Japanese.gxt, glyph cells named by sources/ja-jp.charset.txt'),
+             'TEXT/Japanese.gxt, glyph cells named by sources/ja-jp.charset.txt',
+             bitmap='models/fonts.txd', texture='fontJAP',
+             cells='lang/ja-jp.cells.toml', columns=56, rows=28, cell=18),
     Language('zh-cn', u'\u7b80\u4f53\u4e2d\u6587', 'standard', 'utf16', 'zh-cn.gxt',
              'sources/zh-cn.gxt, MIT, from WMHHZ/VC.SA.Plugin'),
 ]
+
+# What a language calls the others, for the language page of the menu. A code a
+# language has no word for shows that language's own name, which is why the
+# four Latin ones that only translate into English need only that one table:
+# each of them shows its own name in its own words.
+NAMES = {
+    'en-us': {
+        u'en-us': u'English', u'en-gb': u'British English', u'fr-fr': u'French',
+        u'de-de': u'German', u'it-it': u'Italian', u'es-es': u'Spanish',
+        u'ru-ru': u'Russian', u'ja-jp': u'Japanese', u'zh-cn': u'Simplified Chinese',
+        u'zh-tw': u'Traditional Chinese', u'zh-hk': u'Chinese (Hong Kong)',
+        u'zh-sg': u'Chinese (Singapore)',
+    },
+    'ja-jp': {
+        u'en-us': u'\u82f1\u8a9e', u'en-gb': u'\u82f1\u8a9e \u82f1\u56fd',
+        u'fr-fr': u'\u30d5\u30e9\u30f3\u30b9\u8a9e',
+        u'de-de': u'\u30c9\u30a4\u30c4\u8a9e',
+        u'it-it': u'\u30a4\u30bf\u30ea\u30a2\u8a9e',
+        u'es-es': u'\u30b9\u30da\u30a4\u30f3\u8a9e',
+        u'ru-ru': u'\u30ed\u30b7\u30a2\u8a9e',
+        u'ja-jp': u'\u65e5\u672c\u8a9e',
+        # The Japanese atlas has no \u7c21 or \u7e41 or the full width brackets, so
+        # the Chinese languages are named the way the Japanese menu can draw
+        # them: the country or the kind of Chinese in katakana.
+        u'zh-cn': u'\u4e2d\u56fd\u8a9e \u30b7\u30f3\u30d7\u30eb',
+        u'zh-tw': u'\u4e2d\u56fd\u8a9e \u30bf\u30a4\u30ef\u30f3',
+        u'zh-hk': u'\u4e2d\u56fd\u8a9e \u30db\u30f3\u30b3\u30f3',
+        u'zh-sg': u'\u4e2d\u56fd\u8a9e \u30b7\u30f3\u30ac\u30dd\u30fc\u30eb',
+    },
+    'zh-cn': {
+        u'en-us': u'\u82f1\u8bed', u'en-gb': u'\u82f1\u5f0f\u82f1\u8bed',
+        u'fr-fr': u'\u6cd5\u8bed', u'de-de': u'\u5fb7\u8bed',
+        u'it-it': u'\u610f\u5927\u5229\u8bed', u'es-es': u'\u897f\u73ed\u7259\u8bed',
+        u'ru-ru': u'\u4fc4\u8bed', u'ja-jp': u'\u65e5\u8bed',
+        u'zh-cn': u'\u7b80\u4f53\u4e2d\u6587', u'zh-tw': u'\u7e41\u4f53\u4e2d\u6587',
+        u'zh-hk': u'\u4e2d\u6587\uff08\u9999\u6e2f\uff09',
+        u'zh-sg': u'\u4e2d\u6587\uff08\u65b0\u52a0\u5761\uff09',
+    },
+    'zh-tw': {
+        u'en-us': u'\u82f1\u8a9e', u'en-gb': u'\u82f1\u5f0f\u82f1\u8a9e',
+        u'fr-fr': u'\u6cd5\u8a9e', u'de-de': u'\u5fb7\u8a9e',
+        u'it-it': u'\u7fa9\u5927\u5229\u8a9e', u'es-es': u'\u897f\u73ed\u7259\u8a9e',
+        u'ru-ru': u'\u4fc4\u8a9e', u'ja-jp': u'\u65e5\u8a9e',
+        u'zh-cn': u'\u7c21\u9ad4\u4e2d\u6587', u'zh-tw': u'\u7e41\u9ad4\u4e2d\u6587',
+        u'zh-hk': u'\u4e2d\u6587\uff08\u9999\u6e2f\uff09',
+        u'zh-sg': u'\u4e2d\u6587\uff08\u65b0\u52a0\u5761\uff09',
+    },
+}
+NAMES['zh-hk'] = NAMES['zh-tw']
+NAMES['zh-sg'] = NAMES['zh-cn']
+NAMES['en-gb'] = NAMES['en-us']
+
 BY_CODE = dict((lang.code, lang) for lang in LANGUAGES)
+
+# The strings of this fork. The retail table never had them: the menu entry of
+# the mod loader, the LOD and interpolation rows, the list pages of the story and
+# slot menus, and the words those pages put in front of a number. They are
+# written into en-us and en-gb, which are the languages that define them; every
+# other language falls back to en-us for a key it does not have, which is exactly
+# what the loader does.
+FORK_TEXT = [
+    (u'FED_LOD', u'LOD'),
+    (u'FED_LDM', u'LOD Mode'),
+    (u'FED_LDG', u'Generated'),
+    (u'FED_LDO', u'Original'),
+    (u'FED_FCS', u'Far Clip Scale'),
+    (u'FED_LDL', u'LOD Detail Distance'),
+    (u'FED_LDF', u'LOD Far Distance'),
+    (u'FED_LDC', u'LOD Coarse Distance'),
+    (u'FED_IPB', u'Bone Interpolation'),
+    (u'FED_IPC', u'Interpolation Cull'),
+    (u'FET_MOD', u'Mods'),
+    (u'FEO_MOD', u'Mods'),
+    (u'MEN_MPF', u'Profile'),
+    (u'MEN_MPG', u'Page'),
+    (u'MEN_MPR', u'Reload Mods'),
+    (u'FET_STO', u'New Game'),
+    (u'FET_LST', u'Load Game'),
+    (u'MEN_SST', u'Start Game'),
+    (u'MEN_SPG', u'Page'),
+    (u'MEN_PRV', u'Previous Page'),
+    (u'MEN_NXT', u'Next Page'),
+    (u'MEN_NON', u''),
+    (u'MEN_SLT', u'Slot'),
+    (u'MEN_NSS', u'(No Story Scripts)'),
+    (u'MEN_CUR', u'(Current)'),
+    (u'MEN_NFD', u'Not found'),
+    (u'KF_3', u'Kill Frenzy passed'),
+]
+
+# Keys the console release of the game had and the PC table never did. The
+# engine still asks for them - the controller messages of the PS2 build, the
+# message a failed video mode change shows - so they are written here with the
+# wording the code's own comments give them.
+CONSOLE_TEXT = [
+    (u'NOCONT',
+     u'Please reconnect an analog controller (DUALSHOCK) or analog controller '
+     u'(DUALSHOCK 2) to controller port 1 to continue.'),
+    (u'WRCONT',
+     u'The controller connected to controller port 1 is unsupported. An analog '
+     u'controller (DUALSHOCK) or (DUALSHOCK 2) is required.'),
+    (u'WIN_RSZ', u'Failed to select the new screen resolution.'),
+]
+
+FORK_CODES = ('en-us', 'en-gb')
 
 VARIANTS = ['zh-tw', 'zh-hk', 'zh-sg', 'en-gb']
 
@@ -839,14 +984,53 @@ def write_language(args, language, text, report):
         'font': language.font,
         'source': language.source,
     }
+    for key in ('bitmap', 'texture', 'cells', 'columns', 'rows'):
+        value = getattr(language, key)
+        if value is not None:
+            meta[key] = value
     header = ('Generated by utils/lang/gxt2toml.py from %s.\n'
               'Do not edit by hand: fix the source and run the tool again.\n'
               'The [text] keys are sorted; values are UTF-8 and keep the game\'s\n'
               '~ formatting codes.' % (meta['source'] or '-'))
     target = os.path.join(args.out_dir, '%s.toml' % language.code)
-    count = write_toml(target, meta, dict(text), header)
+    fork = (dict(FORK_TEXT), dict(CONSOLE_TEXT)) if language.code in FORK_CODES else None
+    count = write_toml(target, meta, dict(text), header, NAMES.get(language.code),
+                       fork)
     print('wrote   %s (%d keys)' % (short(target), count))
     return target
+
+
+def write_russian_cells(path, text):
+    """The Cyrillic cells of models/fonts_r.txd: the letters the EFIGS atlas has
+    no glyph for sit in cells 96..143 and the ones that look like a Latin letter
+    use that letter's own cell."""
+    cells = {}
+    for code, ch in RUSSIAN.items():
+        cells[ch] = code - 32
+    for latin, cyrillic in RUSSIAN_LOOKALIKE.items():
+        cells[cyrillic] = ord(latin) - 32
+
+    # nothing is invented: every character of the table has to have a cell
+    missing = sorted(set(ch for ch in u''.join(text.values())
+                         if ch.isalpha() and ord(ch) > 127 and ch not in cells))
+    if missing:
+        print('ru-ru: no cell for %s' % u''.join(missing))
+
+    with open(path, 'w', encoding='utf-8', newline='\n') as f:
+        f.write(u'# atlas cell of every character of ru-ru.toml, generated by\n')
+        f.write(u'# utils/lang/gxt2toml.py.  The Russian font is a patched font2:\n')
+        f.write(u'# the Latin-looking letters keep their Latin cells and the rest\n')
+        f.write(u'# sit in cells 96..143, in alphabet order.\n')
+        f.write(u'\n[meta]\n')
+        f.write(u'atlas    = "models/fonts_r.txd"\n')
+        f.write(u'texture  = "font2"\n')
+        f.write(u'columns  = 16\n')
+        f.write(u'rows     = 16\n')
+        f.write(u'cell     = 32\n')
+        f.write(u'\n[cells]\n')
+        for ch in sorted(cells):
+            f.write(u'%-4s = %d\n' % (toml_string(ch), cells[ch]))
+    return len(cells)
 
 
 def convert_variant(args, code, base_text, report):
@@ -887,7 +1071,8 @@ def convert_variant(args, code, base_text, report):
               'The [text] keys are sorted; values are UTF-8 and keep the game\'s\n'
               '~ formatting codes.' % source)
     target = os.path.join(args.out_dir, '%s.toml' % code)
-    count = write_toml(target, meta, text, header)
+    fork = (dict(FORK_TEXT), dict(CONSOLE_TEXT)) if code in FORK_CODES else None
+    count = write_toml(target, meta, text, header, NAMES.get(code), fork)
     print('wrote   %s (%d keys)' % (short(target), count))
     return target
 
@@ -942,6 +1127,10 @@ def main(argv=None):
                                         cells_out, unresolved_out)
             print('wrote   %s' % short(cells_out))
             print('wrote   %s (%d unnamed cells)' % (short(unresolved_out), len(unresolved)))
+        if language.mode == 'russian':
+            cells_out = os.path.join(args.out_dir, 'ru-ru.cells.toml')
+            count = write_russian_cells(cells_out, dict(text))
+            print('wrote   %s (%d cells)' % (short(cells_out), count))
         write_language(args, language, text, report)
 
     reference = converted.get('en-us')

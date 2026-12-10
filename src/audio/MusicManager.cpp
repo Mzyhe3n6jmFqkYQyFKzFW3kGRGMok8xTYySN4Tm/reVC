@@ -1438,13 +1438,13 @@ cMusicManager::DisplayRadioStationName()
 		if (!m_bRadioStreamReady || !m_bGameplayAllowsRadio)
 			return;
 
-		extern wchar WideErrorString[];
-
-		string = TheText.Get("FEA_NON");
-		if (string == WideErrorString) {
+		// A language that has no word for RADIO OFF shows nothing rather than
+		// the key itself.
+		if (!TheText.Has("FEA_NON")) {
 			pCurrentStation = nil;
 			return;
 		}
+		string = TheText.Get("FEA_NON");
 		break;
 	}
 #endif

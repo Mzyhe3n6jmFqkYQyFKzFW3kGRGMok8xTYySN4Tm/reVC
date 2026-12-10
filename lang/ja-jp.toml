@@ -4,10 +4,32 @@
 # ~ formatting codes.
 
 [meta]
-code    = "ja-jp"
-name    = "日本語"
-font    = "japanese"
-source  = "TEXT/Japanese.gxt, glyph cells named by sources/ja-jp.charset.txt"
+code      = "ja-jp"
+name      = "日本語"
+font      = "japanese"
+bitmap    = "models/fonts.txd"
+texture   = "fontJAP"
+cells     = "lang/ja-jp.cells.toml"
+columns   = 56
+rows      = 28
+source    = "TEXT/Japanese.gxt, glyph cells named by sources/ja-jp.charset.txt"
+
+# What this language calls the others, for the menu of the
+# language that is selected. A code that is not here shows
+# the language's own name instead.
+[names]
+de-de     = "ドイツ語"
+en-gb     = "英語 英国"
+en-us     = "英語"
+es-es     = "スペイン語"
+fr-fr     = "フランス語"
+it-it     = "イタリア語"
+ja-jp     = "日本語"
+ru-ru     = "ロシア語"
+zh-cn     = "中国語 シンプル"
+zh-hk     = "中国語 ホンコン"
+zh-sg     = "中国語 シンガポール"
+zh-tw     = "中国語 タイワン"
 
 [text]
 ACCURA         = "命中率"

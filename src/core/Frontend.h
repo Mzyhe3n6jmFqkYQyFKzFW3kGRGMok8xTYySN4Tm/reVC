@@ -356,15 +356,9 @@ enum eMenuAction {
   MENUACTION_MUSICVOLUME,
   MENUACTION_SFXVOLUME,
   MENUACTION_RADIO,
-  MENUACTION_LANG_ENG,
-  MENUACTION_LANG_FRE,
-  MENUACTION_LANG_GER,
-  MENUACTION_LANG_ITA,
-  MENUACTION_LANG_SPA,
-#ifdef MORE_LANGUAGES
-  MENUACTION_LANG_POR,
-  MENUACTION_LANG_JAP,
-#endif
+  // One row per language file in lang/: the row's m_SaveSlot is the language
+  // it selects, and the frontend names them through closed caption keys.
+  MENUACTION_LANG_LIST,
   MENUACTION_POPULATESLOTS_CHANGEMENU,
   MENUACTION_CHECKSAVE,
   MENUACTION_NEWGAME,
@@ -460,6 +454,17 @@ enum {
   NUM_MENUROWS = 12,
 #endif
 };
+
+// How many rows of a page the menu draws before it puts a scrollbar beside them.
+// The language page is a list of language files and scrolls at its own count;
+// see VISIBLE_OPTIONS in Frontend.cpp.
+enum { MAX_VISIBLE_OPTION = 12 };
+// The language page is one list of however many lang/*.toml files the game has,
+// so it shows this many rows at a time and scrolls through the rest.
+enum { LANGUAGE_VISIBLE_ROWS = 11 };
+// The height of the scrollbar's track in menu units. The language page puts the
+// thumb where the frontend's scrolling put it, so it needs the number too.
+#define SCROLLBAR_MAX_HEIGHT 263.0f
 
 enum eControlMethod {
   CONTROL_STANDARD = 0,
@@ -611,16 +616,14 @@ extern CMenuScreenCustom aScreens[MENUPAGES];
 // the screens in MenuScreensCustom.cpp, called before the menu is processed.
 void ModsMenuRefresh(void);
 
-// Adds the LOD row labels to the custom keys: the game's text table has none.
+// The Display page's LOD mode row starts at the mode the settings file asked
+// for. Its words, like the words of the other rows this fork adds, are in the
+// language files.
 void LodMenuTextInit(void);
-
-// The same for the two render interpolation rows on the Graphics page.
-void InterpMenuTextInit(void);
 
 // The same for the New Game page, whose Save Game row is only there when the
 // setting offers it.
 void NewGameMenuRefresh(void);
-
 // The same for the story page: its rows are the story entries of the manifest.
 void StoryMenuRefresh(void);
 // The Load Game page asks which story first: the same story rows, but a press
@@ -640,7 +643,23 @@ const char *SlotMenuStory(void);
 // row on the New Game page anyway, and it is off unless [Frontend] PauseSave
 // says otherwise.
 bool PauseSaveEnabled(void);
+
+// The language page: one row per lang/*.toml, named in the language that is
+// selected when the page is built.
+void LanguageMenuRefresh(void);
+
+// The language a row of that page stands for, or -1 when the row is not one.
+int LanguageRowIndex(int row);
+
+// The text key of the note of a language row ("machine converted, ..."), or nil
+// for a language whose file has no note. The page shows it as helper text.
+const char *LanguageRowNoteKey(int row);
 #endif
+
+// The number of the engine's language behaviours a language code asks for. The
+// frontend and the script side still ask by number; the choice itself is the
+// code.
+int32 LanguageNumberForCode(const char *code);
 
 struct MenuTrapezoid {
   float topLeft_x;
@@ -760,6 +779,10 @@ public:
   float m_fMapWorldX;
   float m_fMapWorldY;
   uint32 OS_Language;
+  // Which of the engine's language behaviours are on: the number follows the
+  // selected language's code (fr-fr is LANGUAGE_FRENCH and so on) because the
+  // frontend's layout and the script side ask by number. The choice itself is
+  // the code, in the language table and in [General] Language.
   int32 m_PrefsLanguage;
   int32 field_54;
   int8 m_bLanguageLoaded;
@@ -929,6 +952,9 @@ public:
   int FadeIn(int alpha);
   int GetStartOptionsCntrlConfigScreens();
   void InitialiseChangedLanguageSettings();
+  // Switches the game to a language of the table by its row, reloading the text
+  // and the fonts in place and writing the choice to the settings file.
+  void SelectLanguage(int index);
   void LoadAllTextures();
   void LoadSettings();
   void MessageScreen(const char *str, bool);

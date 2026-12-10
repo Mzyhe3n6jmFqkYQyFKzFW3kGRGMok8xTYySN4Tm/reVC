@@ -4,10 +4,15 @@
 # ~ formatting codes.
 
 [meta]
-code    = "ru-ru"
-name    = "Русский"
-font    = "standard"
-source  = "text/russian.gxt"
+code      = "ru-ru"
+name      = "Русский"
+font      = "standard"
+bitmap    = "models/fonts_r.txd"
+texture   = "font2"
+cells     = "lang/ru-ru.cells.toml"
+columns   = 16
+rows      = 16
+source    = "text/russian.gxt"
 
 [text]
 ACCURA         = "Точность"

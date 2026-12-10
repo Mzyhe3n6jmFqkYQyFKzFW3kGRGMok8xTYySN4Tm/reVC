@@ -4,10 +4,10 @@
 # ~ formatting codes.
 
 [meta]
-code    = "es-es"
-name    = "Español"
-font    = "standard"
-source  = "text/spanish.gxt"
+code      = "es-es"
+name      = "Español"
+font      = "standard"
+source    = "text/spanish.gxt"
 
 [text]
 ACCURA         = "Precisión"

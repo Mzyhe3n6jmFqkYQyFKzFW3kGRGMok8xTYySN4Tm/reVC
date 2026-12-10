@@ -4,10 +4,10 @@
 # ~ formatting codes.
 
 [meta]
-code    = "fr-fr"
-name    = "Français"
-font    = "standard"
-source  = "text/french.gxt"
+code      = "fr-fr"
+name      = "Français"
+font      = "standard"
+source    = "text/french.gxt"
 
 [text]
 ACCURA         = "Précision"

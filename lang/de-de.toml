@@ -4,10 +4,10 @@
 # ~ formatting codes.
 
 [meta]
-code    = "de-de"
-name    = "Deutsch"
-font    = "standard"
-source  = "text/german.gxt"
+code      = "de-de"
+name      = "Deutsch"
+font      = "standard"
+source    = "text/german.gxt"
 
 [text]
 ACCURA         = "Treffsicherheit"

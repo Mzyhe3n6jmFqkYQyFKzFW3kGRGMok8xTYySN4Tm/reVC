@@ -29,6 +29,7 @@
 #include "Hud.h"
 #include "IniFile.h"
 #include "interp.h"
+#include "Language.h"
 #include "LodGen.h"
 #include "MBlur.h"
 #include "MemoryHeap.h"
@@ -94,49 +95,6 @@ void mysrand(unsigned int seed) { myrand_seed = seed; }
 #ifdef CUSTOM_FRONTEND_OPTIONS
 #include "frontendoption.h"
 
-#ifdef MORE_LANGUAGES
-void LangPolSelect(int8 action) {
-  if (action == FEOPTION_ACTION_SELECT) {
-    FrontEndMenuManager.m_PrefsLanguage = CMenuManager::LANGUAGE_POLISH;
-    FrontEndMenuManager.m_bFrontEnd_ReloadObrTxtGxt = true;
-    FrontEndMenuManager.InitialiseChangedLanguageSettings();
-    FrontEndMenuManager.SaveSettings();
-  }
-}
-
-void LangRusSelect(int8 action) {
-  if (action == FEOPTION_ACTION_SELECT) {
-    FrontEndMenuManager.m_PrefsLanguage = CMenuManager::LANGUAGE_RUSSIAN;
-    FrontEndMenuManager.m_bFrontEnd_ReloadObrTxtGxt = true;
-    FrontEndMenuManager.InitialiseChangedLanguageSettings();
-    FrontEndMenuManager.SaveSettings();
-  }
-}
-
-void LangJapSelect(int8 action) {
-  if (action == FEOPTION_ACTION_SELECT) {
-    FrontEndMenuManager.m_PrefsLanguage = CMenuManager::LANGUAGE_JAPANESE;
-    FrontEndMenuManager.m_bFrontEnd_ReloadObrTxtGxt = true;
-    FrontEndMenuManager.InitialiseChangedLanguageSettings();
-    FrontEndMenuManager.SaveSettings();
-  }
-}
-
-// The Japanese option is not a row of the static pages: the text table is the
-// Japanese install's, so it is only offered when that install's text and font
-// are both there. Its label is a custom key because the Japanese table itself
-// has no name for Japanese - the menu it ships has no such row.
-static void JapaneseMenuText(void) {
-  wchar wide[32];
-  const char *ascii = "JAPANESE";
-  int i = 0;
-  for (; i < 31 && ascii[i] != '\0'; i++)
-    wide[i] = (unsigned char)ascii[i];
-  wide[i] = '\0';
-  TheText.AddCustomKey("FEL_JAP", wide);
-}
-#endif
-
 void CustomFrontendOptionsPopulate(void) {
   // Most of custom options are done statically in MenuScreensCustom.cpp, we add
   // them here only if they're dependent to extra files
@@ -185,43 +143,9 @@ void CustomFrontendOptionsPopulate(void) {
     CFileMgr::CloseFile(fd);
   }
 #endif
-  // Add outsourced language translations, if files are found
-#ifdef MORE_LANGUAGES
-  int fd2;
-  FrontendOptionSetCursor(MENUPAGE_LANGUAGE_SETTINGS, 5, false);
-#if 0
-	if (fd = CFileMgr::OpenFile("text/polish.gxt")) {
-		if (fd2 = CFileMgr::OpenFile("models/fonts_p.txd")) {
-			FrontendOptionAddDynamic("FEL_POL", 0, 0, MENUALIGN_CENTER, nil, nil, LangPolSelect, nil, nil);
-			CFileMgr::CloseFile(fd2);
-		}
-		CFileMgr::CloseFile(fd);
-	}
-#endif
-
-  if (fd = CFileMgr::OpenFile("text/russian.gxt")) {
-    if (fd2 = CFileMgr::OpenFile("models/fonts_r.txd")) {
-      FrontendOptionAddDynamic("FEL_RUS", 0, 0, MENUALIGN_CENTER, nil, nil,
-                               LangRusSelect, nil, nil);
-      CFileMgr::CloseFile(fd2);
-    }
-    CFileMgr::CloseFile(fd);
-  }
-
-  // The Japanese option is only offered by an install that has both the table
-  // and the font, and the font may be the extra models/fonts_j.txd or the
-  // models/fonts.txd the converter patches. The label comes from a custom key,
-  // because the Japanese table the install ships has no word for Japanese.
-  if ((fd = CFileMgr::OpenFile("text/japanese.gxt")) != 0) {
-    CFileMgr::CloseFile(fd);
-    if (CFont::JapaneseFontAvailable()) {
-      JapaneseMenuText();
-      FrontendOptionAddDynamic("FEL_JAP", 0, 0, MENUALIGN_CENTER, nil, nil,
-                               LangJapSelect, nil, nil);
-      INFO("menu: Japanese is offered, the table and the font are both here");
-    }
-  }
-#endif
+  // The languages are not added here: the language page is built from the
+  // lang/*.toml files, so a file that is there is offered and one that is not
+  // is not, whatever install this is.
 }
 #endif
 
@@ -771,7 +695,6 @@ bool LoadINISettings() {
   ReadIniIfExists("General", "SkinFile", FrontEndMenuManager.m_PrefsSkinFile,
                   256);
   ReadIniIfExists("Controller", "Method", &FrontEndMenuManager.m_ControlMethod);
-  ReadIniIfExists("General", "Language", &FrontEndMenuManager.m_PrefsLanguage);
   ReadIniIfExists("Display", "ShowHud", &FrontEndMenuManager.m_PrefsShowHud);
   ReadIniIfExists("Display", "RadarMode",
                   &FrontEndMenuManager.m_PrefsRadarMode);
@@ -945,7 +868,13 @@ void SaveINISettings() {
 #endif
   StoreIni("General", "SkinFile", FrontEndMenuManager.m_PrefsSkinFile, 256);
   StoreIni("Controller", "Method", FrontEndMenuManager.m_ControlMethod);
-  StoreIni("General", "Language", FrontEndMenuManager.m_PrefsLanguage);
+  {
+    // the language is its code, not a position in a list that a new file moves
+    char languageCode[32];
+    strncpy(languageCode, TheLanguages.CurrentCode(), sizeof(languageCode) - 1);
+    languageCode[sizeof(languageCode) - 1] = '\0';
+    StoreIni("General", "Language", languageCode, sizeof(languageCode));
+  }
   StoreIni("Display", "ShowHud", FrontEndMenuManager.m_PrefsShowHud);
   StoreIni("Display", "RadarMode", FrontEndMenuManager.m_PrefsRadarMode);
   StoreIni("Display", "ShowLegends", FrontEndMenuManager.m_PrefsShowLegends);

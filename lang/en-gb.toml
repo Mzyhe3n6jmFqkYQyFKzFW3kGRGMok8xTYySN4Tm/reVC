@@ -4,11 +4,28 @@
 # ~ formatting codes.
 
 [meta]
-code    = "en-gb"
-name    = "British English"
-font    = "standard"
-source  = "text/american.gxt with the British spelling table"
-note    = "machine converted, needs review"
+code      = "en-gb"
+name      = "British English"
+font      = "standard"
+source    = "text/american.gxt with the British spelling table"
+note      = "machine converted, needs review"
+
+# What this language calls the others, for the menu of the
+# language that is selected. A code that is not here shows
+# the language's own name instead.
+[names]
+de-de     = "German"
+en-gb     = "British English"
+en-us     = "English"
+es-es     = "Spanish"
+fr-fr     = "French"
+it-it     = "Italian"
+ja-jp     = "Japanese"
+ru-ru     = "Russian"
+zh-cn     = "Simplified Chinese"
+zh-hk     = "Chinese (Hong Kong)"
+zh-sg     = "Chinese (Singapore)"
+zh-tw     = "Traditional Chinese"
 
 [text]
 ACCURA         = "Accuracy"
@@ -2510,3 +2527,40 @@ WIN_VDM        = "Grand Theft Auto VC cannot find enough available video memory"
 WRONGCD        = "Incorrect disc. Please insert correct disc."
 YANKEE         = "Yankee"
 ZEBRA          = "Zebra Cab"
+
+# Strings this fork added: the retail table has no entry for
+# them, so they are written here. A language that does not
+# translate one reads the en-us value.
+FED_FCS        = "Far Clip Scale"
+FED_IPB        = "Bone Interpolation"
+FED_IPC        = "Interpolation Cull"
+FED_LDC        = "LOD Coarse Distance"
+FED_LDF        = "LOD Far Distance"
+FED_LDG        = "Generated"
+FED_LDL        = "LOD Detail Distance"
+FED_LDM        = "LOD Mode"
+FED_LDO        = "Original"
+FED_LOD        = "LOD"
+FEO_MOD        = "Mods"
+FET_LST        = "Load Game"
+FET_MOD        = "Mods"
+FET_STO        = "New Game"
+KF_3           = "Kill Frenzy passed"
+MEN_CUR        = "(Current)"
+MEN_MPF        = "Profile"
+MEN_MPG        = "Page"
+MEN_MPR        = "Reload Mods"
+MEN_NFD        = "Not found"
+MEN_NON        = ""
+MEN_NSS        = "(No Story Scripts)"
+MEN_NXT        = "Next Page"
+MEN_PRV        = "Previous Page"
+MEN_SLT        = "Slot"
+MEN_SPG        = "Page"
+MEN_SST        = "Start Game"
+
+# Keys the console release had and the PC table never did; the
+# engine still asks for them.
+NOCONT         = "Please reconnect an analog controller (DUALSHOCK) or analog controller (DUALSHOCK 2) to controller port 1 to continue."
+WIN_RSZ        = "Failed to select the new screen resolution."
+WRCONT         = "The controller connected to controller port 1 is unsupported. An analog controller (DUALSHOCK) or (DUALSHOCK 2) is required."

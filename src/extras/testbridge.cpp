@@ -1484,7 +1484,8 @@ MenuDump(void)
 			if(w != nil)
 				strncpy(value, UnicodeToAscii(w), sizeof(value) - 1);
 		}
-		LOGD(LOGCAT_TESTBRIDGE, "testbridge:   %2d  %-18s %-18s  action=%d%s\n", i, label, value, e.m_Action,
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge:   %2d  %-18s %-18s  action=%d slot=%d at %d,%d%s\n", i, label, value, e.m_Action, e.m_SaveSlot,
+		      (int)e.m_X, (int)e.m_Y,
 		      i == FrontEndMenuManager.m_nCurrOption ? "  <-" : "");
 	}
 #endif
@@ -2360,6 +2361,8 @@ RunCommand(char *line)
 					SlotMenuRefresh();
 				else if(page == MENUPAGE_NEW_GAME)
 					NewGameMenuRefresh();
+				else if(page == MENUPAGE_LANGUAGE_SETTINGS)
+					LanguageMenuRefresh();
 #endif
 			}
 			MenuDump();

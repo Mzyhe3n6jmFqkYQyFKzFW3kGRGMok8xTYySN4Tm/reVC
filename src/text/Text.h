@@ -1,95 +1,50 @@
 #ifndef __GTA_TEXT_H__
 #define __GTA_TEXT_H__
 
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
+
+#include "Language.h"
 
 const char *UnicodeToAscii(wchar *src);
 // the caller only reads this; it returns the module's static buffer
 const char *UnicodeToAsciiForSaveLoad(wchar *src);
 void TextCopy(wchar *dst, const wchar *src);
 
-struct CKeyEntry {
-#if defined(FIX_BUGS) || defined(FIX_BUGS_64)
-  uint32 valueOffset;
-#else
-  wchar *value;
-#endif
-  char key[8];
-};
-
-// If this fails, CKeyArray::Load will have to be fixed
-VALIDATE_SIZE(CKeyEntry, 12);
-
-class CKeyArray {
-public:
-  CKeyEntry *entries;
-  int numEntries; // You can make this size_t if you want to exceed 32-bit
-                  // boundaries, everything else should be ready.
-
-  CKeyArray(void) : entries(nil), numEntries(0) {}
-  ~CKeyArray(void) { Unload(); }
-  void Load(size_t length, int file, size_t *offset);
-  void Unload(void);
-  void Update(wchar *chars);
-  CKeyEntry *BinarySearch(const char *key, CKeyEntry *entries, int16 low,
-                          int16 high);
-#if defined(FIX_BUGS) || defined(FIX_BUGS_64)
-  wchar *Search(const char *key, wchar *data, uint8 *result);
-#else
-  wchar *Search(const char *key, uint8 *result);
-#endif
-};
-
-class CData {
-public:
-  wchar *chars;
-  int numChars; // You can make this size_t if you want to exceed 32-bit
-                // boundaries, everything else should be ready.
-
-  CData(void) : chars(nil), numChars(0) {}
-  ~CData(void) { Unload(); }
-  void Load(size_t length, int file, size_t *offset);
-  void Unload(void);
-};
-
-class CMissionTextOffsets {
-public:
-  struct Entry {
-    char szMissionName[8];
-    uint32 offset;
-  };
-
-  enum { MAX_MISSION_TEXTS = 90 }; // beware that LCS has more
-
-  Entry data[MAX_MISSION_TEXTS];
-  uint16 size; // You can make this size_t if you want to exceed 32-bit
-               // boundaries, everything else should be ready.
-
-  CMissionTextOffsets(void) : size(0) {}
-  void Load(size_t table_size, int file, size_t *bytes_read, int);
-};
-
-struct ChunkHeader {
-  char magic[4];
-  int size;
-};
-
+// The text table of the language that is selected: lang/<code>.toml of the
+// game, the mods' copies of it and their lang/all.toml on top, and the .fxt
+// files last. A key this language does not have is answered with the en-us
+// value, and a key no language has with the key itself, so a lookup never
+// fails.
 class CText {
-  CKeyArray keyArray;
-  CData data;
-  CKeyArray mission_keyArray;
-  CData mission_data;
-  char encoding;
-  bool bHasMissionTextOffsets;
-  bool bIsMissionTextLoaded;
-  char szMissionTableName[8];
-  CMissionTextOffsets MissionTextOffsets;
+public:
+  CText(void);
+  void Load(void);
+  void Unload(void);
+  wchar *Get(const char *key);
+  // Whether this key has a value at all, without asking Get for one: a caller
+  // that prints the key of a missing entry as text asks this first.
+  bool Has(const char *key);
+  void AddCustomKey(const char *key, const wchar *text);
+
+private:
+  // Every value of the table, NUL terminated, one after the other: Get hands
+  // out a pointer into this and the printing code may write to the string it
+  // was given, which is what the table always allowed.
+  std::vector<wchar> data;
+  std::unordered_map<std::string, uint32> offsets;
+
+  // Keys whose value came from en-us because this language has none. A key
+  // leaves the set when it is first used, so the log says it once.
+  std::unordered_set<std::string> fromFallback;
 
   // Keys the engine itself needs, for menus and messages that have no entry in
-  // the game's own text table. They are looked up before the loaded GXT, so a
-  // key defined here wins, and they survive a language change because loading
-  // a GXT only rebuilds the key arrays and data.
-  enum { MAX_CUSTOM_KEYS = 64, CUSTOM_KEY_LEN = 8, CUSTOM_TEXT_LEN = 128 };
+  // the game's own text table. They are looked up before the table, so a key
+  // defined here wins, and they survive a language change because loading a
+  // language only rebuilds the table.
+  enum { MAX_CUSTOM_KEYS = 128, CUSTOM_KEY_LEN = 8, CUSTOM_TEXT_LEN = 128 };
   struct {
     char key[CUSTOM_KEY_LEN];
     wchar text[CUSTOM_TEXT_LEN];
@@ -98,30 +53,21 @@ class CText {
   static void CopyCustomText(wchar *dst, const wchar *src);
 
   // Fake text: KEY value lines from .fxt files, checked after the engine keys
-  // and before the GXT. Kept sorted by key so a lookup costs the same binary
-  // search the GXT uses, however many lines the files have.
-  struct ExtraText {
-    char key[CUSTOM_KEY_LEN];
-    wchar *text;
-  };
-  std::vector<ExtraText> extraText;
+  // and before the table. It is not a translation format: it is extra entries
+  // on top of whatever language is loaded.
+  std::unordered_map<std::string, uint32> fakeText;
   void AddExtraText(const char *key, const char *value);
   void LoadExtraText(void);
   void UnloadExtraText(void);
-  static int CompareKey(const char *a, const char *b);
-  static int ParseJsonText(CText &self, const char *data, size_t len);
 
-public:
-  CText(void);
-  void Load(void);
-  void Unload(void);
-  wchar *Get(const char *key);
-  void AddCustomKey(const char *key, const wchar *text);
-  wchar GetUpperCase(wchar c);
-  void UpperCase(wchar *s);
-  void GetNameOfLoadedMissionText(char *outName);
-  void ReadChunkHeader(ChunkHeader *buf, int32 file, size_t *bytes_read);
-  void LoadMissionText(const char *MissionTableName);
+  void LoadTable(const char *code);
+  // Copies a string into the value buffer and answers where it starts.
+  uint32 Append(const LanguageText &text);
+  uint32 Append(const std::string &utf8);
+  uint32 Append(const wchar *text);
+  // The key a lookup uses: at most seven characters, upper case, so a .fxt and
+  // a language file spell the same key the same way.
+  static std::string LookupKey(const char *key);
 };
 
 extern CText TheText;

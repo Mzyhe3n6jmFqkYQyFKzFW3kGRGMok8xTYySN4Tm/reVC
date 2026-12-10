@@ -3,6 +3,7 @@
 #include "FileMgr.h"
 #include "Font.h"
 #include "Frontend.h"
+#include "Language.h"
 #include "Sprite2d.h"
 #include "TxdStore.h"
 #include "Timer.h"
@@ -58,13 +59,51 @@ bool CFont::JapaneseFontLoaded = false;
 // A character of a Japanese string in the ASCII range is drawn with the Latin
 // font and advanced by the Latin cell, so money, the clock, ammo and the zone
 // names read exactly as they do in English while Japanese characters stay
-// Japanese. The code is the wchar the table holds; the printing code carries it
-// as the atlas index, which is the code minus a space.
-static bool JapaneseDrawsLatin(wchar c) {
-  wchar code = (wchar)(c + ' ');
-  return code >= ' ' && code <= '~';
-}
+// Japanese. Both predicates below answer about the *cell* the character is
+// drawn with, which is the number the printing code carries.
+static bool JapaneseDrawsLatin(wchar c) { return c >= ' ' && c <= '~'; }
+
+// The ASCII cells are 0..94 of the atlas and of the Latin font alike.
+static bool JapaneseCellIsLatin(wchar cell) { return cell <= '~' - ' '; }
 #endif
+
+// The code the printing code addresses a font with: the atlas cell plus a
+// space, which the render buffer takes off again, and which is what the game's
+// own tables always held. The language tables hold Unicode instead, and the
+// fonts are addressed by cell, so this is the one place the two meet. 0xFFFF
+// means the font has no glyph for the character.
+static wchar StoredCode(wchar c) {
+  if (c < 128)
+    return c;
+
+#ifdef MORE_LANGUAGES
+  // A language with its own atlas has a cells table for every character it
+  // draws from it; the ASCII range above is the same in all of them.
+  if (TheLanguages.HasCells()) {
+    wchar cell = TheLanguages.CellOf(c);
+    return cell == CLanguages::NO_CELL ? 0xFFFF : (wchar)(cell + ' ');
+  }
+#endif
+
+  // The Latin fonts: a Latin-1 character takes the cell of its own code, which
+  // is the table the controller settings name their keys with too.
+  if (c < 256) {
+    wchar code = CFont::character_code((uint8)c);
+    return code == 0 ? 0xFFFF : code;
+  }
+
+  return 0xFFFF;
+}
+
+// The same as the cell index the render buffer and the width tables use, with
+// the question mark for a character the font has not got.
+static wchar CellOfCharacter(wchar c) {
+  wchar code = StoredCode(c);
+  if (code == 0xFFFF)
+    return '?' - ' ';
+  return code - ' ';
+}
+
 
 // A drop shadow is the same string drawn once more, moved by the drop shadow
 // position and drawn in the drop colour, with that position cleared so the copy
@@ -803,9 +842,9 @@ void CFont::PrintChar(float x, float y, wchar c, bool latinGlyph) {
 // what the table can name, not a full kinsoku table.
 bool CFont::IsJapaneseNoLineStart(wchar c) {
   switch (c) {
-  case 0x94: // 、
-  case 0x95: // 。
-  case 0x98: // 」
+  case 0x3001: // 、
+  case 0x3002: // 。
+  case 0x300D: // 」
   case ',':
   case '.':
   case ':':
@@ -823,7 +862,7 @@ bool CFont::IsJapaneseNoLineStart(wchar c) {
 // belong with the character after them.
 bool CFont::IsJapaneseNoLineEnd(wchar c) {
   switch (c) {
-  case 0x97: // 「
+  case 0x300C: // 「
   case '(':
     return true;
   default:
@@ -898,7 +937,10 @@ void CFont::RenderFontBuffer() {
       if (!RenderState.bIsShadow)
         RenderState.color = color;
     }
-    wchar code = *pRenderStateBufPointer.pStr;
+    wchar ch = *pRenderStateBufPointer.pStr;
+    wchar code = StoredCode(ch);
+    if (code == 0xFFFF)
+      code = '?';
     code -= ' ';
     wchar c = code;
     // Which font this character comes from, and whether it takes the Latin half
@@ -909,7 +951,7 @@ void CFont::RenderFontBuffer() {
     bool latinGlyph = false;
 #ifdef MORE_LANGUAGES
     if (RenderState.style == FONT_JAPANESE) {
-      latinGlyph = JapaneseDrawsLatin(code);
+      latinGlyph = JapaneseDrawsLatin(ch);
       japaneseGlyph = !latinGlyph;
       latinMapping = latinGlyph && RenderState.latinHalfTexture;
       int16 sprite = latinGlyph ? RenderState.latinStyle : RenderState.style;
@@ -1105,7 +1147,7 @@ void CFont::PrintString(float xstart, float ystart, wchar *s) {
       if (!first)
         numSpaces++;
       first = false;
-      x += GetStringWidth(s) + GetCharacterSize(*t - ' ');
+      x += GetStringWidth(s) + GetCharacterSize(CellOfCharacter(*t));
       lineLength = x;
       s = t + 1;
     }
@@ -1140,7 +1182,7 @@ static wchar *JapaneseLineEnd(wchar *s, float budget) {
       e = tokenEnd;
       continue;
     }
-    float advance = CFont::GetCharacterSize(*e - ' ');
+    float advance = CFont::GetCharacterSize(CellOfCharacter(*e));
     if (width + advance > budget && e != s) {
       wchar *cut = e;
       while (cut > s + 1 && CFont::IsJapaneseNoLineStart(*cut) &&
@@ -1166,7 +1208,7 @@ float CFont::JapaneseLineWidth(wchar *s, wchar *end) {
         c++;
       continue;
     }
-    width += GetCharacterSize(*c - ' ');
+    width += GetCharacterSize(CellOfCharacter(*c));
   }
   return width;
 }
@@ -1278,7 +1320,7 @@ int CFont::GetNumberLines(float xstart, float ystart, wchar *s) {
       } else {
         x += GetStringWidth(s);
         s = t + 1;
-        x += GetCharacterSize(*t - ' ');
+        x += GetCharacterSize(CellOfCharacter(*t));
       }
     }
   }
@@ -1359,7 +1401,7 @@ void CFont::GetTextRect(CRect *rect, float xstart, float ystart, wchar *s) {
           s = t;
         } else {
           x += GetStringWidth(s);
-          x += GetCharacterSize(*t - ' ');
+          x += GetCharacterSize(CellOfCharacter(*t));
           s = t + 1;
         }
       }
@@ -1396,7 +1438,7 @@ float CFont::GetCharacterWidth(wchar c) {
   // what keeps a mixed line from drifting. This measures the string being
   // rendered, so it is asked of the render state.
   if (RenderState.style == FONT_JAPANESE) {
-    if (!JapaneseDrawsLatin(c))
+    if (!JapaneseCellIsLatin(c))
       return c < JP_FONT_CELLS_X * JP_FONT_CELLS_Y ? JP_FONT_ADVANCE : 0.0f;
     if (RenderState.latinHalfTexture)
       c = FindNewCharacter(c);
@@ -1425,7 +1467,7 @@ float CFont::GetCharacterSize(wchar c) {
   bool8 halfTexture = Details.bFontHalfTexture;
 #ifdef MORE_LANGUAGES
   if (IsJapaneseFont()) {
-    if (!JapaneseDrawsLatin(c))
+    if (!JapaneseCellIsLatin(c))
       return (c < JP_FONT_CELLS_X * JP_FONT_CELLS_Y ? JP_FONT_ADVANCE : 0.0f) *
              Details.scaleX;
     style = Details.latinStyle;
@@ -1471,7 +1513,7 @@ float CFont::GetStringWidth(wchar *s, bool spaces) {
         if (*s == '~')
           s++;
       } else {
-        w += GetCharacterSize(*s - ' ');
+        w += GetCharacterSize(CellOfCharacter(*s));
         s++;
       }
     }
@@ -1510,7 +1552,7 @@ float CFont::GetStringWidth(wchar *s, bool spaces) {
           s++;
         }
       } else {
-        w += GetCharacterSize(c - ' ');
+        w += GetCharacterSize(CellOfCharacter(c));
       }
     }
   }
