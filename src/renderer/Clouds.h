@@ -1,6 +1,13 @@
 #ifndef __GTA_CLOUDS_H__
 #define __GTA_CLOUDS_H__
 
+// Testing aid, off by default: everything below the horizon where no geometry
+// was drawn is filled with a startling magenta instead of the usual
+// ambient-tinted ground tone. An empty region then reads as an empty region at
+// a glance instead of looking like a pale, coarse LOD. [Debug] VoidColour, or
+// "void on" through the test bridge.
+extern bool gbShowVoidColour;
+
 class CClouds {
 public:
   static float CloudRotation;

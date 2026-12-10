@@ -15,6 +15,9 @@
 #include "Weather.h"
 #include "main.h"
 
+bool ReadSettingFromFile(const char *file, const char *cat, const char *key,
+                         uint32 *out);
+
 #define SMALLSTRIPHEIGHT 4.0f
 #define HORIZSTRIPHEIGHT 48.0f
 
@@ -30,7 +33,16 @@ CRGBA CClouds::ms_colourTop;
 CRGBA CClouds::ms_colourBottom;
 CRGBA CClouds::ms_colourBkGrd;
 
+// Off unless [Debug] VoidColour = 1 or the test bridge turns it on.
+bool gbShowVoidColour;
+
 void CClouds::Init(void) {
+  uint32 voidColour = 0;
+  if (ReadSettingFromFile("revc.toml", "Debug", "VoidColour", &voidColour))
+    gbShowVoidColour = voidColour != 0;
+  if (gbShowVoidColour)
+    LOGI(LOGCAT_RENDERER, "background: the void below the horizon is magenta for this run\n");
+
   CTxdStore::PushCurrentTxd();
   CTxdStore::SetCurrentTxd(CTxdStore::FindTxdSlot("particle"));
   gpCloudTex[0] = RwTextureRead("cloud1", nil);
@@ -346,10 +358,17 @@ void CClouds::RenderBackground(int16 topred, int16 topgreen, int16 topblue,
   ms_HorizonTilt = SCREEN_WIDTH / 2.0f * Tan(ms_cameraRoll);
 
   if (UseDarkBackground()) {
-    ms_colourTop.r = 50;
-    ms_colourTop.g = 50;
-    ms_colourTop.b = 50;
-    ms_colourTop.a = 255;
+    if (gbShowVoidColour) {
+      ms_colourTop.r = 255;
+      ms_colourTop.g = 0;
+      ms_colourTop.b = 255;
+      ms_colourTop.a = 255;
+    } else {
+      ms_colourTop.r = 50;
+      ms_colourTop.g = 50;
+      ms_colourTop.b = 50;
+      ms_colourTop.a = 255;
+    }
     if (gbShowCollisionPolys) {
       if (CTimer::GetFrameCounter() & 1) {
         ms_colourTop.r = 0;
@@ -466,6 +485,13 @@ void CClouds::RenderHorizon(void) {
   ms_colourBkGrd.g = 128.0f * CTimeCycle::GetAmbientGreen();
   ms_colourBkGrd.b = 128.0f * CTimeCycle::GetAmbientBlue();
   ms_colourBkGrd.a = 255;
+  if (gbShowVoidColour) {
+    // The fill that shows wherever nothing below the horizon was drawn. Magenta
+    // makes an unbuilt or missing piece of the world obvious in a screenshot.
+    ms_colourBkGrd.r = 255;
+    ms_colourBkGrd.g = 0;
+    ms_colourBkGrd.b = 255;
+  }
 
   float horzstrip = SCREEN_STRETCH_Y(HORIZSTRIPHEIGHT);
   topright = botright;

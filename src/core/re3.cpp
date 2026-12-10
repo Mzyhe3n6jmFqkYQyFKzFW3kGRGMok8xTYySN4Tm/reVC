@@ -17,6 +17,7 @@
 #include "Camera.h"
 #include "CarCtrl.h"
 #include "Clock.h"
+#include "Clouds.h"
 #include "ColStore.h"
 #include "ControllerConfig.h"
 #include "Credits.h"
@@ -1553,6 +1554,9 @@ void DebugMenuPopulate(void) {
                          &gbDontRenderObjects, nil);
     DebugMenuAddVarBool8("Debug Render", "Don't Render Water",
                          &gbDontRenderWater, nil);
+    // The fill below the horizon with no geometry in it, magenta for tests.
+    DebugMenuAddVarBool8("Debug Render", "Void colour", &gbShowVoidColour,
+                         nil);
 
     DebugMenuAddVarBool8("Debug", "Memory window", (int8 *)&gbShowMemoryInfo,
                          nil);

@@ -45,6 +45,7 @@
 #include "AnimBlendAssociation.h"
 #include "interp.h"
 #include "LodGen.h"
+#include "Clouds.h"
 
 #include "testbridge.h"
 #include "../skel/win/crashdump.h"
@@ -2401,6 +2402,16 @@ RunCommand(char *line)
 			CClock::SetGameClock((uint8)h, (uint8)m);
 	}else if(strncmp(line, "weather ", 8) == 0){
 		CWeather::ForceWeatherNow((int16)atoi(line + 8));
+	}else if(strcmp(line, "void") == 0 || strncmp(line, "void ", 5) == 0){
+		// The fill below the horizon where nothing was drawn: magenta makes an
+		// empty region unmistakable in a screenshot. No argument toggles it.
+		const char *arg = line[4] == '\0' ? "" : line + 5;
+		if(arg[0] == '\0')
+			gbShowVoidColour = !gbShowVoidColour;
+		else
+			gbShowVoidColour = strcmp(arg, "on") == 0;
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: void colour %s\n",
+		      gbShowVoidColour ? "magenta" : "normal");
 	}else if(strncmp(line, "wanted ", 7) == 0){
 		CPlayerPed *pp = (CPlayerPed*)FindPlayerPed();
 		if(pp)
