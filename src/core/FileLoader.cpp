@@ -222,6 +222,12 @@ void CFileLoader::LoadLevel(const char *filename) {
         PUSH_MEMID(MEMID_COLLISION);
         CColStore::LoadAllCollision();
         POP_MEMID();
+        // Every .col file is in memory right now, and nothing else in the game
+        // is ever going to see it like this: the first tick of play calls
+        // CColStore::LoadCollision, which frees every slot outside the player's
+        // sector. The chain takes the collision it builds its far stand-ins from
+        // here, or it has nothing left to build them from.
+        LodGen::CaptureBootSilhouettes();
         for (int i = 0; i < MODELINFOSIZE; i++)
           if (CModelInfo::GetModelInfo(i))
             CModelInfo::GetModelInfo(i)->ConvertAnimFileIndex();

@@ -457,6 +457,11 @@ bool CGame::Initialise(const char *datFile) {
 
   LoadingScreen("Loading the Game", "Setup water", nil);
   CWaterLevel::Initialise();
+  // The mask is the map's own land/water raster, and it is built here, after
+  // the collision was captured. A floor over a tile needs it to stop at the
+  // coast, so the chain keeps its own copy next to the silhouettes instead of
+  // asking the water code per tile.
+  LodGen::CaptureBootWaterMask();
   LoadPhase("water");
   CDraw::SetFOV(120.0f);
   CDraw::ms_fLODDistance = 500.0f;

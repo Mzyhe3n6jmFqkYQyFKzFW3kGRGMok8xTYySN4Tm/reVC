@@ -357,7 +357,8 @@ WriteState(void)
 		           "\"textureLevels\": %d, \"atlasSize\": %d, \"threads\": %d, "
 		           "\"occlusion\": %s, \"switchDistance\": %.0f, \"perLevel\": [%d, %d, %d, %d], "
 		           "\"coverTiles\": %d, \"timeToCoverMs\": %.0f, \"timeToCoarseMs\": %.0f, "
-		           "\"timeToFineMs\": %.0f, \"geomMB\": %.1f, \"texPixelsMB\": %.1f, \"geomCapMB\": %d},\n",
+		           "\"timeToFineMs\": %.0f, \"geomMB\": %.1f, \"texPixelsMB\": %.1f, "
+		           "\"silhModels\": %d, \"silhKB\": %.0f, \"geomCapMB\": %d},\n",
 		        LodGen::Generated() ? "generated" : "original",
 		        LodGen::Wanted() ? "true" : "false", LodGen::BuiltTiles,
 		        LodGen::AtlasTiles,
@@ -370,7 +371,9 @@ WriteState(void)
 		        LodGen::BuiltPerLevel[2], LodGen::BuiltPerLevel[3], LodGen::CoverTiles,
 		        LodGen::TimeToCoverMs, LodGen::TimeToCoarseMs, LodGen::TimeToFineMs,
 		        (double)LodGen::GeometryBytes / (1024.0 * 1024.0),
-		        (double)LodGen::TexturePixelBytes / (1024.0 * 1024.0), LodGen::GeomMB);
+		        (double)LodGen::TexturePixelBytes / (1024.0 * 1024.0),
+		        LodGen::CapturedSilhouettes(),
+		        (double)LodGen::SilhouetteBytes / 1024.0, LodGen::GeomMB);
 	}
 
 	// Every vehicle, so a car that sits still says why: no driver, still held
@@ -2523,6 +2526,15 @@ RunCommand(char *line)
 		LodGen::DumpLevels();
 	}else if(strncmp(line, "lod inset ", 10) == 0){
 		LodGen::SetInset((float)atof(line + 10));
+	}else if(strncmp(line, "lod silhouette ", 15) == 0){
+		// What the boot capture holds for one model, next to what the engine
+		// still has of it: the two numbers are the proof that the copy outlived
+		// the .col slot.
+		LodGen::DumpSilhouette(atoi(line + 15));
+	}else if(strcmp(line, "lod silhouette") == 0){
+		// No id: the table's size and the biggest silhouette in it, which is
+		// one a test can then ask about by id.
+		LodGen::DumpSilhouette(-1);
 	}else if(strcmp(line, "lod") == 0 || strcmp(line, "lod reset") == 0){
 		if(strcmp(line, "lod reset") == 0){
 			LodGen::ResetStats();
@@ -2531,12 +2543,13 @@ RunCommand(char *line)
 		LodGen::RefreshCounts();
 		LOGD(LOGCAT_TESTBRIDGE, "testbridge: lod %s, %d tiles built, %d with an atlas (%.0f MB), "
 		      "%d pending, %d draws, %d hidden, %.2f ms submit, worst build "
-		      "%.2f ms, worst frame %.1f ms, switch %.0f m\n",
+		      "%.2f ms, worst frame %.1f ms, switch %.0f m, %d silhouettes (%.0f KB)\n",
 		      LodGen::Generated() ? "generated" : "original", LodGen::BuiltTiles,
 		      LodGen::AtlasTiles, (double)LodGen::AtlasBytes / (1024.0 * 1024.0),
 		      LodGen::PendingTiles, LodGen::LastFrameDraws, LodGen::LastFrameOccluded,
 		      LodGen::LastFrameMs, LodGen::WorstBuildMs, LodGen::WorstFrameMs,
-		      LodGen::SwitchDistance());	}else if(strcmp(line, "models") == 0){
+		      LodGen::SwitchDistance(), LodGen::CapturedSilhouettes(),
+		      (double)LodGen::SilhouetteBytes / 1024.0);	}else if(strcmp(line, "models") == 0){
 		// which slot every definition ended up in, and how many had to move
 		CModelRegistry::Dump();
 	}else if(strcmp(line, "pools") == 0){
@@ -2574,7 +2587,7 @@ RunCommand(char *line)
 		s_vehicleTrace = strcmp(line + 9, "on") == 0;
 		LOGD(LOGCAT_TESTBRIDGE, "testbridge: vehicle trace %s\n", s_vehicleTrace ? "on" : "off");
 	}else if(strcmp(line, "help") == 0){
-		LOGD(LOGCAT_TESTBRIDGE, "testbridge: state | shot | start | freemode | campaign | story <name> | save <slot> | load [story] <slot> | saves | give <weapon> [ammo] | health <n> | armour <n> | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | veh spawn <model> [x y z heading] | veh enter|exit|delete | veh autopilot x y [speed]|off | veh repair|stop|info | veh speed <m/s> | veh drive <throttle> <steer> [brake] | veh handbrake|invuln on|off | cam pos x y z | cam look x y z | cam player x y z [yaw] [pitch] | cam angle yaw [pitch] | cam rotate dyaw [dpitch] | cam orbit yaw pitch [dist] | cam freecam on|off | cam fov <deg> | cam off | player invuln on|off | player hover on|off | ped walk <heading> | ped stop | time <h> <m> | weather <n> | wanted <n> | hold forward|left|right on|off | wheel up|down [n] | pools | interp [cull m] [bones on|off] [steps [n]] | interp cam steps [n] | lod [reset] / lod mode generated or original | models | lua <file> | lua run <chunk> | scripts | scripts reload | opcodes | threads | console | console run <line> | report | map [zoom <size>|centre <x> <y>] | gps [marker <x> <y>|clear|reset] | menu [open|close|select n|page n|key k] | vehtrace on|off | quit\n");
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: state | shot | start | freemode | campaign | story <name> | save <slot> | load [story] <slot> | saves | give <weapon> [ammo] | health <n> | armour <n> | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | veh spawn <model> [x y z heading] | veh enter|exit|delete | veh autopilot x y [speed]|off | veh repair|stop|info | veh speed <m/s> | veh drive <throttle> <steer> [brake] | veh handbrake|invuln on|off | cam pos x y z | cam look x y z | cam player x y z [yaw] [pitch] | cam angle yaw [pitch] | cam rotate dyaw [dpitch] | cam orbit yaw pitch [dist] | cam freecam on|off | cam fov <deg> | cam off | player invuln on|off | player hover on|off | ped walk <heading> | ped stop | time <h> <m> | weather <n> | wanted <n> | hold forward|left|right on|off | wheel up|down [n] | pools | interp [cull m] [bones on|off] [steps [n]] | interp cam steps [n] | lod [reset] / lod mode generated or original / lod silhouette <modelid> | models | lua <file> | lua run <chunk> | scripts | scripts reload | opcodes | threads | console | console run <line> | report | map [zoom <size>|centre <x> <y>] | gps [marker <x> <y>|clear|reset] | menu [open|close|select n|page n|key k] | vehtrace on|off | quit\n");
 	}else{
 		LOGD(LOGCAT_TESTBRIDGE, "testbridge: unknown command\n");
 	}

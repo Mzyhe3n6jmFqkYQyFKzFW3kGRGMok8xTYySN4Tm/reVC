@@ -103,6 +103,90 @@ int LevelAt(float dist);
 // at the switch distance. Small props keep their own draw distance.
 bool Eligible(CSimpleModelInfo *mi);
 
+// The boot snapshot of the map's collision.
+//
+// A stand-in is built from the collision volumes of the model it stands for,
+// and the engine does not keep those: CColStore::LoadCollision frees every
+// .col slot outside the player's sector as soon as play begins, which leaves a
+// CColModel with nothing but its outer box. A tile built afterwards would have
+// no silhouette to draw, which is what an apron-only far field looks like.
+//
+// So the chain takes its own copy once, while every .col file is still in
+// memory, and never asks CColModel again. The table owns every byte of it; no
+// pointer into CColStore survives the capture. The layouts below are the ones
+// in LodGenRust.h (LodColBox, LodColTri, LodVec3) on purpose, so the Rust side
+// can borrow these arrays instead of copying them a second time.
+struct ColSilBox {
+  float min[3];
+  float max[3];
+  uint8 surface; // eSurfaceType
+  uint8 piece;
+  uint8 pad[2];
+};
+struct ColSilSphere {
+  float center[3];
+  float radius;
+  uint8 surface; // eSurfaceType
+  uint8 pad[3];
+};
+struct ColSilTri {
+  uint16 v[3]; // indexes into the silhouette's own vertices
+  uint8 surface;
+  uint8 pad;
+};
+struct ColSilVertex {
+  float x, y, z; // decompressed once, at the capture
+};
+// One model's silhouette, borrowed from the table. Valid until Shutdown().
+struct ColSilhouette {
+  const ColSilBox *boxes; // nil when numBoxes is 0
+  uint32 numBoxes;
+  const ColSilSphere *spheres;
+  uint32 numSpheres;
+  const ColSilVertex *vertices;
+  uint32 numVertices;
+  const ColSilTri *triangles;
+  uint32 numTriangles;
+  float bmin[3];
+  float bmax[3];
+  float radius;
+  // The surface most of the model is made of, for shading a silhouette that
+  // has no texture: a beach reads as sand and a road as tarmac.
+  uint8 dominantSurface;
+  // 0 when the model had no collision volumes at all, so only its box is
+  // captured. A model like that still gets an entry: the box is what it is.
+  uint8 hasVolumes;
+  int32 colSlot; // the col store slot the volumes came from, -1 if none
+};
+// The map's land/water raster, copied the same way. A cell is NO_WATER for
+// land and otherwise an index into `levels`, so the coast can be clipped
+// without asking the water code anything per tile.
+struct ColWaterMask {
+  const int8 *cells; // width * height, x first (mx * height + my)
+  int32 width, height;
+  int32 x0, y0;       // world cell index of the first column and row
+  const float *levels; // the height of each water level in metres
+  int32 numLevels;
+  float openSeaZ; // the height of the water outside the raster
+  float cellSize; // metres per cell
+  float worldX0, worldY0; // world corner of cell x0, y0
+};
+
+// Called once the .col files are loaded and before anything can evict a slot.
+void CaptureBootSilhouettes(void);
+// Called once the water raster exists. It is built later than the collision,
+// so this is a second hook and not part of the first one.
+void CaptureBootWaterMask(void);
+// How many models the boot capture holds, 0 when it did not run.
+int CapturedSilhouettes(void);
+// The capture of one model, or false when it is not in the table. The view
+// borrows the table's arrays, which outlive every CColModel.
+bool SilhouetteOf(int32 model, ColSilhouette *out);
+bool WaterMaskOf(ColWaterMask *out);
+// Logs what was captured for one model next to what the engine has left of it,
+// so a copy that survived the eviction can be seen without a debugger.
+void DumpSilhouette(int32 model);
+
 // Switches the mode on the spot: frees what the other mode drew and lets this
 // one take over from the next frame. No restart.
 void SwitchMode(int8 mode);
@@ -155,6 +239,9 @@ extern int CoverTiles;
 // textures a chart atlas samples (held under 24 MB).
 extern long long GeometryBytes;
 extern long long TexturePixelBytes;
+// Bytes held by the boot collision silhouette table. It is written once, at
+// level load, and never grows afterwards.
+extern long long SilhouetteBytes;
 extern int GeomMB;
 extern float TimeToCoverMs;
 extern float TimeToCoarseMs;

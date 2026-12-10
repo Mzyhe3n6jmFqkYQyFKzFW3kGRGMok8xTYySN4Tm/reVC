@@ -37,6 +37,7 @@
 #include "Timer.h"
 #include "Treadable.h"
 #include "TxdStore.h"
+#include "WaterLevel.h"
 #include "custompipes.h"
 
 // How far the world is drawn at all, before [Display] DrawDistance scales it.
@@ -138,6 +139,7 @@ int PendingTiles = 0;
 int BuiltPerLevel[LEVELS] = {0, 0, 0, 0};
 long long GeometryBytes = 0;
 long long TexturePixelBytes = 0;
+long long SilhouetteBytes = 0;
 int CoverTiles = 0;
 float TimeToCoverMs = -1.0f;
 float TimeToCoarseMs = -1.0f;
@@ -473,6 +475,38 @@ static std::vector<int32> s_tileInstances[NUM_BLOCK_SLOTS];
 static std::vector<Batch> s_batches[LEVELS];
 static std::vector<Cover> s_cover;
 static uint16 s_blockInstances[NUM_BLOCK_SLOTS];
+
+// The boot capture of the map's collision (see ColSilhouette in LodGen.h).
+// Four flat arrays plus one header per model: the primitives of every model sit
+// next to each other, so the whole table is a handful of allocations and the
+// Rust registration of phase 3 can borrow a range of them without a copy.
+struct SilRecord {
+  uint32 firstBox, numBoxes;
+  uint32 firstSphere, numSpheres;
+  uint32 firstVertex, numVertices;
+  uint32 firstTriangle, numTriangles;
+  CVector bmin, bmax;
+  float radius;
+  int32 colSlot;
+  int32 model;
+  uint8 dominantSurface;
+  uint8 hasVolumes;
+};
+static std::vector<SilRecord> s_sil;
+static std::vector<ColSilBox> s_silBoxes;
+static std::vector<ColSilSphere> s_silSpheres;
+static std::vector<ColSilVertex> s_silVertices;
+static std::vector<ColSilTri> s_silTris;
+// Model id to index in s_sil, or -1. Empty until the capture has run.
+static std::vector<int32> s_silByModel;
+static size_t s_silBytes;
+static bool s_silCaptured;
+
+// The land/water raster, copied next to it.
+static std::vector<int8> s_waterCells;
+static std::vector<float> s_waterLevels;
+static ColWaterMask s_water;
+static bool s_waterCaptured;
 
 // Per model, per level: the merge source, kept only while that level builds.
 struct ProxyEntry {
@@ -3365,10 +3399,13 @@ static bool HasTxdForModel(int32 id) {
   return txd < 0 || CStreaming::HasTxdLoaded(txd);
 }
 
-bool Eligible(CSimpleModelInfo *mi) {
-  if (!Generated() || mi == nil || !mi->IsBuilding())
+// The size rule, with no opinion about the mode: a map building big enough to
+// be seen at the switch distance. The instance walk and the boot capture share
+// it so the two can never disagree about which models the chain stands in for.
+static bool EligibleSize(CSimpleModelInfo *mi) {
+  if (mi == nil || !mi->IsBuilding())
     return false;
-  // The authored stand-ins are not drawn at all in this mode; nothing to build.
+  // The authored stand-ins are not drawn in this mode; nothing to build.
   if (mi->m_isLodModel)
     return false;
 
@@ -3383,6 +3420,445 @@ bool Eligible(CSimpleModelInfo *mi) {
     return sphere != nil && sphere->radius >= MIN_LOD_RADIUS;
   }
   return false;
+}
+
+bool Eligible(CSimpleModelInfo *mi) {
+  if (!Generated())
+    return false;
+  return EligibleSize(mi);
+}
+
+/*
+ * The boot capture of the map's collision.
+ */
+
+static void FreeSilhouettes(void) {
+  s_sil.clear();
+  s_silBoxes.clear();
+  s_silSpheres.clear();
+  s_silVertices.clear();
+  s_silTris.clear();
+  s_silByModel.clear();
+  s_silBytes = 0;
+  s_silCaptured = false;
+  SilhouetteBytes = 0;
+  s_waterCells.clear();
+  s_waterLevels.clear();
+  s_water = ColWaterMask();
+  s_waterCaptured = false;
+}
+
+static void ShrinkSilhouettes(void) {
+  std::vector<ColSilBox>(s_silBoxes).swap(s_silBoxes);
+  std::vector<ColSilSphere>(s_silSpheres).swap(s_silSpheres);
+  std::vector<ColSilVertex>(s_silVertices).swap(s_silVertices);
+  std::vector<ColSilTri>(s_silTris).swap(s_silTris);
+  std::vector<SilRecord>(s_sil).swap(s_sil);
+}
+
+void CaptureBootSilhouettes(void) {
+  FreeSilhouettes();
+
+  // The generated chain can be switched on at any time (the mode is live), and
+  // after the eviction there is nothing left to copy from, so the table is
+  // taken whenever the chain itself is enabled, not only when it is drawing
+  // right now. With [Lod] Enabled = 0 nothing is ever built and nothing is
+  // captured.
+  if (!Enabled) {
+    LOGD(LOGCAT_LOD, "lod: boot silhouettes not captured, the generated chain is off\n");
+    return;
+  }
+
+  float start = NowMs();
+  int missing = 0, noColModel = 0;
+  int surfaceTally[256];
+
+  s_silByModel.assign(MODELINFOSIZE, -1);
+
+  for (int id = 0; id < MODELINFOSIZE; id++) {
+    CBaseModelInfo *base = CModelInfo::GetModelInfo(id);
+    if (base == nil || !base->IsSimple())
+      continue;
+    CSimpleModelInfo *mi = (CSimpleModelInfo *)base;
+    if (!EligibleSize(mi))
+      continue;
+
+    CColModel *col = mi->GetColModel();
+    int numBoxes = col != nil ? col->numBoxes : 0;
+    int numSpheres = col != nil ? col->numSpheres : 0;
+    int numTris = col != nil && col->vertices != nil && col->triangles != nil
+                      ? col->numTriangles
+                      : 0;
+    bool hasVolumes = col != nil && (numBoxes > 0 || numSpheres > 0 || numTris > 0);
+    if (!hasVolumes) {
+      missing++;
+      if (col == nil)
+        noColModel++;
+    }
+
+    SilRecord rec;
+    rec.model = id;
+    rec.firstBox = (uint32)s_silBoxes.size();
+    rec.numBoxes = 0;
+    rec.firstSphere = (uint32)s_silSpheres.size();
+    rec.numSpheres = 0;
+    rec.firstVertex = (uint32)s_silVertices.size();
+    rec.numVertices = 0;
+    rec.firstTriangle = (uint32)s_silTris.size();
+    rec.numTriangles = 0;
+    rec.colSlot = col != nil ? (int32)col->level : -1;
+    rec.hasVolumes = hasVolumes ? 1 : 0;
+    rec.dominantSurface = SURFACE_DEFAULT;
+
+    // The bounds outlive the volumes, so they are read from the model itself
+    // and not from what was copied: a model whose .col is gone still has the
+    // box the engine kept, and one that never had collision keeps the sphere of
+    // its own geometry.
+    if (col != nil) {
+      rec.bmin = col->boundingBox.min;
+      rec.bmax = col->boundingBox.max;
+      rec.radius = col->boundingSphere.radius;
+    } else {
+      RwSphere *sphere = mi->m_atomics[0] != nil
+                             ? RpAtomicGetBoundingSphere(mi->m_atomics[0])
+                             : nil;
+      if (sphere != nil) {
+        CVector centre(sphere->center.x, sphere->center.y, sphere->center.z);
+        CVector reach(sphere->radius, sphere->radius, sphere->radius);
+        rec.bmin = centre - reach;
+        rec.bmax = centre + reach;
+        rec.radius = sphere->radius;
+      } else {
+        rec.bmin = CVector(0.0f, 0.0f, 0.0f);
+        rec.bmax = CVector(0.0f, 0.0f, 0.0f);
+        rec.radius = 0.0f;
+      }
+    }
+
+    // The tally the dominant surface comes from. The pieces are counted, not
+    // their area: a model is mostly the material of the pieces it is made of.
+    for (int s = 0; s < 256; s++)
+      surfaceTally[s] = 0;
+
+    for (int i = 0; i < numBoxes; i++) {
+      const CColBox &b = col->boxes[i];
+      ColSilBox out;
+      out.min[0] = b.min.x;
+      out.min[1] = b.min.y;
+      out.min[2] = b.min.z;
+      out.max[0] = b.max.x;
+      out.max[1] = b.max.y;
+      out.max[2] = b.max.z;
+      out.surface = b.surface;
+      out.piece = b.piece;
+      out.pad[0] = out.pad[1] = 0;
+      s_silBoxes.push_back(out);
+      surfaceTally[b.surface]++;
+    }
+    rec.numBoxes = (uint32)s_silBoxes.size() - rec.firstBox;
+
+    for (int i = 0; i < numSpheres; i++) {
+      const CColSphere &s = col->spheres[i];
+      ColSilSphere out;
+      out.center[0] = s.center.x;
+      out.center[1] = s.center.y;
+      out.center[2] = s.center.z;
+      out.radius = s.radius;
+      out.surface = s.surface;
+      out.pad[0] = out.pad[1] = out.pad[2] = 0;
+      s_silSpheres.push_back(out);
+      surfaceTally[s.surface]++;
+    }
+    rec.numSpheres = (uint32)s_silSpheres.size() - rec.firstSphere;
+
+    // The vertices are decompressed here, once: a tile build transforms them
+    // with a matrix and would otherwise pay for the unpacking on every tile
+    // that touches the model.
+    if (numTris > 0) {
+      uint32 numVerts = 0;
+      for (int i = 0; i < numTris; i++) {
+        const CColTriangle &t = col->triangles[i];
+        if (t.a > numVerts)
+          numVerts = t.a;
+        if (t.b > numVerts)
+          numVerts = t.b;
+        if (t.c > numVerts)
+          numVerts = t.c;
+      }
+      numVerts++;
+
+      for (uint32 i = 0; i < numVerts; i++) {
+        CVector p = col->vertices[i].Get();
+        ColSilVertex out;
+        out.x = p.x;
+        out.y = p.y;
+        out.z = p.z;
+        s_silVertices.push_back(out);
+      }
+      rec.numVertices = (uint32)s_silVertices.size() - rec.firstVertex;
+
+      for (int i = 0; i < numTris; i++) {
+        const CColTriangle &t = col->triangles[i];
+        ColSilTri out;
+        out.v[0] = t.a;
+        out.v[1] = t.b;
+        out.v[2] = t.c;
+        out.surface = t.surface;
+        out.pad = 0;
+        s_silTris.push_back(out);
+        surfaceTally[t.surface]++;
+      }
+      rec.numTriangles = (uint32)s_silTris.size() - rec.firstTriangle;
+    }
+
+    int best = -1;
+    for (int s = 0; s < 256; s++)
+      if (surfaceTally[s] > best) {
+        best = surfaceTally[s];
+        rec.dominantSurface = (uint8)s;
+      }
+    if (best <= 0)
+      rec.dominantSurface = SURFACE_DEFAULT;
+
+    s_silByModel[id] = (int32)s_sil.size();
+    s_sil.push_back(rec);
+  }
+
+  ShrinkSilhouettes();
+
+  s_silBytes = s_sil.size() * sizeof(SilRecord) + s_silBoxes.size() * sizeof(ColSilBox) +
+               s_silSpheres.size() * sizeof(ColSilSphere) +
+               s_silVertices.size() * sizeof(ColSilVertex) +
+               s_silTris.size() * sizeof(ColSilTri) +
+               s_silByModel.size() * sizeof(int32);
+  SilhouetteBytes = (long long)s_silBytes;
+  s_silCaptured = true;
+
+  LOGD(LOGCAT_LOD,
+       "lod: captured %d collision silhouettes (%d boxes, %d spheres, %d col tris, "
+       "%d vertices, %d eligible models with no collision, %d of those with no col "
+       "model, %d KB) in %.0f ms, before the col slots are evicted\n",
+       (int)s_sil.size(), (int)s_silBoxes.size(), (int)s_silSpheres.size(),
+       (int)s_silTris.size(), (int)s_silVertices.size(), missing, noColModel,
+       (int)(s_silBytes / 1024), NowMs() - start);
+}
+
+void CaptureBootWaterMask(void) {
+  s_waterCells.clear();
+  s_waterLevels.clear();
+  s_water = ColWaterMask();
+  s_waterCaptured = false;
+
+  if (!Enabled) {
+    LOGD(LOGCAT_LOD, "lod: water mask not captured, the generated chain is off\n");
+    return;
+  }
+
+  float start = NowMs();
+  int32 width = CWaterLevel::ms_nWaterMaskWidth;
+  int32 height = CWaterLevel::ms_nWaterMaskHeight;
+  if (CWaterLevel::ms_pWaterMask == nil || width <= 0 || height <= 0) {
+    LOGD(LOGCAT_LOD, "lod: no water mask to capture, the coast cannot be clipped\n");
+    return;
+  }
+
+  int32 numLevels = CWaterLevel::ms_nNoOfWaterLevels;
+  if (numLevels < 1)
+    numLevels = 1;
+  if (numLevels > (int32)ARRAY_SIZE(CWaterLevel::ms_aWaterZs))
+    numLevels = (int32)ARRAY_SIZE(CWaterLevel::ms_aWaterZs);
+  s_waterLevels.assign(CWaterLevel::ms_aWaterZs,
+                       CWaterLevel::ms_aWaterZs + numLevels);
+
+  // Every cell is resolved here, through the same lookup the water code uses:
+  // a gap inside the raster belongs to the nearest picture, and a cell outside
+  // it is open sea. That is the difference between a cell that says "land" and
+  // a cell that says "water at this height", which is what a floor clip needs.
+  s_waterCells.resize((size_t)width * height);
+  int32 land = 0;
+  for (int32 mx = 0; mx < width; mx++)
+    for (int32 my = 0; my < height; my++) {
+      int8 cell = CWaterLevel::GetBlock(CWaterLevel::ms_nWaterMaskX0 + mx,
+                                        CWaterLevel::ms_nWaterMaskY0 + my);
+      if (cell < 0)
+        cell = NO_WATER;
+      else if (cell >= numLevels)
+        cell = (int8)(numLevels - 1);
+      s_waterCells[(size_t)mx * height + my] = cell;
+      if (cell == NO_WATER)
+        land++;
+    }
+
+  s_water.cells = s_waterCells.data();
+  s_water.width = width;
+  s_water.height = height;
+  s_water.x0 = CWaterLevel::ms_nWaterMaskX0;
+  s_water.y0 = CWaterLevel::ms_nWaterMaskY0;
+  s_water.levels = s_waterLevels.data();
+  s_water.numLevels = numLevels;
+  s_water.openSeaZ = CWaterLevel::ms_aWaterZs[CWaterLevel::ms_nOpenSeaLevel];
+  s_water.cellSize = (float)SMALL_SECTOR_SIZE;
+  s_water.worldX0 = WATER_START_X + s_water.x0 * s_water.cellSize - WATER_X_OFFSET;
+  s_water.worldY0 = WATER_START_Y + s_water.y0 * s_water.cellSize;
+  s_waterCaptured = true;
+
+  LOGD(LOGCAT_LOD,
+       "lod: captured the water mask %dx%d at cell (%d,%d), %.0f m per cell, world "
+       "%.0f,%.0f, %d levels, sea %.1f m, %d of %d cells land, %d KB, in %.0f ms\n",
+       (int)width, (int)height, (int)s_water.x0, (int)s_water.y0,
+       (double)s_water.cellSize, (double)s_water.worldX0, (double)s_water.worldY0,
+       (int)numLevels, (double)s_water.openSeaZ, (int)land, (int)(width * height),
+       (int)((s_waterCells.size() * sizeof(int8) +
+              s_waterLevels.size() * sizeof(float)) /
+             1024),
+       NowMs() - start);
+}
+
+int CapturedSilhouettes(void) { return (int)s_sil.size(); }
+
+bool SilhouetteOf(int32 model, ColSilhouette *out) {
+  if (out == nil || model < 0 || model >= (int)s_silByModel.size())
+    return false;
+  int32 index = s_silByModel[model];
+  if (index < 0)
+    return false;
+
+  const SilRecord &rec = s_sil[index];
+  out->boxes = rec.numBoxes > 0 ? &s_silBoxes[rec.firstBox] : nil;
+  out->numBoxes = rec.numBoxes;
+  out->spheres = rec.numSpheres > 0 ? &s_silSpheres[rec.firstSphere] : nil;
+  out->numSpheres = rec.numSpheres;
+  out->vertices = rec.numVertices > 0 ? &s_silVertices[rec.firstVertex] : nil;
+  out->numVertices = rec.numVertices;
+  out->triangles = rec.numTriangles > 0 ? &s_silTris[rec.firstTriangle] : nil;
+  out->numTriangles = rec.numTriangles;
+  out->bmin[0] = rec.bmin.x;
+  out->bmin[1] = rec.bmin.y;
+  out->bmin[2] = rec.bmin.z;
+  out->bmax[0] = rec.bmax.x;
+  out->bmax[1] = rec.bmax.y;
+  out->bmax[2] = rec.bmax.z;
+  out->radius = rec.radius;
+  out->dominantSurface = rec.dominantSurface;
+  out->hasVolumes = rec.hasVolumes;
+  out->colSlot = rec.colSlot;
+  return true;
+}
+
+bool WaterMaskOf(ColWaterMask *out) {
+  if (out == nil || !s_waterCaptured)
+    return false;
+  *out = s_water;
+  return true;
+}
+
+void DumpSilhouette(int32 model) {
+  if (model < 0) {
+    // No model named: the state of the table, and the biggest thing in it, so
+    // a test has an id to ask about without knowing the map's numbering.
+    if (!s_silCaptured) {
+      LOGD(LOGCAT_LOD, "lod: the boot capture has not run, so there is no "
+                       "silhouette to print\n");
+      return;
+    }
+    int32 biggest = -1;
+    uint32 most = 0;
+    for (size_t i = 0; i < s_sil.size(); i++)
+      if (s_sil[i].numTriangles > most) {
+        most = s_sil[i].numTriangles;
+        biggest = s_sil[i].model;
+      }
+    ColWaterMask water;
+    bool haveWater = WaterMaskOf(&water);
+    LOGD(LOGCAT_LOD,
+         "lod: %d silhouettes captured, %.0f KB, water mask %s (%dx%d cells), the "
+         "largest is model %d\n",
+         (int)s_sil.size(), (double)s_silBytes / 1024.0,
+         haveWater ? "captured" : "not captured", haveWater ? water.width : 0,
+         haveWater ? water.height : 0, (int)biggest);
+    if (biggest >= 0)
+      DumpSilhouette(biggest);
+
+    // One the engine still has its own collision mesh for right now, from a
+    // real .col file and not the generic slot: ask about that model, teleport,
+    // ask again, and the difference is the eviction the boot capture is there
+    // to survive. The biggest one, because a big building's numbers are worth
+    // reading and a yacht's are kept in memory wherever the player goes.
+    int32 resident = -1;
+    int32 mostLive = 0;
+    for (size_t i = 0; i < s_sil.size(); i++) {
+      CBaseModelInfo *base = CModelInfo::GetModelInfo(s_sil[i].model);
+      CColModel *col = base != nil ? base->GetColModel() : nil;
+      if (col == nil || col->level <= 0 || col->numTriangles <= 0)
+        continue;
+      if (col->numTriangles > mostLive) {
+        mostLive = col->numTriangles;
+        resident = s_sil[i].model;
+      }
+    }
+    if (resident >= 0)
+      LOGD(LOGCAT_LOD,
+           "lod: model %d is the biggest silhouette the engine still has its own "
+           "collision mesh for; ask about it before and after a teleport to watch "
+           "the slot go\n",
+           (int)resident);
+    else
+      LOGD(LOGCAT_LOD, "lod: no captured model still has its own collision mesh: "
+                       "every .col slot outside the generic one is evicted\n");
+    return;
+  }
+
+  CBaseModelInfo *base =
+      model >= 0 && model < MODELINFOSIZE ? CModelInfo::GetModelInfo(model) : nil;
+  const char *name = base != nil ? base->GetModelName() : "?";
+
+  // What the engine still has of it, which is the thing that goes away.
+  int liveBoxes = 0, liveTris = 0, liveSlot = -1;
+  if (base != nil) {
+    CColModel *col = base->GetColModel();
+    if (col != nil) {
+      liveBoxes = col->numBoxes;
+      liveTris = col->numTriangles;
+      liveSlot = (int32)col->level;
+    }
+  }
+
+  if (!s_silCaptured) {
+    LOGD(LOGCAT_LOD,
+         "lod: no silhouettes were captured, so model %d (%s) has none: the boot "
+         "capture did not run, or [Lod] Enabled was off at level load\n",
+         (int)model, name);
+    return;
+  }
+
+  ColSilhouette sil;
+  if (!SilhouetteOf(model, &sil)) {
+    LOGD(LOGCAT_LOD,
+         "lod: model %d (%s) is not in the boot capture: %s; the engine has %d boxes "
+         "and %d triangles left of it (col slot %d)\n",
+         (int)model, name,
+         base != nil && base->IsSimple() && EligibleSize((CSimpleModelInfo *)base)
+             ? "it is eligible, so the level changed after the capture"
+             : "it is not a building of at least 10 m radius",
+         liveBoxes, liveTris, (int)liveSlot);
+    return;
+  }
+
+  LOGD(LOGCAT_LOD,
+       "lod: model %d (%s) was captured: %.1f,%.1f,%.1f to %.1f,%.1f,%.1f, radius "
+       "%.1f, %u boxes, %u spheres, %u vertices, %u triangles, dominant surface "
+       "%u, from col slot %d, %s\n",
+       (int)model, name, (double)sil.bmin[0], (double)sil.bmin[1],
+       (double)sil.bmin[2], (double)sil.bmax[0], (double)sil.bmax[1],
+       (double)sil.bmax[2], (double)sil.radius, sil.numBoxes, sil.numSpheres,
+       sil.numVertices, sil.numTriangles, (unsigned)sil.dominantSurface,
+       (int)sil.colSlot,
+       sil.hasVolumes ? "with collision volumes" : "with no collision volumes");
+  LOGD(LOGCAT_LOD,
+       "lod:   the engine has %d boxes and %d triangles of it right now (col slot "
+       "%d), %s; the capture is what a tile is built from, so it does not matter\n",
+       liveBoxes, liveTris, (int)liveSlot,
+       liveBoxes == 0 && liveTris == 0 ? "those are gone" : "those are still resident");
 }
 
 static void FreeLevelProxies(int level) {
@@ -4413,6 +4889,7 @@ void RefreshCounts(void) {
   TimeToFineMs = s_phaseFineMs;
   GeometryBytes = s_geomBytes;
   TexturePixelBytes = s_textureBytes;
+  SilhouetteBytes = (long long)s_silBytes;
   CoverTiles = 0;
   if (!s_cover.empty())
     for (int i = 0; i < NUM_BLOCK_SLOTS; i++)
@@ -4886,6 +5363,10 @@ void Invalidate(void) {
 void Shutdown(void) {
   Invalidate();
   StopWorkers();
+  // The boot capture is the one part of the chain that is not rebuilt from any
+  // file: it belongs to the level that was loaded, and the next level load
+  // captures its own.
+  FreeSilhouettes();
   s_textureByPtr.clear();
   s_textureBytes = 0;
   {
