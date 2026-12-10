@@ -5,7 +5,7 @@ use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::thread::{self, JoinHandle};
 
 use crate::atlas::TextureEntry;
-use crate::cache::{compute_level_hash, compute_source_hash, write_cache_file};
+use crate::cache::{compute_level_hash, compute_source_hash, read_cache_file, write_cache_file};
 use crate::cluster::cluster_model;
 use crate::merge::{
     merge_tile, ResolvedItemSource, ResolvedTileItem, TileBuildOutput, TileMergeParams,
@@ -41,6 +41,9 @@ struct SharedStore {
     silhouettes: BTreeMap<u32, Arc<ColSilhouette>>,
     silhouette_meshes: BTreeMap<u32, Arc<MeshData>>,
     textures: BTreeMap<u32, Arc<TextureEntry>>,
+    // A `.lod` cache file stores a material's texture name, not the runtime
+    // texture id, so a proxy restored from disk resolves its textures here.
+    texture_id_by_name: BTreeMap<String, u32>,
     proxies: [BTreeMap<u32, Arc<MeshData>>; LOD_LEVELS],
 }
 
@@ -52,6 +55,7 @@ impl Default for SharedStore {
             silhouettes: BTreeMap::new(),
             silhouette_meshes: BTreeMap::new(),
             textures: BTreeMap::new(),
+            texture_id_by_name: BTreeMap::new(),
             proxies: [
                 BTreeMap::new(),
                 BTreeMap::new(),
@@ -269,7 +273,7 @@ impl LodContext {
     }
 
     pub fn register_silhouette(&self, model_id: u32, sil: ColSilhouette) {
-        let sil_mesh = Arc::new(silhouette_to_mesh(&sil, model_id));
+        let sil_mesh = Arc::new(silhouette_to_mesh(&sil));
         let sil_arc = Arc::new(sil);
         if let Ok(mut guard) = self.store.write() {
             guard.silhouettes.insert(model_id, sil_arc);
@@ -279,8 +283,12 @@ impl LodContext {
 
     pub fn register_texture(&self, tex: TextureEntry) {
         let id = tex.id;
+        let name = tex.name.clone();
         let arc = Arc::new(tex);
         if let Ok(mut guard) = self.store.write() {
+            if !name.is_empty() {
+                guard.texture_id_by_name.insert(name, id);
+            }
             guard.textures.insert(id, arc);
         }
     }
@@ -293,21 +301,38 @@ impl LodContext {
         details: [f32; LOD_LEVELS],
     ) {
         let source_hash = compute_source_hash(src);
-        let cache_dir = self
-            .store
-            .read()
-            .ok()
-            .and_then(|g| g.cache_dir.clone());
+        let (cache_dir, texture_ids) = match self.store.read() {
+            Ok(g) => (g.cache_dir.clone(), g.texture_id_by_name.clone()),
+            Err(_) => (None, BTreeMap::new()),
+        };
 
         let mut clustered_levels: [Option<Arc<MeshData>>; LOD_LEVELS] =
             [None, None, None, None];
         for level in 0..LOD_LEVELS {
             let detail = details[level];
+            let hash = compute_level_hash(source_hash, detail);
+
+            // The cache is read before any clustering: a hit is the whole point
+            // of it. A miss (missing, truncated, stale version or another
+            // hash) falls through to a fresh cluster and a rewrite.
+            if let Some(ref dir) = cache_dir {
+                if let Ok(mut cached) = read_cache_file(dir, model_name, level as i32, hash) {
+                    for mat in &mut cached.materials {
+                        if mat.texture_id == 0 && !mat.tex_name.is_empty() {
+                            if let Some(&id) = texture_ids.get(&mat.tex_name) {
+                                mat.texture_id = id;
+                            }
+                        }
+                    }
+                    clustered_levels[level] = Some(Arc::new(cached));
+                    continue;
+                }
+            }
+
             let clustered = cluster_model(src, detail);
             if !clustered.tri.is_empty() {
                 if let Some(ref dir) = cache_dir {
-                    let h = compute_level_hash(source_hash, detail);
-                    let _ = write_cache_file(dir, model_name, level as i32, h, &clustered);
+                    let _ = write_cache_file(dir, model_name, level as i32, hash, &clustered);
                 }
                 clustered_levels[level] = Some(Arc::new(clustered));
             }

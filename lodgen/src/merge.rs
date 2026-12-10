@@ -538,6 +538,31 @@ fn emit_coast_clipped_floor(
     }
 }
 
+/// A total, deterministic key over a placed instance: model first, then the bit
+/// patterns of the placement matrix. Two builds of the same set of instances
+/// normalise to the same order, so the merged vertex and triangle order does
+/// not depend on how the caller happened to enumerate them.
+fn instance_sort_key(inst: &LodTileInstance) -> (u32, u8, [u32; 12]) {
+    (
+        inst.model_id,
+        inst.clip,
+        [
+            inst.pos.x.to_bits(),
+            inst.pos.y.to_bits(),
+            inst.pos.z.to_bits(),
+            inst.right.x.to_bits(),
+            inst.right.y.to_bits(),
+            inst.right.z.to_bits(),
+            inst.forward.x.to_bits(),
+            inst.forward.y.to_bits(),
+            inst.forward.z.to_bits(),
+            inst.up.x.to_bits(),
+            inst.up.y.to_bits(),
+            inst.up.z.to_bits(),
+        ],
+    )
+}
+
 pub fn merge_tile(params: &TileMergeParams<'_>) -> TileBuildOutput {
     let mut res = TileBuildOutput {
         generation: params.generation,
@@ -555,7 +580,13 @@ pub fn merge_tile(params: &TileMergeParams<'_>) -> TileBuildOutput {
     );
 
     let plan = if params.textured && params.atlas_size >= 64 {
-        let p = AtlasPlan::plan(params.atlas_size, params.ordered_textures);
+        // Charts are assigned by ascending texture id, never by the order the
+        // instances happened to arrive in: two builds of the same set of
+        // buildings must bake the same atlas whichever instance was listed
+        // first.
+        let mut textures: Vec<Arc<TextureEntry>> = params.ordered_textures.to_vec();
+        textures.sort_by_key(|t| t.id);
+        let p = AtlasPlan::plan(params.atlas_size, &textures);
         if p.chart > 0 {
             Some(p)
         } else {
@@ -565,6 +596,13 @@ pub fn merge_tile(params: &TileMergeParams<'_>) -> TileBuildOutput {
         None
     };
     let is_textured = plan.is_some();
+
+    // Instance order is normalised before anything is merged, so the vertex and
+    // triangle order of every part is a function of the set of instances, not
+    // of the list order the caller produced. Duplicate instances compare equal
+    // and are interchangeable.
+    let mut ordered_items: Vec<&ResolvedTileItem> = params.items.iter().collect();
+    ordered_items.sort_by_key(|item| instance_sort_key(&item.instance));
 
     let mut parts: [[PartBuild; LOD_LIT_CLASSES]; LOD_ALPHA_CLASSES] = Default::default();
     let mut cell = params.cell_size.max(0.1);
@@ -585,7 +623,7 @@ pub fn merge_tile(params: &TileMergeParams<'_>) -> TileBuildOutput {
             }
         }
 
-        for item in params.items {
+        for item in &ordered_items {
             let mesh = item.mesh();
             if mesh.tri.is_empty() || mesh.pos.is_empty() {
                 continue;

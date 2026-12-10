@@ -313,6 +313,7 @@ pub unsafe extern "C" fn lodgen_register_silhouette(
                 bmin: d.bmin,
                 bmax: d.bmax,
                 boxes,
+                spheres: Vec::new(),
                 col_vertices,
                 col_triangles,
             },
