@@ -204,6 +204,28 @@ character is invented for them. The eight that are open today are cells the
 text never uses; the kanji they hold were read at 18 pixels and were not
 certain enough to name.
 
+## The bitmap fonts
+
+The three bitmap sets sit in `gamefiles/models/` and are named the way the
+font loader asks for them (`src/renderer/Font.cpp`, `FontLanguageFor`):
+
+| file | what it is | used by |
+| --- | --- | --- |
+| `fonts.txd` | the retail `font1`/`font2` atlas of the PC release | the EFIGS install, and the HUD block in every language |
+| `fonts_r.txd` | the patched Cyrillic `font2` of the Russian release | `ru-ru` |
+| `fonts_j.txd` | the Japanese `fontJAP` page, 56 by 28 cells of 18x18 | `ja-jp` |
+| `fonts_c.txd` | the Chinese atlas of the WMHHZ translation (`wm_vcchs.txd`) | not read yet, see below |
+
+`fonts_c.txd` is not a retail atlas: it holds two 4096x4096 8-bit pages named
+`slant` and `normal`, so a glyph is coverage, not colour, and which cell means
+which character is in the plugin's own 128 KB `wm_vcchs.dat` rather than in the
+texture. The engine's bitmap path expects a coloured atlas with a fixed grid
+plus a `cells` table, so the file is here as data only; the Chinese languages
+draw with the TrueType faces. Wiring it means a Chinese language set in
+`Font.cpp` (the two pages, tinted) and a `cells` table generated from that
+`.dat`, and then `zh-cn`/`zh-sg`/`zh-tw`/`zh-hk` can declare `bitmap`/`texture`
+like `ru-ru` does.
+
 `ja-jp.cells.toml` is the other direction - every character of `ja-jp.toml`
 with its cell - for a loader that has Unicode text and needs to draw it with
 the retail atlas. Cell 0 is the space of the ASCII block.
