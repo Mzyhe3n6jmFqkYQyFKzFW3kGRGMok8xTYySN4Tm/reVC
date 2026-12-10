@@ -6,7 +6,8 @@
 [meta]
 code      = "zh-cn"
 name      = "简体中文"
-font      = "standard"
+font      = "chinese-simplified"
+font_weight = "bold"
 source    = "sources/zh-cn.gxt, MIT, from WMHHZ/VC.SA.Plugin"
 
 # What this language calls the others, for the menu of the

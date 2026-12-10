@@ -77,6 +77,7 @@ target_include_directories(${EXECUTABLE}
         $<BUILD_INTERFACE:${${PROJECT}_INCLUDES}>
         $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/vendor/lua>
         $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/vendor/spdlog/include>
+        $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/vendor/stb>
         $<BUILD_INTERFACE:${${PROJECT}_IMGUI_DIR}>
 )
 

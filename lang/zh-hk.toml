@@ -6,7 +6,8 @@
 [meta]
 code      = "zh-hk"
 name      = "繁體中文（香港）"
-font      = "standard"
+font      = "chinese-traditional"
+font_weight = "bold"
 source    = "sources/zh-cn.gxt via OpenCC s2hk"
 note      = "machine converted, needs review"
 

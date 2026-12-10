@@ -17,6 +17,12 @@ struct LanguageInfo {
   std::string code;    // [meta] code, or the file name without the extension
   std::string name;    // [meta] name, the language's own name
   std::string font;    // [meta] font, the text font style the language prefers
+  // [meta] font_file, the file its style is drawn with instead of the one the
+  // game ships: the hook for a font of the player's own.
+  std::string font_file;
+  // [meta] font_weight, "regular" or "bold": which cut of the language's face
+  // it is drawn with. A face that has no bold cut is drawn regular either way.
+  std::string font_weight;
   std::string bitmap;  // [meta] bitmap, its bitmap font if it has one
   std::string texture; // the font texture inside that file
   std::string cells;   // [meta] cells, the character to atlas cell table

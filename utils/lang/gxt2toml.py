@@ -165,6 +165,19 @@ LATIN[176] = u'\u00a1'                  # inverted exclamation mark
 # them in the cells the EFIGS atlas uses for Portuguese vowels.
 GERMAN_EXTRA = {131: u'\u00c4', 145: u'\u00d6', 154: u'\u00e4', 168: u'\u00f6'}
 
+# The Polish font (MODELS/FONTS.TXD of the Polish release) keeps the accent block
+# in the same place but puts the nine Polish letters in each case run, in this
+# order.  It was read off the table's own words: code 130 is the L-stroke of
+# "G\u0141\u00d3WNE MENU" and 153 the l-stroke of "Ca\u0142kowity czas grania", 128 the S-acute of
+# "JESTE\u015a", and the rest follow from words every key repeats.  The tenth cell
+# of each run (132, 155) is not used by any string.
+POLISH_EXTRA = {
+    128: u'\u015a', 129: u'\u0179', 130: u'\u0141', 131: u'\u0104', 133: u'\u0106',
+    134: u'\u0118', 135: u'\u0143', 136: u'\u00d3', 137: u'\u017b',
+    151: u'\u015b', 152: u'\u017a', 153: u'\u0142', 154: u'\u0105', 156: u'\u0107',
+    157: u'\u0119', 158: u'\u0144', 159: u'\u00f3', 160: u'\u017c',
+}
+
 # The Russian font (MODELS/FONTS_R.TXD) is a patched font2: the Latin cells hold
 # the Cyrillic letters that look like them and the rest sit in cells 96..143
 # (codes 128..175) in alphabet order, which the texture's Cyrillic block shows
@@ -204,13 +217,15 @@ def charset_path():
     return os.path.join(SOURCES, 'ja-jp.charset.txt')
 
 
-def decode_latin(codes, german=False):
+def decode_latin(codes, german=False, polish=False):
+    """The Latin table, with the German or the Polish font's own accent block."""
+    extra = POLISH_EXTRA if polish else GERMAN_EXTRA if german else {}
     out = []
     for code in codes:
         if code < 128:
             out.append(chr(code))
-        elif german and code in GERMAN_EXTRA:
-            out.append(GERMAN_EXTRA[code])
+        elif code in extra:
+            out.append(extra[code])
         elif code in LATIN:
             out.append(LATIN[code])
         else:
@@ -404,7 +419,7 @@ def write_toml(path, meta, text, header, names=None, fork=None):
     lines = [u'# ' + line if line else u'#' for line in header.splitlines()]
     lines.append(u'')
     lines.append(u'[meta]')
-    for key in ('code', 'name', 'font', 'bitmap', 'texture', 'cells', 'columns',
+    for key in ('code', 'name', 'font', 'font_weight', 'bitmap', 'texture', 'cells', 'columns',
                 'rows', 'source', 'note'):
         if meta.get(key) is not None:
             value = meta[key]
@@ -449,13 +464,19 @@ def write_toml(path, meta, text, header, names=None, fork=None):
 class Language(object):
     def __init__(self, code, name, font, mode, default, source,
                  bitmap=None, texture=None, cells=None, columns=None, rows=None,
-                 cell=None):
+                 cell=None, font_weight=None, note=None):
         self.code = code
         self.name = name
         self.font = font
+        # The weight of the face the language is drawn with: None means the
+        # regular cut, "bold" asks for the bold one where a face has it.
+        self.font_weight = font_weight
         self.mode = mode
         self.default = default
         self.source = source
+        # Where the wording comes from and what its licence is, for a table that
+        # was not converted from the retail text folder.
+        self.note = note
         # The bitmap font the language is drawn with, and the table that maps
         # its characters to that atlas. A language with no bitmap is drawn by
         # the text font alone.
@@ -480,9 +501,24 @@ LANGUAGES = [
     Language('ja-jp', u'\u65e5\u672c\u8a9e', 'japanese', 'japanese', 'JAPANESE.GXT',
              'TEXT/Japanese.gxt, glyph cells named by sources/ja-jp.charset.txt',
              bitmap='models/fonts.txd', texture='fontJAP',
-             cells='lang/ja-jp.cells.toml', columns=56, rows=28, cell=18),
-    Language('zh-cn', u'\u7b80\u4f53\u4e2d\u6587', 'standard', 'utf16', 'zh-cn.gxt',
-             'sources/zh-cn.gxt, MIT, from WMHHZ/VC.SA.Plugin'),
+             cells='lang/ja-jp.cells.toml', columns=56, rows=28, cell=18,
+             font_weight='bold'),
+    Language('zh-cn', u'\u7b80\u4f53\u4e2d\u6587', 'chinese-simplified', 'utf16', 'zh-cn.gxt',
+             'sources/zh-cn.gxt, MIT, from WMHHZ/VC.SA.Plugin',
+             font_weight='bold'),
+    # The two the PC release has no text folder entry for. Their wording is
+    # somebody else's file, so it sits in sources/ and [meta] note says where it
+    # came from; [meta] bitmap stays unset because neither has a font to draw it
+    # with here, so the menu greys the bitmap option out.
+    Language('pl-pl', u'Polski', 'standard', 'latin-pl', 'polish.gxt',
+             'sources/polish.gxt, the Polish text of the retail PC release',
+             note=u'official Polish localisation of the retail PC release '
+                  u'(Cenega Poland), extracted from the publisher\'s patch; '
+                  u'all rights stay with Rockstar Games and Cenega'),
+    Language('pt-br', u'Portugu\u00eas (Brasil)', 'standard', 'latin', 'pt-br.gxt',
+             'sources/pt-br.gxt, a Brazilian Portuguese community translation',
+             note=u'community translation by Afr\u00e2nio Bezerra and the '
+                  u'#GTAViceCity channel (v1.5); no licence of its own'),
 ]
 
 # What a language calls the others, for the language page of the menu. A code a
@@ -572,6 +608,14 @@ FORK_TEXT = [
     (u'MEN_CUR', u'(Current)'),
     (u'MEN_NFD', u'Not found'),
     (u'KF_3', u'Kill Frenzy passed'),
+    # the text font: where its file comes from, and the renderer that draws it
+    (u'FED_FSR', u'Font Source'),
+    (u'FED_FNT', u'Font'),
+    (u'FED_NBF', u'This language has no bitmap font.'),
+    (u'FEM_BUN', u'Bundled'),
+    (u'FEM_SYS', u'System'),
+    (u'FEM_TTF', u'TrueType'),
+    (u'FEM_BMP', u'Bitmap'),
 ]
 
 # Keys the console release of the game had and the PC table never did. The
@@ -884,12 +928,17 @@ def check_japanese(report, gxt, text, charset, atlas_path, cells_out, unresolved
 # Driving it
 # ---------------------------------------------------------------------------
 
+# The tables that are not part of a normal install live in sources/ and are
+# found there, so --all converts them from a checkout that has no retail files.
+SOURCE_TABLES = ('zh-cn.gxt', 'polish.gxt', 'pt-br.gxt')
+
+
 def install_path(args, language):
     """The .gxt for one language: --gxt for a single --lang, else the folder."""
     if args.gxt and args.lang == language.code:
         return args.gxt
-    if language.default == 'zh-cn.gxt':
-        return os.path.join(SOURCES, 'zh-cn.gxt')
+    if language.default in SOURCE_TABLES:
+        return os.path.join(SOURCES, language.default)
     folders = []
     if args.gxt_dir:
         folders = [args.gxt_dir, os.path.join(args.gxt_dir, 'TEXT')]
@@ -942,6 +991,8 @@ def convert_retail(args, language, report):
             value = decode_latin(codes)
         elif language.mode == 'latin-de':
             value = decode_latin(codes, german=True)
+        elif language.mode == 'latin-pl':
+            value = decode_latin(codes, polish=True)
         elif language.mode == 'russian':
             value = decode_russian(codes)
         elif language.mode == 'japanese':
@@ -984,7 +1035,8 @@ def write_language(args, language, text, report):
         'font': language.font,
         'source': language.source,
     }
-    for key in ('bitmap', 'texture', 'cells', 'columns', 'rows'):
+    for key in ('font_weight', 'bitmap', 'texture', 'cells', 'columns', 'rows',
+                'note'):
         value = getattr(language, key)
         if value is not None:
             meta[key] = value
@@ -1059,10 +1111,16 @@ def convert_variant(args, code, base_text, report):
     meta = {
         'code': code,
         'name': name,
-        'font': 'standard',
+        # the face the language is written in: the two Chinese collections have
+        # their own, and a variant of one is in the same script
+        'font': {'zh-tw': 'chinese-traditional',
+                 'zh-hk': 'chinese-traditional',
+                 'zh-sg': 'chinese-simplified'}.get(code, 'standard'),
         'source': source,
         'note': VARIANT_NOTE,
     }
+    if meta['font'].startswith('chinese'):
+        meta['font_weight'] = 'bold'
     if code == 'zh-sg':
         meta['note'] = u'%s; Singapore wording applied for %s; review the rest by hand' % (
             VARIANT_NOTE, u', '.join(u'%s->%s' % pair for pair in SINGAPORE))

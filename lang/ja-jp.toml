@@ -7,6 +7,7 @@
 code      = "ja-jp"
 name      = "日本語"
 font      = "japanese"
+font_weight = "bold"
 bitmap    = "models/fonts.txd"
 texture   = "fontJAP"
 cells     = "lang/ja-jp.cells.toml"

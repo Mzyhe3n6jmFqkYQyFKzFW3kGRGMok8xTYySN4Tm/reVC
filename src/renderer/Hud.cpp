@@ -443,6 +443,16 @@ void CHud::Draw() {
             DrawMoneyCounter
     */
 
+    // From here to the end of the wanted level the screen draws the numbers and
+    // the icons of the game: the money, the ammo, the health and armour, and the
+    // stars of the wanted level, whose star is the bitmap glyph of '>'. They are
+    // the same in every language, the text font has no glyph for the star, and
+    // the block is drawn where the game always drew it - so it stays the bitmap
+    // font whatever draws the rest. Everything below that can carry English or
+    // translated text - the media level, the zone and vehicle names, the clock's
+    // neighbours, the messages - is drawn with the text font again.
+    CFont::SetBitmapTextOnly(true);
+
     wchar sPrint[16];
     wchar sPrintIcon[16];
     char sTemp[16];
@@ -737,6 +747,10 @@ void CHud::Draw() {
       }
     }
 
+    // The numbers and the icons end here; the media level line below is text
+    // and is drawn like the rest of the game.
+    CFont::SetBitmapTextOnly(false);
+
     // Time the media level line stays up after the level changes, in ms: it was
     // 100 drawn frames, and a frame is a 30 Hz tick, so 100 * 33.3 ms.
     static float nMediaLevelCounter = 0.0f;
@@ -889,10 +903,16 @@ void CHud::Draw() {
           CFont::SetColor(
               CRGBA(ZONE_COLOR.r, ZONE_COLOR.g, ZONE_COLOR.b, fZoneAlpha));
 
+          // The zone name is the one label of the game in the cursive face: the
+          // text font draws it with its `zone` style - [Display] ZoneFont picks
+          // between the two faces - while the bitmap font keeps the bank font
+          // it always used here.
+          CFont::SetZoneText(true);
           if (!CTheScripts::bPlayerIsInTheStatium)
             CFont::PrintStringFromBottom(SCREEN_SCALE_FROM_RIGHT(32.0f),
                                          SCREEN_SCALE_FROM_BOTTOM(128.0f),
                                          m_ZoneToPrint);
+          CFont::SetZoneText(false);
 
           CFont::SetSlant(0.f);
         } else {
@@ -1014,6 +1034,8 @@ void CHud::Draw() {
             DrawClock
     */
     if (m_ClockState) {
+      // The clock is part of the numbers of the top right of the screen.
+      CFont::SetBitmapTextOnly(true);
       CFont::SetJustifyOff();
       CFont::SetCentreOff();
       CFont::SetBackgroundOff();
@@ -1034,6 +1056,7 @@ void CHud::Draw() {
       if (FrontEndMenuManager.m_PrefsShowHud)
         CFont::PrintString(SCREEN_SCALE_FROM_RIGHT(111.0f),
                            SCREEN_SCALE_Y(22.0f), sPrint);
+      CFont::SetBitmapTextOnly(false);
     }
 
     /*

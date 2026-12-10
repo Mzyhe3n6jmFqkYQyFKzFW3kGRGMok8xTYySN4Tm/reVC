@@ -1,4 +1,5 @@
 #include "common.h"
+#include "crossplatform.h"
 
 #include "FileMgr.h"
 #include "Font.h"
@@ -7,6 +8,7 @@
 #include "Sprite2d.h"
 #include "TxdStore.h"
 #include "Timer.h"
+#include "TrueTypeFont.h"
 
 void AsciiToUnicode(const char *src, wchar *dst) {
   while ((*dst++ = (unsigned char)*src++) != '\0')
@@ -47,7 +49,11 @@ void UnicodeMakeUpperCase(wchar *dst,
 CFontDetails CFont::Details;
 bool16 CFont::NewLine;
 CSprite2d CFont::Sprite[MAX_FONT_SPRITES];
+CSprite2d CFont::HudSprite;
+int32 CFont::HudSlot = -1;
 CFontRenderState CFont::RenderState;
+bool CFont::BitmapFontLoaded = false;
+bool CFont::JapaneseLanguage = false;
 
 #ifdef MORE_LANGUAGES
 uint8 CFont::LanguageSet = FONT_LANGSET_EFIGS;
@@ -56,15 +62,10 @@ bool CFont::JapaneseFontLoaded = false;
 #define JAP_TERMINATION (0x8000 | '~')
 
 #ifdef MORE_LANGUAGES
-// A character of a Japanese string in the ASCII range is drawn with the Latin
-// font and advanced by the Latin cell, so money, the clock, ammo and the zone
-// names read exactly as they do in English while Japanese characters stay
-// Japanese. Both predicates below answer about the *cell* the character is
-// drawn with, which is the number the printing code carries.
-static bool JapaneseDrawsLatin(wchar c) { return c >= ' ' && c <= '~'; }
-
-// The ASCII cells are 0..94 of the atlas and of the Latin font alike.
-static bool JapaneseCellIsLatin(wchar cell) { return cell <= '~' - ' '; }
+// A Japanese line is one font: its atlas holds the ASCII range as well as the
+// Japanese one, so there is no Latin cell and no second font in the middle of a
+// line. Money, the clock and the numbers of the HUD are drawn with the base
+// game font1 instead, which the HUD asks for by itself.
 #endif
 
 // The code the printing code addresses a font with: the atlas cell plus a
@@ -171,6 +172,124 @@ template <class Pass> static void DropShadowPass(float &x, float &y, Pass pass) 
 #define JP_FONT_SCALE (23.0f / 16.0f)
 #define JP_FONT_ADVANCE (JP_FONT_CELL_PX * JP_FONT_SCALE)
 #define JP_FONT_LINE (JP_FONT_CELL_PX * JP_FONT_SCALE * 0.5f)
+
+// Whether the text is drawn with the text font at all. A language whose file
+// cannot be found anywhere is drawn with the bitmap font, which is what this
+// answers false for. The HUD's own numbers and icons ask for the bitmap font
+// even when the rest of the game is drawn with the text font.
+static bool TrueTypeOn(void) {
+  return !CFont::Details.bitmapTextOnly && CTrueTypeFonts::Enabled();
+}
+
+// The same question for a string that is already in the render buffer, which
+// carries the answer of the draw that put it there: the buffer is drawn at the
+// end of the frame, long after the HUD has let go of the flag.
+static bool TrueTypeOnFor(const CFontRenderState &state) {
+  return !state.bitmapTextOnly && CTrueTypeFonts::Enabled();
+}
+
+// The text font style a draw asks for. The zone label of the HUD is the cursive
+// face of its own style; the bank font is the display font of the game - the
+// money counter, the clock - and a heading is the display face as well; the
+// standard one is the body text.
+static int TrueTypeStyleFor(int16 style, bool8 halfTexture, bool8 zoneText) {
+  if (zoneText)
+    return TTF_STYLE_ZONE;
+  if (style == FONT_BANK || halfTexture)
+    return TTF_STYLE_HEADING;
+  return TTF_STYLE_STANDARD;
+}
+
+// The character a draw of the current details is printed with, as the codepoint
+// it is: the text font takes the character, the bitmap font the cell it is in.
+static float TrueTypeAdvanceFor(wchar c, int16 style, bool8 halfTexture,
+                                bool8 zoneText) {
+  return CTrueTypeFonts::Advance(c,
+                                 TrueTypeStyleFor(style, halfTexture, zoneText),
+                                 CFont::Details.scaleY) *
+         CFont::Details.scaleX;
+}
+
+// The room one character takes on the line, in the units the layout works in,
+// whichever font draws it.
+static float MeasureChar(wchar c) {
+  if (TrueTypeOn())
+    return TrueTypeAdvanceFor(c, CFont::Details.style,
+                              CFont::Details.bFontHalfTexture,
+                              CFont::Details.zoneText);
+  return CFont::GetCharacterSize(CellOfCharacter(c));
+}
+
+// The step from one line of text to the next, without the gap between them, in
+// design units: the cell of the bitmap font, or the em of the text font.
+static float LineStep(void) {
+  if (TrueTypeOn())
+    return CTrueTypeFonts::LineHeight();
+#ifdef MORE_LANGUAGES
+  if (CFont::UsesCJKLayout())
+    return JP_FONT_LINE;
+#endif
+  return 32.0f * 0.5f;
+}
+
+// The atlas page the sprite buffer currently holds, so that a page is bound
+// once for a run of characters of the same face instead of once per character.
+static RwTexture *BoundGlyphPage = nil;
+
+// The font texture the sprite buffer currently holds.
+static RwTexture *BoundFontSprite = nil;
+
+// Binds the atlas a string is drawn with. The HUD's numbers and icons are the
+// one place that does not follow the language - they are digits and arrows, no
+// language translates them, and models/fonts.txd is the atlas they were drawn
+// for; everything else takes the sprite of its style.
+static void BindFontSprite(const CFontRenderState &state) {
+  RwTexture *texture =
+      state.bitmapTextOnly && CFont::HudSprite.m_pTexture != nil
+          ? CFont::HudSprite.m_pTexture
+          : CFont::Sprite[state.style].m_pTexture;
+  if (texture == BoundFontSprite)
+    return;
+  // What is already batched belongs to the font that is bound now.
+  CSprite2d::RenderVertexBuffer();
+  RwRenderStateSet(rwRENDERSTATETEXTURERASTER,
+                   texture != nil ? RwTextureGetRaster(texture) : nil);
+  BoundFontSprite = texture;
+  BoundGlyphPage = nil;
+}
+
+// One character drawn from the text font: a quad of the page its glyph was
+// rasterised into. A line that mixes two faces sends what is batched before the
+// other page is bound, which is what keeps the order of the glyphs.
+static void PrintGlyph(float x, float y, wchar c) {
+  if (x <= 0.0f || x > SCREEN_WIDTH || y <= 0.0f || y > SCREEN_HEIGHT)
+    return;
+
+  TrueTypeGlyph glyph;
+  if (!CTrueTypeFonts::Glyph(c,
+                             TrueTypeStyleFor(CFont::RenderState.style,
+                                              CFont::RenderState.bFontHalfTexture,
+                                              CFont::RenderState.zoneText),
+                             CFont::RenderState.scaleY, glyph))
+    return;
+  if (glyph.texture == nil)
+    return; // a space has an advance and nothing to draw
+
+  if (glyph.texture != BoundGlyphPage) {
+    CSprite2d::RenderVertexBuffer();
+    RwRenderStateSet(rwRENDERSTATETEXTURERASTER,
+                     RwTextureGetRaster(glyph.texture));
+    BoundGlyphPage = glyph.texture;
+  }
+
+  const float scaleX = CFont::RenderState.scaleX;
+  const float scaleY = CFont::RenderState.scaleY;
+  CSprite2d::AddToBuffer(
+      CRect(x + glyph.left * scaleX, y + glyph.top * scaleY,
+            x + glyph.right * scaleX, y + glyph.bottom * scaleY),
+      CFont::RenderState.color, glyph.u0, glyph.v0, glyph.u1, glyph.v0,
+      glyph.u0, glyph.v1, glyph.u1, glyph.v1);
+}
 
 int16 CFont::Size[LANGSET_MAX][MAX_FONTS][210] = {
     {
@@ -527,16 +646,32 @@ int CFont::PS2Symbol = BUTTON_NONE;
 int CFont::ButtonsSlot = -1;
 #endif // BUTTON_ICONS
 
+// Says in the log how the text font compares with the bitmap font. Defined
+// below, after the width of a character is one question for both of them.
+static void ReportTextWidths(void);
+
 void CFont::Initialise(void) {
   int slot;
 
   slot = CTxdStore::AddTxdSlot("fonts");
+  // The text font is drawn as wide as the bitmap font, so it needs to be able
+  // to ask the bitmap font what a character is worth.
+  CTrueTypeFonts::SetBitmapMetrics(BitmapCharAdvance);
+  // The language that is in use says which font of its own it is written with,
+  // and the text font resolves that: the bitmap atlas is loaded as well, so
+  // that the menu can offer it and the switch to it needs no restart.
+  JapaneseLanguage =
+      cpstricmp(TheLanguages.Current().font.c_str(), "japanese") == 0;
+  CTrueTypeFonts::Refresh();
 #ifdef MORE_LANGUAGES
   Slot = slot;
   LanguageSet = LanguageSetForLanguage(FrontEndMenuManager.m_PrefsLanguage);
   CTxdStore::AddRef(slot);
   CTxdStore::PushCurrentTxd();
+  const uint8 wanted = LanguageSet;
   LanguageSet = LoadFonts(slot, LanguageSet, JapaneseFontLoaded);
+  BitmapFontLoaded = wanted == FONT_LANGSET_JAPANESE ? JapaneseFontLoaded
+                                                     : wanted == LanguageSet;
   if (JapaneseFontLoaded)
     INFO("fonts: the Japanese atlas is loaded, %d by %d glyph cells",
          JP_FONT_CELLS_X, JP_FONT_CELLS_Y);
@@ -564,11 +699,105 @@ void CFont::Initialise(void) {
   SetRightJustifyWrap(0.0f);
   SetAlphaFade(255.0f);
   SetDropShadowPosition(0);
+  SetBitmapTextOnly(false);
+  SetZoneText(false);
   CTxdStore::PopCurrentTxd();
+
+  // The atlas of the HUD's own block: font1 of models/fonts.txd, the base game
+  // font, in a slot of its own. It is loaded beside the language's atlas so
+  // that the money, the health, the ammo, the clock and the wanted stars are
+  // the same picture in every language, and no language's atlas can stand in
+  // for it.
+  HudSlot = CTxdStore::AddTxdSlot("hudfonts");
+  if (FontFileExists("MODELS/FONTS.TXD")) {
+    CTxdStore::LoadTxd(HudSlot, "MODELS/FONTS.TXD");
+    CTxdStore::AddRef(HudSlot);
+    CTxdStore::PushCurrentTxd();
+    CTxdStore::SetCurrentTxd(HudSlot);
+    HudSprite.SetTexture("font1", "font1m");
+    CTxdStore::PopCurrentTxd();
+  }
+  if (HudSprite.m_pTexture == nil)
+    WARN("fonts: models/fonts.txd has no font1, the HUD uses the language font");
+  else
+    INFO("fonts: the HUD numbers are drawn with font1 of models/fonts.txd");
+
+  ReportTextWidths();
 
 #if !defined(GAMEPAD_MENU) && defined(BUTTON_ICONS)
   // loaded in CMenuManager with GAMEPAD_MENU defined
   LoadButtons("MODELS/X360BTNS.TXD");
+#endif
+}
+
+// How wide the text font draws a line against the width of the bitmap font of
+// the game. One line per face says the factor it is drawn with, and one line
+// per sample string gives the two widths, so a change in the fonts can be read
+// out of the log instead of measured on the screen.
+static void ReportTextWidths(void) {
+  static const char *samples[] = {"Start Game", "$1234567", "12:30",
+                                  "The quick brown fox jumps over the lazy dog",
+                                  "WWWWWWWWWWWW", "iiiiiiiiiiii"};
+
+  for (int style = TTF_STYLE_STANDARD; style <= TTF_STYLE_HEADING; style++) {
+    INFO("fonts: the %s face is drawn %.3f times the width of the bitmap font\n",
+         style == TTF_STYLE_STANDARD ? "body" : "display",
+         CTrueTypeFonts::WidthFactor(style, 1.0f));
+
+    for (int i = 0; i < (int)ARRAY_SIZE(samples); i++) {
+      float bitmap = 0.0f, text = 0.0f;
+      for (const char *c = samples[i]; *c != '\0'; c++) {
+        const wchar ch = (wchar)(unsigned char)*c;
+        const float width = CFont::BitmapCharAdvance(ch, style);
+        if (width > 0.0f)
+          bitmap += width;
+        text += CTrueTypeFonts::Advance(ch, style, 1.0f);
+      }
+      if (bitmap <= 0.0f)
+        continue;
+      debug("fonts:   \"%s\": bitmap %.1f, text %.1f, %.3f of it\n", samples[i],
+            bitmap, text, text / bitmap);
+    }
+  }
+
+#ifdef MORE_LANGUAGES
+  // A mixed line, the one case where the width of two faces has to add up: the
+  // Japanese menu draws "Time: 12:30" inside a Japanese sentence.
+  if (CTrueTypeFonts::CJKLanguage()) {
+    const int style = CTrueTypeFonts::LanguageStyle();
+    INFO("fonts: the %s face is drawn %.3f times the width of its atlas for "
+         "ASCII and %.3f for the script\n",
+         style == TTF_STYLE_JAPANESE ? "Japanese" : "Chinese",
+         CTrueTypeFonts::WidthFactor(style, 1.0f, 'A'),
+         CTrueTypeFonts::WidthFactor(style, 1.0f, 0x65E5));
+
+    LanguageText cjk;
+    Utf8ToWide("\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\xe3\x81\xae\xe3\x83\x86"
+               "\xe3\x82\xad\xe3\x82\xb9\xe3\x83\x88", cjk);
+    float bitmap = 0.0f, text = 0.0f;
+    for (size_t i = 0; i < cjk.size(); i++) {
+      const float width = CFont::BitmapCharAdvance((wchar)cjk[i], style);
+      if (width > 0.0f)
+        bitmap += width;
+      text += CTrueTypeFonts::Advance((wchar)cjk[i], style, 1.0f);
+    }
+    if (bitmap > 0.0f)
+      debug("fonts:   a Japanese line: bitmap %.1f, text %.1f, %.3f of it\n",
+            bitmap, text, text / bitmap);
+
+    LanguageText mixed;
+    Utf8ToWide("Time: 12:30 \xe6\x99\x82\xe9\x96\x93", mixed);
+    bitmap = text = 0.0f;
+    for (size_t i = 0; i < mixed.size(); i++) {
+      const wchar ch = (wchar)mixed[i];
+      const float width = CFont::BitmapCharAdvance(ch, style);
+      if (width > 0.0f)
+        bitmap += width;
+      text += CTrueTypeFonts::Advance(ch, style, 1.0f);
+    }
+    debug("fonts:   a mixed line: bitmap %.1f, text %.1f, %.3f of it\n", bitmap,
+          text, bitmap > 0.0f ? text / bitmap : 0.0f);
+  }
 #endif
 }
 
@@ -632,8 +861,15 @@ uint8 CFont::LanguageSetForLanguage(int8 language) {
 }
 
 void CFont::ReloadFonts(uint8 set) {
+  // The language changed: the text font drops the face and the atlases of the
+  // language that was in use and resolves the new one, and the bitmap atlas the
+  // new language names is loaded beside it, so the menu can offer the switch.
+  JapaneseLanguage =
+      cpstricmp(TheLanguages.Current().font.c_str(), "japanese") == 0;
+
   if (Slot == -1) {
     LanguageSet = FONT_LANGSET_EFIGS;
+    CTrueTypeFonts::Refresh();
     return;
   }
 
@@ -642,7 +878,10 @@ void CFont::ReloadFonts(uint8 set) {
   CTxdStore::PushCurrentTxd();
   CTxdStore::RemoveTxd(Slot);
   LanguageSet = LoadFonts(Slot, set, JapaneseFontLoaded);
+  BitmapFontLoaded =
+      set == FONT_LANGSET_JAPANESE ? JapaneseFontLoaded : set == LanguageSet;
   CTxdStore::PopCurrentTxd();
+  CTrueTypeFonts::Refresh();
 
   if (JapaneseFontLoaded)
     INFO("fonts: the Japanese atlas is loaded, %d by %d glyph cells",
@@ -661,11 +900,40 @@ void CFont::Shutdown(void) {
 #endif
   for (int i = 0; i < MAX_FONT_SPRITES; i++)
     Sprite[i].Delete();
+  HudSprite.Delete();
+  if (HudSlot != -1) {
+    CTxdStore::RemoveTxdSlot(HudSlot);
+    HudSlot = -1;
+  }
 #ifdef MORE_LANGUAGES
   CTxdStore::RemoveTxdSlot(Slot);
   Slot = -1;
 #else
   CTxdStore::RemoveTxdSlot(CTxdStore::FindTxdSlot("fonts"));
+#endif
+  CTrueTypeFonts::Shutdown();
+}
+
+bool CFont::BitmapFontUsable(void) {
+  const LanguageInfo &language = TheLanguages.Current();
+  // The language has to name the three parts of a bitmap font, and the texture
+  // has to be in the file it names: a language with no bitmap of its own, or a
+  // file this install does not have, cannot be drawn with one.
+  return !language.bitmap.empty() && !language.texture.empty() &&
+         !language.cells.empty() && BitmapFontLoaded;
+}
+
+// The CJK scripts break a line between any two characters; a language drawn
+// with one of their faces is laid out that way, whether the atlas or the text
+// font draws it.
+bool CFont::UsesCJKLayout(void) {
+  if (TrueTypeOn())
+    return CTrueTypeFonts::CJKLanguage();
+#ifdef MORE_LANGUAGES
+  return IsJapanese() && JapaneseFontLoaded &&
+         Details.style == FONT_JAPANESE;
+#else
+  return false;
 #endif
 }
 
@@ -674,6 +942,8 @@ void CFont::InitPerFrame(void) {
   Details.anonymous_25 = 0;
   FontRenderStatePointer.pRenderState = (CFontRenderState *)FontRenderStateBuf;
   SetDropShadowPosition(0);
+  SetBitmapTextOnly(false);
+  SetZoneText(false);
   NewLine = false;
 #ifdef BUTTON_ICONS
   PS2Symbol = BUTTON_NONE;
@@ -716,13 +986,11 @@ void CFont::PrintChar(float x, float y, wchar c, bool latinGlyph) {
 
   bDontPrint = c == '\0';
 #ifdef MORE_LANGUAGES
-  // The style of the string being rendered, not of the one that was laid out
-  // last: the render buffer is drawn after the layout is done. A character the
-  // buffer marked as a Latin one takes the Latin path below.
-  if (RenderState.style == FONT_JAPANESE && !latinGlyph) {
-    // A Japanese character is a cell of the atlas, so the whole glyph is the
-    // rectangle below and its corners are the cell's own borders: nothing here
-    // comes from the Latin 16x12.8 grid.
+  // A Japanese character is a cell of the atlas, so the whole glyph is the
+  // rectangle below and its corners are the cell's own borders: nothing here
+  // comes from the Latin 16x12.8 grid. The ASCII range of the line is in that
+  // atlas too, so there is no other font to fall back to in the middle of it.
+  if (RenderState.style == FONT_JAPANESE) {
     if (bDontPrint || c >= JP_FONT_CELLS_X * JP_FONT_CELLS_Y)
       return;
     int col = c % JP_FONT_CELLS_X;
@@ -739,9 +1007,8 @@ void CFont::PrintChar(float x, float y, wchar c, bool latinGlyph) {
   }
 #endif
 
-  // The Latin font this character is drawn with: in Japanese that is the one
-  // the caller asked for before the style became the Japanese font, otherwise
-  // it is the style itself.
+  // The Latin font this character is drawn with: the style it is drawn in, or
+  // the Latin style a Japanese line was asked for before it became Japanese.
   int16 latinStyle = RenderState.style;
   bool8 latinHalfTexture = RenderState.bFontHalfTexture;
 #ifdef MORE_LANGUAGES
@@ -749,16 +1016,6 @@ void CFont::PrintChar(float x, float y, wchar c, bool latinGlyph) {
     latinStyle = RenderState.latinStyle;
     latinHalfTexture = RenderState.latinHalfTexture;
   }
-#endif
-
-#ifdef MORE_LANGUAGES
-  // The wanted level prints '>' six times and the cell for it is the star in the
-  // PC font. The Japanese install's font keeps the PS2 icons in those cells -
-  // its '>' cell is a triangle - and has the star at 61, which is the cell the
-  // remap below advances by ("wanted star"). Drawing that cell gives the
-  // Japanese wanted level the same star the English one has.
-  if (IsJapanese() && !latinHalfTexture && c == 30)
-    c = 61;
 #endif
 
   float w = GetCharacterWidth(c) / 32.0f;
@@ -802,7 +1059,7 @@ void CFont::PrintChar(float x, float y, wchar c, bool latinGlyph) {
           (xoff + 1.0f) / 16.0f - 0.001f,
           (yoff + 1.0f) / 12.8f - 0.0021f + 0.01f);
 #ifdef MORE_LANGUAGES
-    /*}else if (IsJapaneseFont()) {
+    /*}else if (UsesCJKLayout()) {
             if (Details.dropShadowPosition != 0) {
                     CSprite2d::AddSpriteToBank(Details.bank + Details.style,
        // BUG: game doesn't add bank CRect(x +
@@ -882,14 +1139,13 @@ void CFont::RenderFontBuffer() {
   bool bBold = false;
   bool bFlash = false;
 
-  Sprite[RenderState.style].SetRenderState();
   RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)TRUE);
-#ifdef MORE_LANGUAGES
-  // A Japanese string mixes the atlas with a Latin font for its ASCII runs, so
-  // the texture is rebound when the font of a character changes.
-  int16 drawnSprite = RenderState.style;
-#endif
+  // Whatever texture was bound before this call belongs to another draw, so the
+  // font texture is bound again for the first string.
+  BoundFontSprite = nil;
+  BoundGlyphPage = nil;
   RenderState = *(CFontRenderState *)&FontRenderStateBuf[0];
+  BindFontSprite(RenderState);
   textPosX = RenderState.fTextPosX;
   textPosY = RenderState.fTextPosY;
   color = RenderState.color;
@@ -907,6 +1163,7 @@ void CFont::RenderFontBuffer() {
         break;
 
       RenderState = *(tmpPointer.pRenderState++);
+      BindFontSprite(RenderState);
 
       pRenderStateBufPointer = tmpPointer;
 
@@ -938,31 +1195,44 @@ void CFont::RenderFontBuffer() {
         RenderState.color = color;
     }
     wchar ch = *pRenderStateBufPointer.pStr;
+    if (TrueTypeOnFor(RenderState)) {
+      // The character is drawn as the character it is: the text font holds the
+      // glyphs of the script, not cells of an atlas, so a line of Japanese with
+      // a clock in it needs no mapping between the two.
+      if (RenderState.slant != 0.0f)
+        textPosY = (RenderState.slantRefX - textPosX) * RenderState.slant +
+                   RenderState.slantRefY;
+      PrintGlyph(textPosX, textPosY, ch);
+      if (bBold) {
+        PrintGlyph(textPosX + 1.0f, textPosY, ch);
+        PrintGlyph(textPosX + 2.0f, textPosY, ch);
+        textPosX += 2.0f;
+      }
+      textPosX +=
+          RenderState.scaleX *
+          CTrueTypeFonts::Advance(ch,
+                                  TrueTypeStyleFor(RenderState.style,
+                                                   RenderState.bFontHalfTexture,
+                                                   RenderState.zoneText),
+                                  RenderState.scaleY);
+      if (ch == ' ')
+        textPosX += RenderState.fExtraSpace;
+      continue;
+    }
+
     wchar code = StoredCode(ch);
     if (code == 0xFFFF)
       code = '?';
     code -= ' ';
     wchar c = code;
-    // Which font this character comes from, and whether it takes the Latin half
-    // texture mapping. Only the ASCII characters of a Japanese line do: money,
-    // the clock and the zone names are Latin text in the Japanese game too.
+    // A heading is the second half of the atlas of the font, addressed by the
+    // remapped cell. A Japanese line is one font throughout: its atlas holds
+    // the ASCII range as well, so nothing is switched in the middle of it.
     bool8 latinMapping = RenderState.bFontHalfTexture;
     bool japaneseGlyph = false;
-    bool latinGlyph = false;
 #ifdef MORE_LANGUAGES
-    if (RenderState.style == FONT_JAPANESE) {
-      latinGlyph = JapaneseDrawsLatin(ch);
-      japaneseGlyph = !latinGlyph;
-      latinMapping = latinGlyph && RenderState.latinHalfTexture;
-      int16 sprite = latinGlyph ? RenderState.latinStyle : RenderState.style;
-      if (sprite != drawnSprite) {
-        // The runs of a mixed line are drawn one font at a time: the buffer
-        // goes out before the texture of the other font is bound.
-        CSprite2d::RenderVertexBuffer();
-        Sprite[sprite].SetRenderState();
-        drawnSprite = sprite;
-      }
-    }
+    if (RenderState.style == FONT_JAPANESE)
+      japaneseGlyph = true;
 #endif
     if (latinMapping)
       c = FindNewCharacter(c);
@@ -978,10 +1248,10 @@ void CFont::RenderFontBuffer() {
     if (RenderState.slant != 0.0f)
       textPosY = (RenderState.slantRefX - textPosX) * RenderState.slant +
                  RenderState.slantRefY;
-    PrintChar(textPosX, textPosY, c, latinGlyph);
+    PrintChar(textPosX, textPosY, c);
     if (bBold) {
-      PrintChar(textPosX + 1.0f, textPosY, c, latinGlyph);
-      PrintChar(textPosX + 2.0f, textPosY, c, latinGlyph);
+      PrintChar(textPosX + 1.0f, textPosY, c);
+      PrintChar(textPosX + 2.0f, textPosY, c);
       textPosX += 2.0f;
     }
 #ifdef FIX_BUGS
@@ -989,10 +1259,10 @@ void CFont::RenderFontBuffer() {
     if (!RenderState.bFontHalfTexture && c == 30)
       c = 61; // wanted star
 #endif
+    // A Japanese line advances by the cell it started from, which is the cell
+    // of the character itself; every other line advances by the cell it drew,
+    // which a heading has remapped.
 #ifdef MORE_LANGUAGES
-    // A Japanese line advances by the character it started from, so that an
-    // ASCII run is measured with the Latin cell it is drawn in; every other
-    // line advances by the cell it is about to draw.
     wchar advanceCode = RenderState.style == FONT_JAPANESE ? code : c;
 #else
     wchar advanceCode = c;
@@ -1003,6 +1273,8 @@ void CFont::RenderFontBuffer() {
   }
   CSprite2d::RenderVertexBuffer();
   FontRenderStatePointer.pRenderState = (CFontRenderState *)FontRenderStateBuf;
+  BoundGlyphPage = nil;
+  BoundFontSprite = nil;
 }
 
 void CFont::PrintString(float x, float y, uint32, wchar *start, wchar *end,
@@ -1034,6 +1306,8 @@ void CFont::PrintString(float x, float y, uint32, wchar *start, wchar *end,
   pRenderState->bFontHalfTexture = Details.bFontHalfTexture;
   pRenderState->proportional = Details.proportional;
   pRenderState->style = Details.style;
+  pRenderState->bitmapTextOnly = Details.bitmapTextOnly;
+  pRenderState->zoneText = Details.zoneText;
   pRenderState->bIsShadow = Details.bIsShadow;
 #ifdef MORE_LANGUAGES
   pRenderState->latinStyle = Details.latinStyle;
@@ -1093,7 +1367,7 @@ void CFont::PrintString(float xstart, float ystart, wchar *s) {
   // A Japanese line breaks between characters, not between words, so the loop
   // below - which walks to the next space and then measures again - is not the
   // one this text wants.
-  if (IsJapaneseFont()) {
+  if (UsesCJKLayout()) {
     PrintStringJapanese(xstart, ystart, s);
     return;
   }
@@ -1135,7 +1409,7 @@ void CFont::PrintString(float xstart, float ystart, wchar *s) {
             x = 0.0f;
           else
             x = xstart;
-          y += 32.0f * Details.scaleY * 0.5f + 2.0f * Details.scaleY;
+          y += LineStep() * Details.scaleY + 2.0f * Details.scaleY;
           start = s;
         } else
           break;
@@ -1147,7 +1421,7 @@ void CFont::PrintString(float xstart, float ystart, wchar *s) {
       if (!first)
         numSpaces++;
       first = false;
-      x += GetStringWidth(s) + GetCharacterSize(CellOfCharacter(*t));
+      x += GetStringWidth(s) + MeasureChar(*t);
       lineLength = x;
       s = t + 1;
     }
@@ -1182,7 +1456,7 @@ static wchar *JapaneseLineEnd(wchar *s, float budget) {
       e = tokenEnd;
       continue;
     }
-    float advance = CFont::GetCharacterSize(CellOfCharacter(*e));
+    float advance = MeasureChar(*e);
     if (width + advance > budget && e != s) {
       wchar *cut = e;
       while (cut > s + 1 && CFont::IsJapaneseNoLineStart(*cut) &&
@@ -1208,7 +1482,7 @@ float CFont::JapaneseLineWidth(wchar *s, wchar *end) {
         c++;
       continue;
     }
-    width += GetCharacterSize(CellOfCharacter(*c));
+    width += MeasureChar(*c);
   }
   return width;
 }
@@ -1253,7 +1527,7 @@ void CFont::PrintStringJapanese(float xstart, float ystart, wchar *s) {
     if (*lineEnd == '\0')
       return;
 
-    y += JP_FONT_LINE * Details.scaleY + 2.0f * Details.scaleY;
+    y += LineStep() * Details.scaleY + 2.0f * Details.scaleY;
     s = lineEnd;
   }
 }
@@ -1268,7 +1542,7 @@ int CFont::GetNumberLines(float xstart, float ystart, wchar *s) {
 #ifdef MORE_LANGUAGES
   // The lines of a Japanese string are the ones the layout above would print:
   // characters, not words, and the same width on every line.
-  if (IsJapaneseFont()) {
+  if (UsesCJKLayout()) {
     float budget =
         (Details.centre         ? Details.centreSize
          : Details.rightJustify ? xstart - Details.rightJustifyWrap
@@ -1308,7 +1582,7 @@ int CFont::GetNumberLines(float xstart, float ystart, wchar *s) {
         x = xstart;
       n++;
       // Why even?
-      y += 32.0f * Details.scaleY * 0.5f + 2.0f * Details.scaleY;
+      y += LineStep() * Details.scaleY + 2.0f * Details.scaleY;
     } else {
       // still space in current line
       t = GetNextSpace(s);
@@ -1320,7 +1594,7 @@ int CFont::GetNumberLines(float xstart, float ystart, wchar *s) {
       } else {
         x += GetStringWidth(s);
         s = t + 1;
-        x += GetCharacterSize(CellOfCharacter(*t));
+        x += MeasureChar(*t);
       }
     }
   }
@@ -1337,17 +1611,12 @@ void CFont::GetTextRect(CRect *rect, float xstart, float ystart, wchar *s) {
   maxlength = 0;
   numLines = 0;
 
-  // The height of a line of the font in use: the Japanese cell is the glyph,
-  // the Latin glyphs sit in half of a taller cell.
-  float lineHeight =
-#ifdef MORE_LANGUAGES
-      IsJapaneseFont() ? JP_FONT_LINE * Details.scaleY + 2.0f * Details.scaleY
-                       :
-#endif
-                         32.0f * Details.scaleY * 0.5f + 2.0f * Details.scaleY;
+  // The height of a line of the font in use: the em of the text font, the cell
+  // of the bitmap one, and the Japanese cell is the glyph there.
+  float lineHeight = LineStep() * Details.scaleY + 2.0f * Details.scaleY;
 
 #ifdef MORE_LANGUAGES
-  if (IsJapaneseFont()) {
+  if (UsesCJKLayout()) {
     float budget =
         (Details.centre         ? Details.centreSize
          : Details.rightJustify ? xstart - Details.rightJustifyWrap
@@ -1388,7 +1657,7 @@ void CFont::GetTextRect(CRect *rect, float xstart, float ystart, wchar *s) {
         else
           x = xstart;
         numLines++;
-        y += 32.0f * Details.scaleY * 0.5f + 2.0f * Details.scaleY;
+        y += LineStep() * Details.scaleY + 2.0f * Details.scaleY;
       } else {
         // still space in current line
         t = GetNextSpace(s);
@@ -1401,7 +1670,7 @@ void CFont::GetTextRect(CRect *rect, float xstart, float ystart, wchar *s) {
           s = t;
         } else {
           x += GetStringWidth(s);
-          x += GetCharacterSize(CellOfCharacter(*t));
+          x += MeasureChar(*t);
           s = t + 1;
         }
       }
@@ -1433,25 +1702,20 @@ void CFont::GetTextRect(CRect *rect, float xstart, float ystart, wchar *s) {
 
 float CFont::GetCharacterWidth(wchar c) {
 #ifdef MORE_LANGUAGES
-  // A line of Japanese is a run of atlas cells and, for its ASCII characters, a
-  // run of Latin ones: each is measured with the font it is drawn with, which is
-  // what keeps a mixed line from drifting. This measures the string being
-  // rendered, so it is asked of the render state.
-  if (RenderState.style == FONT_JAPANESE) {
-    if (!JapaneseCellIsLatin(c))
-      return c < JP_FONT_CELLS_X * JP_FONT_CELLS_Y ? JP_FONT_ADVANCE : 0.0f;
-    if (RenderState.latinHalfTexture)
-      c = FindNewCharacter(c);
-    if (RenderState.proportional)
-      return Size[FONT_LANGSET_EFIGS][RenderState.latinStyle][c];
-    else
-      return Size[FONT_LANGSET_EFIGS][RenderState.latinStyle][209];
-  }
+  // A line of Japanese is a run of cells of its atlas, one square each, the
+  // ASCII of the line included: the atlas holds that range as well, so nothing
+  // here comes from a Latin table. This measures the string being rendered, so
+  // it is asked of the render state.
+  if (RenderState.style == FONT_JAPANESE)
+    return c < JP_FONT_CELLS_X * JP_FONT_CELLS_Y ? JP_FONT_ADVANCE : 0.0f;
 
+  // The HUD's numbers and icons are always the Latin font1 of models/fonts.txd,
+  // whose tables are the EFIGS ones whatever language the game is in.
+  const int set = RenderState.bitmapTextOnly ? FONT_LANGSET_EFIGS : LanguageSet;
   if (RenderState.proportional)
-    return Size[LanguageSet][RenderState.style][c];
+    return Size[set][RenderState.style][c];
   else
-    return Size[LanguageSet][RenderState.style][209];
+    return Size[set][RenderState.style][209];
 #else
   if (RenderState.proportional)
     return Size[RenderState.style][c];
@@ -1461,19 +1725,15 @@ float CFont::GetCharacterWidth(wchar c) {
 }
 
 float CFont::GetCharacterSize(wchar c) {
-  // The style this character is drawn with: in Japanese the ASCII characters
-  // use the Latin font the caller asked for, everything else the atlas.
+  // The style this character is drawn with: a Japanese one is a cell of its
+  // atlas for every character, the rest the table of the style.
+#ifdef MORE_LANGUAGES
+  if (UsesCJKLayout())
+    return (c < JP_FONT_CELLS_X * JP_FONT_CELLS_Y ? JP_FONT_ADVANCE : 0.0f) *
+           Details.scaleX;
+#endif
   int16 style = Details.style;
   bool8 halfTexture = Details.bFontHalfTexture;
-#ifdef MORE_LANGUAGES
-  if (IsJapaneseFont()) {
-    if (!JapaneseCellIsLatin(c))
-      return (c < JP_FONT_CELLS_X * JP_FONT_CELLS_Y ? JP_FONT_ADVANCE : 0.0f) *
-             Details.scaleX;
-    style = Details.latinStyle;
-    halfTexture = Details.latinHalfTexture;
-  }
-#endif
 
 #ifdef FIX_BUGS
   // PS2 doesn't call FindNewCharacter in here at all, and also uses different
@@ -1484,7 +1744,10 @@ float CFont::GetCharacterSize(wchar c) {
   if (halfTexture)
     c = FindNewCharacter(c);
 #ifdef MORE_LANGUAGES
-  int16 set = IsJapaneseFont() ? FONT_LANGSET_EFIGS : LanguageSet;
+  // The HUD's own block is measured with the Latin tables of the base game,
+  // whatever atlas the language is drawn with.
+  const int set =
+      Details.bitmapTextOnly || UsesCJKLayout() ? FONT_LANGSET_EFIGS : LanguageSet;
   if (Details.proportional)
     return Size[set][style][c] * Details.scaleX;
   else
@@ -1504,7 +1767,7 @@ float CFont::GetStringWidth(wchar *s, bool spaces) {
 #ifdef MORE_LANGUAGES
   // A Japanese string has no words to measure up to: every character is one
   // cell, whatever the caller wants to know.
-  if (IsJapaneseFont()) {
+  if (UsesCJKLayout()) {
     for (; *s != '\0';) {
       if (*s == '~') {
         s++;
@@ -1513,7 +1776,7 @@ float CFont::GetStringWidth(wchar *s, bool spaces) {
         if (*s == '~')
           s++;
       } else {
-        w += GetCharacterSize(CellOfCharacter(*s));
+        w += MeasureChar(*s);
         s++;
       }
     }
@@ -1552,7 +1815,7 @@ float CFont::GetStringWidth(wchar *s, bool spaces) {
           s++;
         }
       } else {
-        w += GetCharacterSize(CellOfCharacter(c));
+        w += MeasureChar(c);
       }
     }
   }
@@ -1563,11 +1826,59 @@ float CFont::GetStringWidth(wchar *s, bool spaces) {
 float CFont::GetStringWidth_Jap(wchar *s) { return GetStringWidth(s, true); }
 #endif
 
+// The advance the bitmap font gives a character, in design units. This is the
+// width the game's own text was laid out for - the width of the cell table the
+// printing code measures with - and the text font is stretched to it, so that a
+// line is as wide as it was and every box that was sized for the bitmap font
+// still holds it. A negative number means the bitmap font has no glyph.
+float CFont::BitmapCharAdvance(wchar c, int ttfStyle) {
+  if (ttfStyle >= TTF_STYLE_JAPANESE) {
+#ifdef MORE_LANGUAGES
+    // The language's own atlas: a character its cells table names is one square
+    // cell of it, the ASCII range included, and a character it does not name has
+    // no bitmap width at all.
+    if (!IsJapanese() || !JapaneseFontLoaded)
+      return -1.0f;
+    if (TheLanguages.CellOf(c) == CLanguages::NO_CELL)
+      return -1.0f;
+    return JP_FONT_ADVANCE;
+#else
+    return -1.0f;
+#endif
+  }
+
+  // The two halves of the display face and the two Latin tables: a heading is
+  // the second half of the standard texture, which is addressed by the remapped
+  // cell, and the bank font is its own table. The display face of the text font
+  // stands in for both, so the wider of the two is the width it is drawn to. A
+  // Japanese install's own atlas has no Latin table of its own - its Latin
+  // range is the base game's - so the EFIGS tables are the ones it measures.
+  const int set = LanguageSet == FONT_LANGSET_JAPANESE ? FONT_LANGSET_EFIGS
+                                                      : LanguageSet;
+  if (ttfStyle == TTF_STYLE_HEADING) {
+    const wchar cell = CellOfCharacter(c);
+    float display = Size[set][FONT_STANDARD][FindNewCharacter(cell)];
+#ifdef MORE_LANGUAGES
+    if (Sprite[FONT_BANK].m_pTexture != nil) {
+      const float bank = Size[set][FONT_BANK][cell];
+      if (bank > display)
+        display = bank;
+    }
+#endif
+    return display;
+  }
+
+  wchar cell = CellOfCharacter(c);
+  if (cell == 30)
+    cell = 61; // the wanted star, as GetCharacterSize measures it
+  return Size[set][FONT_STANDARD][cell];
+}
+
 wchar *CFont::GetNextSpace(wchar *s) {
 #ifdef MORE_LANGUAGES
   // Japanese lines break between any two characters, so there is no "next
   // word" to find: the end of the string is the only stop.
-  if (IsJapaneseFont())
+  if (UsesCJKLayout())
     return s + UnicodeStrlen(s);
 #endif
   {
@@ -2003,8 +2314,12 @@ void CFont::SetFontStyle(int16 style) {
 #ifdef MORE_LANGUAGES
   // The Japanese install ships one font and the table names every glyph in it,
   // so a style the caller asks for is that font in this language. This is what
-  // makes the call sites that do not go through FONT_LOCALE work too.
-  if (IsJapanese() && style != FONT_JAPANESE)
+  // makes the call sites that do not go through FONT_LOCALE work too. The text
+  // font has a face for every style of the language, so it keeps the ask, and
+  // so does the HUD's own block, which is the base game's font1 whatever the
+  // language is.
+  if (!TrueTypeOn() && !Details.bitmapTextOnly && IsJapanese() &&
+      style != FONT_JAPANESE)
     style = FONT_JAPANESE;
 #endif
 
@@ -2019,6 +2334,10 @@ void CFont::SetFontStyle(int16 style) {
     Details.bFontHalfTexture = false;
   }
 }
+
+void CFont::SetBitmapTextOnly(bool on) { Details.bitmapTextOnly = on; }
+
+void CFont::SetZoneText(bool on) { Details.zoneText = on; }
 
 void CFont::SetRightJustifyWrap(float wrap) { Details.rightJustifyWrap = wrap; }
 

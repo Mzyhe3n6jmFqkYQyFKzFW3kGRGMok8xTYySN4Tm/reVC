@@ -6,7 +6,8 @@
 [meta]
 code      = "zh-sg"
 name      = "简体中文（新加坡）"
-font      = "standard"
+font      = "chinese-simplified"
+font_weight = "bold"
 source    = "sources/zh-cn.gxt with the Singapore wording table"
 note      = "machine converted, needs review; Singapore wording applied for 出租车->德士, 计程车->德士, 市场->巴刹, 公寓->组屋, 老年人->乐龄人; review the rest by hand"
 

@@ -47,6 +47,7 @@
 #include "Streaming.h"
 #include "Timecycle.h"
 #include "TxdStore.h"
+#include "TrueTypeFont.h"
 #include "Vehicle.h"
 #include "WaterLevel.h"
 #include "Weather.h"
@@ -700,6 +701,17 @@ bool LoadINISettings() {
                   &FrontEndMenuManager.m_PrefsRadarMode);
   ReadIniIfExists("Display", "ShowLegends",
                   &FrontEndMenuManager.m_PrefsShowLegends);
+  {
+    // The text font: where its file comes from and which renderer draws it.
+    // Both are names in the file, so a hand edit reads as a word.
+    char fontName[16];
+    if (ReadIniIfExists("Display", "FontSource", fontName, sizeof(fontName)))
+      CTrueTypeFonts::SetSource(CTrueTypeFonts::SourceFromName(fontName));
+    if (ReadIniIfExists("Display", "FontStyle", fontName, sizeof(fontName)))
+      CTrueTypeFonts::SetRenderer(CTrueTypeFonts::RendererFromName(fontName));
+    if (ReadIniIfExists("Display", "ZoneFont", fontName, sizeof(fontName)))
+      CTrueTypeFonts::SetZoneFont(CTrueTypeFonts::ZoneFontFromName(fontName));
+  }
 
 #ifdef EXTENDED_COLOURFILTER
   ReadIniIfExists("CustomPipesValues", "PostFXIntensity", &CPostFX::Intensity);
@@ -878,6 +890,18 @@ void SaveINISettings() {
   StoreIni("Display", "ShowHud", FrontEndMenuManager.m_PrefsShowHud);
   StoreIni("Display", "RadarMode", FrontEndMenuManager.m_PrefsRadarMode);
   StoreIni("Display", "ShowLegends", FrontEndMenuManager.m_PrefsShowLegends);
+  {
+    char fontName[16];
+    snprintf(fontName, sizeof(fontName), "%s",
+             CTrueTypeFonts::SourceName(CTrueTypeFonts::Source()));
+    StoreIni("Display", "FontSource", fontName, sizeof(fontName));
+    snprintf(fontName, sizeof(fontName), "%s",
+             CTrueTypeFonts::RendererName(CTrueTypeFonts::Renderer()));
+    StoreIni("Display", "FontStyle", fontName, sizeof(fontName));
+    snprintf(fontName, sizeof(fontName), "%s",
+             CTrueTypeFonts::ZoneFontName(CTrueTypeFonts::ZoneFont()));
+    StoreIni("Display", "ZoneFont", fontName, sizeof(fontName));
+  }
   StoreIni("Radar", "RouteColour", CGps::RouteColour());
 
 #ifdef EXTENDED_COLOURFILTER

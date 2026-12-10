@@ -39,6 +39,12 @@ struct CFontDetails {
   int nFlashTimer;
   bool8 anonymous_23;
   uint32 anonymous_25;
+  // The text font is not used for this draw: the HUD numbers and the wanted
+  // stars are the bitmap font of the game whatever draws the rest.
+  bool8 bitmapTextOnly;
+  // This draw is the zone label of the HUD, which is set in the cursive face of
+  // the `zone` style rather than in the body or the display face.
+  bool8 zoneText;
 #ifdef MORE_LANGUAGES
   // The Latin font a Japanese string falls back to for its ASCII characters,
   // which is the style the caller asked for before it became the Japanese one.
@@ -63,6 +69,8 @@ struct CFontRenderState {
   bool8 proportional;
   bool8 anonymous_14;
   int16 style;
+  bool8 bitmapTextOnly;
+  bool8 zoneText;
 #ifdef MORE_LANGUAGES
   int16 latinStyle;
   bool8 latinHalfTexture;
@@ -158,10 +166,21 @@ class CFont {
 #else
   static int16 Size[MAX_FONTS][210];
 #endif
+  // Whether the bitmap font of the current language came up: its texture is in
+  // the file the language names. A language with no bitmap font of its own, or
+  // one whose file is not there, cannot be drawn with it.
+  static bool BitmapFontLoaded;
+  // Whether the current language is the Japanese one, whatever font draws it.
+  static bool JapaneseLanguage;
   static bool16 NewLine;
 
 public:
   static CSprite2d Sprite[MAX_FONT_SPRITES];
+  // The Latin font1 of models/fonts.txd, loaded once for every language: the
+  // HUD's numbers and icons are drawn with it whatever atlas the language is
+  // drawn with, because they are the same numbers and arrows in every language.
+  static CSprite2d HudSprite;
+  static int32 HudSlot;
   static CFontDetails Details;
   static CFontRenderState RenderState;
 
@@ -231,6 +250,15 @@ public:
   static void SetPropOn(void);
   static void SetPropOff(void);
   static void SetFontStyle(int16 style);
+  // Draws the strings printed while this is on with the bitmap font of the
+  // game, whatever [Display] FontStyle says. The HUD sets it around the block
+  // of numbers and icons of the top right of the screen: the money, the health
+  // and armour, the ammo, the clock and the wanted stars, whose star is the
+  // bitmap glyph of '>' and whose characters no language translates.
+  static void SetBitmapTextOnly(bool on);
+  // The zone label of the HUD is set in the cursive face of the text font, the
+  // `zone` style, whatever the body text is set in.
+  static void SetZoneText(bool on);
   static void SetRightJustifyWrap(float wrap);
   static void SetAlphaFade(float fade);
   static void SetDropShadowPosition(int16 pos);
@@ -251,12 +279,22 @@ public:
   static float JapaneseLineWidth(wchar *s, wchar *end);
   static bool IsJapaneseNoLineStart(wchar c);
   static bool IsJapaneseNoLineEnd(wchar c);
-  static bool IsJapanese() { return LanguageSet == FONT_LANGSET_JAPANESE; }
-  static bool IsJapaneseFont() {
-    return IsJapanese() && JapaneseFontLoaded &&
-           (Details.style == FONT_JAPANESE);
-  }
+  // The language, not the font that draws it: a Japanese game formats its
+  // numbers and its stats the Japanese way whether it is drawn with its atlas
+  // or with the text font.
+  static bool IsJapanese() { return JapaneseLanguage; }
+  // Whether a line of this text breaks between characters instead of between
+  // words: the CJK scripts have no spaces to break at.
+  static bool UsesCJKLayout(void);
 #endif
+  // Whether the bitmap font of the current language can be drawn at all: the
+  // language names one, and its texture is in the file it names. This is what
+  // greys out the bitmap choice of the menu.
+  static bool BitmapFontUsable(void);
+  // The advance the bitmap font gives a character, in design units, or -1 when
+  // it has no glyph for it. `ttfStyle` is one of the TTF_STYLE_* of the text
+  // font, which says which table of the bitmap font it stands in for.
+  static float BitmapCharAdvance(wchar c, int ttfStyle);
 };
 
 #endif // __GTA_FONT_H__

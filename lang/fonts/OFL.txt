@@ -1,0 +1,71 @@
+# Fonts of the text layer
+
+Every file in this directory is under the **SIL Open Font License 1.1**. The
+licence text of each upstream project is next to the file it belongs to, as
+`OFL-<name>.txt`, and the copyright line of each face is in the first line of
+that file. A game that embeds these files ships this directory with them.
+
+## The files
+
+| file | face | upstream | version | derived |
+| --- | --- | --- | --- | --- |
+| `anton-regular.ttf` | Anton Regular | https://github.com/google/fonts/tree/main/ofl/anton | 2.116 | no, as downloaded |
+| `inter-regular.ttf` | Inter Regular | https://github.com/google/fonts/tree/main/ofl/inter | 4.001 (git 66647c0bb) | no, as downloaded |
+| `noto-sans-jp-regular.ttf` | Coral Sans JP Regular | https://github.com/google/fonts/tree/main/ofl/notosansjp | 2.004 | yes, see below |
+| `noto-sans-jp-bold.ttf` | Coral Sans JP Bold | https://github.com/google/fonts/tree/main/ofl/notosansjp | 2.004 | yes, see below |
+| `noto-sans-sc-regular.ttf` | Coral Sans SC Regular | https://github.com/google/fonts/tree/main/ofl/notosanssc | 2.004 | yes, see below |
+| `noto-sans-sc-bold.ttf` | Coral Sans SC Bold | https://github.com/google/fonts/tree/main/ofl/notosanssc | 2.004 | yes, see below |
+| `noto-sans-tc-regular.ttf` | Coral Sans TC Regular | https://github.com/google/fonts/tree/main/ofl/notosanstc | 2.004 | yes, see below |
+| `noto-sans-tc-bold.ttf` | Coral Sans TC Bold | https://github.com/google/fonts/tree/main/ofl/notosanstc | 2.004 | yes, see below |
+| `dancing-script.ttf` | Coral Script Light | https://github.com/google/fonts/tree/main/ofl/dancingscript | 2.001 | yes, see below |
+| `sacramento.ttf` | Sacramento Regular | https://github.com/google/fonts/tree/main/ofl/sacramento | 1.000 | no, as downloaded |
+
+The licence files: `OFL-anton.txt`, `OFL-inter.txt`, `OFL-notosansjp.txt`,
+`OFL-notosanssc.txt`, `OFL-notosanstc.txt`, `OFL-dancing-script.txt`,
+`OFL-sacramento.txt`.
+
+## The derived files, and why
+
+The CJK faces and Dancing Script are published as *variable* fonts. The
+renderer is stb_truetype, which draws the default instance of a variable font
+and cannot ask for another, and the Noto CJK fonts declare their default at
+weight 100: a file shipped as it comes would draw the **Thin** cut of a font
+that is supposed to be regular.
+
+So the six CJK files and the Dancing Script file are **Modified Versions** in
+the sense of the OFL: the variable font was turned into a static instance of one
+weight with `fontTools.varLib.instancer` (weight 400 for the regular files, 700
+for the bold ones, 300 for Dancing Script). Nothing was added, deleted or
+subsetted; the outlines of the other weights are gone with the axis.
+
+The OFL does not allow a Modified Version to carry a Reserved Font Name, and the
+reserved names here are `Noto` and `Dancing Script`. The family and full names
+of those files are therefore renamed in the font's name table:
+
+| upstream family | name in the file |
+| --- | --- |
+| Noto Sans JP | Coral Sans JP |
+| Noto Sans SC | Coral Sans SC |
+| Noto Sans TC | Coral Sans TC |
+| Dancing Script | Coral Script |
+
+The copyright notice of the upstream face is kept in the name table, and the
+OFL text of the upstream project is kept next to the file. The file names keep
+the upstream name so that a reader can see where each one came from; the name
+*inside* the file is what the licence is about.
+
+`anton-regular.ttf`, `inter-regular.ttf` and `sacramento.ttf` are the upstream
+binaries, unmodified, and keep their own family names. (Inter is variable as
+well, but its default instance is the Regular one, which is the weight this game
+wants, so it needs no instancing.)
+
+## Regenerating a derived file
+
+```
+python -c "from fontTools.varLib.instancer import instantiateVariableFont; \
+from fontTools.ttLib import TTFont; f = TTFont('<upstream variable>.ttf'); \
+instantiateVariableFont(f, {'wght': 400}).save('<file>')"
+```
+
+then rename the family in the name table to the name the table above gives, and
+set `OS/2.usWeightClass` to the weight that was instanced.

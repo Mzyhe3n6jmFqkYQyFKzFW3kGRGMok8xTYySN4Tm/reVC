@@ -654,6 +654,10 @@ int LanguageRowIndex(int row);
 // The text key of the note of a language row ("machine converted, ..."), or nil
 // for a language whose file has no note. The page shows it as helper text.
 const char *LanguageRowNoteKey(int row);
+
+// The row of the graphics page that chooses the text renderer, or -1. The page
+// shows the reason the bitmap font is not a choice there.
+int FontStyleRowIndex(void);
 #endif
 
 // The number of the engine's language behaviours a language code asks for. The

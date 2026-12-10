@@ -1973,6 +1973,14 @@ for (int i = 0; i < NUM_MENUROWS; ++i) {
       DisplayHelperText(note);
     break;
   }
+  case MENUPAGE_GRAPHICS_SETTINGS:
+    // The row that chooses the text renderer says why the bitmap font is not a
+    // choice for this language, instead of the usual hint.
+    if (m_nCurrOption == FontStyleRowIndex() && !CFont::BitmapFontUsable())
+      DisplayHelperText("FED_NBF");
+    else
+      DisplayHelperText(nil);
+    break;
   default:
     if (aScreens[m_nCurrScreen].layout) {
       if (aScreens[m_nCurrScreen].layout->showLeftRightHelper) {

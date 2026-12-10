@@ -33,6 +33,7 @@
 #include "ScriptManager.h"
 #include "Streaming.h"
 #include "Text.h"
+#include "TrueTypeFont.h"
 #include "crossplatform.h"
 #include "custompipes.h"
 #include "main.h"
@@ -149,6 +150,71 @@
 
 const char *filterNames[] = {"FEM_NON", "FEM_SIM", "FEM_NRM", "FEM_MOB"};
 const char *off_on[] = {"FEM_OFF", "FEM_ON"};
+
+// The two rows of the text font. The source says where its file comes from; the
+// style says which renderer draws the text, and the bitmap one is only a choice
+// for a language that has a bitmap font this install can draw.
+const char *fontSourceNames[CTrueTypeFonts::SOURCES] = {"FEM_BUN", "FEM_SYS",
+                                                       "FEM_AUT"};
+
+static wchar *FontSourceDraw(bool *, bool) {
+  return TheText.Get(fontSourceNames[CTrueTypeFonts::Source()]);
+}
+
+static void FontSourcePress(int8 action) {
+  if (action != FEOPTION_ACTION_LEFT && action != FEOPTION_ACTION_RIGHT &&
+      action != FEOPTION_ACTION_SELECT)
+    return;
+  const int step = action == FEOPTION_ACTION_LEFT ? -1 : 1;
+  int source = CTrueTypeFonts::Source() + step;
+  if (source < 0)
+    source = CTrueTypeFonts::SOURCES - 1;
+  if (source >= CTrueTypeFonts::SOURCES)
+    source = 0;
+  CTrueTypeFonts::SetSource(source);
+  FrontEndMenuManager.SaveSettings();
+}
+
+// The value of the style row, greyed out when there is nothing to switch to:
+// the language has no bitmap font, so the text font stays.
+static wchar *FontStyleDraw(bool *disabled, bool) {
+  const bool bitmap = CTrueTypeFonts::Renderer() == CTrueTypeFonts::RENDER_BITMAP;
+  if (!CFont::BitmapFontUsable() && !bitmap)
+    *disabled = true;
+  return TheText.Get(bitmap ? "FEM_BMP" : "FEM_TTF");
+}
+
+static void FontStylePress(int8 action) {
+  const int wanted = action == FEOPTION_ACTION_LEFT ||
+                             action == FEOPTION_ACTION_RIGHT ||
+                             action == FEOPTION_ACTION_SELECT
+                         ? (CTrueTypeFonts::Renderer() ==
+                                    CTrueTypeFonts::RENDER_TRUETYPE
+                                ? CTrueTypeFonts::RENDER_BITMAP
+                                : CTrueTypeFonts::RENDER_TRUETYPE)
+                         : CTrueTypeFonts::Renderer();
+  // A language with no bitmap font of its own cannot be drawn with one, and the
+  // row does not change: the helper line of the page says why.
+  if (wanted == CTrueTypeFonts::RENDER_BITMAP && !CFont::BitmapFontUsable())
+    return;
+  CTrueTypeFonts::SetRenderer(wanted);
+  FrontEndMenuManager.SaveSettings();
+}
+
+// The row of the graphics page that chooses the renderer, for the helper line
+// of the page. It is looked for by its key: the page is a table of entries and
+// the row moves when a build has more or fewer of them.
+int FontStyleRowIndex(void) {
+  CMenuScreenCustom &screen = aScreens[MENUPAGE_GRAPHICS_SETTINGS];
+  for (int i = 0; i < NUM_MENUROWS; i++) {
+    if (screen.m_aEntries[i].m_Action == MENUACTION_NOTHING)
+      break;
+    if (strncmp(screen.m_aEntries[i].m_EntryName, "FED_FNT",
+                sizeof(screen.m_aEntries[i].m_EntryName)) == 0)
+      return i;
+  }
+  return -1;
+}
 
 void RestoreDefGraphics(int8 action) {
   if (action != FEOPTION_ACTION_SELECT)
@@ -2979,6 +3045,19 @@ CMenuScreenCustom aScreens[] = {
                 // the render interpolation of the frame: peds' bones, and how
                 // far away an entity is still blended
                 INTERP_SETTINGS_ROWS
+                // the text font: its source, and the renderer that draws it
+                MENUACTION_CFO_DYNAMIC,
+        "FED_FSR",
+        {new CCFODynamic(nil, nil, nil, FontSourceDraw, FontSourcePress)},
+        0,
+        0,
+        MENUALIGN_LEFT,
+        MENUACTION_CFO_DYNAMIC,
+        "FED_FNT",
+        {new CCFODynamic(nil, nil, nil, FontStyleDraw, FontStylePress)},
+        0,
+        0,
+        MENUALIGN_LEFT,
                 // re3.cpp inserts here pipeline selectors if neo/neo.txd exists
                 // and EXTENDED_PIPELINES defined
                     MENUACTION_CFO_DYNAMIC,

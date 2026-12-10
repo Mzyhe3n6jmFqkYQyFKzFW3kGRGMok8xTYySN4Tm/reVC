@@ -158,6 +158,8 @@ bool CLanguages::ReadFile(const char *path, LanguageInfo &out) {
   if (out.name.empty())
     out.name = out.code;
   out.font = TableString(meta, "font");
+  out.font_file = TableString(meta, "font_file");
+  out.font_weight = TableString(meta, "font_weight");
   out.bitmap = TableString(meta, "bitmap");
   out.texture = TableString(meta, "texture");
   out.cells = TableString(meta, "cells");

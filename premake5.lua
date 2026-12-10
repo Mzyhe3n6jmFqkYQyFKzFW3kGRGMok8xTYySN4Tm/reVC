@@ -546,6 +546,7 @@ project "reVC"
 	includedirs { path.join(Librw, "skeleton/imgui") }
 	includedirs { path.join(Vendor, "lua") }
 	includedirs { path.join(Vendor, "spdlog/include") }
+	includedirs { path.join(Vendor, "stb") }
 
 	filter "action:xcode4"
 		externalincludedirs { "src/audio/eax", "src/fakerw", Librw }
