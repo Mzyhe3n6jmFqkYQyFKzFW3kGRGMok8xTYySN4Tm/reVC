@@ -20,7 +20,7 @@
 #include "Streaming.h"
 #include "Text.h"
 #include "Timer.h"
-#include "VarConsole.h"
+#include "debugmenu.h"
 #include "Vehicle.h"
 #include "Wanted.h"
 #include "World.h"
@@ -142,7 +142,7 @@ bool bPrintNearestObject;
 
 void CGarages::Init(void) {
 #ifndef MASTER
-  VarConsole.Add("Print nearest object", &bPrintNearestObject, true);
+  DebugMenuAddVarBool8("Debug", "Print nearest object", &bPrintNearestObject, nil);
 #endif
   CrushedCarId = -1;
   NumGarages = 0;

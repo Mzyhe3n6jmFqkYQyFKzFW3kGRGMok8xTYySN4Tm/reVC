@@ -910,7 +910,7 @@ static std::shared_ptr<const TextureData> MakeTextureData(RwTexture *tex,
   // two have different fixes.
   float totalMs = NowMs() - lockStart;
   if (totalMs > 4.0f)
-    debug("lod: copying texture %s (%dx%d, %d texels kept) took %.1f ms "
+    LOGD(LOGCAT_LOD, "lod: copying texture %s (%dx%d, %d texels kept) took %.1f ms "
           "(lock %.1f, filter %.1f)\n",
           tex->name, w, h, wantPixels ? tw * th : 0, totalMs, lockMs,
           totalMs - lockMs);
@@ -1283,7 +1283,7 @@ static bool SnapshotModel(CSimpleModelInfo *mi, MeshData &out) {
 
     uint32 base = (uint32)out.pos.size();
     if (base + (uint32)nv > 0xFFFF) {
-      debug("lod: %s: more than 64K vertices, the rest is dropped\n",
+      LOGD(LOGCAT_LOD, "lod: %s: more than 64K vertices, the rest is dropped\n",
             mi->GetModelName());
       break;
     }
@@ -1563,7 +1563,7 @@ static bool ReadCache(const char *model, int level, uint32 hash, MeshData &mesh)
       nt == 0 || nt > 400000 || nm > 256) {
     fclose(file);
     if (magic == LOD_CACHE_MAGIC)
-      debug("lod: %s L%d: ignoring a stale or broken cache file\n", model,
+      LOGD(LOGCAT_LOD, "lod: %s L%d: ignoring a stale or broken cache file\n", model,
             level + 1);
     return false;
   }
@@ -1654,7 +1654,7 @@ static bool ReadCache(const char *model, int level, uint32 hash, MeshData &mesh)
   fclose(file);
 
   if (!ok) {
-    debug("lod: %s L%d: cache file was truncated, generating again\n", model,
+    LOGD(LOGCAT_LOD, "lod: %s L%d: cache file was truncated, generating again\n", model,
           level + 1);
     mesh = MeshData();
     return false;
@@ -1733,7 +1733,7 @@ static void StartWorkers(void) {
   int n = ThreadCount();
   for (int i = 0; i < n; i++)
     s_workers.push_back(std::thread(WorkerLoop));
-  debug("lod: build threads %d, atlas %d MB, %d textured level(s)\n", n,
+  LOGD(LOGCAT_LOD, "lod: build threads %d, atlas %d MB, %d textured level(s)\n", n,
         (int)AtlasMB, (int)TextureLevels);
 }
 
@@ -2782,18 +2782,18 @@ static bool FinishTile(Batch &batch, TileResult *res) {
       // catches tiles that were already on their way when it filled up. The
       // texture is uploaded anyway (without it the vertex colours would have no
       // albedo at all) and the overspend is reported, never silent.
-      debug("lod: atlases over budget: %.0f of %.0f MB\n",
+      LOGD(LOGCAT_LOD, "lod: atlases over budget: %.0f of %.0f MB\n",
             (double)(s_atlasBytes + atlasBytes) / (1024.0 * 1024.0),
             (double)AtlasQuota() / (1024.0 * 1024.0));
     }
     atlas = UploadAtlas(*res->atlas);
     float uploadMs = NowMs() - atlasStart;
     if (uploadMs > 8.0f)
-      debug("lod: tile %d,%d L%d: atlas %dx%d upload took %.1f ms\n", res->bx,
+      LOGD(LOGCAT_LOD, "lod: tile %d,%d L%d: atlas %dx%d upload took %.1f ms\n", res->bx,
             res->by, res->level + 1, res->atlas->size, res->atlas->size,
             uploadMs);
     if (atlas == nil) {
-      debug("lod: tile %d,%d L%d: the atlas could not be uploaded, the tile "
+      LOGD(LOGCAT_LOD, "lod: tile %d,%d L%d: the atlas could not be uploaded, the tile "
             "keeps a flat colour\n",
             res->bx, res->by, res->level + 1);
       atlasBytes = 0;
@@ -2918,7 +2918,7 @@ static bool FinishTile(Batch &batch, TileResult *res) {
   {
     float geometryMs = NowMs() - geometryStart;
     if (geometryMs > 8.0f)
-      debug("lod: tile %d,%d L%d: %d vertices in %d parts took %.1f ms\n",
+      LOGD(LOGCAT_LOD, "lod: tile %d,%d L%d: %d vertices in %d parts took %.1f ms\n",
             res->bx, res->by, res->level + 1, verts, made, geometryMs);
   }
 
@@ -3223,7 +3223,7 @@ static void DispatchTile(int level, int bx, int by, std::vector<TileItem> items,
     if (have + AtlasEstimate(atlasSize) > AtlasQuota()) {
       atlasSize = 0;
       if (++s_atlasSkips <= 4 || (s_atlasSkips & 63) == 0)
-        debug("lod: atlas budget spent (%.0f of %.0f MB), tile %d,%d L%d keeps "
+        LOGD(LOGCAT_LOD, "lod: atlas budget spent (%.0f of %.0f MB), tile %d,%d L%d keeps "
               "its flat colour\n",
               (double)have / (1024.0 * 1024.0),
               (double)AtlasQuota() / (1024.0 * 1024.0), bx, by, level + 1);
@@ -3322,7 +3322,7 @@ static bool TryBuildTile(int level, int bx, int by, const CVector &camera,
     }
     if (!batch->warned) {
       batch->warned = 1;
-      debug("lod: tile %d,%d L%d: building without %d models that never "
+      LOGD(LOGCAT_LOD, "lod: tile %d,%d L%d: building without %d models that never "
             "arrived\n",
             bx, by, level + 1, missing);
     }
@@ -3464,7 +3464,7 @@ static void QueueAuthoredStandIns(void) {
     if (!CStreaming::HasModelLoaded(id))
       s_warmup.push_back(id);
   }
-  debug("lod: mode original: %d authored stand-ins to stream\n",
+  LOGD(LOGCAT_LOD, "lod: mode original: %d authored stand-ins to stream\n",
         (int)s_warmup.size());
 }
 
@@ -3485,7 +3485,7 @@ void SwitchMode(int8 mode) {
   } else {
     QueueAuthoredStandIns();
   }
-  debug("lod: mode %s, live\n",
+  LOGD(LOGCAT_LOD, "lod: mode %s, live\n",
         ActiveMode == LOD_MODE_ORIGINAL ? "original" : "generated");
 }
 
@@ -3515,7 +3515,7 @@ void SeedAtLevelLoad(void) {
     // the one part of a level load that this system owns.
     float collectStart = NowMs();
     CollectInstances();
-    debug("lod: %d instances collected in %.0f ms\n", (int)s_instances.size(),
+    LOGD(LOGCAT_LOD, "lod: %d instances collected in %.0f ms\n", (int)s_instances.size(),
           NowMs() - collectStart);
   }
 
@@ -3533,12 +3533,12 @@ void SeedAtLevelLoad(void) {
     if (!mi->m_isBigBuilding)
       looseStandIns++;
   }
-  debug("lod: %d authored stand-in models, %d of them not big buildings\n",
+  LOGD(LOGCAT_LOD, "lod: %d authored stand-in models, %d of them not big buildings\n",
         standIns, looseStandIns);
 
   s_seedInstances = (int)s_instances.size();
   s_seedBlocks[0] = CountBlocks();
-  debug("lod: %d interior instances are not part of the far scenery (their "
+  LOGD(LOGCAT_LOD, "lod: %d interior instances are not part of the far scenery (their "
         "area is only visible from inside)\n",
         s_interiorInstances);
 
@@ -3546,13 +3546,13 @@ void SeedAtLevelLoad(void) {
   s_seedPending = true;
   s_seedBuilt = 0;
 
-  debug("lod: %d instances in %d tiles: L1 %.0f+ (detail %.2f), L2 %.0f+ "
+  LOGD(LOGCAT_LOD, "lod: %d instances in %d tiles: L1 %.0f+ (detail %.2f), L2 %.0f+ "
         "(%.2f), L3 %.0f+ (%.2f), L4 %.0f+ (%.2f), world draw %.0f m\n",
         s_seedInstances, s_seedBlocks[0], SwitchDistance(), Detail[LEVEL_L1],
         FarDistanceClamped(), Detail[LEVEL_L2], CoarseDistanceClamped(),
         Detail[LEVEL_L3], WorldDrawDistance(), Detail[LEVEL_L4],
         WorldDrawDistance());
-  debug("lod: %d instances of the map's authored stand-in models are placed "
+  LOGD(LOGCAT_LOD, "lod: %d instances of the map's authored stand-in models are placed "
         "and not drawn in this mode\n",
         SkippedStandIns);
 
@@ -3816,18 +3816,18 @@ void Update(void) {
         if (!s_phaseCover && allCovered) {
           s_phaseCover = 1;
           s_phaseCoverMs = since;
-          debug("lod: coverage in %.0f ms (%d tiles in view)\n", since,
+          LOGD(LOGCAT_LOD, "lod: coverage in %.0f ms (%d tiles in view)\n", since,
                 (int)s_visibleTiles.size());
         }
         if (!s_phaseCoarse && allCoarse) {
           s_phaseCoarse = 1;
           s_phaseCoarseMs = since;
-          debug("lod: coarse stage in %.0f ms\n", since);
+          LOGD(LOGCAT_LOD, "lod: coarse stage in %.0f ms\n", since);
         }
         if (!s_phaseFine && allFine) {
           s_phaseFine = 1;
           s_phaseFineMs = since;
-          debug("lod: fine level in %.0f ms (500-1200 m band at L1)\n", since);
+          LOGD(LOGCAT_LOD, "lod: fine level in %.0f ms (500-1200 m band at L1)\n", since);
         }
       }
     }
@@ -3845,7 +3845,7 @@ void Update(void) {
               s_batches[level][i].job != 0;
     if (!any && s_seedBuilt > 0) {
       s_seedPending = false;
-      debug("lod: chain done in %u ms: L1 %d tiles/%d tris/%d draws, L2 "
+      LOGD(LOGCAT_LOD, "lod: chain done in %u ms: L1 %d tiles/%d tris/%d draws, L2 "
             "%d/%d/%d, L3 %d/%d/%d, L4 %d/%d/%d\n",
             (uint32)NowMs() - s_seedStart, s_builtBlocks[LEVEL_L1],
             s_builtTris[LEVEL_L1], s_builtDraws[LEVEL_L1],
@@ -3855,7 +3855,7 @@ void Update(void) {
             s_builtBlocks[LEVEL_L4], s_builtTris[LEVEL_L4],
             s_builtDraws[LEVEL_L4]);
       RefreshCounts();
-      debug("lod: %d tiles built (%d/%d/%d/%d by level), %d with an atlas "
+      LOGD(LOGCAT_LOD, "lod: %d tiles built (%d/%d/%d/%d by level), %d with an atlas "
             "(%.0f MB), %.1f MB of texture pixels, %d/%d/%d/%d models had no "
             "usable stand-in\n",
             BuiltTiles, BuiltPerLevel[LEVEL_L1], BuiltPerLevel[LEVEL_L2],
@@ -4171,7 +4171,7 @@ void Render(void) {
     RefreshCounts();
     if (AtlasTiles != reportedAtlas || true) {
       reportedAtlas = AtlasTiles;
-      debug("lod: %d tiles drawn, %d skipped as hidden, %d built (%d with an "
+      LOGD(LOGCAT_LOD, "lod: %d tiles drawn, %d skipped as hidden, %d built (%d with an "
             "atlas, %.0f MB), %d pending, %.1f ms submit, %.1f+%.1f ms build "
             "(worst %.1f = drain %.1f / upload %.1f / resolve %.1f), batches "
             "op/cut/blend/add %d/%d/%d/%d, %d cover tiles, tile ambient %.0f "

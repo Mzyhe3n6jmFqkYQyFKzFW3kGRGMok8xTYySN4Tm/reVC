@@ -48,7 +48,7 @@
 #include "MemoryHeap.h"
 #include "Font.h"
 #include "Frontend.h"
-#include "VarConsole.h"
+#include "debugmenu.h"
 
 // Reads one setting straight from the settings file. re3.cpp owns the TOML
 // parser, and streaming picks its budget before the settings are loaded.
@@ -99,7 +99,7 @@ CStreaming::InitialiseStreamLimits(void)
 	ms_streamOffsetAnim = ms_streamOffsetCol + ms_maxColSlots;
 	ms_numStreamInfo = ms_streamOffsetAnim + ms_maxAnimBlocks;
 
-	debug("streaming: room for %d txd, %d col, %d anim slots, %d ids\n",
+	LOGD(LOGCAT_STREAMING, "streaming: room for %d txd, %d col, %d anim slots, %d ids\n",
 	      ms_maxTxdSlots, ms_maxColSlots, ms_maxAnimBlocks, ms_numStreamInfo);
 }
 
@@ -148,7 +148,6 @@ int32 islandLODbeach;
 #ifndef MASTER
 bool gbPrintStats;
 bool gbPrintVehiclesInMemory;  // TODO
-bool gbPrintStreamingBuffer; // TODO
 #endif
 
 bool
@@ -422,7 +421,7 @@ CStreaming::Init2(void)
 	ms_pStreamingBuffer[2] = ms_pStreamingBuffer[1] + ms_streamingBufferSize*CDSTREAM_SECTOR_SIZE;
 	ms_pStreamingBuffer[3] = ms_pStreamingBuffer[2] + ms_streamingBufferSize*CDSTREAM_SECTOR_SIZE;
 #endif
-	debug("Streaming buffer size is %d sectors", ms_streamingBufferSize);
+	LOGD(LOGCAT_STREAMING, "Streaming buffer size is %d sectors", ms_streamingBufferSize);
 
 	// PC only, figure out how much memory we got
 #ifdef GTA_PC
@@ -431,7 +430,7 @@ CStreaming::Init2(void)
 	desiredNumVehiclesLoaded = (int32)((ms_memoryAvailable / MB - 65) / 3 + 12);
 	if(desiredNumVehiclesLoaded > MAXVEHICLESLOADED)
 		desiredNumVehiclesLoaded = MAXVEHICLESLOADED;
-	debug("Memory allocated to Streaming is %zuMB, %d vehicles\n", ms_memoryAvailable/MB, desiredNumVehiclesLoaded);
+	LOGD(LOGCAT_STREAMING, "Memory allocated to Streaming is %zuMB, %d vehicles\n", ms_memoryAvailable/MB, desiredNumVehiclesLoaded);
 #undef MB
 #endif
 
@@ -445,9 +444,8 @@ CStreaming::Init2(void)
 	CModelInfo::GetModelInfo("IslandLODbeach", &islandLODbeach);
 
 #ifndef MASTER
-	VarConsole.Add("Streaming Debug", &gbPrintStats, true);
-	VarConsole.Add("Streaming Vehicle Debug", &gbPrintVehiclesInMemory, true);
-	VarConsole.Add("Printf Streaming Buffer contents", &gbPrintStreamingBuffer, true);
+	DebugMenuAddVarBool8("Streaming", "Debug", &gbPrintStats, nil);
+	DebugMenuAddVarBool8("Streaming", "Vehicle debug", &gbPrintVehiclesInMemory, nil);
 #endif
 }
 
@@ -633,7 +631,7 @@ CStreaming::LoadCdDirectory(const char *dirname, int n)
 		direntry.name[23] = '\0';
 		dot = strchr(direntry.name, '.');
 		if(dot == nil || dot-direntry.name > 20){
-			debug("%s is too long\n", direntry.name);
+			LOGD(LOGCAT_STREAMING, "%s is too long\n", direntry.name);
 			lastID = -1;
 			continue;
 		}
@@ -683,11 +681,11 @@ CStreaming::LoadCdDirectory(const char *dirname, int n)
 
 		if(bAddToStreaming){
 			if(ms_aInfoForModel[modelId].GetCdSize()){
-				debug("%s.%s appears more than once in %s\n", direntry.name, dot+1, dirname);
+				LOGD(LOGCAT_STREAMING, "%s.%s appears more than once in %s\n", direntry.name, dot+1, dirname);
 				lastID = -1;
 			}else{
 				if(n != 0)
-					debug("cd image %d: %s.%s\n", n, direntry.name, dot+1);
+					LOGD(LOGCAT_STREAMING, "cd image %d: %s.%s\n", n, direntry.name, dot+1);
 				direntry.offset |= imgSelector;
 				ms_aInfoForModel[modelId].SetCdPosnAndSize(direntry.offset, direntry.size);
 				if(lastID != -1)
@@ -726,7 +724,7 @@ ReadLooseFile(int32 streamId, uint8 *dst, uint32 sizeInSectors)
 		return false;
 	int fd = CFileMgr::OpenFile(it->second.path.c_str(), "rb");
 	if(fd <= 0){
-		debug("loose file missing: %s\n", it->second.path.c_str());
+		LOGD(LOGCAT_STREAMING, "loose file missing: %s\n", it->second.path.c_str());
 		return false;
 	}
 	size_t got = CFileMgr::Read(fd, (char*)dst, (ssize_t)sizeInSectors*CDSTREAM_SECTOR_SIZE);
@@ -782,10 +780,10 @@ CStreaming::LooseStreamId(const char *path, const char *base, const char *dot)
 				continue;
 			if(ms_aInfoForModel && ms_aInfoForModel[m].GetCdSize() != 0)
 				continue;
-			debug("loose %s -> model %d\n", path, m);
+			LOGD(LOGCAT_STREAMING, "loose %s -> model %d\n", path, m);
 			return m;
 		}
-		debug("loose %s: no IDE entry\n", path);
+		LOGD(LOGCAT_STREAMING, "loose %s: no IDE entry\n", path);
 		return -1;
 	}
 	if(strncasecmp(dot+1, "TXD", 3) == 0){
@@ -832,7 +830,7 @@ CStreaming::RegisterLooseFile(const char *path)
 		return;
 
 	if(ms_aInfoForModel[streamId].GetCdSize()){
-		debug("loose %s: already registered somewhere else\n", path);
+		LOGD(LOGCAT_STREAMING, "loose %s: already registered somewhere else\n", path);
 		return;
 	}
 
@@ -868,7 +866,7 @@ CStreaming::ReloadLooseFile(const char *path)
 	if(!LooseFileStamp(path, &size, &stamp)){
 		// the file is gone: stop reading it, and drop the model so nothing
 		// keeps pointing at a file that isn't there
-		debug("loose %s: removed, dropping model %d\n", path, streamId);
+		LOGD(LOGCAT_STREAMING, "loose %s: removed, dropping model %d\n", path, streamId);
 		s_looseFiles.erase(it);
 		RemoveModel(streamId);
 		ms_aInfoForModel[streamId].SetCdPosnAndSize(0, 0);
@@ -878,7 +876,7 @@ CStreaming::ReloadLooseFile(const char *path)
 	if(it->second.size == size && it->second.stamp == stamp)
 		return;
 
-	debug("loose %s: changed, reloading model %d\n", path, streamId);
+	LOGD(LOGCAT_STREAMING, "loose %s: changed, reloading model %d\n", path, streamId);
 	it->second.size = size;
 	it->second.stamp = stamp;
 	RemoveModel(streamId);
@@ -892,7 +890,7 @@ void
 CStreaming::LoadLooseDirectory(const char *dirname)
 {
 #ifndef _WIN32
-	debug("DIR is only implemented on Windows: %s\n", dirname);
+	LOGD(LOGCAT_STREAMING, "DIR is only implemented on Windows: %s\n", dirname);
 	(void)dirname;
 #else
 	char dirnamebuf[256];
@@ -909,7 +907,7 @@ CStreaming::LoadLooseDirectory(const char *dirname)
 	sprintf(pattern, "%s\\*.*", dirname);
 	HANDLE h = FindFirstFileA(pattern, &found);
 	if(h == INVALID_HANDLE_VALUE){
-		debug("DIR %s: not found\n", dirname);
+		LOGD(LOGCAT_STREAMING, "DIR %s: not found\n", dirname);
 		return;
 	}
 
@@ -924,7 +922,7 @@ CStreaming::LoadLooseDirectory(const char *dirname)
 	} while(FindNextFileA(h, &found));
 	FindClose(h);
 
-	debug("DIR %s: scanned %d files\n", dirname, scanned);
+	LOGD(LOGCAT_STREAMING, "DIR %s: scanned %d files\n", dirname, scanned);
 #endif
 }
 
@@ -1028,7 +1026,7 @@ CStreaming::ConvertBufferToObject(int8 *buf, int32 streamId)
 		}
 
 		if(!success){
-			debug("Failed to load %s\n", CModelInfo::GetModelInfo(streamId)->GetModelName());
+			LOGD(LOGCAT_STREAMING, "Failed to load %s\n", CModelInfo::GetModelInfo(streamId)->GetModelName());
 			RemoveModel(streamId);
 			ReRequestModel(streamId);
 			RwStreamClose(stream, &mem);
@@ -1054,7 +1052,7 @@ CStreaming::ConvertBufferToObject(int8 *buf, int32 streamId)
 		UpdateMemoryUsed();
 
 		if(!success){
-			debug("Failed to load %s.txd\n", CTxdStore::GetTxdName(streamId - STREAM_OFFSET_TXD));
+			LOGD(LOGCAT_STREAMING, "Failed to load %s.txd\n", CTxdStore::GetTxdName(streamId - STREAM_OFFSET_TXD));
 			RemoveModel(streamId);
 			ReRequestModel(streamId);
 			RwStreamClose(stream, &mem);
@@ -1071,7 +1069,7 @@ CStreaming::ConvertBufferToObject(int8 *buf, int32 streamId)
 			// no collision, which the entity code tolerates now.
 			uint32 posn, cdSize;
 			ms_aInfoForModel[streamId].GetCdPosnAndSize(posn, cdSize);
-			debug("Failed to load %s.col (id %d, posn %u, %u sectors, first %02X %02X %02X %02X), giving up on it\n",
+			LOGD(LOGCAT_STREAMING, "Failed to load %s.col (id %d, posn %u, %u sectors, first %02X %02X %02X %02X), giving up on it\n",
 			      CColStore::GetColName(streamId - STREAM_OFFSET_COL), streamId, posn, cdSize,
 			      mem.start[0], mem.start[1], mem.start[2], mem.start[3]);
 			RemoveModel(streamId);
@@ -1130,7 +1128,7 @@ CStreaming::ConvertBufferToObject(int8 *buf, int32 streamId)
 	endTime = CTimer::GetCurrentTimeInCycles() / CTimer::GetCyclesPerMillisecond();
 	timeDiff = endTime - startTime;
 	if(timeDiff > 5)
-		debug("%s took %d ms\n", GetObjectName(streamId), timeDiff);
+		LOGD(LOGCAT_STREAMING, "%s took %d ms\n", GetObjectName(streamId), timeDiff);
 
 	return true;
 }
@@ -1205,7 +1203,7 @@ CStreaming::FinishLoadingLargeFile(int8 *buf, int32 streamId)
 	endTime = CTimer::GetCurrentTimeInCycles() / CTimer::GetCyclesPerMillisecond();
 	timeDiff = endTime - startTime;
 	if(timeDiff > 5)
-		debug("%s took %d ms\n", GetObjectName(streamId), timeDiff);
+		LOGD(LOGCAT_STREAMING, "%s took %d ms\n", GetObjectName(streamId), timeDiff);
 
 	return true;
 }
@@ -1218,7 +1216,7 @@ CStreaming::RequestModel(int32 id, int32 flags)
 	// An id this far out cannot come from an IDE; it means something handed us
 	// a garbage model index, and reading the table with it walks off the end.
 	if(id < 0 || id >= NUMSTREAMINFO){
-		debug("streaming: request for model id %d ignored\n", id);
+		LOGD(LOGCAT_STREAMING, "streaming: request for model id %d ignored\n", id);
 		LogStack("garbage model id");
 		return;
 	}
@@ -1253,7 +1251,7 @@ CStreaming::RequestModel(int32 id, int32 flags)
 			if(loaded != nil){
 				int32 anim = loaded->GetAnimFileIndex();
 				if(anim >= 0 && anim < ms_maxAnimBlocks && !HasAnimLoaded(anim)){
-					debug("streaming: %s is loaded but its anim block %s is not, asking for it\n",
+					LOGD(LOGCAT_STREAMING, "streaming: %s is loaded but its anim block %s is not, asking for it\n",
 					      loaded->GetModelName(), CAnimManager::GetAnimationBlock(anim)->name);
 					RequestAnim(anim, STREAMFLAGS_DEPENDENCY);
 				}
@@ -1506,7 +1504,7 @@ CStreaming::RequestSpecialModel(int32 modelId, const char *modelName, int32 flag
 		// A name this install does not have: requesting it with the position the
 		// lookup left behind would never finish, and the whole game waits for
 		// the request queue to empty. Say so and leave the model unloaded.
-		debug("streaming: no special model called %s\n", modelName);
+		LOGD(LOGCAT_STREAMING, "streaming: no special model called %s\n", modelName);
 		return;
 	}
 	assert(found);
@@ -1735,7 +1733,7 @@ DeleteIsland(CEntity *island)
 	if(island == nil)
 		return;
 	if(island->bImBeingRendered)
-		debug("Didn't delete island because it was being rendered\n");
+		LOGD(LOGCAT_STREAMING, "Didn't delete island because it was being rendered\n");
 	else{
 		island->DeleteRwObject();
 		CStreaming::RemoveModel(island->GetModelIndex());
@@ -2213,7 +2211,7 @@ CStreaming::StreamZoneModels(const CVector &pos)
 		if(info.pedGroup != ms_currentPedGrp && info.pedGroup >= NUMPEDGROUPS &&
 		   (int)info.pedGroup != reportedPedGroup){
 			reportedPedGroup = info.pedGroup;
-			debug("streaming: zone ped group %d is outside the %d groups\n",
+			LOGD(LOGCAT_STREAMING, "streaming: zone ped group %d is outside the %d groups\n",
 			      info.pedGroup, NUMPEDGROUPS);
 		}
 	}
@@ -2267,11 +2265,11 @@ CStreaming::StreamZoneModels(const CVector &pos)
 			int newMI = CPopulation::ms_pPedGroups[ms_currentPedGrp].models[j];
 			if(newMI != oldMI){
 				RequestModel(newMI, STREAMFLAGS_DEPENDENCY);
-				debug("Request Ped %s\n", CModelInfo::GetModelInfo(newMI)->GetModelName());
+				LOGD(LOGCAT_STREAMING, "Request Ped %s\n", CModelInfo::GetModelInfo(newMI)->GetModelName());
 				if(ms_numPedsLoaded == MAXZONEPEDSLOADED){
 					SetModelIsDeletable(oldMI);
 					SetModelTxdIsDeletable(oldMI);
-					debug("Remove Ped %s\n", CModelInfo::GetModelInfo(oldMI)->GetModelName());
+					LOGD(LOGCAT_STREAMING, "Remove Ped %s\n", CModelInfo::GetModelInfo(oldMI)->GetModelName());
 				}else
 					ms_numPedsLoaded++;
 				timeBeforeNextLoad = 300;
@@ -2464,7 +2462,7 @@ CStreaming::GetNextFileOnCd(int32 lastPosn, bool priority)
 		// node cannot be unlinked because its own links are debris: stop here
 		// and let the next request rebuild the list instead.
 		if(streamId < 0 || streamId >= NUMSTREAMINFO){
-			debug("streaming: request list is stale, stopped walking it\n");
+			LOGD(LOGCAT_STREAMING, "streaming: request list is stale, stopped walking it\n");
 			LogStack("stale request list");
 			break;
 		}
@@ -2593,7 +2591,7 @@ CStreaming::RequestModelStream(int32 ch)
 			// Nothing was read, so there is nothing to convert. A channel that
 			// still looks busy would be retried every frame, which turns one
 			// unreadable file into a filled log and a stalled streamer.
-			debug("loose read failed: %s\n", GetObjectName(streamId));
+			LOGD(LOGCAT_STREAMING, "loose read failed: %s\n", GetObjectName(streamId));
 			ms_aInfoForModel[streamId].m_loadState = STREAMSTATE_NOTLOADED;
 			ms_aInfoForModel[streamId].SetCdPosnAndSize(0, 0);
 			ms_channel[ch].state = CHANNELSTATE_IDLE;
@@ -2677,7 +2675,7 @@ CStreaming::RequestModelStream(int32 ch)
 	// Now read the data
 	assert(!(ms_bLoadingBigModel && ch == 1));	// this would clobber the buffer
 	if(CdStreamRead(ch, ms_pStreamingBuffer[ch], imgOffset+posn, totalSize) == STREAM_NONE)
-		debug("FUCKFUCKFUCK\n");
+		LOGD(LOGCAT_STREAMING, "FUCKFUCKFUCK\n");
 	ms_channel[ch].state = CHANNELSTATE_READING;
 	ms_channel[ch].field24 = 0;
 	ms_channel[ch].size = totalSize;
@@ -3152,7 +3150,7 @@ CStreaming::ProcessEntitiesInSectorList(CPtrList &list, float x, float y, float 
 	for(node = list.first; node; node = node->next){
 		e = (CEntity*)node->item;
 		if(e->GetModelIndex() < 0 || e->GetModelIndex() >= MODELINFOSIZE){
-			debug("streaming: sector entity %p has model index %d, skipped\n", e, e->GetModelIndex());
+			LOGD(LOGCAT_STREAMING, "streaming: sector entity %p has model index %d, skipped\n", e, e->GetModelIndex());
 			continue;
 		}
 
@@ -3184,7 +3182,7 @@ CStreaming::ProcessEntitiesInSectorList(CPtrList &list, int32 flags)
 	for(node = list.first; node; node = node->next){
 		e = (CEntity*)node->item;
 		if(e->GetModelIndex() < 0 || e->GetModelIndex() >= MODELINFOSIZE){
-			debug("streaming: sector entity %p has model index %d, skipped\n", e, e->GetModelIndex());
+			LOGD(LOGCAT_STREAMING, "streaming: sector entity %p has model index %d, skipped\n", e, e->GetModelIndex());
 			continue;
 		}
 
@@ -3498,7 +3496,7 @@ CStreaming::DeleteRwObjectsInSectorList(CPtrList &list)
 	for(node = list.first; node; node = node->next){
 		e = (CEntity*)node->item;
 		if(e->GetModelIndex() < 0 || e->GetModelIndex() >= MODELINFOSIZE){
-			debug("streaming: sector entity %p has model index %d, skipped\n", e, e->GetModelIndex());
+			LOGD(LOGCAT_STREAMING, "streaming: sector entity %p has model index %d, skipped\n", e, e->GetModelIndex());
 			continue;
 		}
 		if(!e->bStreamingDontDelete && !e->bImBeingRendered)
@@ -3515,7 +3513,7 @@ CStreaming::DeleteRwObjectsInOverlapSectorList(CPtrList &list, int32 x, int32 y)
 	for(node = list.first; node; node = node->next){
 		e = (CEntity*)node->item;
 		if(e->GetModelIndex() < 0 || e->GetModelIndex() >= MODELINFOSIZE){
-			debug("streaming: sector entity %p has model index %d, skipped\n", e, e->GetModelIndex());
+			LOGD(LOGCAT_STREAMING, "streaming: sector entity %p has model index %d, skipped\n", e, e->GetModelIndex());
 			continue;
 		}
 		if(e->m_rwObject && !e->bStreamingDontDelete && !e->bImBeingRendered){
@@ -3541,7 +3539,7 @@ CStreaming::DeleteRwObjectsBehindCameraInSectorList(CPtrList &list, size_t mem)
 	for(node = list.first; node; node = node->next){
 		e = (CEntity*)node->item;
 		if(e->GetModelIndex() < 0 || e->GetModelIndex() >= MODELINFOSIZE){
-			debug("streaming: sector entity %p has model index %d, skipped\n", e, e->GetModelIndex());
+			LOGD(LOGCAT_STREAMING, "streaming: sector entity %p has model index %d, skipped\n", e, e->GetModelIndex());
 			continue;
 		}
 		if(!e->bStreamingDontDelete && !e->bImBeingRendered &&
@@ -3567,7 +3565,7 @@ CStreaming::DeleteRwObjectsNotInFrustumInSectorList(CPtrList &list, size_t mem)
 	for(node = list.first; node; node = node->next){
 		e = (CEntity*)node->item;
 		if(e->GetModelIndex() < 0 || e->GetModelIndex() >= MODELINFOSIZE){
-			debug("streaming: sector entity %p has model index %d, skipped\n", e, e->GetModelIndex());
+			LOGD(LOGCAT_STREAMING, "streaming: sector entity %p has model index %d, skipped\n", e, e->GetModelIndex());
 			continue;
 		}
 		if(!e->bStreamingDontDelete && !e->bImBeingRendered &&
@@ -3604,7 +3602,7 @@ CStreaming::LoadScene(const CVector &pos)
 	eLevelName level;
 
 	level = CTheZones::GetLevelFromPosition(&pos);
-	debug("Start load scene\n");
+	LOGD(LOGCAT_STREAMING, "Start load scene\n");
 	for(si = ms_endRequestedList.m_prev; si != &ms_startRequestedList; si = prev){
 		prev = si->m_prev;
 		if((si->m_flags & (STREAMFLAGS_KEEP_IN_MEMORY|STREAMFLAGS_PRIORITY)) == 0)
@@ -3644,7 +3642,7 @@ CStreaming::LoadScene(const CVector &pos)
 	// committed, so they are not touched here
 	for(int i = STREAM_OFFSET_ANIM; i < STREAM_OFFSET_ANIM + CAnimManager::GetNumAnimBlocks(); i++)
 		ms_aInfoForModel[i].m_flags &= ~STREAMFLAGS_20;
-	debug("End load scene\n");
+	LOGD(LOGCAT_STREAMING, "End load scene\n");
 }
 
 void
@@ -3666,76 +3664,4 @@ CStreaming::UpdateForAnimViewer(void)
 	else {
 		CStreaming::RetryLoadFile(CStreaming::ms_channelError);
 	}
-}
-
-
-void
-CStreaming::PrintStreamingBufferState()
-{
-	char str[128];
-	wchar wstr[128];
-	uint32 offset, size;
-
-	CTimer::Stop();
-	// the debug view reads every id, including the COL ones the pool has not
-	// grown into, so commit the whole table for it
-	if(ms_aInfoForModel)
-		PoolCommit(ms_aInfoForModel, 0, sizeof(CStreamingInfo) * NUMSTREAMINFO);
-	int i = 0;
-	while (i < NUMSTREAMINFO) {
-		while (true) {
-			int j = 0;
-			DoRWStuffStartOfFrame(50, 50, 50, 0, 0, 0, 255);
-			CPad::UpdatePads();
-			CSprite2d::InitPerFrame();
-			CFont::InitPerFrame();
-			DefinedState();
-
-			CRect unusedRect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
-			CRGBA unusedColor(255, 255, 255, 255);
-			CFont::SetFontStyle(FONT_BANK);
-			CFont::SetBackgroundOff();
-			CFont::SetWrapx(DEFAULT_SCREEN_WIDTH);
-			CFont::SetScale(0.5f, 0.75f);
-			CFont::SetCentreOff();
-			CFont::SetCentreSize(DEFAULT_SCREEN_WIDTH);
-			CFont::SetJustifyOff();
-			CFont::SetColor(CRGBA(200, 200, 200, 200));
-			CFont::SetBackGroundOnlyTextOff();
-			int modelIndex = i;
-			if (modelIndex < NUMSTREAMINFO) {
-				int y = 24;
-				for ( ; j < 34 && modelIndex < NUMSTREAMINFO; modelIndex++) {
-					CStreamingInfo *streamingInfo = &ms_aInfoForModel[modelIndex];
-					CBaseModelInfo *modelInfo = CModelInfo::GetModelInfo(modelIndex);
-					if (streamingInfo->m_loadState != STREAMSTATE_LOADED || !streamingInfo->GetCdPosnAndSize(offset, size))
-						continue;
-
-					if (modelIndex >= STREAM_OFFSET_TXD)
-						sprintf(str, "txd %s, refs %d, size %dK, flags 0x%x", CTxdStore::GetTxdName(modelIndex - STREAM_OFFSET_TXD),
-						        CTxdStore::GetNumRefs(modelIndex - STREAM_OFFSET_TXD), 2 * size, streamingInfo->m_flags);
-					else
-						sprintf(str, "model %d,%s, refs%d, size%dK, flags%x", modelIndex, modelInfo->GetModelName(), modelInfo->GetNumRefs(), 2 * size,
-						        streamingInfo->m_flags);
-					AsciiToUnicode(str, wstr);
-					CFont::PrintString(24.0f, y, wstr);
-					y += 12;
-					j++;
-				}
-			}
-
-			if (CPad::GetPad(1)->GetCrossJustDown())
-				i = modelIndex;
-
-			if (!CPad::GetPad(1)->GetTriangleJustDown())
-				break;
-
-			i = 0;
-			CFont::DrawFonts();
-			DoRWStuffEndOfFrame();
-		}
-		CFont::DrawFonts();
-		DoRWStuffEndOfFrame();
-	}
-	CTimer::Update();
 }

@@ -25,7 +25,7 @@
 #include "Shadows.h"
 #include "SpecialFX.h"
 #include "TimeStep.h"
-#include "VarConsole.h"
+#include "debugmenu.h"
 
 #ifdef DEBUGMENU
 // SETTWEAKPATH("Shadows");
@@ -153,7 +153,7 @@ void CShadows::Init(void) {
   }
 
 #ifndef MASTER
-  VarConsole.Add("Count polys in shadow", &gbCountPolysInShadow, true);
+  DebugMenuAddVarBool8("Debug", "Count polys in shadow", &gbCountPolysInShadow, nil);
 #endif
 }
 

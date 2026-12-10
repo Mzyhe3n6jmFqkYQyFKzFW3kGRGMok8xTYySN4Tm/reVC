@@ -4,7 +4,7 @@
 #include "Pad.h"
 #include "Stats.h"
 #include "Timer.h"
-#include "VarConsole.h"
+#include "debugmenu.h"
 
 _TODO("gbFastTime");
 bool gbFastTime;
@@ -33,8 +33,9 @@ void CClock::Initialise(uint32 scale) {
   ms_bClockHasBeenStored = false;
   debug("CClock ready\n");
 #ifndef MASTER
-  VarConsole.Add("Time (hour of day)", &ms_nGameClockHours, 1, 0, 23, true);
-  VarConsole.Add("Freeze time", &gbFreezeTime, true);
+  // The hour of the day is on the Time & Weather page already; freezing the
+  // clock is what this console row was for.
+  DebugMenuAddVarBool8("Debug", "Freeze time", (int8 *)&gbFreezeTime, nil);
 #endif
 }
 

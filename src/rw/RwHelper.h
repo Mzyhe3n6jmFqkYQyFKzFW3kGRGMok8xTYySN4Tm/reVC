@@ -5,11 +5,6 @@ extern bool bDebugRenderGroups;
 extern bool gPS2alphaTest;
 extern bool gBackfaceCulling;
 
-void OpenCharsetSafe();
-void CreateDebugFont();
-void DestroyDebugFont();
-void ObrsPrintfString(const char *str, short x, short y);
-void FlushObrsPrintfs();
 void DefinedState(void);
 void SetCullMode(uint32 mode);
 RwFrame *GetFirstChild(RwFrame *frame);

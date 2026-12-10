@@ -19,7 +19,7 @@
 #include "RwHelper.h"
 #include "Script.h"
 #include "Streaming.h"
-#include "VarConsole.h"
+#include "debugmenu.h"
 #include "Wanted.h"
 #include "WeaponEffects.h"
 #include "World.h"
@@ -152,9 +152,9 @@ void CPlayerPed::SetupPlayerPed(int32 index) {
   player->m_wepAccuracy = 100;
 
 #ifndef MASTER
-  VarConsole.Add("Debug PlayerPed", &CPlayerPed::bDebugPlayerInfo, true);
-  VarConsole.Add("Tweak Vehicle Handling", &CVehicle::m_bDisplayHandlingInfo,
-                 true);
+  DebugMenuAddVarBool8("Debug", "Debug PlayerPed", &CPlayerPed::bDebugPlayerInfo, nil);
+  DebugMenuAddVarBool8("Debug", "Tweak vehicle handling",
+                       &CVehicle::m_bDisplayHandlingInfo, nil);
 #endif
 }
 

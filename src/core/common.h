@@ -321,6 +321,8 @@ inline float sq(float x) { return x * x; }
 int myrand(void);
 void mysrand(unsigned int seed);
 
+#include "Log.h"
+
 void re3_debug(const char *format, ...);
 void re3_trace(const char *filename, unsigned int lineno, const char *func,
                const char *format, ...);
@@ -330,11 +332,21 @@ void re3_usererror(const char *format, ...);
 
 #define DEBUGBREAK() __debugbreak();
 
+// The logger is spdlog behind Log::Write: one line goes to the rotating file
+// and to the in-game console, and the level decides whether it is written at
+// all. These macros are the default category, which is what the call sites that
+// predate the logger use; the ones that belong to a subsystem name it.
+#define LOGT(cat, f, ...) Log::Write(cat, LOGLEVEL_TRACE, f, ##__VA_ARGS__)
+#define LOGD(cat, f, ...) Log::Write(cat, LOGLEVEL_DEBUG, f, ##__VA_ARGS__)
+#define LOGI(cat, f, ...) Log::Write(cat, LOGLEVEL_INFO, f, ##__VA_ARGS__)
+#define LOGW(cat, f, ...) Log::Write(cat, LOGLEVEL_WARN, f, ##__VA_ARGS__)
+#define LOGE(cat, f, ...) Log::Write(cat, LOGLEVEL_ERROR, f, ##__VA_ARGS__)
+
 // Switch to enable development messages.
 #if 0
 #define DEV(f, ...)
 #else
-#define DEV(f, ...) re3_debug("[DEV]: " f, ##__VA_ARGS__)
+#define DEV(f, ...) Log::Write(LOGCAT_DEFAULT, LOGLEVEL_DEBUG, "[DEV] " f, ##__VA_ARGS__)
 #endif
 
 #ifdef __MWERKS__
@@ -345,8 +357,10 @@ __inline__ void TRACE(const char *f, ...) {
   // actually gets placed
 // USERERROR only gets used in oal builds ... once
 #else
-#define debug(f, ...) re3_debug("[DBG]: " f, ##__VA_ARGS__)
-#define Error(f, ...) re3_debug("[ERROR]: " f, ##__VA_ARGS__)
+#define debug(f, ...) Log::Write(LOGCAT_DEFAULT, LOGLEVEL_DEBUG, f, ##__VA_ARGS__)
+#define Error(f, ...) Log::Write(LOGCAT_DEFAULT, LOGLEVEL_ERROR, f, ##__VA_ARGS__)
+#define WARN(f, ...) Log::Write(LOGCAT_DEFAULT, LOGLEVEL_WARN, f, ##__VA_ARGS__)
+#define INFO(f, ...) Log::Write(LOGCAT_DEFAULT, LOGLEVEL_INFO, f, ##__VA_ARGS__)
 #ifndef MASTER
 #define TRACE(f, ...)                                                          \
   re3_trace(__FILE__, __LINE__, __FUNCTION__, f, ##__VA_ARGS__)

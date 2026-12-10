@@ -1471,13 +1471,6 @@ bool CPed::SetupLighting(void) {
   ActivateDirectional();
   SetAmbientColoursForPedsCarsAndObjects();
 
-#ifndef MASTER
-  // Originally this was being called through iteration of Sectors, but putting
-  // it here is better.
-  if (GetDebugDisplay() != 0 && !IsPlayer())
-    DebugRenderOnePedText();
-#endif
-
   if (bRenderScorched) {
     WorldReplaceNormalLightsWithScorched(Scene.world, 0.1f);
   } else {

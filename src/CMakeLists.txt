@@ -76,6 +76,7 @@ target_include_directories(${EXECUTABLE}
         $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}>
         $<BUILD_INTERFACE:${${PROJECT}_INCLUDES}>
         $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/vendor/lua>
+        $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/vendor/spdlog/include>
         $<BUILD_INTERFACE:${${PROJECT}_IMGUI_DIR}>
 )
 
@@ -271,6 +272,12 @@ elseif (CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
     target_compile_options(${EXECUTABLE}
             PRIVATE
             $<$<COMPILE_LANGUAGE:CXX>:/Zc:__cplusplus>
+    )
+    # The sources are UTF-8 (the language tables and the font table are not
+    # ASCII), and the vendored fmt in spdlog refuses to build without it.
+    target_compile_options(${EXECUTABLE}
+            PRIVATE
+            $<$<COMPILE_LANGUAGE:CXX>:/utf-8>
     )
 endif ()
 

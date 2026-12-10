@@ -27,12 +27,17 @@ extern bool gbPrintShite;
 extern bool gbModelViewer;
 #ifdef TIMEBARS
 extern bool gbShowTimebars;
+// The per-stage timers, drawn as rows of the ImGui Debug window.
+void tbDrawTimebars(void);
 #else
 #define gbShowTimebars false
 #endif
 
-class CSprite2d;
+// The camera mode name, filled by CCam::PrintMode when "Print Debug Code" is
+// on; the ImGui Debug window prints it.
+extern char gCamDebugModeName[64];
 
+class CSprite2d;
 bool DoRWStuffStartOfFrame(int16 TopRed, int16 TopGreen, int16 TopBlue,
                            int16 BottomRed, int16 BottomGreen, int16 BottomBlue,
                            int16 Alpha);

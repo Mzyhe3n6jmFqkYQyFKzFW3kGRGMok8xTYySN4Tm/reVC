@@ -1201,11 +1201,8 @@ public:
   void DebugDrawPedPsyche();
   void DebugDrawDebugLines();
 
-  static void SwitchDebugDisplay(void);
-  static int GetDebugDisplay(void);
 
   void DebugDrawLookAtPoints();
-  void DebugRenderOnePedText(void);
   void DebugRenderClosePedText();
 #endif
 

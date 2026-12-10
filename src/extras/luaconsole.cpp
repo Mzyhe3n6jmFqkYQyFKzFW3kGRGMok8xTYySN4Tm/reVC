@@ -6,6 +6,10 @@
 #include "LuaVM.h"
 #include "luaconsole.h"
 
+#ifdef DEBUGMENU
+#include "debugmenu.h"
+#endif
+
 #include "imgui.h"
 
 #ifdef _WIN32
@@ -80,6 +84,13 @@ void Push(const char *text, bool error) {
 
 void CLuaConsole::AddLine(const char *line) { Push(line, false); }
 
+// The logger's queue, drained once a frame: what the file got is what is shown.
+static void DrainLog(void) {
+  Log::DrainConsole([](eLogLevel level, const char *text) {
+    Push(text, level >= LOGLEVEL_WARN);
+  });
+}
+
 void CLuaConsole::Clear(void) {
   s_lines.clear();
   s_scrollToBottom = true;
@@ -94,10 +105,10 @@ void CLuaConsole::AddError(const char *where, const char *message) {
     text += ": ";
   }
   text += message ? message : "";
-  // the console window is not the only reader: what happens in a test run
-  // has to reach the log as well
-  debug("lua error: %s\n", text.c_str());
-  Push(text.c_str(), true);
+  // The console is not the only reader: what happens in a test run has to
+  // reach the log as well. The log's console sink feeds the same text back into
+  // the console, so it is not pushed a second time here.
+  Log::Write(LOGCAT_SCRIPT, LOGLEVEL_ERROR, "lua error: %s", text.c_str());
 }
 
 bool CLuaConsole::IsOpen(void) { return s_open; }
@@ -336,7 +347,14 @@ static void CompleteInput(void) {
 }
 
 bool CLuaConsole::HandleInput(unsigned int message, unsigned long long wParam) {
-  if (!s_open)
+#ifdef DEBUGMENU
+  // The debug menu has the only other text field, its search box: while ImGui
+  // owns the keyboard the characters go there and the game sees no keys.
+  bool wantsKeys = DebugMenuWantsKeyboard();
+#else
+  bool wantsKeys = false;
+#endif
+  if (!s_open && !wantsKeys)
     return false;
 #ifdef _WIN32
   ImGuiIO &io = ImGui::GetIO();
@@ -435,6 +453,8 @@ void CLuaConsole::Process(void) {
 void CLuaConsole::Render(void) {
   if (!s_open)
     return;
+
+  DrainLog();
 
   ImGui::SetNextWindowPos(ImVec2((float)s_x, (float)s_y),
                           ImGuiCond_FirstUseEver);

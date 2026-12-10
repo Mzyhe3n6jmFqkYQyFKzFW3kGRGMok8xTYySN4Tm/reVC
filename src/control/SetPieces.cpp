@@ -7,7 +7,7 @@
 #include "PlayerPed.h"
 #include "SetPieces.h"
 #include "Timer.h"
-#include "VarConsole.h"
+#include "debugmenu.h"
 #include "Vehicle.h"
 #include "Wanted.h"
 #include "World.h"
@@ -22,7 +22,7 @@ void CSetPieces::Init(void) {
   bDebug = false;
   NumSetPieces = 0;
 #ifndef MASTER
-  VarConsole.Add("Show set pieces", &bDebug, true);
+  DebugMenuAddVarBool8("Debug", "Show set pieces", (int8 *)&bDebug, nil);
 #endif
 }
 

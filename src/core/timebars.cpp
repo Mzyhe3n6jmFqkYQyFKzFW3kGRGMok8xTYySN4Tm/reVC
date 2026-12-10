@@ -1,8 +1,8 @@
 #include "common.h"
 #ifndef MASTER
-#include "Font.h"
-#include "Frontend.h"
-#include "Text.h"
+
+#include "imgui.h"
+
 #include "Timer.h"
 
 #define MAX_TIMERS (50)
@@ -73,58 +73,29 @@ float Diag_GetFPS() {
                      msCollected[curMS % MAX_MS_COLLECTED]);
 }
 
-void tbDisplay() {
-  char temp[200];
-  wchar wtemp[200];
-
+// The timers used to be printed over the screen with the game font, which was
+// unreadable on a bright scene; they are rows of the ImGui Debug window now.
+// The columns stay the same: what the stage cost at its worst, and the frame's
+// own worst time.
+void tbDrawTimebars(void) {
 #ifdef FRAMETIME
   float FrameEndTime = (float)CTimer::GetCurrentTimeInCycles() /
                        (float)CTimer::GetCyclesPerFrame();
 #endif
 
   msCollected[(curMS++) % MAX_MS_COLLECTED] = RsTimer();
-  CFont::SetBackgroundOff();
-  CFont::SetBackgroundColor(CRGBA(0, 0, 0, 128));
-  CFont::SetScale(0.48f, 1.12f);
-  CFont::SetCentreOff();
-  CFont::SetJustifyOff();
-  CFont::SetWrapx(SCREEN_STRETCH_X(DEFAULT_SCREEN_WIDTH));
-  CFont::SetRightJustifyOff();
-  CFont::SetPropOn();
-  CFont::SetFontStyle(FONT_STANDARD);
-  sprintf(temp, "FPS: %.2f", Diag_GetFPS());
-  AsciiToUnicode(temp, wtemp);
-  CFont::SetColor(CRGBA(255, 255, 255, 255));
-  if (!CMenuManager::m_PrefsMarketing ||
-      !CMenuManager::m_PrefsDisableTutorials) {
-    CFont::PrintString(RsGlobal.maximumWidth * (4.0f / DEFAULT_SCREEN_WIDTH),
-                       RsGlobal.maximumHeight * (4.0f / DEFAULT_SCREEN_HEIGHT),
-                       wtemp);
 
 #ifndef FINAL
-    // Timers output (my own implementation)
-    for (uint32 i = 0; i < TimerBar.count; i++) {
-      MaxTimes[i] = Max(MaxTimes[i], TimerBar.Timers[i].endTime -
-                                         TimerBar.Timers[i].startTime);
-      sprintf(temp, "%s: %.2f", &TimerBar.Timers[i].name[0], MaxTimes[i]);
-      AsciiToUnicode(temp, wtemp);
-      CFont::PrintString(RsGlobal.maximumWidth * (4.0f / DEFAULT_SCREEN_WIDTH),
-                         RsGlobal.maximumHeight *
-                             ((8.0f * (i + 2)) / DEFAULT_SCREEN_HEIGHT),
-                         wtemp);
-    }
+  for (uint32 i = 0; i < TimerBar.count; i++) {
+    MaxTimes[i] = Max(MaxTimes[i], TimerBar.Timers[i].endTime -
+                                       TimerBar.Timers[i].startTime);
+    ImGui::Text("%-22s %.2f ms", &TimerBar.Timers[i].name[0], MaxTimes[i]);
+  }
 
 #ifdef FRAMETIME
-    MaxFrameTime = Max(MaxFrameTime, FrameEndTime - FrameInitTime);
-    sprintf(temp, "Frame Time: %.2f", MaxFrameTime);
-    AsciiToUnicode(temp, wtemp);
-
-    CFont::PrintString(RsGlobal.maximumWidth * (4.0f / DEFAULT_SCREEN_WIDTH),
-                       RsGlobal.maximumHeight * ((8.0f * (TimerBar.count + 4)) /
-                                                 DEFAULT_SCREEN_HEIGHT),
-                       wtemp);
+  MaxFrameTime = Max(MaxFrameTime, FrameEndTime - FrameInitTime);
+  ImGui::Text("%-22s %.2f ms", "Frame Time", MaxFrameTime);
 #endif // FRAMETIME
 #endif // !FINAL
-  }
 }
 #endif // !MASTER

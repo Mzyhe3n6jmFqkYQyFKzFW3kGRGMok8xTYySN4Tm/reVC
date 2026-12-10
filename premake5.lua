@@ -403,6 +403,10 @@ project "reVC"
 		toolset "v145"
 	filter { "system:windows", "language:C++" }
 		buildoptions { "/Zc:__cplusplus" }
+		-- The tree is UTF-8 (the language tables and the font table are not
+		-- ASCII), and the vendored fmt in spdlog refuses to build unless the
+		-- compiler is told so.
+		buildoptions { "/utf-8" }
 	filter { "system:not windows", "action:xcode4" }
 		xcodebuildsettings {
 			["CLANG_CXX_LANGUAGE_STANDARD"] = "c++26",
@@ -541,6 +545,7 @@ project "reVC"
 	includedirs { "src/extras" }
 	includedirs { path.join(Librw, "skeleton/imgui") }
 	includedirs { path.join(Vendor, "lua") }
+	includedirs { path.join(Vendor, "spdlog/include") }
 
 	filter "action:xcode4"
 		externalincludedirs { "src/audio/eax", "src/fakerw", Librw }

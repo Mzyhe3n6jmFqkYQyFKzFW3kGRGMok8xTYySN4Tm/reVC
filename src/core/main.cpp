@@ -65,7 +65,6 @@
 #include "imgui.h"
 #include "PathFind.h"
 #include "Debug.h"
-#include "Console.h"
 #include "timebars.h"
 #include "GenericGameStorage.h"
 #include "MemoryHeap.h"
@@ -78,7 +77,7 @@
 #include "postfx.h"
 #include "custompipes.h"
 #include "screendroplets.h"
-#include "VarConsole.h"
+#include "debugmenu.h"
 
 #include "win/crashdump.h"
 
@@ -350,9 +349,6 @@ RwGrabScreen(RwCamera *camera, RwChar *filename)
 void
 DoRWStuffEndOfFrame(void)
 {
-	CDebug::DisplayScreenStrings();	// custom
-	CDebug::DebugDisplayTextBuffer();
-	FlushObrsPrintfs();
 	RwCameraEndUpdate(Scene.camera);
 	RsCameraShowRaster(Scene.camera);
 #ifndef MASTER
@@ -442,7 +438,8 @@ Initialise3D(void *param)
 	PUSH_MEMID(MEMID_RENDER);
 
 #ifndef MASTER
-	VarConsole.Add("Display number of atomics rendered", &bDisplayNumOfAtomicsRendered, true);
+	DebugMenuAddVarBool8("Debug", "Display atomics rendered",
+	                     &bDisplayNumOfAtomicsRendered, nil);
 #endif
 
 	if (RsRwInitialize(param))
@@ -876,6 +873,14 @@ RenderDebugInfoImGui(void)
 		ImGui::Text("zone      %s-%s", zone->name, zone->area);
 	}
 
+	// What "Print Debug Code" used to put on the screen with the game font.
+	extern bool PrintDebugCode;
+	if(PrintDebugCode)
+		ImGui::Text("cam       %s", gCamDebugModeName);
+
+	if(gbShowTimebars)
+		tbDrawTimebars();
+
 	ImGui::End();
 }
 
@@ -1165,13 +1170,7 @@ Render2dStuff(void)
 	}
 
 	MusicManager.DisplayRadioStationName();
-	TheConsole.Display();
-#ifdef GTA_SCENE_EDIT
-	if(CSceneEdit::m_bEditOn)
-		CSceneEdit::Draw();
-	else
-#endif
-		CHud::Draw();
+	CHud::Draw();
 
 	CSpecialFX::Render2DFXs();
 	CUserDisplay::OnscnTimer.ProcessForDisplay();
@@ -1199,10 +1198,6 @@ RenderMenus(void)
 		FrontEndMenuManager.DrawFrontEnd();
 		POP_RENDERGROUP();
 	}
-#ifndef MASTER
-	else
-		VarConsole.Check();
-#endif
 }
 
 void
@@ -1254,6 +1249,13 @@ Idle(void *arg)
 	}
 	tbEndTimer("CGame::Process");
 	POP_MEMID();
+
+	// The radio reads the wheel's notch counter once a frame, and a frame does
+	// not always run a logic tick: the gate is asked here as well, so a notch
+	// that arrived outside CGame::Process cannot slip through to the radio.
+#ifdef DEBUGMENU
+	DebugMenuInputGate();
+#endif
 
 	tbStartTimer(0, "DMAudio.Service");
 	DMAudio.Service();
@@ -1394,9 +1396,6 @@ Idle(void *arg)
 #ifdef XBOX_MESSAGE_SCREEN
 	FrontEndMenuManager.DrawOverlays();
 #endif
-
-	if (gbShowTimebars)
-		tbDisplay();
 
 	DoRWStuffEndOfFrame();
 

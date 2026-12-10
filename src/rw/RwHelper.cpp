@@ -6,11 +6,7 @@
 #include "MBlur.h"
 #include "Timecycle.h"
 #include "skeleton.h"
-#if !defined(FINAL) || defined(DEBUGMENU)
-#include "rtcharse.h"
-#endif
 #ifndef FINAL
-RtCharset *debugCharset;
 bool bDebugRenderGroups;
 #endif
 
@@ -20,44 +16,6 @@ bool gPS2alphaTest = true;
 bool gPS2alphaTest = false;
 #endif
 bool gBackfaceCulling = true;
-
-#if !defined(FINAL) || defined(DEBUGMENU)
-static bool charsetOpen;
-void OpenCharsetSafe() {
-  if (!charsetOpen)
-    RtCharsetOpen();
-  charsetOpen = true;
-}
-#endif
-
-void CreateDebugFont() {
-#ifndef FINAL
-  RwRGBA color = {255, 255, 128, 255};
-  RwRGBA colorbg = {0, 0, 0, 0};
-  OpenCharsetSafe();
-  debugCharset = RtCharsetCreate(&color, &colorbg);
-#endif
-}
-
-void DestroyDebugFont() {
-#ifndef FINAL
-  RtCharsetDestroy(debugCharset);
-  RtCharsetClose();
-  charsetOpen = false;
-#endif
-}
-
-void ObrsPrintfString(const char *str, short x, short y) {
-#ifndef FINAL
-  RtCharsetPrintBuffered(debugCharset, str, x * 8, y * 16, true);
-#endif
-}
-
-void FlushObrsPrintfs() {
-#ifndef FINAL
-  RtCharsetBufferFlush();
-#endif
-}
 
 void DefinedState(void) {
   RwRenderStateSet(rwRENDERSTATETEXTUREADDRESS, (void *)rwTEXTUREADDRESSWRAP);

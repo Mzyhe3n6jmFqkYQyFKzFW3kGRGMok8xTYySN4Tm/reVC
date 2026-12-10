@@ -14,7 +14,8 @@ It is not a drop-in replacement for upstream reVC.
 
 The installation is lowercase (`audio/`, `data/`, `models/`, `text/`, ...).
 Windows ignores case, so the engine's `DATA\GTA_VC.DAT` lookups still work. The
-two files the game creates are `logs\revc_<date>_<time>.log` and `revc.toml`.
+files the game creates are `logs\revc_<date>_<time>.log` (plus `<log>.out.txt`
+for anything that still prints to `stdout`) and `revc.toml`.
 
 ## Building
 
@@ -654,12 +655,44 @@ memory budget` prints it.
     MemoryWindow = 0
     PlayerWindow = 0
 
-`Ctrl-M` opens the menu; the three windows stay on screen while it is closed and
-are toggled on the `Debug` page. Which of them is open is kept here, together
-with where each window was left, so the layout survives a restart. `Memory` holds
-nothing but memory numbers (budget, store occupancy); frame time, build, position
-and zone are in `Debug`; speed, wanted level and the cheat string being typed are
-in `Player`.
+`Ctrl-M` opens the debug menu: one window, a page per group the old debug menu
+had (`Cam`, `Cheats`, `Render`, `Spawn`, ...), a search box over all of them, and
+all of it in the readable ImGui font. The page that was open is kept in
+`MenuPage`.
+
+The three overlays are windows of their own and stay on screen while the menu is
+closed: `Memory` (budget, store occupancy), `Debug` (frame time, build, position,
+zone) and `Player` (speed, wanted level, the cheat string being typed). Each has
+its own toggle on the menu's `Debug` page and its own place here, so any
+combination works - overlays with the menu closed, the menu with no overlays, or
+both. Only the menu and the Lua console take the mouse wheel; the overlays are
+displays and leave the game's radio and camera alone.
+
+    [Debug]
+    MemoryWindow = 0
+    MemoryX = 12
+    MemoryY = 40
+    MemoryW = 300
+    MemoryH = 420
+
+## Log
+
+The log is spdlog behind one set of sinks: a rotating file (`logs/revc_<date>_<time>.log`
+unless `LogFile` says otherwise) and the in-game console, which therefore shows
+exactly the text the file gets. Levels are `trace`, `debug`, `info`, `warn`,
+`error` and `off`; what is below `LogLevel` is not written at all.
+
+    [Debug]
+    LogLevel = 'debug'
+    LogFile = 'logs/revc_%Y-%m-%d_%H-%M-%S.log'
+
+`LogFile` is expanded with `strftime`, so the default gives every run its own
+file; a name without a `%` is used as it is (and grows until it is rotated at
+8 MB, keeping three files). Lines start with the level, and a subsystem adds its
+name: `[DBG]: [streaming] ...`, `[ERROR]: [script] ...`; the `[DBG]: ` prefix the
+`bridge.py log` tooling splits on is unchanged. A line written from a worker
+thread ends with its thread id, `(t1234)`. Whatever still prints straight to
+`stdout` goes to the companion file `<log>.out.txt`.
 
 `reVC.ini` is read once on the first start after the switch and written back as
 TOML. The retail `gta_vc.set` is not read or written any more.
@@ -734,9 +767,11 @@ upstream work it stands on:
   [ogg](https://xiph.org/ogg/), [opus](https://opus-codec.org/),
   [opusfile](https://opus-codec.org/) and [SDL2](https://www.libsdl.org/),
   plus the Miles Sound System SDK in `vendor/milessdk`.
-- [Dear ImGui](https://github.com/ocornut/imgui) for the debug menu and the Lua
-  console, and [toml++](https://github.com/marzer/tomlplusplus) for `revc.toml`
-  and the mod config.
+- [Dear ImGui](https://github.com/ocornut/imgui) for the debug menu, the overlays
+  and the Lua console, [spdlog](https://github.com/gabime/spdlog) for the log
+  (vendored in `vendor/spdlog`), and
+  [toml++](https://github.com/marzer/tomlplusplus) for `revc.toml` and the mod
+  config.
 - The game, its data and its assets belong to Rockstar Games and Take-Two
   Interactive; this repository ships none of them.
 

@@ -7,7 +7,6 @@
 #include "Occlusion.h"
 #include "RwHelper.h"
 #include "Timer.h"
-#include "VarConsole.h"
 #include "Vector.h"
 #include "main.h"
 
@@ -37,9 +36,6 @@ bool bDispayOccDebugStuff; // disPAY, yeah
 
 void COcclusion::Init(void) {
   NumOccludersOnMap = 0;
-#ifndef MASTER
-  VarConsole.Add("Occlusion debug", &bDispayOccDebugStuff, true);
-#endif
   FarAwayList = -1;
   NearbyList = -1;
   ListWalkThroughFA = -1;

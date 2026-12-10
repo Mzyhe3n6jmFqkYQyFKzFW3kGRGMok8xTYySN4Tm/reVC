@@ -226,7 +226,7 @@ static void ScanDirectory(ModInfo &mod, const std::string &relative,
 
     // a profile can keep a file out of a mod without editing the mod
     if (IsIgnored(key)) {
-      debug("mods: %s ignores %s\n", mod.name.c_str(), key.c_str());
+      LOGD(LOGCAT_MODS, "mods: %s ignores %s\n", mod.name.c_str(), key.c_str());
       continue;
     }
 
@@ -236,7 +236,7 @@ static void ScanDirectory(ModInfo &mod, const std::string &relative,
       std::unordered_map<std::string, std::string>::iterator previous =
           s_fileOwners.find(key);
       if (previous != s_fileOwners.end())
-        debug("mods: %s from %s replaces the one from %s\n", key.c_str(),
+        LOGD(LOGCAT_MODS, "mods: %s from %s replaces the one from %s\n", key.c_str(),
               mod.name.c_str(), previous->second.c_str());
       s_files[key] = full;
       s_fileOwners[key] = mod.name;
@@ -282,7 +282,7 @@ static void ClearModData(void) {
 
 static void ScanMods(void) {
   if (s_noMods) {
-    debug("mods: -nomods, nothing is loaded\n");
+    LOGD(LOGCAT_MODS, "mods: -nomods, nothing is loaded\n");
     return;
   }
 
@@ -310,7 +310,7 @@ static void ScanMods(void) {
     }
 
     if (s_numMods >= CModLoader::MAX_MODS) {
-      debug("mods: too many mods, %s ignored\n", found.name);
+      LOGD(LOGCAT_MODS, "mods: too many mods, %s ignored\n", found.name);
       continue;
     }
 
@@ -432,13 +432,13 @@ static void LoadOverrideFile(const ModInfo &mod) {
   try {
     config = toml::parse_file(HostPath(path));
   } catch (const toml::parse_error &) {
-    debug("mods: %s: override.toml does not parse\n", mod.name.c_str());
+    LOGD(LOGCAT_MODS, "mods: %s: override.toml does not parse\n", mod.name.c_str());
     return;
   }
 
   toml::array *list = config["replace"].as_array();
   if (list == nil) {
-    debug("mods: %s: override.toml has no replace list\n", mod.name.c_str());
+    LOGD(LOGCAT_MODS, "mods: %s: override.toml has no replace list\n", mod.name.c_str());
     return;
   }
 
@@ -464,7 +464,7 @@ static void LoadOverrideFile(const ModInfo &mod) {
         std::string candidate = mod.path + "\\" + s_levelFileNames[f];
         if (FileExists(candidate)) {
           s_override["data\\gta_vc.dat"] = candidate;
-          debug("mods: %s replaces data\\gta_vc.dat with %s\n",
+          LOGD(LOGCAT_MODS, "mods: %s replaces data\\gta_vc.dat with %s\n",
                 mod.name.c_str(), s_levelFileNames[f]);
           break;
         }
@@ -474,13 +474,13 @@ static void LoadOverrideFile(const ModInfo &mod) {
 
     std::string full = mod.path + "\\" + relative;
     if (!FileExists(full)) {
-      debug("mods: %s: override.toml lists %s, which the mod does not have\n",
+      LOGD(LOGCAT_MODS, "mods: %s: override.toml lists %s, which the mod does not have\n",
             mod.name.c_str(), relative.c_str());
       continue;
     }
 
     s_override[relative] = full;
-    debug("mods: %s replaces %s\n", mod.name.c_str(), relative.c_str());
+    LOGD(LOGCAT_MODS, "mods: %s replaces %s\n", mod.name.c_str(), relative.c_str());
   }
 }
 
@@ -499,7 +499,7 @@ static void BuildModData(void) {
       std::string levelFile = mod.path + "\\" + s_levelFileNames[f];
       if (FileExists(levelFile)) {
         s_levelFiles.push_back(levelFile);
-        debug("mods: %s adds level file %s\n", mod.name.c_str(),
+        LOGD(LOGCAT_MODS, "mods: %s adds level file %s\n", mod.name.c_str(),
               s_levelFileNames[f]);
       }
     }
@@ -530,14 +530,14 @@ static void BuildModData(void) {
       std::sort(found, found + count);
       for (int i = 0; i < count; i++) {
         s_readmes.push_back(mod.path + "\\" + found[i]);
-        debug("mods: %s readme %s\n", mod.name.c_str(), found[i].c_str());
+        LOGD(LOGCAT_MODS, "mods: %s readme %s\n", mod.name.c_str(), found[i].c_str());
       }
     }
 
     LoadOverrideFile(mod);
 
     // in apply order, so a log reader can see which mod sits on top
-    debug("mods: applying %s, priority %d\n", mod.name.c_str(), mod.priority);
+    LOGD(LOGCAT_MODS, "mods: applying %s, priority %d\n", mod.name.c_str(), mod.priority);
   }
 
   // fake text: the game's own folder first, then each mod in apply order
@@ -568,7 +568,7 @@ static void BuildModData(void) {
         if (dot == nil || cpstricmp(dot, ".mp3") != 0)
           continue;
         s_musicFiles.push_back(dir + "\\" + found.name);
-        debug("mods: %s adds the song %s\n", s_mods[order[n]].name.c_str(),
+        LOGD(LOGCAT_MODS, "mods: %s adds the song %s\n", s_mods[order[n]].name.c_str(),
               found.name);
       }
     }
@@ -589,7 +589,7 @@ static void BuildModData(void) {
 
   uint32 mapHash = MapDataHash();
   if (s_mapDataKnown && mapHash != s_mapDataHash)
-    debug("mods: map files changed, rebuilding the map\n");
+    LOGD(LOGCAT_MODS, "mods: map files changed, rebuilding the map\n");
   s_mapDataHash = mapHash;
   s_mapDataKnown = true;
 }
@@ -751,7 +751,7 @@ static void SetModsFromList(toml::node *list, bool on, const char *profile,
       }
     }
     if (!any)
-      debug("mods: profile %s %s no mod named %s\n", profile, what,
+      LOGD(LOGCAT_MODS, "mods: profile %s %s no mod named %s\n", profile, what,
             name->c_str());
   }
 }
@@ -763,7 +763,7 @@ static void SetModsFromList(toml::node *list, bool on, const char *profile,
 static void ApplyProfileTable(toml::table &config, const std::string &name,
                               int depth) {
   if (depth > 8) {
-    debug("mods: profile %s inherits too deeply\n", name.c_str());
+    LOGD(LOGCAT_MODS, "mods: profile %s inherits too deeply\n", name.c_str());
     return;
   }
 
@@ -772,7 +772,7 @@ static void ApplyProfileTable(toml::table &config, const std::string &name,
     return;
   toml::node *node = profiles->as_table()->get(name);
   if (node == nil || !node->is_table()) {
-    debug("mods: no profile named %s\n", name.c_str());
+    LOGD(LOGCAT_MODS, "mods: no profile named %s\n", name.c_str());
     return;
   }
   toml::table *profile = node->as_table();
@@ -794,7 +794,7 @@ static void ApplyProfileTable(toml::table &config, const std::string &name,
   if (ignoreAll) {
     for (int32 i = 0; i < s_numMods; i++)
       s_mods[i].enabled = 0;
-    debug("mods: profile %s excludes every mod\n", name.c_str());
+    LOGD(LOGCAT_MODS, "mods: profile %s excludes every mod\n", name.c_str());
   }
 
   // include is how a profile says "only these": it runs after the all-off
@@ -878,7 +878,7 @@ static void ApplyExclusive(toml::table &config) {
           continue;
         if (s_mods[i].enabled) {
           s_mods[i].enabled = 0;
-          debug("mods: %s is exclusive to %s, off for %s\n",
+          LOGD(LOGCAT_MODS, "mods: %s is exclusive to %s, off for %s\n",
                 s_mods[i].name.c_str(), std::string(entry.first.str()).c_str(),
                 s_profile.c_str());
         }
@@ -892,7 +892,7 @@ static void ApplyProfile(toml::table &config) {
   s_exclusiveActive.clear();
   ApplyProfileTable(config, s_profile, 0);
   ApplyExclusive(config);
-  debug("mods: profile %s applied\n", s_profile.c_str());
+  LOGD(LOGCAT_MODS, "mods: profile %s applied\n", s_profile.c_str());
 }
 
 // The table under this key, created when it is missing or not a table.
@@ -1014,7 +1014,7 @@ static void ParseCommandLine(void) {
   }
 
   if (s_noMods || !s_onlyMods.empty())
-    debug("mods: command line %s%s\n", s_noMods ? "-nomods" : "-mod",
+    LOGD(LOGCAT_MODS, "mods: command line %s%s\n", s_noMods ? "-nomods" : "-mod",
           s_noMods ? "" : " list given");
 }
 
@@ -1028,7 +1028,7 @@ void CModLoader::PollReload(void) {
   if (!ModWatchTakeChange(3000))
     return;
 
-  debug("mods: the folder changed, reloading\n");
+  LOGD(LOGCAT_MODS, "mods: the folder changed, reloading\n");
   Reload();
 }
 
@@ -1060,7 +1060,7 @@ void CModLoader::Initialise(void) {
   if (s_watchEnabled)
     ModWatchStart(Rooted(MODS_DIR).c_str());
 
-  debug("mods: %d mods, %d files, %d level files, %d images, %d songs\n",
+  LOGD(LOGCAT_MODS, "mods: %d mods, %d files, %d level files, %d images, %d songs\n",
         s_numMods, (int)s_files.size(), (int)s_levelFiles.size(),
         (int)GetImageCount(), (int)s_musicFiles.size());
 
@@ -1103,7 +1103,7 @@ void CModLoader::Reload(void) {
   // alone by RegisterLooseFile
   RegisterLooseFiles();
 
-  debug("mods: reloaded, %d mods, %d files, %d level files\n", s_numMods,
+  LOGD(LOGCAT_MODS, "mods: reloaded, %d mods, %d files, %d level files\n", s_numMods,
         (int)s_files.size(), (int)s_levelFiles.size());
 
   // With no level loaded there is nothing to rebuild: the level load that
@@ -1159,7 +1159,7 @@ static void ReloadModData(void) {
   if (missionText[0] != '\0')
     TheText.LoadMissionText(missionText);
 
-  debug("mods: data files reloaded\n");
+  LOGD(LOGCAT_MODS, "mods: data files reloaded\n");
 }
 
 // Both tables hold model ids and are filled from files. An entry that is not a
@@ -1194,7 +1194,7 @@ static const char *FindBadModelTableEntry(void) {
 static void CheckModelTables(const char *step) {
   const char *bad = FindBadModelTableEntry();
   if (bad != nil)
-    debug("mods: %s: %s\n", step, bad);
+    LOGD(LOGCAT_MODS, "mods: %s: %s\n", step, bad);
 }
 
 void CModLoader::ProcessMapReload(void) {
@@ -1213,7 +1213,7 @@ void CModLoader::ProcessMapReload(void) {
     return;
   s_mapReloadPending = false;
   bool levelReload = s_levelReloadPending;
-  debug("mods: pending reload, level=%d\n", (int)levelReload);
+  LOGD(LOGCAT_MODS, "mods: pending reload, level=%d\n", (int)levelReload);
   s_levelReloadPending = false;
   CheckModelTables("before the map");
   if (levelReload) {
@@ -1495,7 +1495,7 @@ static void ReadDataLines(const char *path, const char *commentChars,
                           std::vector<std::string> &lines) {
   FILE *file = fopen(HostPath(path).c_str(), "r");
   if (file == nil) {
-    debug("mods: cannot read %s\n", path);
+    LOGD(LOGCAT_MODS, "mods: cannot read %s\n", path);
     return;
   }
 
@@ -1628,7 +1628,7 @@ void CModLoader::AddImages(void) {
   std::vector<int32> order;
   GetApplyOrder(order);
 
-  debug("mods: AddImages, %d mods in order, %d images\n", (int)order.size(),
+  LOGD(LOGCAT_MODS, "mods: AddImages, %d mods in order, %d images\n", (int)order.size(),
         GetImageCount());
 
   for (size_t n = 0; n < order.size(); n++) {
@@ -1636,15 +1636,15 @@ void CModLoader::AddImages(void) {
     for (size_t i = 0; i < mod.images.size(); i++) {
       ModImage &image = mod.images[i];
       if (CdStreamGetNumImages() >= MAX_CDIMAGES) {
-        debug("mods: no cd image slot left for %s\n", image.img.c_str());
+        LOGD(LOGCAT_MODS, "mods: no cd image slot left for %s\n", image.img.c_str());
         continue;
       }
       if (!CdStreamAddImage(image.img.c_str())) {
-        debug("mods: could not open %s\n", image.img.c_str());
+        LOGD(LOGCAT_MODS, "mods: could not open %s\n", image.img.c_str());
         continue;
       }
       image.index = CdStreamGetNumImages() - 1;
-      debug("mods: image %d is %s\n", image.index, image.img.c_str());
+      LOGD(LOGCAT_MODS, "mods: image %d is %s\n", image.index, image.img.c_str());
     }
   }
 }
@@ -1664,7 +1664,7 @@ void CModLoader::SetModEnabled(int index, bool enabled) {
 
   s_mods[index].baseEnabled = enabled ? 1 : 0;
   s_mods[index].enabled = s_mods[index].baseEnabled;
-  debug("mods: %s switched %s\n", s_mods[index].name.c_str(),
+  LOGD(LOGCAT_MODS, "mods: %s switched %s\n", s_mods[index].name.c_str(),
         enabled ? "on" : "off");
 
   // the menu changed the set of files, so rebuild it and keep the change
@@ -1685,7 +1685,7 @@ void CModLoader::SetModPriority(int index, int32 priority) {
 
   s_mods[index].basePriority = priority;
   s_mods[index].priority = priority;
-  debug("mods: %s priority %d\n", s_mods[index].name.c_str(), priority);
+  LOGD(LOGCAT_MODS, "mods: %s priority %d\n", s_mods[index].name.c_str(), priority);
 
   s_menuEdited = index;
   s_configDirty = true;
@@ -1716,7 +1716,7 @@ bool CModLoader::SelectProfile(int index) {
     return true;
 
   s_profile = s_profileNames[index];
-  debug("mods: profile %s selected\n", s_profile.c_str());
+  LOGD(LOGCAT_MODS, "mods: profile %s selected\n", s_profile.c_str());
   s_configDirty = true;
   Reload();
   return true;

@@ -14,7 +14,6 @@
 #include "Clock.h"
 #include "Clouds.h"
 #include "Collision.h"
-#include "Console.h"
 #include "Coronas.h"
 #include "Cranes.h"
 #include "Credits.h"
@@ -82,7 +81,7 @@
 #include "Train.h"
 #include "TxdStore.h"
 #include "User.h"
-#include "VarConsole.h"
+#include "debugmenu.h"
 #include "VisibilityPlugins.h"
 #include "WaterCannon.h"
 #include "WaterCreatures.h"
@@ -222,7 +221,6 @@ bool CGame::InitialiseRenderWare(void) {
   RpWorldAddCamera(Scene.world, Scene.camera);
   LightsCreate(Scene.world);
 
-  CreateDebugFont();
 
 #ifdef LIBRW
 #ifdef PS2_MATFX
@@ -278,7 +276,6 @@ void CGame::ShutdownRenderWare(void) {
 
   CPlayerSkin::Shutdown();
 
-  DestroyDebugFont();
 
   /* Destroy world */
   LightsDestroy(Scene.world);
@@ -391,7 +388,6 @@ bool CGame::Initialise(const char *datFile) {
   CReferences::Init();
   TheCamera.Init();
   TheCamera.SetRwCamera(Scene.camera);
-  CDebug::DebugInitTextBuffer();
   ThePaths.Init();
   ThePaths.AllocatePathFindInfoMem(4500);
   CScriptPaths::Init();
@@ -462,7 +458,6 @@ bool CGame::Initialise(const char *datFile) {
   LoadingScreen("Loading the Game", "Setup water", nil);
   CWaterLevel::Initialise();
   LoadPhase("water");
-  TheConsole.Init();
   CDraw::SetFOV(120.0f);
   CDraw::ms_fLODDistance = 500.0f;
 
@@ -581,13 +576,14 @@ bool CGame::Initialise(const char *datFile) {
 
 #ifndef MASTER
   PlayerCoords = FindPlayerCoors();
-  VarConsole.Add("X PLAYER COORD", &PlayerCoords.x, 10.0f, -10000.0f, 10000.0f,
-                 true);
-  VarConsole.Add("Y PLAYER COORD", &PlayerCoords.y, 10.0f, -10000.0f, 10000.0f,
-                 true);
-  VarConsole.Add("Z PLAYER COORD", &PlayerCoords.z, 10.0f, -10000.0f, 10000.0f,
-                 true);
-  VarConsole.Add("UPDATE PLAYER COORD", &VarUpdatePlayerCoords, true);
+  DebugMenuAddVar("Debug", "Player x", &PlayerCoords.x, nil, 10.0f, -10000.0f,
+                  10000.0f);
+  DebugMenuAddVar("Debug", "Player y", &PlayerCoords.y, nil, 10.0f, -10000.0f,
+                  10000.0f);
+  DebugMenuAddVar("Debug", "Player z", &PlayerCoords.z, nil, 10.0f, -10000.0f,
+                  10000.0f);
+  DebugMenuAddVarBool8("Debug", "Teleport player",
+                       (int8 *)&VarUpdatePlayerCoords, nil);
 #endif
 
   // The Lua scripts are already up: the state and the system entries are
@@ -665,7 +661,6 @@ void CGame::ReInitGameObjectVariables(void) {
     TheCamera.Init();
     TheCamera.SetRwCamera(Scene.camera);
   }
-  CDebug::DebugInitTextBuffer();
   CWeather::Init();
   CUserDisplay::Init();
   CMessages::Init();
@@ -815,6 +810,9 @@ void CGame::Process(void) {
   ProcessTidyUpMemory();
 #endif
 #ifdef DEBUGMENU
+  // The pad has just been read, and nothing has looked at it yet: this is where
+  // the UI takes the wheel away from the radio and the camera zoom.
+  DebugMenuInputGate();
   DebugMenuProcess();
 #endif
   CCutsceneMgr::Update();

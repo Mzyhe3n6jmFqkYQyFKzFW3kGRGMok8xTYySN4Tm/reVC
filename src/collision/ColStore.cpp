@@ -15,7 +15,7 @@ bool ReadSettingFromFile(const char *file, const char *cat, const char *key,
 #include "Pools.h"
 #include "Script.h"
 #include "Timer.h"
-#include "VarConsole.h"
+#include "debugmenu.h"
 
 CPool<ColDef, ColDef> *CColStore::ms_pColPool;
 #ifndef MASTER
@@ -33,7 +33,7 @@ void CColStore::Initialise(void) {
   if (FindColSlot("generic") < 0)
     AddColSlot("generic");
 #ifndef MASTER
-  VarConsole.Add("Display collision in memory", &bDispColInMem, true);
+  DebugMenuAddVarBool8("Debug", "Display collision in memory", &bDispColInMem, nil);
 #endif
 }
 

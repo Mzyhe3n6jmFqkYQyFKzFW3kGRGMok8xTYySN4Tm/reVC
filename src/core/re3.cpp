@@ -18,7 +18,6 @@
 #include "CarCtrl.h"
 #include "Clock.h"
 #include "ColStore.h"
-#include "Console.h"
 #include "ControllerConfig.h"
 #include "Credits.h"
 #include "Debug.h"
@@ -277,6 +276,28 @@ bool ReadSettingFromFile(const char *file, const char *cat, const char *key,
     else if (auto number = node->value<double>())
       value = (uint32)*number;
     *out = value;
+    return true;
+  } catch (const toml::parse_error &) {
+    return false;
+  }
+}
+
+// A string straight from the file, for the settings a system reads before the
+// menu has loaded the table: the logger's own level and file, for one.
+bool ReadSettingStringFromFile(const char *file, const char *cat,
+                               const char *key, char *out, int size) {
+  try {
+    toml::table settings = toml::parse_file(file);
+    toml::node *section = settings.get(cat);
+    if (section == nil || !section->is_table())
+      return false;
+    toml::node *node = section->as_table()->get(key);
+    if (node == nil)
+      return false;
+    auto text = node->value<std::string>();
+    if (!text)
+      return false;
+    snprintf(out, size, "%s", text->c_str());
     return true;
   } catch (const toml::parse_error &) {
     return false;
@@ -1725,44 +1746,35 @@ void re3_assert(const char *expr, const char *filename, unsigned int lineno,
 
 void re3_debug(const char *format, ...) {
 #ifndef MASTER
+  char buff[re3_buffsize];
   va_list va;
   va_start(va, format);
 #ifdef _WIN32
-  vsprintf_s(re3_buff, re3_buffsize, format, va);
+  vsprintf_s(buff, re3_buffsize, format, va);
 #else
-  vsprintf(re3_buff, format, va);
+  vsprintf(buff, format, va);
 #endif
   va_end(va);
 #if defined ANDROID
-  __android_log_print(ANDROID_LOG_DEBUG, "reVC-DEBUG", re3_buff);
+  __android_log_print(ANDROID_LOG_DEBUG, "reVC-DEBUG", buff);
 #endif
-  printf("%s", re3_buff);
-  CDebug::DebugAddText(re3_buff);
+  // The logger adds the marker, the file and the console sink; the old
+  // CDebug text buffer went with the bitmap menu.
+  Log::Write(LOGCAT_DEFAULT, LOGLEVEL_DEBUG, "%s", buff);
 #endif
 }
 
 #ifndef MASTER
 void re3_trace(const char *filename, unsigned int lineno, const char *func,
                const char *format, ...) {
-  char buff[re3_buffsize * 2];
+  char format2[re3_buffsize];
   va_list va;
   va_start(va, format);
-#ifdef _WIN32
-  vsprintf_s(re3_buff, re3_buffsize, format, va);
+  vsnprintf(format2, sizeof(format2), format, va);
   va_end(va);
 
-  sprintf_s(buff, re3_buffsize * 2, "[%s.%s:%d]: %s", filename, func, lineno,
-            re3_buff);
-#else
-  vsprintf(re3_buff, format, va);
-  va_end(va);
-
-  sprintf(buff, "[%s.%s:%d]: %s", filename, func, lineno, re3_buff);
-#endif
-#if defined ANDROID
-  __android_log_print(ANDROID_LOG_DEBUG, "reVC-TRACE", buff);
-#endif
-  OutputDebugString(buff);
+  Log::Write(LOGCAT_DEFAULT, LOGLEVEL_TRACE, "[%s.%s:%d]: %s", filename, func,
+             lineno, format2);
 }
 #endif
 

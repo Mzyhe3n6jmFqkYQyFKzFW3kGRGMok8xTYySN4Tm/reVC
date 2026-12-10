@@ -1681,12 +1681,6 @@ void CPad::AddToPCCheatString(char c) {
     KangarooCheat();
 #endif
 
-#ifndef MASTER
-  // "PEDDEBUG"
-  if (!_CHEATCMP("GUBEDDEP"))
-    CPed::SwitchDebugDisplay();
-#endif
-
 #ifdef RESTORE_ALLCARSHELI_CHEAT
   // "CARSAREHELI"
   if (!_CHEATCMP("ILEHERASRAC"))

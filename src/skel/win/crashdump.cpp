@@ -164,17 +164,16 @@ void SetupDiagnostics(void)
 	CreateDirectoryA(REVC_LOG_DIR, nil);
 	EnsureDumpFolder();
 
-	// one log per run, named for when it started, so the file a crash report
-	// points at is not overwritten by the next start
-	SYSTEMTIME now;
-	GetLocalTime(&now);
-	char logPath[64];
-	snprintf(logPath, sizeof(logPath), REVC_LOG_DIR "\\revc_%04d-%02d-%02d_%02d-%02d-%02d.log",
-	         now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond);
+	// The logger owns the run's log file: it rotates it, and the text in it is
+	// the same text the in-game console shows.
+	Log::Init(REVC_LOG_DIR);
 
-	// stdout gets the log, stderr is pointed at the same stream so the two
-	// never fight over the file offset.
-	if(freopen(logPath, "w", stdout))
+	// Whatever still prints straight to stdout gets a companion file next to
+	// the log. It cannot share the log itself: rotating a file renames it, and
+	// a second handle on the same name would keep that from working.
+	char outPath[600];
+	snprintf(outPath, sizeof(outPath), "%s.out.txt", Log::FilePath());
+	if(freopen(outPath, "w", stdout))
 		*stderr = *stdout;
 	setvbuf(stdout, nil, _IONBF, 0);
 

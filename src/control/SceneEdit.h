@@ -83,7 +83,6 @@ public:
   static void InitPlayback(void);
   static void ReInitialise(void);
   static void Update(void);
-  static void Draw(void);
   static void ProcessCommand(void);
   static void PlayBack(void);
   static void ClearForNewCommand(void);

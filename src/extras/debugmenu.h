@@ -151,69 +151,73 @@ _TWEEKCLASS(CTweakFloat, float);
 
 typedef void (*TriggerFunc)(void);
 
-struct Menu;
+// A row of the menu. The definition lives in debugmenu.cpp: what a page is, and
+// what kind of widget a row gets, is the menu's business, not the caller's. The
+// registration functions below are the ones the old bitmap menu took, so the
+// call sites kept their shape while the drawing moved to ImGui.
+struct DebugMenuEntry;
 
-struct MenuEntry {
-  int type;
-  const char *name;
-  MenuEntry *next;
-  RwRect r;
-  Menu *menu;
-
-  MenuEntry(const char *name);
-  virtual ~MenuEntry(void) { free((void *)name); }
-};
-
-typedef MenuEntry DebugMenuEntry;
-
-MenuEntry *DebugMenuAddInt8(const char *path, const char *name, int8 *ptr,
-                            TriggerFunc triggerFunc, int8 step, int8 lowerBound,
-                            int8 upperBound, const char **strings);
-MenuEntry *DebugMenuAddInt16(const char *path, const char *name, int16 *ptr,
-                             TriggerFunc triggerFunc, int16 step,
-                             int16 lowerBound, int16 upperBound,
-                             const char **strings);
-MenuEntry *DebugMenuAddInt32(const char *path, const char *name, int32 *ptr,
-                             TriggerFunc triggerFunc, int32 step,
-                             int32 lowerBound, int32 upperBound,
-                             const char **strings);
-MenuEntry *DebugMenuAddInt64(const char *path, const char *name, int64 *ptr,
-                             TriggerFunc triggerFunc, int64 step,
-                             int64 lowerBound, int64 upperBound,
-                             const char **strings);
-MenuEntry *DebugMenuAddUInt8(const char *path, const char *name, uint8 *ptr,
-                             TriggerFunc triggerFunc, uint8 step,
-                             uint8 lowerBound, uint8 upperBound,
-                             const char **strings);
-MenuEntry *DebugMenuAddUInt16(const char *path, const char *name, uint16 *ptr,
-                              TriggerFunc triggerFunc, uint16 step,
-                              uint16 lowerBound, uint16 upperBound,
-                              const char **strings);
-MenuEntry *DebugMenuAddUInt32(const char *path, const char *name, uint32 *ptr,
-                              TriggerFunc triggerFunc, uint32 step,
-                              uint32 lowerBound, uint32 upperBound,
-                              const char **strings);
-MenuEntry *DebugMenuAddUInt64(const char *path, const char *name, uint64 *ptr,
-                              TriggerFunc triggerFunc, uint64 step,
-                              uint64 lowerBound, uint64 upperBound,
-                              const char **strings);
-MenuEntry *DebugMenuAddFloat32(const char *path, const char *name, float *ptr,
-                               TriggerFunc triggerFunc, float step,
-                               float lowerBound, float upperBound);
-MenuEntry *DebugMenuAddFloat64(const char *path, const char *name, double *ptr,
-                               TriggerFunc triggerFunc, double step,
-                               double lowerBound, double upperBound);
-MenuEntry *DebugMenuAddCmd(const char *path, const char *name,
-                           TriggerFunc triggerFunc);
-void DebugMenuEntrySetWrap(MenuEntry *e, bool wrap);
-void DebugMenuEntrySetStrings(MenuEntry *e, const char **strings);
-void DebugMenuEntrySetAddress(MenuEntry *e, void *addr);
+DebugMenuEntry *DebugMenuAddInt8(const char *path, const char *name, int8 *ptr,
+                                 TriggerFunc triggerFunc, int8 step,
+                                 int8 lowerBound, int8 upperBound,
+                                 const char **strings);
+DebugMenuEntry *DebugMenuAddInt16(const char *path, const char *name, int16 *ptr,
+                                  TriggerFunc triggerFunc, int16 step,
+                                  int16 lowerBound, int16 upperBound,
+                                  const char **strings);
+DebugMenuEntry *DebugMenuAddInt32(const char *path, const char *name, int32 *ptr,
+                                  TriggerFunc triggerFunc, int32 step,
+                                  int32 lowerBound, int32 upperBound,
+                                  const char **strings);
+DebugMenuEntry *DebugMenuAddInt64(const char *path, const char *name, int64 *ptr,
+                                  TriggerFunc triggerFunc, int64 step,
+                                  int64 lowerBound, int64 upperBound,
+                                  const char **strings);
+DebugMenuEntry *DebugMenuAddUInt8(const char *path, const char *name,
+                                  uint8 *ptr, TriggerFunc triggerFunc,
+                                  uint8 step, uint8 lowerBound,
+                                  uint8 upperBound, const char **strings);
+DebugMenuEntry *DebugMenuAddUInt16(const char *path, const char *name,
+                                   uint16 *ptr, TriggerFunc triggerFunc,
+                                   uint16 step, uint16 lowerBound,
+                                   uint16 upperBound, const char **strings);
+DebugMenuEntry *DebugMenuAddUInt32(const char *path, const char *name,
+                                   uint32 *ptr, TriggerFunc triggerFunc,
+                                   uint32 step, uint32 lowerBound,
+                                   uint32 upperBound, const char **strings);
+DebugMenuEntry *DebugMenuAddUInt64(const char *path, const char *name,
+                                   uint64 *ptr, TriggerFunc triggerFunc,
+                                   uint64 step, uint64 lowerBound,
+                                   uint64 upperBound, const char **strings);
+DebugMenuEntry *DebugMenuAddFloat32(const char *path, const char *name,
+                                    float *ptr, TriggerFunc triggerFunc,
+                                    float step, float lowerBound,
+                                    float upperBound);
+DebugMenuEntry *DebugMenuAddFloat64(const char *path, const char *name,
+                                    double *ptr, TriggerFunc triggerFunc,
+                                    double step, double lowerBound,
+                                    double upperBound);
+DebugMenuEntry *DebugMenuAddCmd(const char *path, const char *name,
+                                TriggerFunc triggerFunc);
+void DebugMenuEntrySetWrap(DebugMenuEntry *e, bool wrap);
+void DebugMenuEntrySetStrings(DebugMenuEntry *e, const char **strings);
+void DebugMenuEntrySetAddress(DebugMenuEntry *e, void *addr);
 void DebugMenuInit(void);
 void DebugMenuShutdown(void);
 void DebugMenuProcess(void);
+
+// Called right after the pad has been read, before anything in the game looks
+// at it: while the menu or the console is in use the wheel belongs to the UI,
+// and both places the game reads it from - CPad's notch counter (the radio) and
+// the WHEELUP / WHEELDN state (the camera zoom) - are emptied here.
+void DebugMenuInputGate(void);
+// True while a widget of the menu owns the keyboard (the search box): the
+// window procedure hands ImGui the characters and the game sees no keys.
+bool DebugMenuWantsKeyboard(void);
 void DebugMenuRender(void);
-// Windows that stay on screen with the menu closed, toggled in the Debug page.
-// Their state and position are kept in [Debug] in revc.toml.
+// The overlays: windows of their own that stay on screen with the menu closed,
+// each toggled on the Debug page of the menu. Their state and place are kept in
+// [Debug] in revc.toml.
 extern bool gbShowMemoryInfo;
 extern bool gbShowDebugInfo;
 extern bool gbShowPlayerInfo;
@@ -304,27 +308,30 @@ inline DebugMenuEntry *DebugMenuAddVar(const char *path, const char *name,
 inline DebugMenuEntry *DebugMenuAddVarBool32(const char *path, const char *name,
                                              int32_t *ptr,
                                              TriggerFunc triggerFunc) {
-  static const char *boolstr[] = {"Off", "On"};
+  // No string list: a 0..1 wrapped entry is drawn as a checkbox, and a list
+  // would make it a combo of "Off"/"On" instead.
   DebugMenuEntry *e =
-      DebugMenuAddVar(path, name, ptr, triggerFunc, 1, 0, 1, boolstr);
+      DebugMenuAddVar(path, name, ptr, triggerFunc, 1, 0, 1, nil);
   DebugMenuEntrySetWrap(e, true);
   return e;
 }
 inline DebugMenuEntry *DebugMenuAddVarBool16(const char *path, const char *name,
                                              int16_t *ptr,
                                              TriggerFunc triggerFunc) {
-  static const char *boolstr[] = {"Off", "On"};
+  // No string list: a 0..1 wrapped entry is drawn as a checkbox, and a list
+  // would make it a combo of "Off"/"On" instead.
   DebugMenuEntry *e =
-      DebugMenuAddVar(path, name, ptr, triggerFunc, 1, 0, 1, boolstr);
+      DebugMenuAddVar(path, name, ptr, triggerFunc, 1, 0, 1, nil);
   DebugMenuEntrySetWrap(e, true);
   return e;
 }
 inline DebugMenuEntry *DebugMenuAddVarBool8(const char *path, const char *name,
                                             int8_t *ptr,
                                             TriggerFunc triggerFunc) {
-  static const char *boolstr[] = {"Off", "On"};
+  // No string list: a 0..1 wrapped entry is drawn as a checkbox, and a list
+  // would make it a combo of "Off"/"On" instead.
   DebugMenuEntry *e =
-      DebugMenuAddVar(path, name, ptr, triggerFunc, 1, 0, 1, boolstr);
+      DebugMenuAddVar(path, name, ptr, triggerFunc, 1, 0, 1, nil);
   DebugMenuEntrySetWrap(e, true);
   return e;
 }

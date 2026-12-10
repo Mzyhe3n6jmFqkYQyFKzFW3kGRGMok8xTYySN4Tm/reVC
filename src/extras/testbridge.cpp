@@ -188,7 +188,7 @@ Init(void)
 	if(ReadSettingFromFile("revc.toml", "Debug", "TestBridge", &on))
 		s_enabled = on != 0;
 	if(s_enabled)
-		debug("testbridge: watching for %sopencode-cmd.txt\n", CFileMgr::GetRootDirName());
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: watching for %sopencode-cmd.txt\n", CFileMgr::GetRootDirName());
 }
 
 // The bridge's own files sit next to the game, and the root dir keeps the
@@ -294,7 +294,7 @@ WriteState(void)
 		// old one answering the pad; say it out loud rather than quietly
 		if(drivers > 1){
 			fprintf(f, "  \"playerVehicleWarning\": \"%d vehicles have the player as driver\",\n", drivers);
-			debug("testbridge: WARNING %d vehicles have the player as driver", drivers);
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: WARNING %d vehicles have the player as driver", drivers);
 		}
 	}else
 		fprintf(f, "  \"player\": null,\n");
@@ -443,7 +443,7 @@ WriteState(void)
 	fprintf(f, "]\n}\n");
 
 	fclose(f);
-	debug("testbridge: state written\n");
+	LOGD(LOGCAT_TESTBRIDGE, "testbridge: state written\n");
 }
 
 static int
@@ -546,10 +546,10 @@ CameraCommand(const char *arg)
 			CameraSeed();
 			s_camPos = CVector(x, y, z);
 			s_orbitOn = false;
-			debug("testbridge: cam pos %.2f %.2f %.2f (matrix override%s)\n",
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: cam pos %.2f %.2f %.2f (matrix override%s)\n",
 			      x, y, z, TheCamera.bFreeCam ? ", free cam is on so this wins over it" : "");
 		}else
-			debug("testbridge: cam pos needs x y z\n");
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: cam pos needs x y z\n");
 	}else if(strncmp(arg, "look ", 5) == 0){
 		float x, y, z;
 		if(sscanf(arg + 5, "%f %f %f", &x, &y, &z) == 3){
@@ -560,12 +560,12 @@ CameraCommand(const char *arg)
 				s_camYaw = RADTODEG(Atan2(d.x, d.y));
 				s_camPitch = RADTODEG(Asin(Clamp(d.z / len, -1.0f, 1.0f)));
 				s_orbitOn = false;
-				debug("testbridge: cam look %.2f %.2f %.2f -> yaw %.1f pitch %.1f\n",
+				LOGD(LOGCAT_TESTBRIDGE, "testbridge: cam look %.2f %.2f %.2f -> yaw %.1f pitch %.1f\n",
 				      x, y, z, s_camYaw, s_camPitch);
 			}else
-				debug("testbridge: cam look is where the camera already is\n");
+				LOGD(LOGCAT_TESTBRIDGE, "testbridge: cam look is where the camera already is\n");
 		}else
-			debug("testbridge: cam look needs x y z\n");
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: cam look needs x y z\n");
 	}else if(strncmp(arg, "angle ", 6) == 0){
 		float yaw, pitch = s_camPitch;
 		int n = sscanf(arg + 6, "%f %f", &yaw, &pitch);
@@ -582,17 +582,17 @@ CameraCommand(const char *arg)
 				s_orbitOn = true;
 				s_camOn = false;
 				s_camFovOn = false;
-				debug("testbridge: cam angle yaw %.1f pitch %.1f via free cam orbit dist %.2f\n",
+				LOGD(LOGCAT_TESTBRIDGE, "testbridge: cam angle yaw %.1f pitch %.1f via free cam orbit dist %.2f\n",
 				      s_orbitYaw, s_orbitPitch, s_orbitDist);
 			}else{
 				CameraSeed();
 				s_camYaw = yaw;
 				s_camPitch = Clamp(pitch, -89.0f, 89.0f);
-				debug("testbridge: cam angle yaw %.1f pitch %.1f via matrix override\n",
+				LOGD(LOGCAT_TESTBRIDGE, "testbridge: cam angle yaw %.1f pitch %.1f via matrix override\n",
 				      s_camYaw, s_camPitch);
 			}
 		}else
-			debug("testbridge: cam angle needs yaw [pitch]\n");
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: cam angle needs yaw [pitch]\n");
 	}else if(strncmp(arg, "rotate ", 7) == 0){
 		float dYaw, dPitch = 0.0f;
 		int n = sscanf(arg + 7, "%f %f", &dYaw, &dPitch);
@@ -607,17 +607,17 @@ CameraCommand(const char *arg)
 				s_orbitOn = true;
 				s_camOn = false;
 				s_camFovOn = false;
-				debug("testbridge: cam rotate %.1f %.1f -> yaw %.1f pitch %.1f via free cam orbit\n",
+				LOGD(LOGCAT_TESTBRIDGE, "testbridge: cam rotate %.1f %.1f -> yaw %.1f pitch %.1f via free cam orbit\n",
 				      dYaw, dPitch, s_orbitYaw, s_orbitPitch);
 			}else{
 				CameraSeed();
 				s_camYaw += dYaw;
 				s_camPitch = Clamp(s_camPitch + dPitch, -89.0f, 89.0f);
-				debug("testbridge: cam rotate %.1f %.1f -> yaw %.1f pitch %.1f via matrix override\n",
+				LOGD(LOGCAT_TESTBRIDGE, "testbridge: cam rotate %.1f %.1f -> yaw %.1f pitch %.1f via matrix override\n",
 				      dYaw, dPitch, s_camYaw, s_camPitch);
 			}
 		}else
-			debug("testbridge: cam rotate needs dyaw [dpitch]\n");
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: cam rotate needs dyaw [dpitch]\n");
 	}else if(strncmp(arg, "orbit ", 6) == 0){
 		float yaw, pitch, dist = 0.0f;
 		int n = sscanf(arg + 6, "%f %f %f", &yaw, &pitch, &dist);
@@ -630,7 +630,7 @@ CameraCommand(const char *arg)
 				s_mouseCamWasOn = true;
 				CCamera::m_bUseMouse3rdPerson = false;
 				s_mouseCamStolen = true;
-				debug("testbridge: cam orbit: mouse camera off while the orbit runs\n");
+				LOGD(LOGCAT_TESTBRIDGE, "testbridge: cam orbit: mouse camera off while the orbit runs\n");
 			}
 			if(!s_orbitOn || n < 3){
 				float curYaw, curPitch, curDist;
@@ -644,18 +644,18 @@ CameraCommand(const char *arg)
 			s_orbitOn = true;
 			s_camOn = false;
 			s_camFovOn = false;
-			debug("testbridge: cam orbit yaw %.1f pitch %.1f dist %.2f (free cam %s, mode %d, mouse cam %d)\n",
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: cam orbit yaw %.1f pitch %.1f dist %.2f (free cam %s, mode %d, mouse cam %d)\n",
 			      s_orbitYaw, s_orbitPitch, s_orbitDist, TheCamera.bFreeCam ? "on" : "off",
 			      (int)TheCamera.Cams[TheCamera.ActiveCam].Mode,
 			      CCamera::m_bUseMouse3rdPerson ? 1 : 0);
 			if(!TheCamera.bFreeCam)
-				debug("testbridge: cam orbit needs free cam on to take the picture\n");
+				LOGD(LOGCAT_TESTBRIDGE, "testbridge: cam orbit needs free cam on to take the picture\n");
 			if(TheCamera.Cams[TheCamera.ActiveCam].Mode != CCam::MODE_FOLLOWPED)
-				debug("testbridge: cam orbit drives the follow-ped camera; mode is %d "
+				LOGD(LOGCAT_TESTBRIDGE, "testbridge: cam orbit drives the follow-ped camera; mode is %d "
 				      "(the player must be on foot)\n",
 				      (int)TheCamera.Cams[TheCamera.ActiveCam].Mode);
 		}else
-			debug("testbridge: cam orbit needs yaw pitch [dist]\n");
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: cam orbit needs yaw pitch [dist]\n");
 	}else if(strncmp(arg, "freecam ", 8) == 0){
 		bool on = strcmp(arg + 8, "on") == 0;
 		if(on){
@@ -671,7 +671,7 @@ CameraCommand(const char *arg)
 			s_orbitOn = false;
 		}
 		TheCamera.bFreeCam = on;
-		debug("testbridge: cam freecam %s (mouse cam %s)\n",
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: cam freecam %s (mouse cam %s)\n",
 		      on ? "on" : "off", CCamera::m_bUseMouse3rdPerson ? "on" : "off");
 	}else if(strncmp(arg, "fov ", 4) == 0){
 		float fov = (float)atof(arg + 4);
@@ -679,9 +679,9 @@ CameraCommand(const char *arg)
 			CameraSeed();
 			s_camFovOn = true;
 			s_camFov = fov;
-			debug("testbridge: cam fov %.1f\n", fov);
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: cam fov %.1f\n", fov);
 		}else
-			debug("testbridge: cam fov needs degrees (1..179)\n");
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: cam fov needs degrees (1..179)\n");
 	}else if(strcmp(arg, "off") == 0){
 		s_camOn = false;
 		s_camFovOn = false;
@@ -689,12 +689,12 @@ CameraCommand(const char *arg)
 		if(s_mouseCamStolen){
 			CCamera::m_bUseMouse3rdPerson = s_mouseCamWasOn;
 			s_mouseCamStolen = false;
-			debug("testbridge: cam off, mouse camera %s\n",
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: cam off, mouse camera %s\n",
 			      CCamera::m_bUseMouse3rdPerson ? "back on" : "left off");
 		}else
-			debug("testbridge: cam off\n");
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: cam off\n");
 	}else{
-		debug("testbridge: cam pos x y z | cam look x y z | cam angle yaw [pitch] | "
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: cam pos x y z | cam look x y z | cam angle yaw [pitch] | "
 		      "cam rotate dyaw [dpitch] | cam orbit yaw pitch [dist] | "
 		      "cam freecam on|off | cam fov degrees | cam off\n");
 	}
@@ -941,7 +941,7 @@ LeaveVehicleNow(void)
 	CTheScripts::ClearSpaceForMissionEntity(pos, ped);
 	TeleportAndForgetInterp(ped, ped->GetPosition());
 
-	debug("testbridge: player out of vehicle %d at %.1f %.1f %.1f\n",
+	LOGD(LOGCAT_TESTBRIDGE, "testbridge: player out of vehicle %d at %.1f %.1f %.1f\n",
 	      CPools::GetVehiclePool()->GetIndex(veh), pos.x, pos.y, pos.z);
 	return true;
 }
@@ -970,7 +970,7 @@ DeleteTestVehicle(void)
 	CWorld::Remove(s_veh);
 	delete s_veh;
 	s_veh = nil;
-	debug("testbridge: vehicle %d deleted\n", handle);
+	LOGD(LOGCAT_TESTBRIDGE, "testbridge: vehicle %d deleted\n", handle);
 	return true;
 }
 
@@ -986,7 +986,7 @@ SpawnVehicle(const char *name, bool placed, CVector place, float heading)
 {
 	int model = FindModel(name);
 	if(model < 0){
-		debug("testbridge: no model called %s\n", name);
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: no model called %s\n", name);
 		return;
 	}
 	CPed *ped = FindPlayerPed();
@@ -996,7 +996,7 @@ SpawnVehicle(const char *name, bool placed, CVector place, float heading)
 	CStreaming::RequestModel(model, STREAMFLAGS_DONT_REMOVE);
 	CStreaming::LoadAllRequestedModels(false);
 	if(!CStreaming::HasModelLoaded(model)){
-		debug("testbridge: model %d did not load\n", model);
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: model %d did not load\n", model);
 		return;
 	}
 
@@ -1027,7 +1027,7 @@ SpawnVehicle(const char *name, bool placed, CVector place, float heading)
 	ped->WarpPedIntoCar(veh);
 	veh->bIsHandbrakeOn = false;
 	s_veh = veh;
-	debug("testbridge: %s spawned at %.1f %.1f %.1f heading %.1f\n",
+	LOGD(LOGCAT_TESTBRIDGE, "testbridge: %s spawned at %.1f %.1f %.1f heading %.1f\n",
 	      name, place.x, place.y, place.z, heading);
 }
 
@@ -1037,16 +1037,16 @@ EnterTestVehicle(void)
 {
 	CPed *ped = FindPlayerPed();
 	if(ped == nil){
-		debug("testbridge: veh enter: no player\n");
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh enter: no player\n");
 		return;
 	}
 	CVehicle *veh = s_veh;
 	if(veh == nil || !IsVehiclePointerValid(veh)){
-		debug("testbridge: veh enter: no test vehicle\n");
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh enter: no test vehicle\n");
 		return;
 	}
 	if(ped->bInVehicle && ped->m_pMyVehicle == veh){
-		debug("testbridge: veh enter: already in %d\n",
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh enter: already in %d\n",
 		      CPools::GetVehiclePool()->GetIndex(veh));
 		return;
 	}
@@ -1054,7 +1054,7 @@ EnterTestVehicle(void)
 	ped->SetObjective(OBJECTIVE_ENTER_CAR_AS_DRIVER, veh);
 	ped->WarpPedIntoCar(veh);
 	veh->bIsHandbrakeOn = false;
-	debug("testbridge: veh enter %d now driven by the player\n",
+	LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh enter %d now driven by the player\n",
 	      CPools::GetVehiclePool()->GetIndex(veh));
 }
 
@@ -1070,21 +1070,21 @@ AutopilotCommand(const char *arg)
 		if(veh != nil){
 			veh->AutoPilot.m_nCruiseSpeed = 0;
 			veh->AutoPilot.m_nCarMission = MISSION_STOP_FOREVER;
-			debug("testbridge: veh autopilot off, %d stopped (the AI driver stays parked)\n",
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh autopilot off, %d stopped (the AI driver stays parked)\n",
 			      CPools::GetVehiclePool()->GetIndex(veh));
 		}else
-			debug("testbridge: veh autopilot off, no vehicle\n");
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh autopilot off, no vehicle\n");
 		return;
 	}
 
 	float x, y, speed = 20.0f;
 	int n = sscanf(arg, "%f %f %f", &x, &y, &speed);
 	if(n < 2){
-		debug("testbridge: veh autopilot needs x y [speed] or off\n");
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh autopilot needs x y [speed] or off\n");
 		return;
 	}
 	if(veh == nil){
-		debug("testbridge: veh autopilot: no vehicle\n");
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh autopilot: no vehicle\n");
 		return;
 	}
 
@@ -1092,7 +1092,7 @@ AutopilotCommand(const char *arg)
 	// instead of refusing: the AI cannot drive a car the pad is steering.
 	CPed *ped = FindPlayerPed();
 	if(ped != nil && ped->bInVehicle && ped->m_pMyVehicle == veh){
-		debug("testbridge: veh autopilot: taking the player out first\n");
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh autopilot: taking the player out first\n");
 		LeaveVehicleNow();
 	}
 	// A test vehicle is not a RANDOM_VEHICLE, so CVehicle::SetUpDriver refuses to
@@ -1110,7 +1110,7 @@ AutopilotCommand(const char *arg)
 		}
 		s_autoDriver = driver ? CPools::GetPedPool()->GetIndex(driver) : -1;
 		if(driver == nil)
-			debug("testbridge: veh autopilot: no ped available, the car drives on the "
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh autopilot: no ped available, the car drives on the "
 			      "mission AI alone\n");
 	}else
 		s_autoDriver = CPools::GetPedPool()->GetIndex(veh->pDriver);
@@ -1133,10 +1133,10 @@ AutopilotCommand(const char *arg)
 	if(node >= 0){
 		CVector nodeCoors = ThePaths.FindNodeCoorsForScript(node);
 		target = nodeCoors;
-		debug("testbridge: veh autopilot: %.1f %.1f snapped to car node %d at %.1f %.1f %.1f "
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh autopilot: %.1f %.1f snapped to car node %d at %.1f %.1f %.1f "
 		      "within %.0f m\n", x, y, node, nodeCoors.x, nodeCoors.y, nodeCoors.z, radius);
 	}else
-		debug("testbridge: veh autopilot: no car path node within 400 m of %.1f %.1f, "
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh autopilot: no car path node within 400 m of %.1f %.1f, "
 		      "driving at the coords as given\n", x, y);
 
 	s_autoTarget = target;
@@ -1149,7 +1149,7 @@ AutopilotCommand(const char *arg)
 	s_autoBestTime = s_autoStart;
 	s_veh = veh;
 	veh->bIsHandbrakeOn = false;
-	debug("testbridge: veh autopilot %d to %.1f %.1f at %.0f m/s, driver %d, %.0f m away\n",
+	LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh autopilot %d to %.1f %.1f at %.0f m/s, driver %d, %.0f m away\n",
 	      CPools::GetVehiclePool()->GetIndex(veh), x, y, s_autoSpeed, s_autoDriver,
 	      (veh->GetPosition() - s_autoTarget).Magnitude2D());
 }
@@ -1160,7 +1160,7 @@ RepairVehicle(void)
 {
 	CVehicle *veh = TargetVehicle();
 	if(veh == nil){
-		debug("testbridge: veh repair: no vehicle\n");
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh repair: no vehicle\n");
 		return;
 	}
 	if(veh->IsCar())
@@ -1175,7 +1175,7 @@ RepairVehicle(void)
 	if(veh->GetStatus() == STATUS_WRECKED || veh->GetStatus() == STATUS_SIMPLE)
 		veh->SetStatus(STATUS_PHYSICS);
 	veh->ExtinguishCarFire();
-	debug("testbridge: veh repair %d health %.0f\n",
+	LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh repair %d health %.0f\n",
 	      CPools::GetVehiclePool()->GetIndex(veh), veh->m_fHealth);
 }
 
@@ -1187,7 +1187,7 @@ StopVehicle(void)
 	s_vehSpeedHold = false;
 	s_vehDrive = false;
 	if(veh == nil){
-		debug("testbridge: veh stop: no vehicle\n");
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh stop: no vehicle\n");
 		return;
 	}
 	veh->m_vecMoveSpeed = CVector(0.0f, 0.0f, 0.0f);
@@ -1197,7 +1197,7 @@ StopVehicle(void)
 	veh->m_fSteerAngle = 0.0f;
 	veh->m_fSteerInput = 0.0f;
 	veh->AutoPilot.m_nCruiseSpeed = 0;
-	debug("testbridge: veh stop %d speed %.2f\n",
+	LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh stop %d speed %.2f\n",
 	      CPools::GetVehiclePool()->GetIndex(veh),
 	      veh->GetSpeed().Magnitude() / SPEED_UNITS);
 }
@@ -1207,7 +1207,7 @@ InvulnVehicle(void)
 {
 	CVehicle *veh = TargetVehicle();
 	if(veh == nil){
-		debug("testbridge: veh invuln: no vehicle\n");
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh invuln: no vehicle\n");
 		return;
 	}
 	// bCanBeDamaged is the flag CVehicle::InflictDamage asks first; the proof
@@ -1221,7 +1221,7 @@ InvulnVehicle(void)
 	veh->bTyresDontBurst = s_vehInvuln;
 	if(s_vehInvuln)
 		veh->m_fHealth = 1000.0f;
-	debug("testbridge: veh invuln %s health %.0f\n",
+	LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh invuln %s health %.0f\n",
 	      s_vehInvuln ? "on" : "off", veh->m_fHealth);
 }
 
@@ -1233,12 +1233,12 @@ ReportVehicle(void)
 	int handles[4];
 	int drivers = CollectPlayerVehicles(handles, 4);
 	if(veh == nil){
-		debug("testbridge: veh info: no vehicle\n");
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh info: no vehicle\n");
 		return;
 	}
 	CVector pos = veh->GetPosition();
 	CBaseModelInfo *mi = CModelInfo::GetModelInfo(veh->GetModelIndex());
-	debug("testbridge: veh info %d model %s pos %.2f %.2f %.2f heading %.1f "
+	LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh info %d model %s pos %.2f %.2f %.2f heading %.1f "
 	      "speed %.2f forwardSpeed %.2f groundSpeed %.2f health %.0f inWater %d upZ %.2f status %d invuln %d\n",
 	      CPools::GetVehiclePool()->GetIndex(veh), mi ? mi->GetModelName() : "?",
 	      pos.x, pos.y, pos.z, VehicleHeading(veh),
@@ -1256,12 +1256,12 @@ ReportVehicle(void)
 		size_t used = strlen(list);
 		snprintf(list + used, sizeof(list) - used, "%s%d", i ? "," : "", handles[i]);
 	}
-	debug("testbridge: veh info driver %d model %s drivenCount %d [%s]%s\n",
+	LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh info driver %d model %s drivenCount %d [%s]%s\n",
 	      mine ? CPools::GetVehiclePool()->GetIndex(mine) : -1,
 	      mine && CModelInfo::GetModelInfo(mine->GetModelIndex())
 	          ? CModelInfo::GetModelInfo(mine->GetModelIndex())->GetModelName() : "-",
 	      drivers, list, drivers > 1 ? " two controlled vehicles!" : "");
-	debug("testbridge: veh autopilot active %d result %s target %.1f %.1f distance %.1f mission %d cruise %d\n",
+	LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh autopilot active %d result %s target %.1f %.1f distance %.1f mission %d cruise %d\n",
 	      s_autoActive ? 1 : 0, AutoResultName(s_autoResult), s_autoTarget.x, s_autoTarget.y,
 	      (veh->GetPosition() - s_autoTarget).Magnitude2D(),
 	      (int)veh->AutoPilot.m_nCarMission, (int)veh->AutoPilot.m_nCruiseSpeed);
@@ -1277,13 +1277,13 @@ ApplyAutopilot(void)
 		return;
 	CVehicle *veh = s_veh;
 	if(veh == nil || !IsVehiclePointerValid(veh)){
-		debug("testbridge: veh autopilot: the vehicle is gone\n");
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh autopilot: the vehicle is gone\n");
 		s_autoActive = false;
 		s_autoResult = AUTO_CANCELLED;
 		return;
 	}
 	if(veh->GetStatus() == STATUS_WRECKED || veh->m_fHealth <= 0.0f){
-		debug("testbridge: veh autopilot: the vehicle was destroyed\n");
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh autopilot: the vehicle was destroyed\n");
 		s_autoActive = false;
 		s_autoResult = AUTO_DESTROYED;
 		return;
@@ -1294,7 +1294,7 @@ ApplyAutopilot(void)
 		veh->AutoPilot.m_nCruiseSpeed = 0;
 		veh->AutoPilot.m_nCarMission = MISSION_STOP_FOREVER;
 		if(veh->GetSpeed().Magnitude() / SPEED_UNITS < 0.5f){
-			debug("testbridge: veh autopilot %s %d at %.1f %.1f after %u ms\n",
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh autopilot %s %d at %.1f %.1f after %u ms\n",
 			      AutoResultName(s_autoResult),
 			      CPools::GetVehiclePool()->GetIndex(veh), veh->GetPosition().x,
 			      veh->GetPosition().y, CTimer::GetTimeInMilliseconds() - s_autoStart);
@@ -1320,14 +1320,14 @@ ApplyAutopilot(void)
 		s_autoDone = true;
 		s_autoResult = AUTO_ARRIVED;
 	}else if(dist < 25.0f && now - s_autoBestTime > 5000){
-		debug("testbridge: veh autopilot stopping %.1f m short, no progress for 5 s\n", dist);
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh autopilot stopping %.1f m short, no progress for 5 s\n", dist);
 		s_autoDone = true;
 		s_autoResult = AUTO_STOPPED_SHORT;
 	} else if(now - s_autoBestTime > 8000 &&
 	          veh->GetSpeed().Magnitude() / SPEED_UNITS < 1.0f){
 		// blocked (a jam, a dead end, a wall): stop where it is and say so, a
 		// test should not sit waiting for a car that will never move again
-		debug("testbridge: veh autopilot stalled %.1f m from the target, stopping\n", dist);
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh autopilot stalled %.1f m from the target, stopping\n", dist);
 		s_autoDone = true;
 		s_autoResult = AUTO_STALLED;
 	}
@@ -1369,7 +1369,7 @@ ApplyVehicleHold(void)
 			CVector pos = veh->GetPosition();
 			pos.z += 0.5f;
 			veh->SetPosition(pos);
-			debug("testbridge: veh invuln put %d back on its wheels\n",
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh invuln put %d back on its wheels\n",
 			      CPools::GetVehiclePool()->GetIndex(veh));
 		}
 	}
@@ -1385,7 +1385,7 @@ MenuDump(void)
 #ifdef CUSTOM_FRONTEND_OPTIONS
 	modsPage = MENUPAGE_MODS;
 #endif
-	debug("testbridge: menu active=%d loaded=%d screen=%d option=%d mods=%d\n",
+	LOGD(LOGCAT_TESTBRIDGE, "testbridge: menu active=%d loaded=%d screen=%d option=%d mods=%d\n",
 	      (int)FrontEndMenuManager.m_bMenuActive,
 	      (int)!FrontEndMenuManager.m_bGameNotLoaded,
 	      FrontEndMenuManager.m_nCurrScreen, FrontEndMenuManager.m_nCurrOption,
@@ -1414,7 +1414,7 @@ MenuDump(void)
 			if(w != nil)
 				strncpy(value, UnicodeToAscii(w), sizeof(value) - 1);
 		}
-		debug("testbridge:   %2d  %-18s %-18s  action=%d%s\n", i, label, value, e.m_Action,
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge:   %2d  %-18s %-18s  action=%d%s\n", i, label, value, e.m_Action,
 		      i == FrontEndMenuManager.m_nCurrOption ? "  <-" : "");
 	}
 #endif
@@ -1484,10 +1484,10 @@ MenuKey(const char *name){
 	else if(strcmp(name, "back") == 0) pad->PCTempKeyState.Circle = 255;
 	else if(strcmp(name, "start") == 0) pad->PCTempKeyState.Start = 255;
 	else{
-		debug("testbridge: no menu key called %s\n", name);
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: no menu key called %s\n", name);
 		return;
 	}
-	debug("testbridge: menu key %s\n", name);
+	LOGD(LOGCAT_TESTBRIDGE, "testbridge: menu key %s\n", name);
 }
 
 // One line per pool: how much is in use, how far the pool has grown, what the
@@ -1498,7 +1498,7 @@ PrintPool(const char *name, P *pool)
 {
 	if(pool == nil)
 		return;
-	debug("pools: %-11s used %6d  size %6d  cap %7d  free pages %d\n",
+	LOGD(LOGCAT_TESTBRIDGE, "pools: %-11s used %6d  size %6d  cap %7d  free pages %d\n",
 	      name, pool->GetNoOfUsedSpaces(), pool->GetSize(),
 	      pool->GetCapacity(), pool->GetNumFreePages());
 }
@@ -1514,7 +1514,7 @@ StartStory(const char *name)
 	// down but nothing builds it again, and the next rendered frame crashes in
 	// the water or the hud. Say so instead of crashing.
 	if(gGameState != GS_FRONTEND){
-		debug("testbridge: story %s: start a story from the main menu (or use the menu's New Game)\n", name);
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: story %s: start a story from the main menu (or use the menu's New Game)\n", name);
 		return;
 	}
 	CScriptManager::SelectStory(name);
@@ -1527,7 +1527,7 @@ StartStory(const char *name)
 	// cuts the load short
 	if(gGameState == GS_PLAYING_GAME)
 		FrontEndMenuManager.m_bWantToLoad = true;
-	debug("testbridge: story %s\n", name);
+	LOGD(LOGCAT_TESTBRIDGE, "testbridge: story %s\n", name);
 }
 
 // One Lua chunk from the harness, as it is: the constant chunks (a loop that
@@ -1537,7 +1537,7 @@ static void
 RunScript(const char *chunk)
 {
 	if(!CLuaVM::RunString(chunk, "bridge", "bridge"))
-		debug("testbridge: lua failed: %s\n", chunk);
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: lua failed: %s\n", chunk);
 }
 
 // One Lua chunk from the harness with a printf format, for the things the
@@ -1551,7 +1551,7 @@ RunLua(const char *format, ...)
 	vsnprintf(chunk, sizeof(chunk), format, args);
 	va_end(args);
 	if(!CLuaVM::RunString(chunk, "bridge", "bridge"))
-		debug("testbridge: lua failed: %s\n", chunk);
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: lua failed: %s\n", chunk);
 }
 
 // veh <what> ...: spawn, repair, stop, speed, drive, handbrake, invuln, info.
@@ -1567,40 +1567,40 @@ VehicleCommand(const char *arg)
 		else if(n == 5)
 			SpawnVehicle(name, true, CVector(x, y, z), heading);
 		else
-			debug("testbridge: veh spawn <model> [x y z heading]\n");
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh spawn <model> [x y z heading]\n");
 	}else if(strncmp(arg, "autopilot ", 10) == 0){
 		AutopilotCommand(arg + 10);
 	}else if(strcmp(arg, "autopilot") == 0){
-		debug("testbridge: veh autopilot <x> <y> [speed] | veh autopilot off\n");
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh autopilot <x> <y> [speed] | veh autopilot off\n");
 	}else if(strcmp(arg, "repair") == 0){
 		RepairVehicle();
 	}else if(strcmp(arg, "exit") == 0){
 		if(!LeaveVehicleNow())
-			debug("testbridge: veh exit: the player is not in a vehicle\n");
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh exit: the player is not in a vehicle\n");
 	}else if(strcmp(arg, "enter") == 0){
 		EnterTestVehicle();
 	}else if(strcmp(arg, "delete") == 0){
 		CPed *ped = FindPlayerPed();
 		if(ped != nil && ped->bInVehicle && ped->m_pMyVehicle != nil &&
 		   (s_veh == nil || ped->m_pMyVehicle != s_veh))
-			debug("testbridge: veh delete: the player is in %d, which the bridge did not spawn; "
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh delete: the player is in %d, which the bridge did not spawn; "
 			      "veh exit first if that is the one to remove\n",
 			      CPools::GetVehiclePool()->GetIndex(ped->m_pMyVehicle));
 		if(!DeleteTestVehicle())
-			debug("testbridge: veh delete: there is no test vehicle to delete\n");
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh delete: there is no test vehicle to delete\n");
 	}else if(strcmp(arg, "stop") == 0){
 		StopVehicle();
 	}else if(strncmp(arg, "speed ", 6) == 0){
 		CVehicle *veh = TargetVehicle();
 		if(veh == nil){
-			debug("testbridge: veh speed: no vehicle\n");
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh speed: no vehicle\n");
 			return;
 		}
 		s_vehSpeed = (float)atof(arg + 6);
 		s_vehSpeedHeading = VehicleHeading(veh);
 		s_vehSpeedHold = true;
 		s_vehDrive = false;
-		debug("testbridge: veh speed %.2f held on %d heading %.1f\n",
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh speed %.2f held on %d heading %.1f\n",
 		      s_vehSpeed, CPools::GetVehiclePool()->GetIndex(veh), s_vehSpeedHeading);
 	}else if(strncmp(arg, "drive ", 6) == 0){
 		float throttle, steer, brake = 0.0f;
@@ -1611,20 +1611,20 @@ VehicleCommand(const char *arg)
 			s_vehBrake = Clamp(brake, 0.0f, 1.0f);
 			s_vehDrive = s_vehThrottle != 0.0f || s_vehSteer != 0.0f || s_vehBrake != 0.0f;
 			s_vehSpeedHold = false;
-			debug("testbridge: veh drive throttle %.2f steer %.2f brake %.2f%s\n",
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh drive throttle %.2f steer %.2f brake %.2f%s\n",
 			      s_vehThrottle, s_vehSteer, s_vehBrake, s_vehDrive ? "" : " (released)");
 		}else
-			debug("testbridge: veh drive needs throttle steer [brake]\n");
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh drive needs throttle steer [brake]\n");
 	}else if(strncmp(arg, "handbrake ", 10) == 0){
 		s_vehHandbrake = strcmp(arg + 10, "on") == 0;
-		debug("testbridge: veh handbrake %s\n", s_vehHandbrake ? "on" : "off");
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh handbrake %s\n", s_vehHandbrake ? "on" : "off");
 	}else if(strncmp(arg, "invuln ", 7) == 0){
 		s_vehInvuln = strcmp(arg + 7, "on") == 0;
 		InvulnVehicle();
 	}else if(strcmp(arg, "info") == 0){
 		ReportVehicle();
 	}else{
-		debug("testbridge: veh spawn <model> [x y z heading] | veh enter | veh exit | veh delete | "
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: veh spawn <model> [x y z heading] | veh enter | veh exit | veh delete | "
 		      "veh autopilot <x> <y> [speed] | veh autopilot off | "
 		      "veh repair | veh stop | veh speed <m/s> | veh drive <throttle> <steer> [brake] | "
 		      "veh handbrake on|off | veh invuln on|off | veh info\n");
@@ -1637,7 +1637,7 @@ PlayerInvuln(bool on)
 {
 	CPed *ped = FindPlayerPed();
 	if(ped == nil){
-		debug("testbridge: player invuln: no player\n");
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: player invuln: no player\n");
 		return;
 	}
 	ped->bBulletProof = on;
@@ -1647,7 +1647,7 @@ PlayerInvuln(bool on)
 	ped->bExplosionProof = on;
 	if(ped->IsPlayer())
 		((CPlayerPed*)ped)->m_bCanBeDamaged = !on;
-	debug("testbridge: player invuln %s\n", on ? "on" : "off");
+	LOGD(LOGCAT_TESTBRIDGE, "testbridge: player invuln %s\n", on ? "on" : "off");
 }
 
 static float
@@ -1721,7 +1721,7 @@ PrintSteps(const char *what, const float *steps, int count)
 	for (int i = 0; i < count && len > 0 && len + 16 < (int)sizeof(line); i++)
 		len += snprintf(line + len, sizeof(line) - len, "%s%.4f",
 		                i ? ", " : " ", steps[i]);
-	debug("%s\n", line);
+	LOGD(LOGCAT_TESTBRIDGE, "%s\n", line);
 }
 
 static void
@@ -1735,7 +1735,7 @@ PrintStepStats(const char *what, const float *steps, int count)
 		if (steps[i] > max)
 			max = steps[i];
 	}
-	debug("testbridge:   %-10s min %.4f max %.4f max/min %.4f total %.3f\n",
+	LOGD(LOGCAT_TESTBRIDGE, "testbridge:   %-10s min %.4f max %.4f max/min %.4f total %.3f\n",
 	      what, min, max, min > 0.0f ? max / min : 0.0f, total);
 }
 
@@ -1752,19 +1752,19 @@ InterpSamplePair(const char *what, const CEntity *entity, int steps)
 	bool camera = entity == nil;
 	if (!camera) {
 		if (!InterpGetTickPair(entity, prev, cur)) {
-			debug("testbridge: interp steps: the entity has no pair of ticks yet\n");
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: interp steps: the entity has no pair of ticks yet\n");
 			return;
 		}
 	} else if (!InterpGetCameraPair(prev, cur)) {
-		debug("testbridge: interp steps: the camera has no pair of ticks yet\n");
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: interp steps: the camera has no pair of ticks yet\n");
 		return;
 	}
 
 	float span = AngleBetween(prev.GetForward(), cur.GetForward());
-	debug("testbridge: interp steps %s, %d sub-steps, the tick turns %.3f deg\n",
+	LOGD(LOGCAT_TESTBRIDGE, "testbridge: interp steps %s, %d sub-steps, the tick turns %.3f deg\n",
 	      what, steps, span);
 	if (span < 0.05f) {
-		debug("testbridge: interp steps: the pair turns too little to measure; "
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: interp steps: the pair turns too little to measure; "
 		      "drive the car around a corner\n");
 		return;
 	}
@@ -1820,10 +1820,10 @@ InterpCommand(const char *arg)
 	InterpDebugCounts(&entities, &slots, &slotsMax, &bones);
 	InterpPlayerSlots player;
 	InterpDebugPlayerSlots(&player);
-	debug("testbridge: interp bones %d cull %.0f m | blended %d entity "
+	LOGD(LOGCAT_TESTBRIDGE, "testbridge: interp bones %d cull %.0f m | blended %d entity "
 	      "matrices, %d/%d pose slots, %d bones\n",
 	      (int)Interp::Bones, Interp::Cull, entities, slots, slotsMax, bones);
-	debug("testbridge:   player ped in slot %d, %d poses reached the pool "
+	LOGD(LOGCAT_TESTBRIDGE, "testbridge:   player ped in slot %d, %d poses reached the pool "
 	      "before it in list order; car in slot %d, %d before it\n",
 	      player.pedSlot, player.pedOrder, player.vehicleSlot,
 	      player.vehicleOrder);
@@ -1839,7 +1839,7 @@ InterpCommand(const char *arg)
 		Interp::Cull = (float)atof(arg);
 		if (!(Interp::Cull > 0.0f))
 			Interp::Cull = 0.0f;
-		debug("testbridge: interp cull %.1f m%s\n", Interp::Cull,
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: interp cull %.1f m%s\n", Interp::Cull,
 		      Interp::Cull > 0.0f ? "" : " (everything is blended)");
 		return;
 	}
@@ -1848,7 +1848,7 @@ InterpCommand(const char *arg)
 		while (*arg == ' ')
 			arg++;
 		Interp::Bones = strcmp(arg, "off") == 0 ? 0 : 1;
-		debug("testbridge: interp bones %d\n", (int)Interp::Bones);
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: interp bones %d\n", (int)Interp::Bones);
 		return;
 	}
 
@@ -1860,7 +1860,7 @@ InterpCommand(const char *arg)
 			arg++;
 	}
 	if (strncmp(arg, "steps", 5) != 0) {
-		debug("testbridge: interp [cull <m>] [bones on|off] [steps [n]] | "
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: interp [cull <m>] [bones on|off] [steps [n]] | "
 		      "interp cam steps [n]\n");
 		return;
 	}
@@ -1885,7 +1885,7 @@ InterpCommand(const char *arg)
 	if (veh == nil)
 		veh = TargetVehicle();
 	if (veh == nil) {
-		debug("testbridge: interp steps: no car; spawn one with veh spawn and "
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: interp steps: no car; spawn one with veh spawn and "
 		      "drive it (a ped's turn is blended in its bones), or use interp "
 		      "cam steps\n");
 		return;
@@ -1902,16 +1902,16 @@ PedCommand(const char *arg)
 		s_pedWalkHeading = (float)atof(arg + 5);
 		s_pedWalk = true;
 		CPed *ped = FindPlayerPed();
-		debug("testbridge: ped walk heading %.1f (camera mode %d orientation %.2f, inVehicle %d)\n",
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: ped walk heading %.1f (camera mode %d orientation %.2f, inVehicle %d)\n",
 		      s_pedWalkHeading, (int)TheCamera.Cams[TheCamera.ActiveCam].Mode,
 		      TheCamera.Orientation, ped && ped->bInVehicle ? 1 : 0);
 		if(ped != nil && ped->bInVehicle)
-			debug("testbridge: ped walk: the player is in a vehicle; use veh exit first\n");
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: ped walk: the player is in a vehicle; use veh exit first\n");
 	}else if(strcmp(arg, "stop") == 0){
 		s_pedWalk = false;
-		debug("testbridge: ped stop\n");
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: ped stop\n");
 	}else{
-		debug("testbridge: ped walk <heading> | ped stop\n");
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: ped walk <heading> | ped stop\n");
 	}
 }
 
@@ -1927,7 +1927,7 @@ RunCommand(char *line)
 	if(len == 0 || line[0] == '#')
 		return;
 
-	debug("testbridge: %s\n", line);
+	LOGD(LOGCAT_TESTBRIDGE, "testbridge: %s\n", line);
 
 	if(strcmp(line, "state") == 0){
 		WriteState();
@@ -1975,9 +1975,9 @@ RunCommand(char *line)
 			}
 			if(index >= 0){
 				CModLoader::SetModEnabled(index, strcmp(state, "on") == 0);
-				debug("testbridge: mod %s -> %s\n", CModLoader::GetModName(index), state);
+				LOGD(LOGCAT_TESTBRIDGE, "testbridge: mod %s -> %s\n", CModLoader::GetModName(index), state);
 			}else
-				debug("testbridge: no mod called %s\n", arg);
+				LOGD(LOGCAT_TESTBRIDGE, "testbridge: no mod called %s\n", arg);
 		}
 	}else if(strncmp(line, "tp ", 3) == 0){
 		float x, y, z, h;
@@ -1989,7 +1989,7 @@ RunCommand(char *line)
 				if(n == 4)
 					ped->SetHeading(h);
 				CVector at = ped->GetPosition();
-				debug("testbridge: tp state %d attached %d inVehicle %d -> %.1f %.1f %.1f\n",
+				LOGD(LOGCAT_TESTBRIDGE, "testbridge: tp state %d attached %d inVehicle %d -> %.1f %.1f %.1f\n",
 				      (int)ped->GetPedState(), ped->m_attachedTo != nil ? 1 : 0,
 				      ped->bInVehicle ? 1 : 0, at.x, at.y, at.z);
 			}
@@ -2034,7 +2034,7 @@ RunCommand(char *line)
 		}else if(strncmp(line + 5, "key ", 4) == 0){
 			MenuKey(line + 9);
 		}else{
-			debug("testbridge: menu | menu open | menu close | menu select <n> | menu page <n> | menu key down|up|left|right|select|back|start\n");
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: menu | menu open | menu close | menu select <n> | menu page <n> | menu key down|up|left|right|select|back|start\n");
 		}
 	}else if(strncmp(line, "car ", 4) == 0){
 		char name[64];
@@ -2089,7 +2089,7 @@ RunCommand(char *line)
 		if(slot > 0 && gGameState != GS_FRONTEND){
 			// in a running game the pause menu's load is the path that keeps
 			// the world: menu open, page 1, Load game, the slot
-			debug("testbridge: load %d: use the menu's Load game from inside a game\n", slot);
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: load %d: use the menu's Load game from inside a game\n", slot);
 		}else if(slot > 0){
 			DeferNewFormatLoad(slot);
 			FrontEndMenuManager.m_bMenuActive = false;
@@ -2097,9 +2097,9 @@ RunCommand(char *line)
 			FrontEndMenuManager.m_bWantToRestart = true;
 			if(gGameState == GS_PLAYING_GAME)
 				FrontEndMenuManager.m_bWantToLoad = true;
-			debug("testbridge: load %s slot %d\n", CScriptManager::SelectedStory(), slot);
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: load %s slot %d\n", CScriptManager::SelectedStory(), slot);
 		}else
-			debug("testbridge: load needs a slot (1..100)\n");
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: load needs a slot (1..100)\n");
 	}else if(strcmp(line, "saves") == 0){
 		RunScript("for _,v in ipairs(save.slots()) do print(string.format(\"testbridge: slot %d %s %d\", v.slot, v.mission or \"\", v.money)) end");
 	}else if(strncmp(line, "give ", 5) == 0){
@@ -2117,8 +2117,8 @@ RunCommand(char *line)
 			if(strcmp(what, "forward") == 0) s_holdForward = on;
 			else if(strcmp(what, "left") == 0) s_holdLeft = on;
 			else if(strcmp(what, "right") == 0) s_holdRight = on;
-			else debug("testbridge: no hold called %s\n", what);
-			debug("testbridge: hold %s %s\n", what, state);
+			else LOGD(LOGCAT_TESTBRIDGE, "testbridge: no hold called %s\n", what);
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: hold %s %s\n", what, state);
 		}
 	}else if(strncmp(line, "fkey ", 5) == 0){
 		// a function key, which the game reads straight from the keyboard state
@@ -2127,7 +2127,7 @@ RunCommand(char *line)
 		int n = atoi(line + 5);
 		if(n >= 0 && n < 12){
 			CPad::TempKeyState.F[n] = 255;
-			debug("testbridge: f%d\n", n + 1);
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: f%d\n", n + 1);
 		}
 	}else if(strcmp(line, "scripts") == 0){
 		CScriptManager::Load();
@@ -2136,11 +2136,11 @@ RunCommand(char *line)
 		// the same path a typed line takes
 		char result[1024];
 		int32 handled = CLuaVM::RunCommand(line + 12, result, sizeof(result));
-		debug("testbridge: console run handled=%d %s\n", handled,
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: console run handled=%d %s\n", handled,
 		      handled < 0 ? result : "");
 	}else if(strcmp(line, "console") == 0){
 		CLuaConsole::Toggle();
-		debug("testbridge: console %s\n", CLuaConsole::IsOpen() ? "open" : "closed");
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: console %s\n", CLuaConsole::IsOpen() ? "open" : "closed");
 	}else if(strcmp(line, "threads") == 0){
 		CScriptThreads::Dump();
 	}else if(strcmp(line, "scripts reload") == 0){
@@ -2150,23 +2150,23 @@ RunCommand(char *line)
 		// the script system, driven from a test without a keyboard
 		if(strncmp(line + 4, "run ", 4) == 0){
 			bool ok = CLuaVM::RunString(line + 8, "bridge", "bridge");
-			debug("testbridge: lua chunk %s\n", ok ? "ok" : "error");
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: lua chunk %s\n", ok ? "ok" : "error");
 		}else{
 			bool ok = CLuaVM::RunFile(line + 4);
-			debug("testbridge: lua file %s %s\n", line + 4, ok ? "ok" : "error");
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: lua file %s %s\n", line + 4, ok ? "ok" : "error");
 		}
 	}else if(strncmp(line, "lod mode ", 9) == 0){
 		// The live switch, the same one the Lod page does.
 		LodGen::SwitchMode(strcmp(line + 9, "original") == 0 ? LOD_MODE_ORIGINAL
 		                                                    : LOD_MODE_GENERATED);
-		debug("testbridge: lod mode %s\n",
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: lod mode %s\n",
 		      LodGen::Generated() ? "generated" : "original");	}else if(strcmp(line, "lod") == 0 || strcmp(line, "lod reset") == 0){
 		if(strcmp(line, "lod reset") == 0){
 			LodGen::ResetStats();
-			debug("testbridge: lod stats reset\n");
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: lod stats reset\n");
 		}
 		LodGen::RefreshCounts();
-		debug("testbridge: lod %s, %d tiles built, %d with an atlas (%.0f MB), "
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: lod %s, %d tiles built, %d with an atlas (%.0f MB), "
 		      "%d pending, %d draws, %d hidden, %.2f ms submit, worst build "
 		      "%.2f ms, worst frame %.1f ms, switch %.0f m\n",
 		      LodGen::Generated() ? "generated" : "original", LodGen::BuiltTiles,
@@ -2199,7 +2199,7 @@ RunCommand(char *line)
 			else if(strcmp(dir, "up") != 0) count = 0;
 			if(count != 0){
 				CPad::GetPad(0)->AddMouseWheelNotches(count);
-				debug("testbridge: wheel %s %d\n", dir, count < 0 ? -count : count);
+				LOGD(LOGCAT_TESTBRIDGE, "testbridge: wheel %s %d\n", dir, count < 0 ? -count : count);
 			}
 		}
 	}else if(strcmp(line, "report") == 0){
@@ -2209,11 +2209,11 @@ RunCommand(char *line)
 		RsGlobal.quit = true;
 	}else if(strncmp(line, "vehtrace ", 9) == 0){
 		s_vehicleTrace = strcmp(line + 9, "on") == 0;
-		debug("testbridge: vehicle trace %s\n", s_vehicleTrace ? "on" : "off");
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: vehicle trace %s\n", s_vehicleTrace ? "on" : "off");
 	}else if(strcmp(line, "help") == 0){
-		debug("testbridge: state | shot | start | freemode | campaign | story <name> | save <slot> | load [story] <slot> | saves | give <weapon> [ammo] | health <n> | armour <n> | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | veh spawn <model> [x y z heading] | veh enter|exit|delete | veh autopilot x y [speed]|off | veh repair|stop|info | veh speed <m/s> | veh drive <throttle> <steer> [brake] | veh handbrake|invuln on|off | cam pos x y z | cam look x y z | cam angle yaw [pitch] | cam rotate dyaw [dpitch] | cam orbit yaw pitch [dist] | cam freecam on|off | cam fov <deg> | cam off | player invuln on|off | ped walk <heading> | ped stop | time <h> <m> | weather <n> | wanted <n> | hold forward|left|right on|off | wheel up|down [n] | pools | interp [cull m] [bones on|off] [steps [n]] | interp cam steps [n] | lod [reset] / lod mode generated or original | models | lua <file> | lua run <chunk> | scripts | scripts reload | opcodes | threads | console | console run <line> | report | menu [open|close|select n|page n|key k] | vehtrace on|off | quit\n");
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: state | shot | start | freemode | campaign | story <name> | save <slot> | load [story] <slot> | saves | give <weapon> [ammo] | health <n> | armour <n> | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | veh spawn <model> [x y z heading] | veh enter|exit|delete | veh autopilot x y [speed]|off | veh repair|stop|info | veh speed <m/s> | veh drive <throttle> <steer> [brake] | veh handbrake|invuln on|off | cam pos x y z | cam look x y z | cam angle yaw [pitch] | cam rotate dyaw [dpitch] | cam orbit yaw pitch [dist] | cam freecam on|off | cam fov <deg> | cam off | player invuln on|off | ped walk <heading> | ped stop | time <h> <m> | weather <n> | wanted <n> | hold forward|left|right on|off | wheel up|down [n] | pools | interp [cull m] [bones on|off] [steps [n]] | interp cam steps [n] | lod [reset] / lod mode generated or original | models | lua <file> | lua run <chunk> | scripts | scripts reload | opcodes | threads | console | console run <line> | report | menu [open|close|select n|page n|key k] | vehtrace on|off | quit\n");
 	}else{
-		debug("testbridge: unknown command\n");
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: unknown command\n");
 	}
 }
 
@@ -2245,7 +2245,7 @@ TestBridgeProcess(void)
 					continue;
 				CVector pos = v->GetPosition();
 				CBaseModelInfo *mi = CModelInfo::GetModelInfo(v->GetModelIndex());
-				debug("vehicle: %d %s %.1f %.1f %.1f speed %.2f status %d waypoint %d cruise %d driver %d static %d\n",
+				LOGD(LOGCAT_TESTBRIDGE, "vehicle: %d %s %.1f %.1f %.1f speed %.2f status %d waypoint %d cruise %d driver %d static %d\n",
 				      pool->GetIndex(v), mi ? mi->GetModelName() : "?", pos.x, pos.y, pos.z,
 				      v->GetSpeed().Magnitude(), (int)v->GetStatus(),
 				      (int)v->AutoPilot.m_nCarMission, (int)v->AutoPilot.m_nCruiseSpeed,
@@ -2287,7 +2287,7 @@ TestBridgeEndOfFrame(void)
 	if(!s_enabled || s_shotName[0] == '\0')
 		return;
 	RwGrabScreen(Scene.camera, s_shotName);
-	debug("testbridge: %s written\n", s_shotName);
+	LOGD(LOGCAT_TESTBRIDGE, "testbridge: %s written\n", s_shotName);
 	s_shotName[0] = '\0';
 }
 

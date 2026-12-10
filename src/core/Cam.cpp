@@ -31,6 +31,9 @@
 #include "main.h"
 
 bool PrintDebugCode = false;
+// The camera mode as text, for the ImGui Debug window: it used to be drawn
+// with the game font by PrintMode.
+char gCamDebugModeName[64] = "";
 int16 DebugCamMode;
 
 extern float fRangePlayerRadius;
@@ -966,10 +969,6 @@ void CCam::PrintMode(void) {
   char buf[256];
 
   if (PrintDebugCode) {
-    sprintf(buf, "                                                   ");
-    sprintf(buf, "                                                   ");
-    sprintf(buf, "                                                   ");
-
     static Const char *modes[] = {"None",
                                   "Top Down",
                                   "GTA Classic",
@@ -1018,7 +1017,9 @@ void CCam::PrintMode(void) {
                                   "Helicannon",
                                   "Camera"};
     sprintf(buf, "Cam: %s", modes[TheCamera.Cams[TheCamera.ActiveCam].Mode]);
-    CDebug::PrintAt(buf, 2, 5);
+    // The ImGui Debug window shows this line while the toggle is on; the game
+    // font has no business drawing debug text.
+    snprintf(gCamDebugModeName, sizeof(gCamDebugModeName), "%s", buf);
   }
 
   if (DebugCamMode != MODE_NONE) {
