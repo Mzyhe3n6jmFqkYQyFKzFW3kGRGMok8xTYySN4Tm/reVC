@@ -205,15 +205,18 @@ The pause menu map is a window on the world. It opens on the player, the wheel
 zooms around the cursor, dragging or the keys move it, and the right mouse
 button puts the waypoint anywhere. The picture is the same radar tiles the
 minimap uses (`radar01` ... `radar64`), so the map and the blips cannot drift
-apart. The tiles only exist for Vice City, so copies are listed:
+apart. The tiles only exist for Vice City, so a map built from copies of it
+lists them in an optional `data/menumap.toml`, which the game creates no
+defaults for and does not need to run:
 
     # data/menumap.toml
     [[picture]]
     x = 8000
     y = 8000
 
-The Vice City picture is always at the origin; every entry adds one more. No
-file means just Vice City. Anything a picture does not cover is sea.
+The Vice City map is always at the origin; every entry adds one more. Without
+the file the map is just Vice City, which is what a plain install is. Anything
+a picture does not cover is sea.
 
 The GPS draws the route to the waypoint over the car path nodes, on the radar
 and on the pause map. When there is no road route (a marker off the road network
