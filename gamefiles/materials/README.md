@@ -327,14 +327,17 @@ version - a better encoder changes the name rather than serving old blocks.
 `CoralMaterials.cpp`, and writes the cache itself. Not d3dx9: d3dx9 has no BC5
 encoder, GL3 has no compressor, and one encoder is what makes both backends
 produce their blocks from the same source with nothing extra to load at runtime.
-The price is paid on the first load of a file:
+The price is paid on the first load of a file, measured on this machine (Debug,
+D3D9):
 
 | map | first load (decode + encode + upload) | later loads (cache read + upload) |
 | --- | --- | --- |
-| 512² normal, DXT5 | 47.6-59.9 ms | 162-185 µs |
-| 1024² normal, DXT5 | 162-193 ms | 399-469 µs |
+| 512² normal, DXT5 | 55.9 ms | 171-182 µs |
+| 1024² normal, DXT5 | 214.2 ms | 475 µs |
+| 512² albedo, BC1 | 33.2 ms | 148 µs |
+| 512² albedo, BC3 | 39.3 ms | 179 µs |
 
-So a first run over a hundred 512² normals costs about five seconds of encode,
+So a first run over a hundred 512² normals costs about six seconds of encode,
 spread over the frames that first draw each surface; after that it is a file read.
 That is why the cache is worth shipping.
 
@@ -357,19 +360,24 @@ DXT5    y in G, x in A          blue is 0
 ### What this does to the picture
 
 The same surface, one camera, one clock, `format = "normal"` against
-`format = "colour"`, D3D9 (Debug, 16:20, weather 0), comparing the second frame
-of each state so the scene is settled:
+`format = "colour"` (D3D9 Debug, 16:20, weather 0), comparing the second frame of
+each state so the scene is settled:
 
-| map | difference | pixels off by more than 8/255 |
-| --- | --- | --- |
-| 512² | 0.54 / 255 mean | 0.09 % |
-| 1024² | 0.68 / 255 mean | 1.25 % |
+| change | whole frame | pavement crop | pixels off by more than 8/255 |
+| --- | --- | --- | --- |
+| 512² normal, DXT5 vs RGBA8 | 0.79 / 255 | 0.31 / 255 | 1.4 % of the frame, 0.27 % of the crop |
+| 1024² normal, DXT5 vs RGBA8 | 1.42 / 255 | - | 3.5 % |
+| 512² albedo, BC1 vs RGBA8 | 1.16 / 255 | - | 3.9 % |
+| 512² albedo, BC3 vs RGBA8 | 1.39 / 255 | - | 1.2 % |
 
-The noise floor for the same test (two frames of one state) is 0.23 / 255 and
-0 %. So the picture is indistinguishable at 512, and at 1024 the residual is a
-texel-level difference in the relief: the map is twice as dense, so its aliasing
-moves, and there is no mip chain to hide it. It is not a colour shift and not a
-change in the shading; the plate's relief reads the same.
+The noise floor for the same test - two frames of one state, nothing changed -
+is 0.86 / 255 on the whole frame. So the 512 normal map is within the noise, and
+what is left at 1024 is the relief's own aliasing: the map is twice as dense, the
+texel-to-pixel ratio moves, and there is no mip chain to hide it. It is not a
+colour shift and not a change in the shading. The albedo at BC1 is above the
+noise by design (4x colour with 5/6/5 endpoints), which is why it is documented
+as the format for surfaces where a texture's VRAM matters more than its
+gradients.
 
 ### The packed set: not compressed, on purpose
 

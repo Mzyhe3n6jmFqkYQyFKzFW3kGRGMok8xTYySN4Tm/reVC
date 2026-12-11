@@ -637,7 +637,8 @@ static rw::Texture *LoadPng(const char *file, const char *name, bool keepAlpha) 
 }
 
 // Defined below with the encoder and the cache; Texture() reaches it.
-static rw::Texture *LoadCompressed(const char *file, int format);
+static rw::Texture *LoadCompressed(const char *file, int format,
+                                   const char *name = nil);
 
 rw::Texture *Texture(const char *file) {
   if (file == nil || file[0] == '\0')
@@ -1086,14 +1087,13 @@ static void PrepareNormalChannels(std::vector<uint8> *rgba) {
   }
 }
 
-static rw::Texture *MakeCompressedTexture(const char *file, int width,
+static rw::Texture *MakeCompressedTexture(const char *name, int width,
                                           int height, uint32 fourCC,
                                           const std::vector<uint8> &blocks) {
   rw::Raster *raster = rw::Raster::create(
       width, height, 16, rw::Raster::TEXTURE | rw::Raster::DONTALLOCATE);
   if (raster == nil) {
-    LOGD(LOGCAT_DEFAULT, "coral materials: %s could not be allocated\n",
-         TablePath(file).c_str());
+    LOGD(LOGCAT_DEFAULT, "coral materials: %s could not be allocated\n", name);
     return nil;
   }
 #ifdef RW_D3D9
@@ -1120,8 +1120,10 @@ static rw::Texture *MakeCompressedTexture(const char *file, int width,
     raster->destroy();
     return nil;
   }
-  const char *base = strrchr(file, '/');
-  base = base != nil ? base + 1 : file;
+  // The texture answers to the name it is bound as: an albedo replacement keeps
+  // the material's own name, a plain map its file's.
+  const char *base = strrchr(name, '/');
+  base = base != nil ? base + 1 : name;
   strncpy(tex->name, base, sizeof(tex->name) - 1);
   tex->name[sizeof(tex->name) - 1] = '\0';
   tex->setFilter(rw::Texture::LINEAR);
@@ -1137,7 +1139,8 @@ static rw::Texture *MakeCompressedTexture(const char *file, int width,
 // The compressed form of one map: from the cache when it is there, otherwise
 // encoded now and written there for the next load (and for a shipped install to
 // carry).
-static rw::Texture *LoadCompressed(const char *file, int format) {
+static rw::Texture *LoadCompressed(const char *file, int format,
+                                   const char *name) {
   std::string cache = std::string(CORAL_MATERIALS_DIR) + "/.cache/" +
                       CacheName(file, format);
   int width = 0, height = 0;
@@ -1176,7 +1179,7 @@ static rw::Texture *LoadCompressed(const char *file, int format) {
                      .count();
 
   rw::Texture *tex =
-      MakeCompressedTexture(file, width, height, fourCC, blocks);
+      MakeCompressedTexture(name != nil ? name : file, width, height, fourCC, blocks);
   if (tex == nil)
     return LoadPng(file, nil, false);
 
@@ -1334,7 +1337,11 @@ rw::Texture *Albedo(const rw::Material *mat) {
       continue;
     if (!s_albedoTried[i]) {
       s_albedoTried[i] = true;
-      s_albedoTextures[i] = LoadPng(entry->albedo, entry->name, true);
+      int format = FormatOf(entry->albedo);
+      s_albedoTextures[i] =
+          format == TEXFMT_COLOUR
+              ? LoadPng(entry->albedo, entry->name, true)
+              : LoadCompressed(entry->albedo, format, entry->name);
     }
     return s_albedoTextures[i];
   }
