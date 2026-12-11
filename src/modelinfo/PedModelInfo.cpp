@@ -84,7 +84,9 @@ RwObjectNameIdAssocation CPedModelInfo::m_pPedIds[PED_NODE_MAX] = {
 
 void CPedModelInfo::SetClump(RpClump *clump) {
 #ifdef EXTENDED_PIPELINES
-  Coral::AttachRimPipe(clump);
+  // The dispatch, so the selector decides: Coral's palette pipe, Neo's rim
+  // pipe, or nothing under MatFX.
+  CustomPipes::AttachRimPipe(clump);
 #endif
   CClumpModelInfo::SetClump(clump);
   SetFrameIds(m_pPedIds); // not needed in VC actually

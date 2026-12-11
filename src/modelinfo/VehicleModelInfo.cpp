@@ -1261,7 +1261,9 @@ CVehicleModelInfo::SetEnvironmentMap(void)
 	}
 
 #ifdef EXTENDED_PIPELINES
-	Coral::AttachVehiclePipe(m_clump);
+	// Through the dispatch, not straight to Coral: the selector decides, and
+	// calling Coral here meant Neo never attached its pipe at all.
+	CustomPipes::AttachVehiclePipe(m_clump);
 #endif
 }
 
