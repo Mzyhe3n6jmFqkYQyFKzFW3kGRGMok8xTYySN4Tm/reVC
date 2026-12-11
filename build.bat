@@ -64,9 +64,14 @@ set /a LOCKTRIES=0
 :waitlock
 2>nul mkdir "%BUILDLOCK%" && goto havelock
 set /a LOCKTRIES+=1
-if %LOCKTRIES% gtr 300 (
-    echo Another build has held %BUILDLOCK% for ten minutes; remove it if stale.
-    exit /b 2
+if %LOCKTRIES% gtr 450 (
+    REM Fifteen minutes is longer than any build here takes, so the holder is
+    REM dead - a build that was killed leaves the directory behind. Break it and
+    REM say so, rather than failing a build because of a ghost.
+    echo Breaking a stale %BUILDLOCK% after fifteen minutes
+    rd "%BUILDLOCK%" 2>nul
+    set /a LOCKTRIES=0
+    goto waitlock
 )
 timeout /t 2 /nobreak >nul
 goto waitlock
