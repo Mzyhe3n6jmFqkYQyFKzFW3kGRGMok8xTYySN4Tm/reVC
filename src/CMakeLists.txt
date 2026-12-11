@@ -147,6 +147,19 @@ if (LIBRW_PLATFORM_D3D9 OR LIBRW_PLATFORM STREQUAL "D3D9")
     endif ()
 endif ()
 
+if (LIBRW_PLATFORM_D3D12 OR LIBRW_PLATFORM STREQUAL "D3D12")
+    # The device and the swap chain live in librw. The executable only has to
+    # know which backend it was built for, and to link what a host window will
+    # call once the platform has one.
+    target_compile_definitions(${EXECUTABLE}
+            PUBLIC
+            USE_D3D12
+    )
+    if (WIN32)
+        target_link_libraries(${EXECUTABLE} PRIVATE d3d12 dxgi)
+    endif ()
+endif ()
+
 if (WIN32)
     # the crash handler walks the stack with dbghelp, which the premake
     # solution links for every platform; psapi is for the memory window

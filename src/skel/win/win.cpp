@@ -1,4 +1,4 @@
-#if defined RW_D3D9 || defined RWLIBS || defined __MWERKS__
+#if defined RW_D3D9 || defined RW_D3D12 || defined RWLIBS || defined __MWERKS__
 
 #define _WIN32_WINDOWS 0x0500
 #define WINVER 0x0500
@@ -31,7 +31,7 @@
 
 #define WM_GRAPHNOTIFY WM_USER + 13
 
-#ifndef USE_D3D9
+#if !defined USE_D3D9 && !defined RW_D3D12
 #pragma comment(lib, "d3d8.lib")
 #endif
 #pragma comment(lib, "ddraw.lib")
@@ -606,7 +606,15 @@ RwBool psInitialize(void) {
 
   FrontEndMenuManager.LoadSettings();
 
+  // The Direct3D 12 backend does not care about the DirectX 8/9 runtime that
+  // this check looks for: the device is created through D3D12CreateDevice, and
+  // if that fails the backend falls back to the counted path and says so.
+  // Reporting a passing version here keeps the check from blocking the window.
+#ifdef RW_D3D12
+  dwDXVersion = 0x900;
+#else
   dwDXVersion = GetDXVersion();
+#endif
   debug("DirectX version 0x%x\n", dwDXVersion);
 
   if (_dwOperatingSystemVersion == OS_WIN95) {
@@ -1187,6 +1195,12 @@ static BOOL InitApplication(HANDLE instance) {
 RwBool IsForegroundApp() { return !!ForegroundApp; }
 
 UINT GetBestRefreshRate(UINT width, UINT height, UINT depth) {
+#ifdef RW_D3D12
+  // The D3D12 backend is windowed only; there is no exclusive mode whose
+  // refresh rate would need choosing.
+  (void)width; (void)height; (void)depth;
+  return 0;
+#else
 #ifdef USE_D3D9
   LPDIRECT3D9 d3d = Direct3DCreate9(D3D_SDK_VERSION);
 #else
@@ -1235,6 +1249,7 @@ UINT GetBestRefreshRate(UINT width, UINT height, UINT depth) {
     return -1;
 
   return refreshRate;
+#endif
 }
 
 /*
@@ -1357,9 +1372,20 @@ RwBool psSelectDevice() {
     }
 
     if (bestFsMode < 0) {
+#ifdef RW_D3D12
+      // The Direct3D 12 backend is windowed only: it offers one mode and it
+      // is not exclusive, so the search above cannot find a fullscreen mode.
+      // Take the windowed one and keep the game windowed.
+      if (bestWndMode >= 0) {
+        FrontEndMenuManager.m_nPrefsWindowed = 1;
+        bestFsMode = bestWndMode;
+      } else
+#endif
+      {
       MessageBox(nil, "Cannot find desired video mode", "GTA: Vice City",
                  MB_OK);
       return FALSE;
+      }
     }
     GcurSelVM = bestFsMode;
 

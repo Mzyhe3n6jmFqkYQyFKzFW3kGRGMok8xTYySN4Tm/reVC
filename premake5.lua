@@ -221,6 +221,7 @@ workspace "reVC"
 		platforms {
 			"win-amd64-librw_d3d9-oal",
 			"win-amd64-librw_gl3_glfw-oal",
+			"win-amd64-librw_d3d12-oal",
 		}
 
 	filter { "system:linux" }
@@ -300,6 +301,12 @@ workspace "reVC"
 		defines { "RW_GL3" }
 		if(not _OPTIONS["with-librw"]) then
 			libdirs { path.join(Librw, "lib/%{getsys(cfg.system)}-%{getarch(cfg.architecture)}-gl3/%{cfg.buildcfg}") }
+		end
+
+	filter { "platforms:*librw_d3d12*" }
+		defines { "RW_D3D12" }
+		if(not _OPTIONS["with-librw"]) then
+			libdirs { path.join(Librw, "lib/win-%{getarch(cfg.architecture)}-d3d12/%{cfg.buildcfg}") }
 		end
 
 	filter "platforms:*amd64-librw_gl3_glfw*"
@@ -688,6 +695,13 @@ project "reVC"
 	filter "platforms:*d3d9*"
 		defines { "USE_D3D9" }
 		links { "d3d9" }
+
+	filter "platforms:*d3d12*"
+		-- The game's Windows host is the Direct3D 9 one: the same window
+		-- procedure, DirectInput and the video mode list. The renderer is
+		-- picked by RW_D3D12 in librw, not by this define.
+		defines { "USE_D3D12" }
+		links { "d3d12", "dxgi", "d3dcompiler" }
 
 	-- The crash handler calls into dbghelp, and it is part of every Windows
 	-- platform: the Direct3D9 filter used to be the only one that linked it,

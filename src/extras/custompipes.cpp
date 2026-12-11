@@ -470,12 +470,20 @@ void CustomPipeInit(void) {
     RwStreamClose(stream, nil);
   }
 
+#ifdef RW_D3D12
+  // The extended pipes shade objects, and the environment map renders a scene
+  // into its own camera texture. The D3D12 backend draws immediate-mode
+  // geometry only, so the whole family stays inert: the pipe pointers come
+  // from custompipes_d3d12.cpp and are nil.
+  return;
+#else
   EnvMapInit();
 
   CreateVehiclePipe();
   CreateWorldPipe();
   CreateGlossPipe();
   CreateRimLightPipes();
+#endif
 }
 
 void CustomPipeShutdown(void) {
@@ -484,7 +492,9 @@ void CustomPipeShutdown(void) {
   DestroyGlossPipe();
   DestroyRimLightPipes();
 
+#ifndef RW_D3D12
   EnvMapShutdown();
+#endif
 
   if (neoTxd) {
     neoTxd->destroy();

@@ -938,8 +938,10 @@ RwBool RwEngineInit(RwMemoryFunctions *memFuncs, RwUInt32 initFlags,
 // TODO: this is platform dependent
 RwBool RwEngineOpen(RwEngineOpenParams *initParams) {
   static EngineOpenParams openParams;
-#ifdef RW_D3D9
+#if defined(RW_D3D9)
   openParams.window = (HWND)initParams->displayID;
+#elif defined(RW_D3D12)
+  openParams.window = initParams->displayID;
 #else
   openParams = *(EngineOpenParams *)initParams->displayID;
 #endif

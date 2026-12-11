@@ -39,7 +39,7 @@ char *_strdate(char *buf);
 #include <Windows.h>
 #endif
 #endif
-#if defined RW_D3D9 || defined RWLIBS
+#if defined RW_D3D9 || defined RW_D3D12 || defined RWLIBS
 #include "win.h"
 #endif
 extern DWORD _dwOperatingSystemVersion;
