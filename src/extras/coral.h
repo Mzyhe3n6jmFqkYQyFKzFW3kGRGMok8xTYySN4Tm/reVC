@@ -43,6 +43,12 @@ extern float LightmapMult;
 extern bool GlossEnable;
 extern float GlossMult;
 
+// Normal maps, from the material tables in materials/*.toml. Off is exactly the
+// per-triangle derivative normal Coral has always used; the strength multiplies
+// every table's own `strength`, so it is a master dial for a look pass.
+extern bool NormalMaps;
+extern float NormalStrength;
+
 // Diagnostic: shade one term of the model instead of the whole thing. 0 off,
 // 1 albedo, 2 normal, 3 sky irradiance, 4 specular, 5 prelit colour, 6 fog
 // factor. Only useful for a screenshot.
@@ -151,15 +157,50 @@ void EndAtomic(void);
 bool WantsWorld(void);
 
 /*
- * The material override table. coral/materials.dat holds one line per texture,
- * "name metalness roughness", read once at startup; a material that is not
- * named keeps its class default.
+ * The material tables: materials/<txd>.toml, one file per texture dictionary,
+ * one table per texture inside it, keyed by the texture's name. The shading
+ * reads a material through these getters, which resolve the material once and
+ * then keep the answer on its CustomMatExt until the tables are reloaded.
+ *
+ * GetMaterialSurface answers whether a table named this texture's metalness and
+ * roughness; without a table line the caller keeps its class default, and
+ * coral/materials.dat still overrides it as it always did.
  */
 bool GetMaterialSurface(rw::Material *mat, float *metal, float *rough);
 
+// The table's `specular`, when it names one. It replaces the material's own
+// specular before the metalness/roughness guess is made, so a table can correct
+// a texture the game data calls shiny but which should not be.
+bool GetMaterialSpecular(rw::Material *mat, float *specular);
+
 /*
- * The gloss textures, from coral/coral.txd: a texture called "<name>_gloss"
- * is the baked reflection of the material that uses <name>.
+ * The normal map, the strength it should be applied with (the table's own
+ * `strength` times the global NormalStrength), the tiling it carries (the
+ * table's `tiling`, two floats) and whether it is projected from world space
+ * instead of riding the mesh's uv. All of the out parameters are optional.
+ * Nil when the material has none, when NormalMaps is off, or when the file it
+ * names is not there.
+ */
+rw::Texture *GetNormalTex(rw::Material *mat, float *strength, float *uvScale,
+                          bool *worldProjection);
+
+/*
+ * The emission of an emissive material: a linear colour and the strength it is
+ * multiplied by before exposure. False when the material is not emissive, which
+ * is the default for a texture with no table.
+ *
+ * The shading side consumes this; the two backends also upload it, as
+ *   D3D9: c52 = (emissive, strength, 0, 0), c53 = (r, g, b, 1)
+ *   GL3:  u_emissiveParams, u_emissiveColor (the same two records)
+ * so the shader change that adds the term is a read and nothing else.
+ */
+bool GetMaterialEmission(rw::Material *mat, float colour[3], float *strength);
+
+/*
+ * The gloss textures, from the material table's `gloss` key when it names one,
+ * otherwise from coral/coral.txd: a texture called "<name>_gloss" is the baked
+ * reflection of the material that uses <name>. Both are kept: Neo uses the TXD
+ * form and the tables are how a single material opts out of it.
  */
 extern rw::TexDictionary *coralTxd;
 rw::Texture *GetGlossTex(rw::Material *mat);

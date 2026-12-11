@@ -48,6 +48,16 @@ enum {
   PSLOC_matColour,    // 48
   PSLOC_eye,          // 49
   PSLOC_ambient,      // 50: the sky's ambient, nearly nothing indoors
+
+  // The material tables' per-texture values. c51 is the normal map: x says the
+  // material has one, y how far it bends the shading. c52 and c53 are the
+  // emission contract shared with the shading side: c52 (emissive, strength),
+  // c53 the linear colour. A material with no table uploads zeros and the
+  // shader's term is simply not taken.
+  PSLOC_coralNormal,     // 51
+  PSLOC_emissiveParams,  // 52: emissive on, strength, unused, unused
+  PSLOC_emissiveColour,  // 53: linear rgb, w = 1
+  PSLOC_coralNormalSize, // 54: the normal map's width, height
   // The frame's lights: sixteen of them, four registers each (position and
   // 1/range^2, colour and intensity, direction and cos(outer), type and the
   // cone's slope), then the count and the gain.
@@ -148,6 +158,9 @@ static void materialSurface(rw::Material *material, int flags, float *metal,
   float classRough =
       (flags & CORAL_DRAW_VEHICLE) ? VehicleRoughness : WorldRoughness;
   float s = material->surfaceProps.specular;
+  // A material table's own specular replaces the game data's before the guess,
+  // which is how a texture that the data calls shiny stays rough.
+  GetMaterialSpecular(material, &s);
   s = s < 0.0f ? 0.0f : (s > 1.0f ? 1.0f : s);
   *metal = classMetal * s;
   *rough = 1.0f - s * (1.0f - classRough);
@@ -195,7 +208,48 @@ void SetMaterialConstants(rw::Material *material, int flags) {
   colour[3] = material->color.alpha / 255.0f;
   d3ddevice->SetPixelShaderConstantF(PSLOC_matColour, colour, 1);
 
+  // The material table's normal map: whether there is one, how strong, how it
+  // tiles, and how many pixels it has. The pixel size is what lets the shader
+  // weigh a texel against a pixel and skip a map that is minified into noise.
+  float normalParams[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+  float uvScale[2] = {1.0f, 1.0f};
+  bool worldProjection = false;
+  rw::Texture *normal =
+      GetNormalTex(material, &normalParams[1], uvScale, &worldProjection);
+  normalParams[2] = uvScale[0];
+  normalParams[3] = uvScale[1];
+  if (normal != nil) {
+    normalParams[0] = 1.0f;
+  } else {
+    normalParams[1] = 0.0f;
+    normalParams[2] = normalParams[3] = 1.0f;
+  }
+  d3ddevice->SetPixelShaderConstantF(PSLOC_coralNormal, normalParams, 1);
+  float normalSize[4] = {
+      normal != nil && normal->raster != nil ? (float)normal->raster->width
+                                             : 1.0f,
+      normal != nil && normal->raster != nil ? (float)normal->raster->height
+                                             : 1.0f,
+      worldProjection ? 1.0f : 0.0f,
+      0.0f};
+  d3ddevice->SetPixelShaderConstantF(PSLOC_coralNormalSize, normalSize, 1);
+
+  // The emission contract (see coral.h): c52 says whether and how hard, c53 the
+  // linear colour. A table with no `emissive` uploads zeros.
+  float emissionParams[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+  float emissionColour[3] = {1.0f, 1.0f, 1.0f};
+  float emissionStrength = 0.0f;
+  if (GetMaterialEmission(material, emissionColour, &emissionStrength)) {
+    emissionParams[0] = 1.0f;
+    emissionParams[1] = emissionStrength;
+  }
+  d3ddevice->SetPixelShaderConstantF(PSLOC_emissiveParams, emissionParams, 1);
+  float emissionRGBA[4] = {emissionColour[0], emissionColour[1],
+                           emissionColour[2], 1.0f};
+  d3ddevice->SetPixelShaderConstantF(PSLOC_emissiveColour, emissionRGBA, 1);
+
   d3d::setTexture(2, gloss);
+  d3d::setTexture(3, normal);
 }
 
 // The lightmap is a second texture coordinate set, so a material that has one
@@ -293,6 +347,7 @@ bool BeginAtomic(rw::Atomic *atomic, int flags, bool skinned) {
 void EndAtomic(void) {
   using namespace rw::d3d;
   rw::d3d::setTexture(7, nil);
+  rw::d3d::setTexture(3, nil);
   rw::d3d::setTexture(2, nil);
 }
 

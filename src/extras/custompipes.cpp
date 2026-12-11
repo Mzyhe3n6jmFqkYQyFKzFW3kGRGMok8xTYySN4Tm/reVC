@@ -28,6 +28,15 @@ void *CustomMatCtor(void *object, int32, int32) {
   CustomMatExt *ext = GetCustomMatExt((rw::Material *)object);
   ext->glossTex = nil;
   ext->haveGloss = false;
+  ext->normalTex = nil;
+  ext->normalStrength = 0.0f;
+  ext->haveNormal = false;
+  ext->uvScale[0] = ext->uvScale[1] = 1.0f;
+  ext->worldProjection = false;
+  ext->emissive = false;
+  ext->emissiveColor[0] = ext->emissiveColor[1] = ext->emissiveColor[2] = 1.0f;
+  ext->emissiveStrength = 0.0f;
+  ext->generation = 0;
   return object;
 }
 
@@ -36,6 +45,18 @@ void *CustomMatCopy(void *dst, void *src, int32, int32) {
   CustomMatExt *dstext = GetCustomMatExt((rw::Material *)dst);
   dstext->glossTex = srcext->glossTex;
   dstext->haveGloss = srcext->haveGloss;
+  dstext->normalTex = srcext->normalTex;
+  dstext->normalStrength = srcext->normalStrength;
+  dstext->haveNormal = srcext->haveNormal;
+  dstext->uvScale[0] = srcext->uvScale[0];
+  dstext->uvScale[1] = srcext->uvScale[1];
+  dstext->worldProjection = srcext->worldProjection;
+  dstext->emissive = srcext->emissive;
+  dstext->emissiveColor[0] = srcext->emissiveColor[0];
+  dstext->emissiveColor[1] = srcext->emissiveColor[1];
+  dstext->emissiveColor[2] = srcext->emissiveColor[2];
+  dstext->emissiveStrength = srcext->emissiveStrength;
+  dstext->generation = srcext->generation;
   return dst;
 }
 

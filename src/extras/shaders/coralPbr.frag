@@ -12,12 +12,21 @@
 uniform sampler2D tex0;
 uniform sampler2D tex1;
 uniform sampler2D tex2;
+// The material table's normal map. It lives on its own stage because the four
+// librw names are taken (unit 3 is the sun shadow map).
+uniform sampler2D tex4;
 
 uniform vec3 u_eye;
 uniform vec4 u_matColor;
 uniform vec4 u_coralMat;
 uniform vec4 u_coralFlags;
 uniform vec4 u_coralMisc;
+// x: the material has a normal map, y: how far it bends the shading, z/w: how
+// many times it repeats over the albedo's own uv. Uploaded for every material; a
+// material without a map costs one comparison.
+uniform vec4 u_coralNormal;
+// The map's size in pixels, so a fragment can weigh a texel against a pixel.
+uniform vec4 u_coralNormalSize;
 uniform vec4 u_sunDir;
 uniform vec4 u_sunColor;
 uniform vec4 u_skyTop;
@@ -167,7 +176,13 @@ VisibilitySmith(float NoV, float NoL, float rough)
 void
 main(void)
 {
-	vec4 t0 = texture(tex0, vec2(v_tex0.x, 1.0 - v_tex0.y));
+	// The uv the albedo is sampled with, and therefore the uv every extra map
+	// of this material is sampled with: GL uploads a raster with its rows
+	// reversed, so V is flipped once here and nowhere else. The tangent frame
+	// below takes its derivatives of this same pair, which is what keeps the
+	// relief agreeing with the texture instead of running backwards.
+	vec2 uv = vec2(v_tex0.x, 1.0 - v_tex0.y);
+	vec4 t0 = texture(tex0, uv);
 	vec3 base = t0.rgb;
 	float alpha = v_color.a*t0.a;
 	DoAlphaTest(alpha);
@@ -186,6 +201,65 @@ main(void)
 		if(dot(N, V) < 0.0)
 			N = -N;
 		derived = 1;
+	}
+
+	// The material table's normal map, if this texture has one. World geometry
+	// carries no tangents and no bitangents, so the surface's own tangents are
+	// solved from the screen-space derivatives of the world position and of the
+	// map's uv: the standard "bump mapping unparametrized surfaces" frame.
+	//
+	// The uv is the map's own, albedo uv times the table's tiling, which is what
+	// lets a 20 m ground tile carry something a metre wide. The derivatives are
+	// taken before any branch, because they are only defined in uniform flow.
+	// Two things are measured per fragment because they are what turns a normal
+	// map into a smear, and both fade the perturbation out rather than draw one:
+	//
+	//   normalOrtho  how close the uv mapping is to two independent axes. A
+	//                mapping that collapses onto a line (det -> 0) has no
+	//                tangent frame at all.
+	//   footPrint    texels per pixel along the coarser axis. A map minified
+	//                past a few texels per pixel cannot be filtered here: it has
+	//                no mips, so what comes back is aliasing, not relief.
+	vec2 suv;
+	if(u_coralNormalSize.z > 0.5){
+		// World projection: the surface's dominant axis picks the plane, and the
+		// map is tiled in metres. Half of Vice City's ground quads map a street
+		// onto one tile with one axis barely varying, and no scale can rescue a
+		// mapping like that.
+		vec3 an = abs(N);
+		suv = an.y >= max(an.x, an.z) ? v_world.xz
+		    : (an.x >= an.z ? v_world.zy : v_world.xy);
+	}else
+		suv = uv;
+	vec2 nuv = suv * u_coralNormal.zw;
+	vec2 d1 = dFdx(nuv);
+	vec2 d2 = dFdy(nuv);
+	float l1 = length(d1);
+	float l2 = length(d2);
+	float det = d1.x*d2.y - d1.y*d2.x;
+	float normalOrtho = abs(det) / max(l1*l2, 1e-20);
+	float footPrint = max(l1*u_coralNormalSize.x, l2*u_coralNormalSize.y);
+	float usedNormal = 0.0;
+	if(u_coralNormal.x > 0.5)
+		usedNormal = smoothstep(0.10, 0.35, normalOrtho) *
+		             (1.0 - smoothstep(3.0, 12.0, footPrint));
+	if(usedNormal > 0.002){
+		if(abs(det) < 1e-12)
+			det = 1e-12;
+		vec3 dp1 = dFdx(v_world);
+		vec3 dp2 = dFdy(v_world);
+		// dP/du and dP/dv: world distance per unit of uv, on each axis.
+		vec3 pu = (dp1*d2.y - dp2*d1.y) / det;
+		vec3 pv = (dp2*d1.x - dp1*d2.x) / det;
+		vec3 n = texture(tex4, nuv).xyz*2.0 - 1.0;
+		n.xy *= u_coralNormal.y * usedNormal;
+		// Dividing by the squared length is the whole trick: a uv axis stretched
+		// over twenty metres contributes twenty times less than an unstretched
+		// one, so the relief cannot swing along it. A max-normalised frame keeps
+		// the stretch instead, which is the smear.
+		vec3 pert = n.x*pu / max(dot(pu, pu), 1e-12) +
+		            n.y*pv / max(dot(pv, pv), 1e-12);
+		N = normalize(N*n.z + pert - N*dot(N, pert));
 	}
 	float NoV = max(dot(N, V), 1e-4);
 
@@ -218,7 +292,7 @@ main(void)
 		vec3 lit = albedo*(u_ambient.rgb + u_sunColor.rgb*(NoL*shadow));
 		lit += CoralLights(N, v_world, albedo);
 		if(hasGloss > 0.5){
-			vec3 gloss = texture(tex2, vec2(v_tex0.x, 1.0 - v_tex0.y)).rgb;
+			vec3 gloss = texture(tex2, uv).rgb;
 			float fres = 0.04 + 0.96*pow(1.0 - NoV, 5.0);
 			lit += gloss*glossMul*fres*(u_ambient.rgb + u_sunColor.rgb*NoL);
 		}
@@ -261,7 +335,7 @@ main(void)
 		color += SkyRadiance(R, rough)*(f0*ab.x + ab.y);
 
 		if(hasGloss > 0.5){
-			vec3 gloss = SrgbToLinear(texture(tex2, vec2(v_tex0.x, 1.0 - v_tex0.y)).rgb);
+			vec3 gloss = SrgbToLinear(texture(tex2, uv).rgb);
 			float fres = 0.04 + 0.96*pow(1.0 - NoV, 5.0);
 			color += gloss*glossMul*fres;
 		}

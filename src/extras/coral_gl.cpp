@@ -2,6 +2,7 @@
 
 #ifdef RW_OPENGL
 #include "Clock.h"
+#include "CoralMaterials.h"
 #include "CoralShadow.h"
 #include "FileMgr.h"
 #include "Lights.h"
@@ -39,6 +40,10 @@ struct ShadedLocations {
   GLint material;
   GLint flags;
   GLint misc;
+  GLint normal;
+  GLint normalSize;
+  GLint emissiveParams;
+  GLint emissiveColour;
   GLint sunDir;
   GLint sunColor;
   GLint skyTop;
@@ -148,6 +153,8 @@ static void materialSurface(rw::Material *material, int flags, float *metal,
   float classRough =
       (flags & CORAL_DRAW_VEHICLE) ? VehicleRoughness : WorldRoughness;
   float s = material->surfaceProps.specular;
+  // A material table's own specular replaces the game data's before the guess.
+  GetMaterialSpecular(material, &s);
   s = s < 0.0f ? 0.0f : (s > 1.0f ? 1.0f : s);
   *metal = classMetal * s;
   *rough = 1.0f - s * (1.0f - classRough);
@@ -184,7 +191,60 @@ void SetMaterialConstants(rw::Material *material, int flags) {
   flags4[3] = LightmapEnable && HasLightmap(material) ? 1.0f : 0.0f;
   glUniform4fv(shaded.flags, 1, flags4);
 
+  // The material table's normal map: whether there is one, how strong, how it
+  // tiles, and how many pixels it has. All of it is uploaded for every
+  // material: the shader skips the frame when x is 0, so a material without a
+  // map costs one comparison.
+  float normalParams[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+  float uvScale[2] = {1.0f, 1.0f};
+  bool worldProjection = false;
+  rw::Texture *normal =
+      GetNormalTex(material, &normalParams[1], uvScale, &worldProjection);
+  normalParams[2] = uvScale[0];
+  normalParams[3] = uvScale[1];
+  if (normal != nil) {
+    normalParams[0] = 1.0f;
+  } else {
+    normalParams[1] = 0.0f;
+    normalParams[2] = normalParams[3] = 1.0f;
+  }
+  glUniform4fv(shaded.normal, 1, normalParams);
+  float normalSize[4] = {
+      normal != nil && normal->raster != nil ? (float)normal->raster->width
+                                             : 1.0f,
+      normal != nil && normal->raster != nil ? (float)normal->raster->height
+                                             : 1.0f,
+      worldProjection ? 1.0f : 0.0f,
+      0.0f};
+  glUniform4fv(shaded.normalSize, 1, normalSize);
+
+  // The emission contract, the same two records as the D3D9 side (c52/c53).
+  float emissionParams[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+  float emissionColour[3] = {1.0f, 1.0f, 1.0f};
+  float emissionStrength = 0.0f;
+  if (GetMaterialEmission(material, emissionColour, &emissionStrength)) {
+    emissionParams[0] = 1.0f;
+    emissionParams[1] = emissionStrength;
+  }
+  glUniform4fv(shaded.emissiveParams, 1, emissionParams);
+  float emissionRGBA[4] = {emissionColour[0], emissionColour[1],
+                           emissionColour[2], 1.0f};
+  glUniform4fv(shaded.emissiveColour, 1, emissionRGBA);
+
   setTexture(2, gloss);
+  setTexture(4, normal);
+
+  /*
+   * Creating a texture binds it to whatever unit is active, and the unit active
+   * here is the shadow map's (3): a PNG decoded on this material's first draw
+   * would take the sun shadow away for one draw. The load count is the cheapest
+   * way to know it happened, and rebinding is two calls.
+   */
+  static int loaded;
+  if (CoralMaterials::LoadAttempts() != loaded) {
+    loaded = CoralMaterials::LoadAttempts();
+    setTexture(3, CoralShadow::DepthTexture());
+  }
 }
 
 bool BeginAtomic(rw::Atomic *atomic, int flags, bool skinned) {
@@ -221,6 +281,7 @@ void EndAtomic(void) {
   teardownVertexInput(currentHeader);
   currentHeader = nil;
   setTexture(3, nil);
+  setTexture(4, nil);
   setTexture(2, nil);
 }
 
@@ -413,6 +474,10 @@ static void setupShader(void) {
   shaded.material = pbrShader->location("u_coralMat");
   shaded.flags = pbrShader->location("u_coralFlags");
   shaded.misc = pbrShader->location("u_coralMisc");
+  shaded.normal = pbrShader->location("u_coralNormal");
+  shaded.normalSize = pbrShader->location("u_coralNormalSize");
+  shaded.emissiveParams = pbrShader->location("u_emissiveParams");
+  shaded.emissiveColour = pbrShader->location("u_emissiveColor");
   shaded.sunDir = pbrShader->location("u_sunDir");
   shaded.sunColor = pbrShader->location("u_sunColor");
   shaded.skyTop = pbrShader->location("u_skyTop");
@@ -439,6 +504,10 @@ static void setupShader(void) {
   // in BeginAtomic, not from a slot librw names.
   shaded.shadowMap = pbrShader->location("coralShadowMap");
   glUniform1i(shaded.shadowMap, 3);
+  // The normal map likewise: librw names tex0..tex3 as units 0..3, so a fifth
+  // sampler is named here and put on unit 4.
+  GLint normalMap = pbrShader->location("tex4");
+  glUniform1i(normalMap, 4);
 }
 
 void CreatePipes(void) {

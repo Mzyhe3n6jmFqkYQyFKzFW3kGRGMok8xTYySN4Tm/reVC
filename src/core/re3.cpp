@@ -65,6 +65,7 @@
 #include "postfx.h"
 #include "CoralAO.h"
 #include "CoralHDR.h"
+#include "CoralMaterials.h"
 #include "CoralWater.h"
 
 #include "crossplatform.h"
@@ -766,6 +767,8 @@ bool LoadINISettings() {
     ReadIniIfExists("Coral", "LightmapMult", &Coral::LightmapMult);
     ReadIniIfExists("Coral", "RoadGloss", &Coral::GlossEnable);
     ReadIniIfExists("Coral", "GlossMult", &Coral::GlossMult);
+    ReadIniIfExists("Coral", "NormalMaps", &Coral::NormalMaps);
+    ReadIniIfExists("Coral", "NormalStrength", &Coral::NormalStrength);
 
     // The one selector for the whole family. A word reads as a word and a
     // number - which is what the frontend select saves - reads as the enum it
@@ -1012,6 +1015,8 @@ void SaveINISettings() {
   StoreIni("Coral", "LightmapMult", Coral::LightmapMult);
   StoreIni("Coral", "RoadGloss", Coral::GlossEnable);
   StoreIni("Coral", "GlossMult", Coral::GlossMult);
+  StoreIni("Coral", "NormalMaps", Coral::NormalMaps);
+  StoreIni("Coral", "NormalStrength", Coral::NormalStrength);
 
   // The selector is one setting for the whole family, so it is written as the
   // word it selects rather than as the index of a list that a fourth pipeline
@@ -1431,6 +1436,17 @@ TWEAKSWITCH(CWeather::NewWeatherType, 0, 3, wt, NULL);
 
 void switchWeather(void) { CWeather::StreamAfterRainTimer = 0; }
 
+// The material tables' tuning loop: re-read materials/*.toml and drop the
+// textures they named, so the next frame of every material that is on screen
+// resolves against the file again. It is the debug menu's row and the
+// testbridge's "coral materials" command, which is the same call.
+void ReloadMaterialTables(void) {
+  int entries = CoralMaterials::Reload();
+  LOGD(LOGCAT_DEFAULT,
+       "coral materials: %d entries, %d textures loaded after a reload\n",
+       entries, CoralMaterials::TextureCount());
+}
+
 void DebugMenuPopulate(void) {
   if (1) {
     static const char *weathers[] = {"Sunny", "Cloudy",     "Rainy",
@@ -1689,6 +1705,15 @@ void DebugMenuPopulate(void) {
     DebugMenuAddVarBool8("Coral", "Road Gloss", &Coral::GlossEnable, nil);
     DebugMenuAddVar("Coral", "Gloss mult", &Coral::GlossMult, nil, 0.1f, 0,
                     1.0f);
+    // The material tables, materials/*.toml. The switch is the fast A/B: with
+    // normal maps off every material shades exactly as it did before the
+    // tables existed, which is what makes a before/after frame honest.
+    DebugMenuAddVarBool8("Coral", "Normal maps", &Coral::NormalMaps, nil);
+    DebugMenuAddVar("Coral", "Normal strength", &Coral::NormalStrength, nil,
+                    0.05f, 0, 4.0f);
+    // Editing a table and pressing this is the tuning loop: no restart, no
+    // level load, the next frame draws with the file's values.
+    DebugMenuAddCmd("Coral", "Reload material tables", ReloadMaterialTables);
     static const char *viewnames[] = {"shaded", "albedo", "normal", "sky",
                                       "specular", "prelit", "fog"};
     e = DebugMenuAddVar("Coral", "Debug view", &Coral::DebugView, nil, 1, 0, 6,

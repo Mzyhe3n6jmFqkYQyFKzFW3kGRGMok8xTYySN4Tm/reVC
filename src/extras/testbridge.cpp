@@ -42,6 +42,7 @@
 #include "Coronas.h"
 #ifdef EXTENDED_PIPELINES
 #include "CoralHDR.h"
+#include "CoralMaterials.h"
 #include "coral.h"
 #endif
 #include "CoralShadow.h"
@@ -2469,6 +2470,13 @@ static void RunCommand(char *line) {
         CModLoader::RequestLevelReload();
     } else if (strcmp(what, "mods") == 0) {
       CModLoader::Reload();
+    } else if (strcmp(what, "materials") == 0) {
+      // The material tables' tuning loop: edit materials/<txd>.toml, write
+      // "reload materials" here, and the next frame draws with it.
+      int entries = CoralMaterials::Reload();
+      LOGD(LOGCAT_TESTBRIDGE,
+           "testbridge: materials reloaded, %d entries, %d textures\n", entries,
+           CoralMaterials::TextureCount());
     } else if (strcmp(what, "restart") == 0) {
       CModLoader::Reload();
       if (CPools::GetPtrNodePool()) {
@@ -2680,6 +2688,29 @@ static void RunCommand(char *line) {
     Coral::DebugZeroLights = strcmp(line + 16, "on") == 0;
     LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral zeroed lights %s\n",
          Coral::DebugZeroLights ? "on" : "off");
+#endif
+  } else if (strncmp(line, "coral normalmaps ", 17) == 0) {
+    // The material tables' master switch, for the before/after pair: one run,
+    // one camera, the frame changes by the normal maps and nothing else.
+#ifdef EXTENDED_PIPELINES
+    Coral::NormalMaps = strcmp(line + 17, "on") == 0;
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral normal maps %s\n",
+         Coral::NormalMaps ? "on" : "off");
+#endif
+  } else if (strncmp(line, "coral normalstrength ", 21) == 0) {
+#ifdef EXTENDED_PIPELINES
+    Coral::NormalStrength = (float)atof(line + 21);
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral normal strength %.2f\n",
+         Coral::NormalStrength);
+#endif
+  } else if (strcmp(line, "coral materials") == 0) {
+    // The tuning loop's other half: re-read materials/*.toml and drop the
+    // textures they named, so the next frame is the file's.
+#ifdef EXTENDED_PIPELINES
+    int entries = CoralMaterials::Reload();
+    LOGD(LOGCAT_TESTBRIDGE,
+         "testbridge: coral materials reloaded, %d entries, %d textures\n",
+         entries, CoralMaterials::TextureCount());
 #endif
   } else if (strncmp(line, "weather ", 8) == 0) {
     CWeather::ForceWeatherNow((int16)atoi(line + 8));

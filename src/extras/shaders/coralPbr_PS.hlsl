@@ -17,6 +17,11 @@
 //   c45  zenith radiance, c46 horizon, c47 ground bounce
 //   c48  the material colour, c49 the eye position,
 //   c50  the sky's ambient colour (nearly zero indoors)
+//   c51  the material table's normal map: x has one, y how strong,
+//        z/w how many times it repeats over the albedo's own uv
+//   c52  emission: x emissive, y strength (the shading side consumes it)
+//   c53  emission colour, linear
+//   c54  the normal map's width and height in pixels
 //   c60..c123  sixteen lights, four registers each
 //   c124 x: light count, y: light gain
 //
@@ -25,6 +30,8 @@
 sampler2D tex0 : register(s0);
 sampler2D tex1 : register(s1);
 sampler2D tex2 : register(s2);
+// The material table's normal map; s3 is free because the shadow map is s7.
+sampler2D tex3 : register(s3);
 
 float4 coralMat : register(c40);
 float4 coralFlags : register(c41);
@@ -37,6 +44,8 @@ float4 ground : register(c47);
 float4 coralMatColour : register(c48);
 float4 eyePos : register(c49);
 float4 ambient : register(c50);
+float4 coralNormal : register(c51);
+float4 coralNormalSize : register(c54);
 float4 coralLights[64] : register(c60);
 float4 lightParams : register(c124);
 float4 fogColor : register(c0);
@@ -171,7 +180,8 @@ float VisibilitySmith(float NoV, float NoL, float rough)
 
 float4 main(PS_in input) : COLOR
 {
-	float4 t0 = tex2D(tex0, input.TexCoord0.xy);
+	float2 uv = input.TexCoord0.xy;
+	float4 t0 = tex2D(tex0, uv);
 	float3 base = t0.rgb;
 	float alpha = input.Color.a*coralMatColour.a*t0.a;
 
@@ -189,6 +199,64 @@ float4 main(PS_in input) : COLOR
 		if(dot(N, V) < 0.0)
 			N = -N;
 		derived = 1.0;
+	}
+
+	// The material table's normal map, if this texture has one. World geometry
+	// carries no tangents, so the surface's own tangents are solved from the
+	// screen-space derivatives of the world position and of the map's uv: the
+	// standard "bump mapping unparametrized surfaces" frame. D3D9 needs no V
+	// flip, so the uv here is the one the albedo sample used.
+	//
+	// The derivatives are taken before any branch: ddx/ddy in flow control that
+	// the compiler cannot prove uniform is undefined, and a shader that takes
+	// them inside the `has a map` test gets whatever the lanes agree on.
+	//
+	// Two things are measured per fragment because they are what turns a normal
+	// map into a smear, and both fade the perturbation out rather than draw it:
+	// `normalOrtho` is how close the uv mapping is to two independent axes (a
+	// mapping collapsed onto a line has no tangent frame), `footPrint` is texels
+	// per pixel along the coarser axis (a map minified past a few texels per
+	// pixel has no mips here, so what comes back is aliasing).
+	float2 suv;
+	if(coralNormalSize.z > 0.5){
+		// World projection: the surface's dominant axis picks the plane, and the
+		// map is tiled in metres. Half of Vice City's ground quads map a street
+		// onto one tile with one axis barely varying, and no scale can rescue a
+		// mapping like that.
+		float3 an = abs(N);
+		suv = an.y >= max(an.x, an.z) ? input.WorldPos.xz
+		    : (an.x >= an.z ? input.WorldPos.zy : input.WorldPos.xy);
+	}else
+		suv = uv;
+	float2 nuv = suv * coralNormal.zw;
+	float2 d1 = ddx(nuv);
+	float2 d2 = ddy(nuv);
+	float l1 = length(d1);
+	float l2 = length(d2);
+	float det = d1.x*d2.y - d1.y*d2.x;
+	float normalOrtho = abs(det) / max(l1*l2, 1e-20);
+	float footPrint = max(l1*coralNormalSize.x, l2*coralNormalSize.y);
+	float usedNormal = 0.0;
+	if(coralNormal.x > 0.5)
+		usedNormal = smoothstep(0.10, 0.35, normalOrtho) *
+		             (1.0 - smoothstep(3.0, 12.0, footPrint));
+	if(usedNormal > 0.002){
+		if(abs(det) < 1e-12)
+			det = 1e-12;
+		float3 dp1 = ddx(input.WorldPos);
+		float3 dp2 = ddy(input.WorldPos);
+		// dP/du and dP/dv: world distance per unit of uv, on each axis.
+		float3 pu = (dp1*d2.y - dp2*d1.y) / det;
+		float3 pv = (dp2*d1.x - dp1*d2.x) / det;
+		float3 n = tex2D(tex3, nuv).xyz*2.0 - 1.0;
+		n.xy *= coralNormal.y * usedNormal;
+		// Dividing by the squared length is the whole trick: a uv axis stretched
+		// over twenty metres contributes twenty times less, so the relief cannot
+		// swing along it. A max-normalised frame keeps the stretch instead,
+		// which is the smear.
+		float3 pert = n.x*pu / max(dot(pu, pu), 1e-12) +
+		              n.y*pv / max(dot(pv, pv), 1e-12);
+		N = normalize(N*n.z + pert - N*dot(N, pert));
 	}
 	float NoV = max(dot(N, V), 1e-4);
 
@@ -226,7 +294,7 @@ float4 main(PS_in input) : COLOR
 		float3 termPts = CoralLights(N, input.WorldPos, albedo);
 		float3 lit = termAmb + termSun + termPts;
 		if(hasGloss > 0.5){
-			float3 gloss = tex2D(tex2, input.TexCoord0.xy).rgb;
+			float3 gloss = tex2D(tex2, uv).rgb;
 			float fres = 0.04 + 0.96*pow(1.0 - NoV, 5.0);
 			lit += gloss*glossMul*fres*(ambient.rgb + sunColor.rgb*NoL);
 		}
@@ -280,7 +348,7 @@ float4 main(PS_in input) : COLOR
 		color += SkyRadiance(R, rough)*(f0*ab.x + ab.y);
 
 		if(hasGloss > 0.5){
-			float3 gloss = ToLinear(tex2D(tex2, input.TexCoord0.xy).rgb);
+			float3 gloss = ToLinear(tex2D(tex2, uv).rgb);
 			float fres = 0.04 + 0.96*pow(1.0 - NoV, 5.0);
 			color += gloss*glossMul*fres;
 		}

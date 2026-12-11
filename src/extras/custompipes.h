@@ -9,8 +9,32 @@ namespace CustomPipes {
 extern rw::TexDictionary *neoTxd;
 
 struct CustomMatExt {
+  // The gloss map: a reflection the material carries instead of computing one.
+  // Resolved either from the material table's `gloss` key or, when the table
+  // does not name one, from coral.txd's "<name>_gloss".
   rw::Texture *glossTex;
   bool haveGloss;
+  // The normal map and how far it bends the shading. `normalTex` is borrowed
+  // from the material table's texture cache and dies with the generation it was
+  // resolved in; `haveNormal` says the lookup happened, not that it found
+  // something.
+  rw::Texture *normalTex;
+  float normalStrength;
+  bool haveNormal;
+  // Repeats per albedo tile, from the table's `tiling` / `uvScale`. With
+  // `worldProjection` they are repeats per metre instead, over the surface's
+  // dominant plane, and the mesh's uv is not used for the map at all.
+  float uvScale[2];
+  bool worldProjection;
+  // Emission: a surface that is its own light. The values are the material
+  // table's, copied here so a draw costs no lookup.
+  bool emissive;
+  float emissiveColor[3]; // linear
+  float emissiveStrength; // multiplier before exposure
+  // The table generation everything above was resolved against. A material
+  // whose generation is not the current one re-resolves on its next draw, which
+  // is what makes a reload reach a material without walking the world.
+  rw::uint32 generation;
 };
 extern rw::int32 CustomMatOffset;
 inline CustomMatExt *GetCustomMatExt(rw::Material *mat) {

@@ -7,6 +7,7 @@
 #include "Clock.h"
 #include "Coronas.h"
 #include "CoralLights.h"
+#include "CoralMaterials.h"
 #include "Entity.h"
 #include "Game.h"
 #include "Timer.h"
@@ -49,6 +50,9 @@ float LightmapMult = 1.0f;
 bool GlossEnable;
 float GlossMult = 1.0f;
 
+bool NormalMaps = true;
+float NormalStrength = 1.0f;
+
 int32 DebugView;
 int32 DebugZeroLights;
 
@@ -61,10 +65,17 @@ rw::TexDictionary *coralTxd;
  *
  * The game's material data has an ambient, a specular and a diffuse value and
  * nothing that means "metal" or "rough", so the pipeline has to guess. The
- * guess is a class default (VehicleMetalness and the rest) and this file is how
- * a single texture says better: coral/materials.dat holds one line per texture,
- * "name metalness roughness", read once at startup. There are no new textures
- * involved and a material that is not named keeps the class default.
+ * guess is a class default (VehicleMetalness and the rest) and two files are how
+ * a single texture says better:
+ *
+ *   materials/<txd>.toml   the material table: normal map, metalness,
+ *                          roughness, gloss, emission. Keyed by texture name,
+ *                          so one row is the whole material.
+ *   coral/materials.dat    the older "name metalness roughness" line format,
+ *                          kept for installs that already have it.
+ *
+ * Neither is required, and a texture that appears in neither keeps the class
+ * default.
  */
 struct MaterialSurface {
   char name[32];
@@ -110,13 +121,139 @@ static void LoadMaterialSurfaces(void) {
 bool GetMaterialSurface(rw::Material *mat, float *metal, float *rough) {
   if (mat == nil || mat->texture == nil)
     return false;
+  // The material tables are the present; materials.dat is what was here first.
+  // A texture in both is described by its table, with the .dat entry filling a
+  // value the table does not name.
+  const CoralMaterials::Entry *entry = CoralMaterials::Find(mat);
+  bool found = false;
+  if (entry != nil) {
+    if (entry->hasMetalness) {
+      *metal = entry->metalness;
+      found = true;
+    }
+    if (entry->hasRoughness) {
+      *rough = entry->roughness;
+      found = true;
+    }
+    if (entry->hasMetalness && entry->hasRoughness)
+      return true;
+  }
   for (int i = 0; i < numMaterialSurfaces; i++)
     if (strcmp(materialSurfaces[i].name, mat->texture->name) == 0) {
-      *metal = materialSurfaces[i].metalness;
-      *rough = materialSurfaces[i].roughness;
+      if (!entry || !entry->hasMetalness)
+        *metal = materialSurfaces[i].metalness;
+      if (!entry || !entry->hasRoughness)
+        *rough = materialSurfaces[i].roughness;
       return true;
     }
-  return false;
+  return found;
+}
+
+// A table's specular, when it names one, replaces the material's own: the
+// surface props the game data carries are a guess about a texture's polish and
+// the file is where that guess is corrected.
+bool GetMaterialSpecular(rw::Material *mat, float *specular) {
+  const CoralMaterials::Entry *entry = CoralMaterials::Find(mat);
+  if (entry == nil || !entry->hasSpecular)
+    return false;
+  *specular = entry->specular;
+  return true;
+}
+
+/*
+ * The normal map, from the material table.
+ *
+ * The texture is borrowed from CoralMaterials' cache, which owns it and drops it
+ * on a reload; the material only remembers the pointer and the generation it
+ * was resolved in, and ResolveMaterial below is what makes a stale pointer
+ * unreachable: every getter resolves first.
+ */
+static CustomPipes::CustomMatExt *ResolveMaterial(rw::Material *mat) {
+  using namespace CustomPipes;
+  CustomMatExt *ext = GetCustomMatExt(mat);
+  rw::uint32 generation = CoralMaterials::Generation();
+  if (ext->generation == generation)
+    return ext;
+
+  ext->generation = generation;
+  ext->normalTex = nil;
+  ext->normalStrength = 0.0f;
+  ext->haveNormal = true; // the lookup happens now; "no map" is an answer too
+  ext->uvScale[0] = ext->uvScale[1] = 1.0f;
+  ext->worldProjection = false;
+  ext->emissive = false;
+  ext->emissiveStrength = 0.0f;
+  ext->emissiveColor[0] = ext->emissiveColor[1] = ext->emissiveColor[2] = 1.0f;
+  // haveGloss goes back to false so the coral.txd fallback runs again: the
+  // table may have taken the gloss away as well as given it.
+  ext->glossTex = nil;
+  ext->haveGloss = false;
+
+  const CoralMaterials::Entry *entry = CoralMaterials::Find(mat);
+  if (entry == nil)
+    return ext;
+
+  if (NormalMaps && entry->hasNormal) {
+    ext->normalTex = CoralMaterials::Texture(entry->normal);
+    ext->normalStrength = entry->normalStrength * NormalStrength;
+    ext->uvScale[0] = entry->uvScale[0];
+    ext->uvScale[1] = entry->uvScale[1];
+    ext->worldProjection = entry->worldProjection;
+  }
+  if (entry->hasGloss) {
+    ext->glossTex = CoralMaterials::Texture(entry->gloss);
+    ext->haveGloss = true;
+  }
+  ext->emissive = entry->emissive;
+  if (entry->emissive) {
+    ext->emissiveColor[0] = entry->emissiveColor[0];
+    ext->emissiveColor[1] = entry->emissiveColor[1];
+    ext->emissiveColor[2] = entry->emissiveColor[2];
+    ext->emissiveStrength = entry->emissiveStrength;
+  }
+  return ext;
+}
+
+rw::Texture *GetNormalTex(rw::Material *mat, float *strength,
+                          float *uvScale, bool *worldProjection) {
+  if (strength)
+    *strength = 0.0f;
+  if (uvScale) {
+    uvScale[0] = 1.0f;
+    uvScale[1] = 1.0f;
+  }
+  if (worldProjection)
+    *worldProjection = false;
+  if (mat == nil || mat->texture == nil || !NormalMaps)
+    return nil;
+  CustomPipes::CustomMatExt *ext = ResolveMaterial(mat);
+  if (ext->normalTex == nil)
+    return nil;
+  if (strength)
+    *strength = ext->normalStrength;
+  if (uvScale) {
+    uvScale[0] = ext->uvScale[0];
+    uvScale[1] = ext->uvScale[1];
+  }
+  if (worldProjection)
+    *worldProjection = ext->worldProjection;
+  return ext->normalTex;
+}
+
+bool GetMaterialEmission(rw::Material *mat, float colour[3], float *strength) {
+  if (mat == nil || mat->texture == nil)
+    return false;
+  CustomPipes::CustomMatExt *ext = ResolveMaterial(mat);
+  if (!ext->emissive)
+    return false;
+  if (colour) {
+    colour[0] = ext->emissiveColor[0];
+    colour[1] = ext->emissiveColor[1];
+    colour[2] = ext->emissiveColor[2];
+  }
+  if (strength)
+    *strength = ext->emissiveStrength;
+  return true;
 }
 
 // The timecycle stores colours as bytes in display space; the shading is done
@@ -514,13 +651,23 @@ bool WantsWorld(void) {
 }
 
 rw::Texture *GetGlossTex(rw::Material *mat) {
-  if (coralTxd == nil || mat == nil || mat->texture == nil)
+  if (mat == nil || mat->texture == nil)
     return nil;
-  char glossname[128];
-  strncpy(glossname, mat->texture->name, sizeof(glossname) - 8);
-  glossname[sizeof(glossname) - 8] = '\0';
-  strcat(glossname, "_gloss");
-  return coralTxd->find(glossname);
+  // The material table's own `gloss` wins when it names one; without it the
+  // dictionary keeps answering, which is what Neo's and the install's existing
+  // coral.txd do.
+  CustomPipes::CustomMatExt *ext = ResolveMaterial(mat);
+  if (ext->haveGloss)
+    return ext->glossTex;
+  if (coralTxd != nil) {
+    char glossname[128];
+    strncpy(glossname, mat->texture->name, sizeof(glossname) - 8);
+    glossname[sizeof(glossname) - 8] = '\0';
+    strcat(glossname, "_gloss");
+    ext->glossTex = coralTxd->find(glossname);
+  }
+  ext->haveGloss = true;
+  return ext->glossTex;
 }
 
 // A material takes part in the lightmap term when it carries a second texture
@@ -619,6 +766,7 @@ void Init(void) {
   }
 
   LoadMaterialSurfaces();
+  CoralMaterials::Init();
   CoralLights::Init();
   CoralShadow::Init();
   CreatePipes();
@@ -628,6 +776,10 @@ void Shutdown(void) {
   DestroyPipes();
 
   CoralShadow::Shutdown();
+
+  // The material textures are Coral's own (nothing in a TXD owns them), so they
+  // go last, after the material tables have no material left to answer for.
+  CoralMaterials::Shutdown();
 
   if (coralTxd) {
     coralTxd->destroy();
