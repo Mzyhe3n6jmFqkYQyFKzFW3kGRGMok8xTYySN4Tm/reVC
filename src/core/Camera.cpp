@@ -624,10 +624,12 @@ void CCamera::Process(void) {
     // The inverse matrix and the frustum normals above were worked out from
     // the player's camera, before the viewer's pose replaced it, and entity
     // visibility culls with those (CEntity::GetIsOnScreen ->
-    // CCamera::IsSphereVisible -> GetCameraMatrix). Derive them again from the
-    // camera that actually draws, or the viewer flies into a world that is
-    // still being culled for the camera it left behind.
-    CalculateDerivedValues();
+    // CCamera::IsSphereVisible -> GetCameraMatrix). The cull has to follow the
+    // camera that is actually drawing, and while the bridge aims this one that
+    // is the bridge's camera. Only then: a hand-pressed Ctrl+B keeps exactly
+    // the behaviour it has always had, deliberately unchanged.
+    if (bFreeCamAim)
+      CalculateDerivedValues();
 
     *RwMatrixGetPos(RwFrameGetMatrix(frame)) = GetPosition();
     *RwMatrixGetAt(RwFrameGetMatrix(frame)) = GetForward();
