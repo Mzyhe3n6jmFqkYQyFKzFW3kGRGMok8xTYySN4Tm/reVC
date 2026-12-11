@@ -20,6 +20,11 @@
 #include "World.h"
 #include "main.h"
 
+#ifdef EXTENDED_PIPELINES
+#include "CoralLights.h"
+#include "coral.h"
+#endif
+
 struct FlareDef {
   float position;
   float size;
@@ -548,6 +553,18 @@ void CCoronas::Render(void) {
     if (aCoronas[i].id == 0 ||
         aCoronas[i].fadeAlpha == 0 && aCoronas[i].alpha == 0)
       continue;
+
+    // A lamp that Coral's light list is lighting this frame does not also need
+    // its glow sprite: the light is in the frame, on the wall and on the road,
+    // and the sprite is the stand-in that said so before there was one. The
+    // record is read from this same corona, so the light stays; only the sprite
+    // goes.
+#ifdef EXTENDED_PIPELINES
+    if (Coral::WantsWorld() &&
+        CoralLights::Covers(aCoronas[i].coors.x, aCoronas[i].coors.y,
+                            aCoronas[i].coors.z, 1.0f))
+      continue;
+#endif
 
     CVector spriteCoors;
     float spritew, spriteh;
@@ -1186,6 +1203,28 @@ void CEntity::ProcessLightsForEntity(void) {
         else
           bDoNotRender = true;
         return;
+      }
+
+      // Coral's record, from the authored effect: this is where the light's
+      // *radius* lives, and it is what lights the pavement now that the sprite
+      // and the pool are gone. Registered whether or not the corona is drawn, so
+      // a lamp Coral lights and a lamp that is only a sprite stay the same lamp.
+      {
+        float p[3] = {pos.x, pos.y, pos.z};
+        float c[3] = {effect->col.r / 255.0f, effect->col.g / 255.0f,
+                      effect->col.b / 255.0f};
+        float range = effect->light.range;
+        // The sprite brightness is the timecycle's own "how bright is a light
+        // tonight" dial, and it is already a *scale* (the interpolated byte over
+        // ten: 1.0 is a normal night, not 255). Dividing it by 255 made every
+        // record 0.004 and the whole list lit nothing.
+        float brightness = CTimeCycle::GetSpriteBrightness();
+        if (brightness > 4.0f)
+          brightness = 4.0f;
+        if (brightness < 0.0f)
+          brightness = 0.0f;
+        float intensity = lightOn ? brightness : 0.0f;
+        CoralLights::AddEffectLight(p, c, range, intensity);
       }
 
       // Corona

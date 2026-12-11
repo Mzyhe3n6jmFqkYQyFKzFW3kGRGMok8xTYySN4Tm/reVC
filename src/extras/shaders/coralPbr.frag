@@ -15,6 +15,14 @@ uniform sampler2D tex2;
 // The material table's normal map. It lives on its own stage because the four
 // librw names are taken (unit 3 is the sun shadow map).
 uniform sampler2D tex4;
+/*
+ * The standard set's four scalar maps as one RGBA texture: R occlusion,
+ * G roughness, B metalness, A height. One unit for all four is the point - the
+ * four maps a free PBR material ships would otherwise cost four samplers.
+ */
+uniform sampler2D tex6;
+// The emissive map, a colour and so not part of the packed one.
+uniform sampler2D tex7;
 
 uniform vec3 u_eye;
 uniform vec4 u_matColor;
@@ -27,6 +35,14 @@ uniform vec4 u_coralMisc;
 uniform vec4 u_coralNormal;
 // The map's size in pixels, so a fragment can weigh a texel against a pixel.
 uniform vec4 u_coralNormalSize;
+// x: has a packed map, y: carries occlusion, z: roughness, w: metalness.
+uniform vec4 u_coralMaps;
+// x: has an emissive map, y: the occlusion dial, zw unused.
+uniform vec4 u_coralMapsMisc;
+// The emission contract, the same two records as the D3D9 side (c52/c53): x
+// emissive, y strength, and the linear colour.
+uniform vec4 u_emissiveParams;
+uniform vec4 u_emissiveColor;
 uniform vec4 u_sunDir;
 uniform vec4 u_sunColor;
 uniform vec4 u_skyTop;
@@ -251,7 +267,23 @@ main(void)
 		// dP/du and dP/dv: world distance per unit of uv, on each axis.
 		vec3 pu = (dp1*d2.y - dp2*d1.y) / det;
 		vec3 pv = (dp2*d1.x - dp1*d2.x) / det;
-		vec3 n = texture(tex4, nuv).xyz*2.0 - 1.0;
+		/*
+		 * A normal map can be stored three ways and the decode works for all of
+		 * them without a flag, because the table's `format` is a property of the
+		 * file and not of the draw:
+		 *   colour/RGBA8  x, y, z in RGB          (blue is the height of z)
+		 *   BC5 (GL3)     x in red, y in green    (blue is 0, alpha is 1)
+		 *   DXT5 (D3D9)   y in green, x in alpha  (blue is 0)
+		 * What separates them is the two channels the two channel forms zero
+		 * out: a negative blue means z was not stored, and an alpha below 1
+		 * means x was put in the alpha block instead of the colour one.
+		 */
+		vec4 texel = texture(tex4, nuv);
+		vec3 n = texel.rgb*2.0 - 1.0;
+		if(texel.a < 0.9995)
+			n.x = texel.a*2.0 - 1.0;
+		if(n.z < 0.0)
+			n.z = sqrt(max(0.0, 1.0 - dot(n.xy, n.xy)));
 		n.xy *= u_coralNormal.y * usedNormal;
 		// Dividing by the squared length is the whole trick: a uv axis stretched
 		// over twenty metres contributes twenty times less than an unstretched
@@ -262,6 +294,41 @@ main(void)
 		N = normalize(N*n.z + pert - N*dot(N, pert));
 	}
 	float NoV = max(dot(N, V), 1e-4);
+
+	/*
+	 * The standard set, sampled where the normal map is sampled: one texture,
+	 * four channels. R occlusion, G roughness, B metalness, A height - the glTF
+	 * order with height taking the alpha, since glTF has none and this pipeline
+	 * carries one.
+	 *
+	 * A channel the table did not name keeps the scalar, and every channel fades
+	 * back to that scalar where the map is minified past a few texels per pixel:
+	 * these textures have no mips, so what a distant surface samples is
+	 * aliasing, and its roughness would shimmer instead of averaging out. The
+	 * same gate the normal map uses, on the same uv.
+	 */
+	vec4 mapTexel = texture(tex6, nuv);
+	float mapFade = 1.0 - smoothstep(3.0, 12.0, footPrint);
+	float roughPixel = mix(roughness, mapTexel.g, u_coralMaps.z*mapFade);
+	float metalPixel = mix(metalness, mapTexel.b, u_coralMaps.w*mapFade);
+	float aoPixel = mix(1.0, mapTexel.r, u_coralMaps.y*u_coralMapsMisc.y*mapFade);
+	// A map that is not bound samples as zero; the flags are zero with it, so
+	// every mix above keeps its scalar and this goes unused.
+	vec3 emissiveTexel = mix(vec3(1.0), texture(tex7, nuv).rgb, u_coralMapsMisc.x);
+
+	/*
+	 * The environment light at this pixel, times how much sky it can see.
+	 *
+	 * The occlusion term is where the two halves of the same idea meet: the
+	 * material's own occlusion channel and CoralAO's screen-space sky
+	 * visibility. They must be combined, never multiplied one after the other -
+	 * one crevice does not get darker twice for one reason. The D3D9 half has
+	 * the screen-space term today and does exactly that with min(); this half
+	 * still reads the ambient alone, so when the sky term lands here it is
+	 * min()ed with aoPixel in this same expression and the ambient is still
+	 * multiplied once.
+	 */
+	vec3 env = u_ambient.rgb*aoPixel;
 
 	vec3 L = normalize(u_sunDir.xyz);
 	float NoL = clamp(dot(N, L), 0.0, 1.0);
@@ -289,8 +356,37 @@ main(void)
 			albedo *= mix(vec3(1.0),
 			              texture(tex1, vec2(v_tex1.x, 1.0 - v_tex1.y)).rgb,
 			              lightMapMul);
-		vec3 lit = albedo*(u_ambient.rgb + u_sunColor.rgb*(NoL*shadow));
-		lit += CoralLights(N, v_world, albedo);
+		/*
+		 * The metallic/roughness response. The building path is diffuse-only,
+		 * because the map's surfaces carry no roughness to drive a specular lobe
+		 * with. A table that names a roughness or a metalness map supplies that
+		 * number per pixel, so the same BRDF the objects use runs here too; a
+		 * surface whose table names neither keeps exactly the shading it had.
+		 */
+		float mapSpec = clamp(u_coralMaps.z + u_coralMaps.w, 0.0, 1.0);
+		float keepDiffuse = 1.0 - metalPixel*mapSpec;
+		vec3 lit = albedo*(u_ambient.rgb + u_sunColor.rgb*(NoL*shadow))*keepDiffuse;
+		lit += CoralLights(N, v_world, albedo)*keepDiffuse;
+		if(mapSpec > 0.002){
+			float rough = clamp(roughPixel, 0.03, 1.0);
+			float a = rough*rough;
+			vec3 f0 = mix(vec3(0.04), albedo, metalPixel);
+			vec3 H = normalize(V + L);
+			float NoH = clamp(dot(N, H), 0.0, 1.0);
+			float VoH = clamp(dot(V, H), 0.0, 1.0);
+			vec3 Fs = f0 + (1.0 - f0)*pow(1.0 - VoH, 5.0);
+			float D = DistributionGGX(NoH, a);
+			float vis = VisibilitySmith(NoV, max(NoL, 1e-4), rough);
+			vec3 spec = D*vis*Fs*u_sunColor.rgb*NoL*shadow/(4.0*NoV);
+			// The sky's reflection, occluded by the same term the ambient is: a
+			// crevice does not see the sky to reflect it either.
+			vec3 R = reflect(-V, N);
+			vec2 ab = EnvBRDF(NoV, rough);
+			spec += SkyRadiance(R, rough)*(f0*ab.x + ab.y)*aoPixel;
+			lit += spec*mapSpec;
+		}
+		if(u_emissiveParams.x > 0.5)
+			lit += u_emissiveColor.rgb*u_emissiveParams.y*emissiveTexel;
 		if(hasGloss > 0.5){
 			vec3 gloss = texture(tex2, uv).rgb;
 			float fres = 0.04 + 0.96*pow(1.0 - NoV, 5.0);
@@ -310,9 +406,9 @@ main(void)
 			              texture(tex1, vec2(v_tex1.x, 1.0 - v_tex1.y)).rgb,
 			              lightMapMul);
 
-		float rough = clamp(roughness, 0.03, 1.0);
+		float rough = clamp(roughPixel, 0.03, 1.0);
 		float a = rough*rough;
-		vec3 f0 = mix(vec3(0.04), albedo, metalness);
+		vec3 f0 = mix(vec3(0.04), albedo, metalPixel);
 
 		vec3 H = normalize(V + L);
 		float NoH = clamp(dot(N, H), 0.0, 1.0);
@@ -320,7 +416,7 @@ main(void)
 		vec3 Fs = f0 + (1.0 - f0)*pow(1.0 - VoH, 5.0);
 		float D = DistributionGGX(NoH, a);
 		float vis = VisibilitySmith(NoV, max(NoL, 1e-4), rough);
-		vec3 kD = (1.0 - Fs)*(1.0 - metalness);
+		vec3 kD = (1.0 - Fs)*(1.0 - metalPixel);
 
 		// The same daylight balance as the world: the sun carries the light and
 		// the sky is the minor term, so a cast shadow costs a car or a ped the
@@ -339,6 +435,10 @@ main(void)
 			float fres = 0.04 + 0.96*pow(1.0 - NoV, 5.0);
 			color += gloss*glossMul*fres;
 		}
+
+		// The object's own emission, the same term as the world's.
+		if(u_emissiveParams.x > 0.5)
+			color += u_emissiveColor.rgb*u_emissiveParams.y*emissiveTexel;
 
 		color *= ldrExposure;
 		if(hdrTarget < 0.5)
@@ -363,9 +463,14 @@ main(void)
 		else if(debugView < 6.5)
 			color = vec3(v_fog);
 		else if(debugView < 7.5)
-			color = vec3(float(derived), metalness, roughness);
+			color = vec3(float(derived), metalPixel, roughPixel);
 		else if(debugView < 8.5)
 			color = preOut;
+		else if(debugView > 14.5 && debugView < 15.5)
+			// The occlusion the ambient is multiplied by. 9..14 are the D3D9
+			// half's per-term views; this one exists on both because it is the
+			// pair the AO test needs.
+			color = vec3(aoPixel);
 		else
 			color = clamp(u_sunColor.rgb, 0.0, 1.0);
 	}

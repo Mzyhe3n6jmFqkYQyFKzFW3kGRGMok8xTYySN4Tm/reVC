@@ -26,6 +26,7 @@ struct VS_out {
 	float3 WorldPos		: TEXCOORD2;
 	float3 Normal		: TEXCOORD3;
 	float4 Color		: COLOR0;
+	float2 ScreenUV		: TEXCOORD4;	// for the sky occlusion, see coralPbr_VS
 };
 
 VS_out main(in VS_in input)
@@ -43,6 +44,8 @@ VS_out main(in VS_in input)
 	output.Position = mul(combinedMat, float4(skinVertex, 1.0));
 	output.WorldPos = mul(worldMat, float4(skinVertex, 1.0)).xyz;
 	output.Normal = mul(normalMat, skinNormal);
+	output.ScreenUV = output.Position.xy / max(output.Position.w, 1e-4) *
+	                  float2(0.5, -0.5) + 0.5;
 
 	output.TexCoord0.xy = input.TexCoord;
 	output.TexCoord0.z = clamp((output.Position.w - fogEnd)*fogRange, fogDisable, 1.0);

@@ -4,7 +4,16 @@
 #ifdef EXTENDED_PIPELINES
 
 #include "Coronas.h"
+#include "Automobile.h"
 #include "FileMgr.h"
+#include "ModelInfo.h"
+#include "Pools.h"
+#include "Vehicle.h"
+#include "VehicleModelInfo.h"
+#include "DamageManager.h"
+#include "PlayerInfo.h"
+#include "Timecycle.h"
+#include "Timer.h"
 #include "CoralLights.h"
 
 namespace CoralLights {
@@ -27,6 +36,8 @@ enum { MAX_AUTHORED = 256, MAX_CANDIDATES = MAX_AUTHORED + 64 };
 
 static Record authored[MAX_AUTHORED];
 static int numAuthored;
+
+int32 MaxLights = MAX_LIGHTS;
 
 static void Defaults(Record *r) {
   r->type = TYPE_POINT;
@@ -207,9 +218,188 @@ static float DistSqr(const float a[3], const float b[3]) {
   return x * x + y * y + z * z;
 }
 
+/*
+ * The 2dfx records this frame's entities registered, waiting for the next Select.
+ *
+ * They are the authored lamp data - position, colour, radius - and they are gone
+ * from the engine's own model the moment the frame is over, so they are copied
+ * here as they are made. A ring of MAX_EFFECT_LIGHTS is enough for the street
+ * within a frame's streaming radius; a lamp that does not fit is one the frame's
+ * sixteen slots would not have had room for either.
+ */
+enum { MAX_EFFECT_LIGHTS = 192 };
+static Record effectLights[MAX_EFFECT_LIGHTS];
+static int numEffectLights;
+
+void AddEffectLight(const float pos[3], const float colour[3], float range,
+                    float intensity) {
+  if (numEffectLights >= MAX_EFFECT_LIGHTS)
+    return;
+  Record &r = effectLights[numEffectLights++];
+  Defaults(&r);
+  r.type = TYPE_POINT;
+  for (int i = 0; i < 3; i++) {
+    r.pos[i] = pos[i];
+    r.colour[i] = colour[i];
+  }
+  // A lamp with no point light of its own (range 0 is the engine's "fog only")
+  // still has to light its own pavement now that the sprite and the pool are
+  // gone, so it gets a street-lamp radius rather than nothing.
+  r.range = range > 0.5f ? range : 12.0f;
+  r.intensity = intensity;
+}
+
+// What the frame's selection was, for Covers() and the probe.
+static Record sel[MAX_LIGHTS];
+static int selCount;
+
+bool Covers(float x, float y, float z, float radius) {
+  float p[3] = {x, y, z};
+  float r2 = radius * radius;
+  for (int i = 0; i < selCount; i++)
+    if (DistSqr(sel[i].pos, p) <= r2)
+      return true;
+  return false;
+}
+
+const Record *Selected(int *count) {
+  *count = selCount;
+  return sel;
+}
+
+/*
+ * A car's own lamps.
+ *
+ * The coronas a car registers are glows, not cones: a headlight is a spot with an
+ * edge and a range, and the painted pool the engine stores for it was the
+ * stand-in for exactly that. Two records per car that has its lights on - a spot
+ * at the headlights, a point at the taillights - and only for the nearest few,
+ * because a street full of traffic would otherwise spend the whole light budget
+ * on cars.
+ *
+ * The positions are the model's own: CVehicleModelInfo::m_positions has the
+ * headlight and taillight anchors, which is what the engine itself uses when it
+ * places the coronas this replaces.
+ */
+static void AddCarLights(const float eye[3], Candidate *candidates, int *n,
+                         int max) {
+  CVehiclePool *pool = CPools::GetVehiclePool();
+  if (pool == nil)
+    return;
+
+  CVehicle *player = FindPlayerVehicle();
+  int added = 0;
+  for (int i = 0; i < pool->GetSize() && *n < max && added < 12; i++) {
+    CVehicle *v = pool->GetSlot(i);
+    if (v == nil || !v->IsCar())
+      continue;
+    // The engine's own test for "this car has its lights on", so Coral and the
+    // stock renderer agree about which cars are lit.
+    if (!v->bLightsOn || !v->bEngineOn || v->GetStatus() == STATUS_WRECKED)
+      continue;
+
+    float pos[3] = {v->GetPosition().x, v->GetPosition().y, v->GetPosition().z};
+    float d = DistSqr(pos, eye);
+    // A headlight reaches thirty metres; past that it cannot light anything
+    // this eye can see, and the slot is better spent on a nearer car.
+    if (d > 45.0f * 45.0f && v != player)
+      continue;
+
+    CVehicleModelInfo *mi =
+        (CVehicleModelInfo *)CModelInfo::GetModelInfo(v->GetModelIndex());
+    if (mi == nil)
+      continue;
+
+    bool halogen = v->pHandling != nil && (v->pHandling->Flags & HANDLING_HALOGEN_LIGHTS) != 0;
+    float warm[3] = {0.82f, 0.82f, 0.74f};
+    float cool[3] = {0.72f, 0.78f, 1.0f};
+    float *beam = halogen ? cool : warm;
+
+    if (((CAutomobile*)v)->Damage.GetLightStatus(VEHLIGHT_FRONT_LEFT) != LIGHT_STATUS_OK &&
+        ((CAutomobile*)v)->Damage.GetLightStatus(VEHLIGHT_FRONT_RIGHT) != LIGHT_STATUS_OK)
+      continue;
+    CVector head = v->GetMatrix() * mi->m_positions[CAR_POS_HEADLIGHTS];
+    CVector forward = v->GetForward();
+    Candidate &cand = candidates[(*n)++];
+    Defaults(&cand.rec);
+    cand.rec.type = TYPE_SPOT;
+    cand.rec.pos[0] = head.x;
+    cand.rec.pos[1] = head.y;
+    cand.rec.pos[2] = head.z;
+    cand.rec.dir[0] = forward.x;
+    cand.rec.dir[1] = forward.y;
+    cand.rec.dir[2] = forward.z;
+    for (int k = 0; k < 3; k++)
+      cand.rec.colour[k] = beam[k];
+    // A beam, not a floodlight: thirty metres of range and a cone that is full
+    // inside twelve degrees and gone by thirty-four.
+    cand.rec.range = 30.0f;
+    cand.rec.inner = 12.0f;
+    cand.rec.outer = 34.0f;
+    cand.rec.intensity = 1.4f;
+    cand.dist = d;
+    added++;
+
+    // The taillights: dim red points, brighter while braking, which is what the
+    // engine's own light records for them already meant.
+    if (((CAutomobile*)v)->Damage.GetLightStatus(VEHLIGHT_REAR_LEFT) != LIGHT_STATUS_OK &&
+        ((CAutomobile*)v)->Damage.GetLightStatus(VEHLIGHT_REAR_RIGHT) != LIGHT_STATUS_OK)
+      continue;
+    if (*n >= max)
+      break;
+    CVector tail = v->GetMatrix() * mi->m_positions[CAR_POS_TAILLIGHTS];
+    Candidate &rear = candidates[(*n)++];
+    Defaults(&rear.rec);
+    rear.rec.type = TYPE_POINT;
+    rear.rec.pos[0] = tail.x;
+    rear.rec.pos[1] = tail.y;
+    rear.rec.pos[2] = tail.z;
+    rear.rec.colour[0] = 0.62f;
+    rear.rec.colour[1] = 0.06f;
+    rear.rec.colour[2] = 0.03f;
+    rear.rec.range = 4.5f;
+    rear.rec.intensity = v->m_fBrakePedal > 0.0f ? 1.1f : 0.55f;
+    rear.dist = d;
+    added++;
+  }
+}
+
+// A second of truth about what the records are made of: how many came from the
+// authored effects, how many from coronas, and what the two intensity sources
+// read. A lamp whose record is there with intensity 0 is a lamp that lights
+// nothing, and that is invisible in a picture of the frame.
+static void LogRecordSources(int effects, int coronas,
+                             CRegisteredCorona *const *list) {
+  static uint32 last;
+  uint32 now = CTimer::GetTimeInMilliseconds();
+  if (now - last < 1000)
+    return;
+  last = now;
+  int alpha = -1, fade = -1;
+  if (coronas > 0 && list[0] != nil) {
+    alpha = list[0]->alpha;
+    fade = list[0]->fadeAlpha;
+  }
+  LOGD(LOGCAT_RENDERER,
+       "coral lights: %d effect records, %d coronas (first alpha %d fade %d), "
+       "sprite brightness %.1f\n",
+       effects, coronas, alpha, fade, CTimeCycle::GetSpriteBrightness());
+}
+
 void Select(const float eye[3], float (*out)[16], int *count, int max) {
   static Candidate candidates[MAX_CANDIDATES];
   int n = 0;
+
+  // The frame's budget, which the A/B and the 8/16 cost curve move at runtime.
+  if (max > MaxLights)
+    max = MaxLights;
+  if (max < 0)
+    max = 0;
+  if (max == 0) {
+    selCount = 0;
+    *count = 0;
+    return;
+  }
 
   // Authored lights first: they are the only light a room has, so they win a
   // slot over a street lamp. A directional one is global and always included.
@@ -223,10 +413,25 @@ void Select(const float eye[3], float (*out)[16], int *count, int max) {
     n++;
   }
 
+  // The 2dfx lamps first: they are the authored records, they carry the radius,
+  // and they are what a lamp is lit by now that its sprite and its pool are gone.
+  for (int i = 0; i < numEffectLights && n < MAX_CANDIDATES; i++) {
+    Record *r = &effectLights[i];
+    float d = DistSqr(r->pos, eye);
+    if (d > 60.0f * 60.0f)
+      continue;
+    candidates[n].rec = *r;
+    candidates[n].dist = d;
+    n++;
+  }
+  // Consumed: the list is refilled by this frame's entity registration.
+  numEffectLights = 0;
+
   // Then the map's 2dfx lights, as the engine registered them this frame. Their
   // pool is already culled and distance-limited, so this is a short walk.
   CRegisteredCorona *coronas[64];
   int numCoronas = CCoronas::GetActiveCoronas(coronas, 64);
+  LogRecordSources(n, numCoronas, coronas);
   for (int i = 0; i < numCoronas && n < MAX_CANDIDATES; i++) {
     CRegisteredCorona *c = coronas[i];
     if (c == nil)
@@ -234,6 +439,14 @@ void Select(const float eye[3], float (*out)[16], int *count, int max) {
     float pos[3] = {c->coors.x, c->coors.y, c->coors.z};
     float d = DistSqr(pos, eye);
     if (d > 60.0f * 60.0f)
+      continue;
+    // A corona that an effect record already describes is the same lamp twice.
+    bool covered = false;
+    for (int k = 0; k < n && !covered; k++)
+      if (candidates[k].rec.type != TYPE_DIRECTIONAL &&
+          DistSqr(candidates[k].rec.pos, pos) < 1.0f)
+        covered = true;
+    if (covered)
       continue;
     Candidate &cand = candidates[n++];
     Defaults(&cand.rec);
@@ -248,9 +461,15 @@ void Select(const float eye[3], float (*out)[16], int *count, int max) {
     cand.rec.range = Clamp(c->size * 6.0f, 5.0f, 30.0f);
     // A corona that is fading or off screen contributes less, which keeps a
     // light behind the camera from lighting the wall in front of it.
-    cand.rec.intensity = (c->alpha / 255.0f) * (c->fadeAlpha / 255.0f);
+    //
+    // The fade is not part of this: fadeAlpha is the registration fade-in and it
+    // is zero on the frame a corona is (re)made, so using it made every
+    // corona-derived light dark for its whole life.
+    cand.rec.intensity = c->alpha / 255.0f;
     cand.dist = d;
   }
+
+  AddCarLights(eye, candidates, &n, MAX_CANDIDATES);
 
   // Nearest first, and only the first `max` get a slot. Selection sort stops
   // after `max`, which is all this needs.
@@ -270,6 +489,7 @@ void Select(const float eye[3], float (*out)[16], int *count, int max) {
   float *dst = &out[0][0];
   for (int i = 0; i < take; i++) {
     Record *r = &candidates[i].rec;
+    sel[i] = *r;
     float range = r->range > 0.01f ? r->range : 0.01f;
     float inner = cosf(r->inner * 3.14159265f / 180.0f);
     float outer = cosf(r->outer * 3.14159265f / 180.0f);
@@ -295,6 +515,7 @@ void Select(const float eye[3], float (*out)[16], int *count, int max) {
   for (int i = take; i < max; i++)
     for (int k = 0; k < 16; k++)
       dst[i * 16 + k] = 0.0f;
+  selCount = take;
   *count = take;
 }
 

@@ -36,6 +36,10 @@
 // NoteHiddenQuad().
 static int32 ms_drawStored, ms_drawStatic, ms_extraStored, ms_hiddenQuads;
 
+// Defined below, beside the audit it belongs to; the store sites above it need to
+// know whether the frame is Coral's before they decide to paint anything.
+static bool CoralDrawsTheFrame(void);
+
 #ifdef DEBUGMENU
 // SETTWEAKPATH("Shadows");
 // TWEAKBOOL(gbPrintShite);
@@ -467,13 +471,11 @@ void CShadows::StoreShadowToBeRendered(
 void CShadows::StoreShadowForVehicle(CVehicle *pCar, VEH_SHD_TYPE type) {
   ASSERT(pCar != nil);
 
-  if (CoralShadow::ProbeEnabled()) {
-    CBaseModelInfo *vi = CModelInfo::GetModelInfo(pCar->GetModelIndex());
-    LOGD(LOGCAT_RENDERER, "shadows: store veh %s dist %.1f strength %d\n",
-         vi ? vi->GetModelName() : "?",
-         (pCar->GetPosition() - TheCamera.GetPosition()).Magnitude2D(),
-         (int32)CTimeCycle::GetShadowStrength());
-  }
+  // Whether this vehicle ends up with a blob is handed to the probe at the end
+  // of the call. The probe counts it and writes one line a second: the old
+  // per-vehicle LOGD here was a frame spent in fprintf, and it made a stalled
+  // bridge look like a crash.
+  bool stored = false;
 
   if (CTimeCycle::GetShadowStrength() != 0) {
     CVector CarPos = pCar->GetPosition();
@@ -500,6 +502,9 @@ void CShadows::StoreShadowForVehicle(CVehicle *pCar, VEH_SHD_TYPE type) {
 
     if (fDistToCamSqr < SQR(fDrawDistance)) {
       float fDistToCam = Sqrt(fDistToCamSqr);
+
+      // A blob, drawn or static: what the probe calls "stored".
+      stored = true;
 
       // fDistToCam == 0             -> 4
       // fDistToCam == fDrawDistance -> 0
@@ -664,6 +669,15 @@ void CShadows::StoreShadowForVehicle(CVehicle *pCar, VEH_SHD_TYPE type) {
       }
     }
   }
+
+  // Only when the probe is on, and then only counting: the distance is the one
+  // number the log used to print per vehicle, so it is measured here rather
+  // than in the per-frame path.
+  if (CoralShadow::ProbeEnabled())
+    CoralShadow::NoteVehicleShadowStore(
+        pCar->GetModelIndex(),
+        Sqrt((pCar->GetPosition() - TheCamera.GetPosition()).MagnitudeSqr2D()),
+        (int32)CTimeCycle::GetShadowStrength(), stored);
 }
 
 void CShadows::StoreCarLightShadow(CVehicle *pCar, int32 nID,
@@ -673,6 +687,14 @@ void CShadows::StoreCarLightShadow(CVehicle *pCar, int32 nID,
                                    uint8 nBlue, float fMaxViewAngle) {
   ASSERT(pCar != nil);
   ASSERT(pPosn != nil);
+
+  // Class B, and the last of it: a painted pool where a car's headlights hit the
+  // road. Coral lights the car with a real spot (CoralLights::AddCarLights), so
+  // the pool is a second, flat answer to the same question.
+  if (CoralDrawsTheFrame()) {
+    ms_extraStored++;
+    return;
+  }
 
   float fDistToCamSqr = (*pPosn - TheCamera.GetPosition()).MagnitudeSqr2D();
 
@@ -947,6 +969,12 @@ void CShadows::StoreShadowForPole(CEntity *pPole, float fOffsetX,
                                   float fPoleHeight, float fPoleWidth,
                                   uint32 nID) {
   ASSERT(pPole != nil);
+
+  // A baked sun shadow under a pole, which Coral's own sun map draws properly.
+  if (CoralDrawsTheFrame()) {
+    ms_extraStored++;
+    return;
+  }
 
   if (CTimeCycle::GetShadowStrength() != 0) {
     if (pPole->GetUp().z < 0.5f)
@@ -2286,10 +2314,13 @@ void CShadows::CalcPedShadowValues(CVector vecLightDir, float *pfFrontX,
 
 void CShadows::RenderExtraPlayerShadows(void) {
   // Class B: the point-light pools under the player's car (headlights, street
-  // lamps) - light, not a fake sun shadow. This function only *stores* them;
-  // the stored list is painted by RenderStoredShadows, which is gated, so none
-  // of it reaches the screen while Coral draws. ms_extraStored counts the
-  // stores.
+  // lamps) - light, not a fake sun shadow. Coral lights both from its own light
+  // list now, so this has nothing left to do: it does not even store them, which
+  // is what the audit's B row reads.
+  if (CoralDrawsTheFrame()) {
+    ms_extraStored++;
+    return;
+  }
 
 #ifdef FIX_BUGS
   if (CReplay::IsPlayingBack())

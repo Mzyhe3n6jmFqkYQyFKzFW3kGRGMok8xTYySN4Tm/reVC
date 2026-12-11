@@ -22,7 +22,7 @@
 #include "Weather.h"
 #include "World.h"
 #include "coral.h"
-#include "custompipes.h"
+#include "pipes.h"
 #include "main.h"
 
 bool ReadSettingFromFile(const char *file, const char *cat, const char *key,
@@ -44,6 +44,7 @@ float WorldMetalness = 0.0f;
 float WorldRoughness = 0.85f;
 float SunIntensity = 1.0f;
 float AmbientShare = 0.30f;
+float GroundBounce = 0.35f;
 
 bool LightmapEnable;
 float LightmapMult = 1.0f;
@@ -52,6 +53,12 @@ float GlossMult = 1.0f;
 
 bool NormalMaps = true;
 float NormalStrength = 1.0f;
+
+// The standard set: on means the tables' albedo, occlusion, roughness,
+// metalness, height and emissive maps are used; off is the pipeline with only
+// what it had before the files existed, which is what makes an A/B honest.
+bool MaterialMaps = true;
+float MaterialAO = 1.0f;
 
 int32 DebugView;
 int32 DebugZeroLights;
@@ -181,6 +188,9 @@ static CustomPipes::CustomMatExt *ResolveMaterial(rw::Material *mat) {
   ext->haveNormal = true; // the lookup happens now; "no map" is an answer too
   ext->uvScale[0] = ext->uvScale[1] = 1.0f;
   ext->worldProjection = false;
+  ext->mapTex = nil;
+  ext->hasMapAO = ext->hasMapRough = ext->hasMapMetal = false;
+  ext->emissiveTex = nil;
   ext->emissive = false;
   ext->emissiveStrength = 0.0f;
   ext->emissiveColor[0] = ext->emissiveColor[1] = ext->emissiveColor[2] = 1.0f;
@@ -199,6 +209,31 @@ static CustomPipes::CustomMatExt *ResolveMaterial(rw::Material *mat) {
     ext->uvScale[0] = entry->uvScale[0];
     ext->uvScale[1] = entry->uvScale[1];
     ext->worldProjection = entry->worldProjection;
+  }
+  if (MaterialMaps) {
+    // One texture for the four scalar maps, built on the first draw that needs
+    // it and shared by every material whose table names the same files. A table
+    // that names only a height map builds nothing: its channel would be packed
+    // and never read, so it costs no sampler until something reads it.
+    ext->hasMapAO = entry->hasAO;
+    ext->hasMapRough = entry->hasRoughMap;
+    ext->hasMapMetal = entry->hasMetalMap;
+    if (ext->hasMapAO || ext->hasMapRough || ext->hasMapMetal) {
+      ext->mapTex = CoralMaterials::Packed(entry);
+      if (ext->mapTex == nil)
+        ext->hasMapAO = ext->hasMapRough = ext->hasMapMetal = false;
+    }
+    // The maps all ride one uv: a PBR set is one set, so the normal map, the
+    // packed set and the emissive map are sampled where the table's tiling and
+    // projection put them, whether or not a normal map is present.
+    if (entry->hasNormal || entry->hasAO || entry->hasRoughMap ||
+        entry->hasMetalMap || entry->hasHeight) {
+      ext->uvScale[0] = entry->uvScale[0];
+      ext->uvScale[1] = entry->uvScale[1];
+      ext->worldProjection = entry->worldProjection;
+    }
+    if (entry->hasEmissiveMap)
+      ext->emissiveTex = CoralMaterials::Texture(entry->emissiveMap);
   }
   if (entry->hasGloss) {
     ext->glossTex = CoralMaterials::Texture(entry->gloss);
@@ -238,6 +273,46 @@ rw::Texture *GetNormalTex(rw::Material *mat, float *strength,
   if (worldProjection)
     *worldProjection = ext->worldProjection;
   return ext->normalTex;
+}
+
+/*
+ * The standard set's maps for one material. The packed texture carries four
+ * grayscale channels; which of them the shader reads is the table's answer, and
+ * a channel the table did not name is left to the scalar the material already
+ * has - so a roughness map alone changes roughness and nothing else.
+ */
+bool GetMaterialMaps(rw::Material *mat, MaterialMapSet *maps) {
+  if (maps != nil) {
+    maps->packed = nil;
+    maps->emissive = nil;
+    maps->ao = maps->roughness = maps->metalness = false;
+    maps->aoStrength = 0.0f;
+    maps->uvScale[0] = maps->uvScale[1] = 1.0f;
+    maps->worldProjection = false;
+  }
+  if (mat == nil || mat->texture == nil || !MaterialMaps)
+    return false;
+  CustomPipes::CustomMatExt *ext = ResolveMaterial(mat);
+  if (maps != nil) {
+    maps->packed = ext->mapTex;
+    maps->emissive = ext->emissiveTex;
+    maps->uvScale[0] = ext->uvScale[0];
+    maps->uvScale[1] = ext->uvScale[1];
+    maps->worldProjection = ext->worldProjection;
+    // The flags only mean something with a texture behind them: a map that did
+    // not load leaves the scalars in charge, not a flag the shader would read as
+    // "sample an unbound stage".
+    if (ext->mapTex != nil) {
+      maps->ao = ext->hasMapAO;
+      maps->roughness = ext->hasMapRough;
+      maps->metalness = ext->hasMapMetal;
+      // The dial is read per draw, not cached with the material: it is a switch
+      // on the term, and a switch that only moves after a reload is not one.
+      maps->aoStrength =
+          MaterialAO < 0.0f ? 0.0f : (MaterialAO > 1.0f ? 1.0f : MaterialAO);
+    }
+  }
+  return ext->mapTex != nil || ext->emissiveTex != nil;
 }
 
 bool GetMaterialEmission(rw::Material *mat, float colour[3], float *strength) {
@@ -439,6 +514,9 @@ void UpdateLighting(void) {
     float amb[3] = {CTimeCycle::GetAmbientRed(),
                     CTimeCycle::GetAmbientGreen(),
                     CTimeCycle::GetAmbientBlue()};
+    // What the sky's own light lands on: the pavement, the road, the dust
+    // between them. Warm and a third of the sky's brightness.
+    static const float groundAlbedo[3] = {0.42f, 0.34f, 0.25f};
     // The ambient is a light from the sky, so an interior keeps almost none of
     // it: a room with no light record in data/lights.toml is black until one is
     // added, which is the workflow this is built for.
@@ -469,8 +547,13 @@ void UpdateLighting(void) {
       // white at night, and a white fog turns the whole far field white. The sky
       // bottom is the authored colour the horizon is drawn with, so the two meet.
       Lighting.fog[i] = bottom[i];
-      // Ground bounce: whatever the sky sends down comes back up, dimmed.
-      Lighting.ground[i] = 0.35f * (top[i] + bottom[i]);
+      // Ground bounce: whatever the sky sends down comes back up, dimmed by the
+      // albedo of what it landed on. Asphalt, dust and brick are not grey - they
+      // are warm and they eat the blue - and that is the whole difference
+      // between an underside reading as an underside and the same fill colour as
+      // the pavement above it.
+      Lighting.ground[i] = GroundBounce * 0.5f * (top[i] + bottom[i]) *
+                           groundAlbedo[i];
       Lighting.ambient[i] = amb[i] * (1.0f - moved) * indoor;
     }
     Lighting.sunCore[3] = CTimeCycle::GetSunSize();
@@ -487,6 +570,42 @@ void UpdateLighting(void) {
     Lighting.skyParams[2] = (float)(CTimer::GetTimeInMilliseconds() % 3600000) *
                             0.001f;
     Lighting.skyParams[3] = CoralHDR::Enabled() ? 1.0f : 0.0f;
+
+    /*
+     * The ambient as two bands.
+     *
+     * The sky's own light is not uniform: it is a gradient from the horizon
+     * colour to the zenith one, and an up-facing surface sees the cosine-weighted
+     * mean of that over the upper hemisphere. With this sky's profile - horizon
+     * to top on up^2 - that mean is closed form, 0.708*top + 0.292*horizon, so
+     * no integral runs here.
+     *
+     * Then the environment is two hemispheres: the sky above, the bounce below.
+     * Convolving that with the cosine lobe gives exactly a constant and a term
+     * that follows the normal's height (the L1 spherical harmonic fit of a step
+     * is exact), which is ambient(n) = c0 + c1*n.y with
+     *
+     *     c0 = (sky + bounce)/2,  c1 = (sky - bounce)/2.
+     *
+     * The level is normalised so an up-facing surface gets exactly the ambient
+     * the hour had before this - the pavement does not change exposure - and
+     * everything not facing up falls away from it toward the bounce. Per channel,
+     * because that is what makes the fall-off a hue as well as a level.
+     */
+    for (int i = 0; i < 3; i++) {
+      float up = 0.708f * Lighting.skyTop[i] + 0.292f * Lighting.skyHorizon[i];
+      float level = Lighting.ambient[i];
+      // The gain is the key between the hour's ambient level and this sky's own
+      // radiance. A channel the sky barely emits (a red zenith at dusk) would
+      // divide by almost nothing, so it is clamped rather than trusted.
+      float gain = up > 1e-3f ? level / up : 0.0f;
+      gain = Clamp(gain, 0.0f, 8.0f);
+      float bounce = gain * Lighting.ground[i];
+      Lighting.ambientC0[i] = 0.5f * (level + bounce);
+      Lighting.ambientC1[i] = 0.5f * (level - bounce);
+    }
+    Lighting.ambientC0[3] = 1.0f;
+    Lighting.ambientC1[3] = 0.0f;
   }
 
   // The camera the sky is drawn for: its axes and the view window, so a screen
@@ -572,6 +691,19 @@ void UpdateLighting(void) {
            Lighting.skyTop[0], Lighting.skyTop[1], Lighting.skyTop[2],
            Lighting.ambient[0], Lighting.ambient[1], Lighting.ambient[2],
            Lighting.lightCount);
+      // The environment light at the three orientations that matter, as the
+      // numbers the shader evaluates: up is the pavement, side a wall, down an
+      // underside. One line, so a frame's ambient can be read instead of guessed.
+      LOGD(LOGCAT_DEFAULT,
+           "coral env: up %.3f %.3f %.3f side %.3f %.3f %.3f down %.3f %.3f "
+           "%.3f bounce %.2f\n",
+           Lighting.ambientC0[0] + Lighting.ambientC1[0],
+           Lighting.ambientC0[1] + Lighting.ambientC1[1],
+           Lighting.ambientC0[2] + Lighting.ambientC1[2],
+           Lighting.ambientC0[0], Lighting.ambientC0[1], Lighting.ambientC0[2],
+           Lighting.ambientC0[0] - Lighting.ambientC1[0],
+           Lighting.ambientC0[1] - Lighting.ambientC1[1],
+           Lighting.ambientC0[2] - Lighting.ambientC1[2], GroundBounce);
     }
   }
 

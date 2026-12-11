@@ -22,7 +22,7 @@
 #include "ModelIndices.h"
 #include "ModelInfo.h"
 #include "coral.h"
-#include "custompipes.h"
+#include "pipes.h"
 
 int8 CVehicleModelInfo::ms_compsToUse[2] = { -2, -2 };
 int8 CVehicleModelInfo::ms_compsUsed[2];
@@ -1261,7 +1261,9 @@ CVehicleModelInfo::SetEnvironmentMap(void)
 	}
 
 #ifdef EXTENDED_PIPELINES
-	Coral::AttachVehiclePipe(m_clump);
+	// Through the dispatch, not straight to Coral: the selector decides, and
+	// calling Coral here meant Neo never attached its pipe at all.
+	CustomPipes::AttachVehiclePipe(m_clump);
 #endif
 }
 

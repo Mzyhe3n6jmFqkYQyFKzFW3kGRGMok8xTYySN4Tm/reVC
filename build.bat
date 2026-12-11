@@ -56,6 +56,29 @@ if not defined MSBUILD (
 )
 echo MSBuild: %MSBUILD%
 
+REM One build at a time. MSBuild writes a single .pdb per project, and two
+REM builds started at once fail with C1041 "cannot open program database" -
+REM which reads like a code error and is not. Two agents share this checkout, so
+REM the lock is not politeness; `mkdir` is atomic on Windows, which is what makes
+REM this safe without another process.
+set "BUILDLOCK=build\.buildlock"
+set /a LOCKTRIES=0
+:waitlock
+2>nul mkdir "%BUILDLOCK%" && goto havelock
+set /a LOCKTRIES+=1
+if %LOCKTRIES% gtr 450 (
+    REM Fifteen minutes is longer than any build here takes, so the holder is
+    REM dead - a build that was killed leaves the directory behind. Break it and
+    REM say so, rather than failing a build because of a ghost.
+    echo Breaking a stale %BUILDLOCK% after fifteen minutes
+    rd "%BUILDLOCK%" 2>nul
+    set /a LOCKTRIES=0
+    goto waitlock
+)
+timeout /t 2 /nobreak >nul
+goto waitlock
+:havelock
+
 REM The build reads src\extras\GitSHA1.cpp, which printHash.bat writes from the
 REM current commit. A fresh checkout does not have it, and its absence is a
 REM confusing compile error rather than a missing file.
@@ -66,11 +89,11 @@ if not exist "src\extras\GitSHA1.cpp" (
 
 if "%RUNPREMAKE%"=="1" (
     echo Running premake5 vs2022 --with-librw
-    call premake5.exe vs2022 --with-librw || exit /b 1
+    call premake5.exe vs2022 --with-librw || goto unlockfail
 ) else (
     if not exist "build\reVC.sln" (
         echo build\reVC.sln is missing and --no-premake was given
-        exit /b 2
+        goto unlockfail
     )
 )
 
@@ -106,12 +129,17 @@ call :build win-amd64-librw_d3d12-oal || set FAILED=1
 goto done
 
 :done
+rd "%BUILDLOCK%" 2>nul
 if "%FAILED%"=="1" (
     echo BUILD FAILED
     exit /b 1
 )
 echo BUILD OK: %CONFIG%
 exit /b 0
+
+:unlockfail
+rd "%BUILDLOCK%" 2>nul
+exit /b 1
 
 REM --- one platform -------------------------------------------------------
 :build

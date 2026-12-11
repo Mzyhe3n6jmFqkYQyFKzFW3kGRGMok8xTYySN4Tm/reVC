@@ -7,7 +7,7 @@
 // Coral: the shaded pipeline. Metallic/roughness shading for the world and the
 // vehicles, a directional sun shadow and an HDR frame, off by default.
 //
-// Coral is not Neo. Neo lives in custompipes.h with its own settings, its own
+// Coral is not Neo. Neo lives in pipes.h with its own settings, its own
 // shaders and its own look, and the two are never attached at the same time:
 // [Graphics] VehiclePipeline selects MatFX, Neo or Coral, and the selected one
 // owns every atomic. Neo's Attach* functions dispatch here when Coral is the
@@ -37,6 +37,12 @@ extern float SunIntensity;
 // the old ambient-heavy frame, 0.0 makes the sun the only daylight.
 extern float AmbientShare;
 
+// How much of the sky that comes down comes back up off the ground. The bounce
+// is the lower half of the environment light: it is what an underside sees, and
+// with the ground's own albedo on it, it is why an underside is warm while the
+// pavement above it is cool. 0 flattens the ambient back to a sky-only gradient.
+extern float GroundBounce;
+
 // What the shaded model folds in instead of running as separate passes.
 extern bool LightmapEnable;
 extern float LightmapMult;
@@ -49,9 +55,25 @@ extern float GlossMult;
 extern bool NormalMaps;
 extern float NormalStrength;
 
+/*
+ * The standard set, from the same tables: albedo, occlusion, roughness,
+ * metalness, height and emissive. The four scalar maps arrive as one packed
+ * RGBA texture (R occlusion, G roughness, B metalness, A height), which is what
+ * keeps the set at one sampler; `MaterialMaps` is the master switch, and off is
+ * the pipeline exactly as it was before these files: scalars only.
+ *
+ * `MaterialAO` is the dial the acceptance test needs: it scales how much of the
+ * occlusion channel reaches the ambient, 1 as authored and 0 as if the map were
+ * not there, so the same frame with AO forced to 1 is one number away.
+ */
+extern bool MaterialMaps;
+extern float MaterialAO;
+
 // Diagnostic: shade one term of the model instead of the whole thing. 0 off,
 // 1 albedo, 2 normal, 3 sky irradiance, 4 specular, 5 prelit colour, 6 fog
-// factor. Only useful for a screenshot.
+// factor, 9..12 the world's terms, 13 the environment light, 14 the sky
+// visibility, 15 the occlusion the ambient is multiplied by (CoralAO's term and
+// the material's own channel combined). Only useful for a screenshot.
 extern int32 DebugView;
 
 // Diagnostic for the light-ownership test: forces the engine's ambient and
@@ -83,6 +105,20 @@ struct FrameLighting {
   float skyHorizon[4]; // rgb: horizon radiance
   float ground[4];     // rgb: what the sky bounces off the ground
   float ambient[4];    // rgb: the hour's ambient, nearly nothing indoors
+  /*
+   * The ambient as two spherical harmonic bands, which is what "environment
+   * light" means at this cost: ambient(n) = c0 + c1*n.y, evaluated per pixel.
+   *
+   * A single colour is a fill, and a fill is what the frame looked like. Two
+   * bands already carry the three reads that matter: an up-facing surface sees
+   * the sky (bright, cool), a wall sees half sky and half ground (mixed), and an
+   * underside sees mostly the ground's bounce (dim, warm - its own albedo tints
+   * it). The bands are built so the up-facing term is exactly `ambient`, so the
+   * frame's exposure does not move; what moves is every surface that is not
+   * pointing at the sky.
+   */
+  float ambientC0[4]; // rgb: the constant band
+  float ambientC1[4]; // rgb: the band that follows the normal's height
   float fog[4];        // rgb: the fog's colour, the horizon's own
   // The camera the sky is drawn for: its axes and the view window, so the
   // fragment stage can turn a screen position into a direction.
@@ -185,6 +221,30 @@ rw::Texture *GetNormalTex(rw::Material *mat, float *strength, float *uvScale,
                           bool *worldProjection);
 
 /*
+ * The standard set's maps for one material, resolved from its table: one packed
+ * RGBA texture (R occlusion, G roughness, B metalness, A height) plus the
+ * emissive map that is not part of it. False when the table names none, which
+ * is when the scalar metalness/roughness/emission are the whole answer.
+ *
+ * The uv, the tiling and the projection are the normal map's: a PBR set is one
+ * set of maps, so they are sampled where the normal map is sampled.
+ */
+struct MaterialMapSet {
+  rw::Texture *packed;   // R ao, G roughness, B metalness, A height
+  rw::Texture *emissive; // the emission's colour, replacing the scalar
+  bool ao;               // the packed texture carries the occlusion channel
+  bool roughness;        // ... the roughness channel
+  bool metalness;        // ... the metalness channel
+  float aoStrength;      // 0..1, Coral::MaterialAO folded in
+  // Where the maps are sampled: the same tiling and projection the normal map
+  // uses, so a table's `tiling` / `projection` reaches a surface that has a
+  // standard set and no normal map.
+  float uvScale[2];
+  bool worldProjection;
+};
+bool GetMaterialMaps(rw::Material *mat, MaterialMapSet *maps);
+
+/*
  * The emission of an emissive material: a linear colour and the strength it is
  * multiplied by before exposure. False when the material is not emissive, which
  * is the default for a texture with no table.
@@ -208,7 +268,7 @@ bool HasLightmap(rw::Material *mat);
 
 /*
  * The pipelines Coral builds. Created once at level load and attached by the
- * selector in custompipes.cpp; destroyed with the level.
+ * selector in pipes.cpp; destroyed with the level.
  */
 void CreatePipes(void);
 void DestroyPipes(void);

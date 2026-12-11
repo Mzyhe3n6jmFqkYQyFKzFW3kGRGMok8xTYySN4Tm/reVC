@@ -120,6 +120,28 @@ MULTI = {
     "coralao_VS": [("Depth", "vs_3_0"), ("DepthUV", "vs_3_0")],
 }
 
+# Sources whose name is not `<name>_VS`/`<name>_PS` and which hold several entry
+# points: stem -> [(entry, profile, output stem)]. The HDR resolve is four pixel
+# programs in one file, and its arrays used to sit beside the source where this
+# script never wrote - so an edit to `coralHDR.hlsl` left the old bytecode in
+# place and the pass kept running the previous version. Same class of bug as the
+# AO pass, fixed the same way: one generator, one location.
+EXTRA = {
+    "coralHDR": [("Bright", "ps_3_0", "coralHDR_Bright_PS"),
+                 ("Blur", "ps_3_0", "coralHDR_Blur_PS"),
+                 ("Average", "ps_3_0", "coralHDR_Average_PS"),
+                 ("Tone", "ps_3_0", "coralHDR_Tone_PS")],
+}
+
+
+def hlsl_extra(hlslc, stem, entry, profile, outstem, engine, fxc):
+    src = os.path.join(HERE, stem + ".hlsl")
+    out = os.path.join(OBJ, outstem + ".inc")
+    data, used = hlslc.compile_shader(src, profile, entry, (), (), engine, fxc)
+    hlslc.write_inc(data, out)
+    print("  %-28s %-8s %6d bytes  (%s)" % (os.path.basename(out), profile,
+                                            len(data), used))
+
 
 def hlsl_entry(hlslc, name, entry, profile, engine, fxc):
     src = os.path.join(HERE, name + ".hlsl")
@@ -169,6 +191,9 @@ def main():
                         hlsl_entry(hlslc, name, point, profile, engine, fxc)
                     continue
                 hlsl(hlslc, name, engine, fxc, external)
+        for stem, entries in EXTRA.items():
+            for entry, profile, outstem in entries:
+                hlsl_extra(hlslc, stem, entry, profile, outstem, engine, fxc)
 
 
 if __name__ == "__main__":

@@ -1,12 +1,20 @@
-#ifndef __GTA_CUSTOMPIPES_H__
-#define __GTA_CUSTOMPIPES_H__
+#ifndef __GTA_PIPES_H__
+#define __GTA_PIPES_H__
 
 #ifdef LIBRW
 #ifdef EXTENDED_PIPELINES
 
+// The pipeline family: MatFX (the game's own), Neo (neopipes.h) and Coral
+// (coral.h). What lives here is what all of them share and nothing that belongs
+// to one of them:
+//
+//  - the per-material plugin the material table and every pipeline read,
+//  - the selector that says which pipeline is selected,
+//  - the Attach* entry points the model and world code call, which dispatch on
+//    the selector, and
+//  - the start-up and shut-down order, which is a fan-out into whichever
+//    pipeline needs a turn.
 namespace CustomPipes {
-
-extern rw::TexDictionary *neoTxd;
 
 struct CustomMatExt {
   // The gloss map: a reflection the material carries instead of computing one.
@@ -21,6 +29,20 @@ struct CustomMatExt {
   rw::Texture *normalTex;
   float normalStrength;
   bool haveNormal;
+  /*
+   * The standard set's four scalar maps as one RGBA texture - R occlusion, G
+   * roughness, B metalness, A height - and which of those channels the table
+   * actually named. A channel the table did not name keeps the scalar above, so
+   * a material with one map behaves the way it did before the map existed.
+   * `mapTex` is borrowed from CoralMaterials' cache like `normalTex` is.
+   */
+  rw::Texture *mapTex;
+  bool hasMapAO;
+  bool hasMapRough;
+  bool hasMapMetal;
+  // The emissive map: its own texture, because it is a colour and not one of the
+  // four scalar channels above. Nil when the table names none.
+  rw::Texture *emissiveTex;
   // Repeats per albedo tile, from the table's `tiling` / `uvScale`. With
   // `worldProjection` they are repeats per metre instead, over the surface's
   // dominant plane, and the mesh's uv is not used for the map at all.
@@ -41,108 +63,25 @@ inline CustomMatExt *GetCustomMatExt(rw::Material *mat) {
   return PLUGINOFFSET(CustomMatExt, mat, CustomMatOffset);
 }
 
-struct Color {
-  float r, g, b, a;
-  Color(void) {}
-  Color(float r, float g, float b, float a) : r(r), g(g), b(b), a(a) {}
-};
-
-class InterpolatedValue {
-public:
-  virtual void Read(const char *s, int line, int field) = 0;
-};
-
-class InterpolatedFloat : public InterpolatedValue {
-public:
-  float data[24][NUMWEATHERS];
-  float curInterpolator;
-  float curVal;
-
-  InterpolatedFloat(float init);
-  void Read(const char *s, int line, int field);
-  float Get(void);
-};
-
-class InterpolatedColor : public InterpolatedValue {
-public:
-  Color data[24][NUMWEATHERS];
-  float curInterpolator;
-  Color curVal;
-
-  InterpolatedColor(const Color &init);
-  void Read(const char *s, int line, int field);
-  Color Get(void);
-};
-
-class InterpolatedLight : public InterpolatedColor {
-public:
-  InterpolatedLight(const Color &init) : InterpolatedColor(init) {}
-  void Read(const char *s, int line, int field);
-};
-
-// fp is a cursor into the caller's buffer: it is walked forward and the
-// position after the parsed table is returned
-char *ReadTweakValueTable(char *fp, InterpolatedValue &interp);
-
 void CustomPipeRegister(void);
-void CustomPipeRegisterGL(void);
 void CustomPipeInit(void);
 void CustomPipeShutdown(void);
 void SetTxdFindCallback(void);
 
-extern bool bRenderingEnvMap;
-extern int32 EnvMapSize;
-extern rw::Camera *EnvMapCam;
-extern rw::Texture *EnvMapTex;
-extern rw::Texture *EnvMaskTex;
-void EnvMapRender(void);
-
 // The pipeline selector: MatFX, Neo or Coral, one of them and never two. The
 // variable lives here because this is where the family of pipelines started;
-// Coral reads it too, and every Attach* function below dispatches on it.
+// Neo and Coral read it too, and every Attach* function below dispatches on it.
 enum { VEHICLEPIPE_MATFX, VEHICLEPIPE_NEO, VEHICLEPIPE_CORAL };
 extern int32 VehiclePipeSwitch;
-extern float VehicleShininess;
-extern float VehicleSpecularity;
-extern InterpolatedFloat Fresnel;
-extern InterpolatedFloat Power;
-extern InterpolatedLight DiffColor;
-extern InterpolatedLight SpecColor;
-extern rw::ObjPipeline *vehiclePipe;
-void CreateVehiclePipe(void);
-void DestroyVehiclePipe(void);
+
+// The model and world code call these and gets whichever pipeline is selected.
+// Each one hands the atomic to Coral or to Neo, or leaves it alone under MatFX.
 void AttachVehiclePipe(rw::Atomic *atomic);
 void AttachVehiclePipe(rw::Clump *clump);
-
-extern bool LightmapEnable;
-extern float LightmapMult;
-extern InterpolatedFloat WorldLightmapBlend;
-extern rw::ObjPipeline *worldPipe;
-void CreateWorldPipe(void);
-void DestroyWorldPipe(void);
 void AttachWorldPipe(rw::Atomic *atomic);
 void AttachWorldPipe(rw::Clump *clump);
-
-extern bool GlossEnable;
-extern float GlossMult;
-extern rw::ObjPipeline *glossPipe;
-void CreateGlossPipe(void);
-void DestroyGlossPipe(void);
 void AttachGlossPipe(rw::Atomic *atomic);
 void AttachGlossPipe(rw::Clump *clump);
-rw::Texture *GetGlossTex(rw::Material *mat);
-
-extern bool RimlightEnable;
-extern float RimlightMult;
-extern InterpolatedColor RampStart;
-extern InterpolatedColor RampEnd;
-extern InterpolatedFloat Offset;
-extern InterpolatedFloat Scale;
-extern InterpolatedFloat Scaling;
-extern rw::ObjPipeline *rimPipe;
-extern rw::ObjPipeline *rimSkinPipe;
-void CreateRimLightPipes(void);
-void DestroyRimLightPipes(void);
 void AttachRimPipe(rw::Atomic *atomic);
 void AttachRimPipe(rw::Clump *clump);
 
@@ -150,6 +89,10 @@ void AttachRimPipe(rw::Clump *clump);
 
 #endif
 
+// The building path, which is not one of the family's pipelines. Its
+// declarations are here because this is the header the renderer and the LOD
+// generator already reach for them through, not because it belongs to the
+// pipelines.
 namespace WorldRender {
 extern int numBlendInsts[3];
 void AtomicFirstPass(RpAtomic *atomic, int pass);
@@ -189,4 +132,4 @@ void DrawTileAtomic(RpAtomic *atomic, int mode, int classes);
 
 #endif
 
-#endif // __GTA_CUSTOMPIPES_H__
+#endif // __GTA_PIPES_H__

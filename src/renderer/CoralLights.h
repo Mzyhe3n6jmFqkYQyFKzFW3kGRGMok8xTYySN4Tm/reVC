@@ -40,12 +40,45 @@ struct Record {
 // lights still work and a room stays dark until a record is added.
 void Init(void);
 
+/*
+ * One 2dfx light record, as the entity that carries it registers it.
+ *
+ * The effect is the only place the *range* lives: the corona it also registers
+ * carries the sprite's size and the draw distance, not the radius of the light,
+ * and a record built from the sprite lit five metres of nothing while the lamp
+ * stood eight metres up. This is called from the same branch that registers the
+ * corona, so the two describe the same lamp; Select consumes the list on the
+ * next frame, which for a street lamp is not a visible delay.
+ */
+void AddEffectLight(const float pos[3], const float colour[3], float range,
+                    float intensity);
+
 // The lights that reach this frame: everything authored in the file within
 // reach of the eye, then the nearest of the map's 2dfx lights while a slot is
-// left. Fills `out` with four float4 per light (position and 1/range^2, colour
-// and intensity, direction and cos(outer), type and the inner/outer slope) and
-// writes the count.
+// left, then the lamps of the nearest cars. Fills `out` with four float4 per
+// light (position and 1/range^2, colour and intensity, direction and cos(outer),
+// type and the inner/outer slope) and writes the count.
 void Select(const float eye[3], float (*out)[16], int *count, int max);
+
+/*
+ * True when a record selected for this frame is at this point: the lamp is lit by
+ * the light list, so the stand-in that used to say "there is a light here" - the
+ * fog sprite, the corona - has nothing left to say and is not drawn.
+ *
+ * It answers about this frame's *selection*, so a lamp beyond the light budget
+ * keeps its sprite: something has to show where the light is when its record did
+ * not fit.
+ */
+bool Covers(float x, float y, float z, float radius);
+
+// The records this frame's selection kept, for the probe: position, colour, range
+// and intensity as the shader receives them.
+const Record *Selected(int *count);
+
+// How many of the sixteen slots this frame may use. 0 is "lamps off", which is
+// the A/B: the sun, the sky and the emissive surfaces are unchanged, so a frame
+// with it at 0 differs by the lamps and nothing else.
+extern int32 MaxLights;
 
 // How many authored records were read, for the log line.
 int AuthoredCount(void);

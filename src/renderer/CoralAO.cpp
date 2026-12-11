@@ -39,9 +39,11 @@ void StoreIni(const char *cat, const char *key, float val);
 namespace CoralAO {
 
 int8_t AO;
-float AOStrength = 0.7f;
+float AOStrength = 0.55f;
 float AORadius = 1.5f;
 float AODistance = 55.0f;
+float AOSkyRadius = 6.0f;
+float AOSkyStrength = 0.6f;
 int32_t AOSamples = 12;
 int8_t AODebug;
 
@@ -113,9 +115,11 @@ void LoadSettings(void) {
   ms_settingsRead = true;
 
   AO = ReadNumber("AO", 0.0f) != 0.0f ? 1 : 0;
-  AOStrength = Clamp(ReadNumber("AOStrength", 0.7f), 0.0f, 1.0f);
+  AOStrength = Clamp(ReadNumber("AOStrength", 0.55f), 0.0f, 1.0f);
   AORadius = Clamp(ReadNumber("AORadius", 1.5f), 0.25f, 6.0f);
   AODistance = Clamp(ReadNumber("AODistance", 55.0f), 10.0f, 200.0f);
+  AOSkyRadius = Clamp(ReadNumber("AOSkyRadius", 6.0f), 1.0f, 40.0f);
+  AOSkyStrength = Clamp(ReadNumber("AOSkyStrength", 0.6f), 0.0f, 1.0f);
   int32 samples = (int32)ReadNumber("AOSamples", 12.0f);
   AOSamples = Clamp(samples, 4, MAX_SAMPLES);
   AODebug = ReadNumber("AODebug", 0.0f) != 0.0f ? 1 : 0;
@@ -124,9 +128,9 @@ void LoadSettings(void) {
 
   LOGD(LOGCAT_RENDERER,
        "coral ao: settings ao %d strength %.2f radius %.2f distance %.1f "
-       "samples %d debug %d\n",
-       AO ? 1 : 0, AOStrength, AORadius, AODistance, (int)AOSamples,
-       AODebug ? 1 : 0);
+       "sky radius %.1f strength %.2f samples %d debug %d\n",
+       AO ? 1 : 0, AOStrength, AORadius, AODistance, AOSkyRadius,
+       AOSkyStrength, (int)AOSamples, AODebug ? 1 : 0);
 }
 
 void SaveSettings(void) {
@@ -134,6 +138,8 @@ void SaveSettings(void) {
   StoreIni("Coral", "AOStrength", AOStrength);
   StoreIni("Coral", "AORadius", AORadius);
   StoreIni("Coral", "AODistance", AODistance);
+  StoreIni("Coral", "AOSkyRadius", AOSkyRadius);
+  StoreIni("Coral", "AOSkyStrength", AOSkyStrength);
   StoreIni("Coral", "AOSamples", (int32)AOSamples);
   StoreIni("Coral", "AODebug", (int32)AODebug);
 }
@@ -149,10 +155,19 @@ namespace CoralAO {
 // The half resolution targets. s_depth is the prepass's colour buffer: it is a
 // camera texture because the AO pass samples it, and the camera that rendered
 // it holds the matching z buffer.
+//
+// Two buffers come out of the same depth. s_ao is the contact term - a hemisphere
+// a metre or two wide, drawn onto the frame by the composite. s_sky is sky
+// visibility - the same hemisphere opened up to the whole street, which is what
+// a wall under an awning loses and a wall in the open keeps. The lighting reads
+// s_sky and multiplies the ambient term by it; the composite reads s_ao and
+// multiplies the whole frame by it.
 static RwCamera *s_camera;
 static RwRaster *s_depth;
 static rw::Raster *s_ao;
 static rw::Raster *s_blur;
+static rw::Raster *s_sky;
+static rw::Raster *s_skyBlur;
 static RwTexture *s_noise;
 
 static rw::ObjPipeline *s_pipe;
@@ -169,12 +184,13 @@ static int32 s_width, s_height;   // the frame the targets were built for
 static int32 s_halfWidth, s_halfHeight;
 static bool s_failed;
 static bool s_failedLogged;
+static bool s_diagnose;  // log the prepass stage by stage, from the bridge
 
 // One frame's worth of state.
 static bool s_open;      // the scene camera is down and the AO camera is up
 static bool s_rendered;  // this frame's AO buffer exists
 static RwCamera *s_sceneCamera;
-static float s_far;
+static float s_range;    // metres the prepass packs into 16 bits
 static int32 s_atomics;
 static int32 s_entities;
 
@@ -190,6 +206,92 @@ static RwImVertexIndex s_quadIndices[6] = {0, 1, 2, 0, 2, 3};
 //
 // Resources
 //
+
+// A render target read back to system memory and summarised. A picture of one of
+// these buffers cannot tell 0.999 from 1.0, and "no occlusion anywhere" and "an
+// empty buffer" are exactly that difference - which is why this exists instead of
+// a debug view that looks plausible either way.
+static void LogBuffer(const char *name, rw::Raster *raster) {
+  if (raster == nil) {
+    LOGD(LOGCAT_RENDERER, "coral ao buffer %s: nil\n", name);
+    return;
+  }
+  void *surface = rw::d3d::rasterGetSurface(raster);
+  if (surface == nil) {
+    LOGD(LOGCAT_RENDERER, "coral ao buffer %s: no surface\n", name);
+    return;
+  }
+  IDirect3DSurface9 *src = (IDirect3DSurface9 *)surface;
+  D3DSURFACE_DESC desc;
+  src->GetDesc(&desc);
+  IDirect3DSurface9 *sys = nil;
+  HRESULT hr = rw::d3d::d3ddevice->CreateOffscreenPlainSurface(
+      desc.Width, desc.Height, desc.Format, D3DPOOL_SYSTEMMEM, &sys, nil);
+  if (FAILED(hr) || sys == nil) {
+    LOGD(LOGCAT_RENDERER, "coral ao buffer %s: no system surface\n", name);
+    src->Release();
+    return;
+  }
+  hr = rw::d3d::d3ddevice->GetRenderTargetData(src, sys);
+  src->Release();
+  if (FAILED(hr)) {
+    LOGD(LOGCAT_RENDERER, "coral ao buffer %s: read back failed\n", name);
+    sys->Release();
+    return;
+  }
+
+  D3DLOCKED_RECT locked;
+  if (FAILED(sys->LockRect(&locked, nil, D3DLOCK_READONLY))) {
+    LOGD(LOGCAT_RENDERER, "coral ao buffer %s: lock failed\n", name);
+    sys->Release();
+    return;
+  }
+  int32 lo[3] = {255, 255, 255};
+  int32 hi[3] = {0, 0, 0};
+  double sum[3] = {0.0, 0.0, 0.0};
+  // Samples that the depth prepass wrote (it always writes blue 0 and the clear
+  // is white), and of those, the ones at the far end - which is what "the buffer
+  // is empty" looks like once the clear has covered it.
+  int32 written = 0;
+  int32 atFar = 0;
+  // Every eighth pixel of every eighth row: the statistic the eye wants is
+  // whether there is anything in the buffer, not a survey of every texel. The
+  // bytes of A8R8G8B8 are B, G, R, A in memory, and the three numbers logged are
+  // red, green, blue.
+  int32 n = 0;
+  for (uint32 y = 0; y < desc.Height; y += 8) {
+    const uint8 *row = (const uint8 *)locked.pBits + y * locked.Pitch;
+    for (uint32 x = 0; x < desc.Width; x += 8) {
+      const uint8 *p = row + x * 4;
+      for (int32 c = 0; c < 3; c++) {
+        int32 v = p[2 - c];
+        if (v < lo[c])
+          lo[c] = v;
+        if (v > hi[c])
+          hi[c] = v;
+        sum[c] += v;
+      }
+      if (p[0] < 128) { // blue: only EncodeDepth writes a zero here
+        written++;
+        if (p[2] == 255 && p[1] == 255)
+          atFar++;
+      }
+      n++;
+    }
+  }
+  sys->UnlockRect();
+  sys->Release();
+  if (n == 0) {
+    LOGD(LOGCAT_RENDERER, "coral ao buffer %s: empty\n", name);
+    return;
+  }
+  LOGD(LOGCAT_RENDERER,
+       "coral ao buffer %s: %ux%u fmt %d, min %d %d %d mean %.1f %.1f %.1f "
+       "max %d %d %d, prepass wrote %d%% of which %d%% at the far end\n",
+       name, desc.Width, desc.Height, (int)desc.Format, lo[0], lo[1], lo[2],
+       sum[0] / n, sum[1] / n, sum[2] / n, hi[0], hi[1], hi[2],
+       written * 100 / n, written ? atFar * 100 / written : 0);
+}
 
 static void DestroyResources(void) {
   if (s_camera != nil) {
@@ -220,6 +322,14 @@ static void DestroyResources(void) {
     RwRasterDestroy(s_blur);
     s_blur = nil;
   }
+  if (s_sky != nil) {
+    RwRasterDestroy(s_sky);
+    s_sky = nil;
+  }
+  if (s_skyBlur != nil) {
+    RwRasterDestroy(s_skyBlur);
+    s_skyBlur = nil;
+  }
   s_rendered = false;
 }
 
@@ -234,11 +344,16 @@ static bool EnsureShaders(void) {
   if (s_aoPS != nil)
     return true;
 
-#include "shaders/coralao_AO_PS.inc"
-#include "shaders/coralao_Blur_PS.inc"
-#include "shaders/coralao_Composite_PS.inc"
-#include "shaders/coralao_Depth_PS.inc"
-#include "shaders/coralao_DepthClip_PS.inc"
+  // The arrays are the ones make_incs.py writes, in obj/ beside the sources like
+  // every other shader in the tree. For a while this module included a second
+  // copy next to the sources, which nothing regenerated: the pass then ran a week
+  // old bytecode - a depth scale read from librw's material colour - while the
+  // source and the .inc in obj/ both said otherwise. One copy, one generator.
+#include "shaders/obj/coralao_AO_PS.inc"
+#include "shaders/obj/coralao_Blur_PS.inc"
+#include "shaders/obj/coralao_Composite_PS.inc"
+#include "shaders/obj/coralao_Depth_PS.inc"
+#include "shaders/obj/coralao_DepthClip_PS.inc"
 
   s_aoPS = CreateShader(coralao_AO_PS_cso, "AO");
   s_blurPS = CreateShader(coralao_Blur_PS_cso, "blur");
@@ -246,8 +361,8 @@ static bool EnsureShaders(void) {
   s_depthPS = CreateShader(coralao_Depth_PS_cso, "depth");
   s_depthClipPS = CreateShader(coralao_DepthClip_PS_cso, "depth clip");
 
-#include "shaders/coralao_Depth_VS.inc"
-#include "shaders/coralao_DepthUV_VS.inc"
+#include "shaders/obj/coralao_Depth_VS.inc"
+#include "shaders/obj/coralao_DepthUV_VS.inc"
   s_depthVS = rw::d3d::createVertexShader(coralao_Depth_VS_cso);
   s_depthUVVS = rw::d3d::createVertexShader(coralao_DepthUV_VS_cso);
 
@@ -261,6 +376,15 @@ static bool EnsureShaders(void) {
   rw::d3d::d3ddevice->SetSamplerState(
       1, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
   rw::d3d::d3ddevice->SetSamplerState(1, D3DSAMP_MAXANISOTROPY, 1);
+
+  // s4 is where the lit passes read the sky term from. Half resolution and
+  // already blurred, so it wants a linear filter and a clamp; nothing else in
+  // the frame puts a texture on that stage.
+  rw::d3d::d3ddevice->SetSamplerState(4, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+  rw::d3d::d3ddevice->SetSamplerState(4, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+  rw::d3d::d3ddevice->SetSamplerState(4, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+  rw::d3d::d3ddevice->SetSamplerState(4, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+  rw::d3d::d3ddevice->SetSamplerState(4, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
   return true;
 }
 
@@ -407,9 +531,18 @@ static bool EnsureResources(void) {
                                                      D3DFMT_A8R8G8B8);
   rw::Raster *blur = rw::d3d::rasterCreateRenderTarget(s_halfWidth, s_halfHeight,
                                                        D3DFMT_A8R8G8B8);
+  rw::Raster *sky = rw::d3d::rasterCreateRenderTarget(s_halfWidth, s_halfHeight,
+                                                      D3DFMT_A8R8G8B8);
+  rw::Raster *skyBlur = rw::d3d::rasterCreateRenderTarget(s_halfWidth,
+                                                          s_halfHeight,
+                                                          D3DFMT_A8R8G8B8);
 
   if (aoCamera == nil || aoFrame == nil || z == nil || colour == nil ||
-      ao == nil || blur == nil) {
+      ao == nil || blur == nil || sky == nil || skyBlur == nil) {
+    if (skyBlur != nil)
+      RwRasterDestroy(skyBlur);
+    if (sky != nil)
+      RwRasterDestroy(sky);
     if (blur != nil)
       RwRasterDestroy(blur);
     if (ao != nil)
@@ -436,6 +569,8 @@ static bool EnsureResources(void) {
   s_depth = colour;
   s_ao = ao;
   s_blur = blur;
+  s_sky = sky;
+  s_skyBlur = skyBlur;
 
   EnsureShaders();
   if (s_pipe == nil) {
@@ -602,11 +737,98 @@ static void BindTarget(rw::Raster *raster) {
   rw::d3d::d3ddevice->SetViewport(&viewport);
 }
 
-// The AO and the depth-aware blur, at half resolution, before the scene camera
+// One constant set for the hemisphere pass: the projection it reconstructs with,
+// the radius it opens to, and how many of the kernel's entries it uses.
+static void OcclusionConstants(float tanX, float tanY, float radius,
+                               int32 samples) {
+  float projection[4] = {tanX, tanY, s_range, 0.0f};
+  float params[4] = {radius, radius * 0.02f + 0.01f, (float)samples,
+                     (float)s_halfWidth / 4.0f};
+  float texel[4] = {1.0f / (float)s_halfWidth, 1.0f / (float)s_halfHeight,
+                    (float)s_halfWidth, (float)s_halfHeight};
+  // c3 is free in the AO pass; it is uploaded as zero so that a value left in it
+  // by an older build can never reach a shader that reads it.
+  float debug[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+  rw::d3d::d3ddevice->SetPixelShaderConstantF(0, projection, 1);
+  rw::d3d::d3ddevice->SetPixelShaderConstantF(1, params, 1);
+  rw::d3d::d3ddevice->SetPixelShaderConstantF(2, texel, 1);
+  rw::d3d::d3ddevice->SetPixelShaderConstantF(3, debug, 1);
+  rw::d3d::d3ddevice->SetPixelShaderConstantF(4, &ms_constants.kernel[0][0],
+                                              MAX_SAMPLES);
+}
+
+// One constant set for the blur: the projection, and how far apart in metres two
+// taps may be before the nearer surface stops contributing to the other.
+static void BlurConstants(float tanX, float tanY, float metres) {
+  float projection[4] = {tanX, tanY, s_range, 0.0f};
+  float params[4] = {1.0f, 1.0f / metres, 0.0f, 0.0f};
+  float texel[4] = {1.0f / (float)s_halfWidth, 1.0f / (float)s_halfHeight,
+                    (float)s_halfWidth, (float)s_halfHeight};
+  rw::d3d::d3ddevice->SetPixelShaderConstantF(0, projection, 1);
+  rw::d3d::d3ddevice->SetPixelShaderConstantF(1, params, 1);
+  rw::d3d::d3ddevice->SetPixelShaderConstantF(2, texel, 1);
+}
+
+// A hemisphere pass over the depth buffer into target, with the noise tile at
+// s1. Point sampling on both, because two packed depths must never be averaged
+// into a third that belongs to neither, and because the tile is what makes the
+// kernel's banding into noise.
+static void HemispherePass(rw::Raster *target, float tanX, float tanY,
+                           float radius, int32 samples) {
+  BindTarget(target);
+  // Bind through nil. librw caches the raster per stage and skips the call when
+  // it believes the stage already holds it - but D3D9 *unbinds* a texture from
+  // every sampler the moment that texture becomes a render target, and the cache
+  // does not know. The depth buffer is the render target for most of this frame,
+  // so without this an AO pass can sample an empty stage: D3D9 answers white,
+  // the whole buffer reads as background, and the effect silently vanishes.
+  rw::d3d::setRasterStage(0, nil);
+  rw::d3d::setRasterStage(1, nil);
+  rw::d3d::setRasterStage(0, s_depth);
+  RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void *)rwFILTERNEAREST);
+  rw::d3d::setRasterStage(1, s_noise->raster);
+  rw::d3d::d3ddevice->SetSamplerState(1, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
+  rw::d3d::d3ddevice->SetSamplerState(1, D3DSAMP_MINFILTER, D3DTEXF_POINT);
+  rw::d3d::d3ddevice->SetSamplerState(1, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
+  rw::d3d::d3ddevice->SetSamplerState(1, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+  OcclusionConstants(tanX, tanY, radius, samples);
+  DrawQuad(s_aoPS, s_halfWidth, s_halfHeight);
+}
+
+// A depth weighted five by five blur of source into target. The depth it weighs
+// by comes in at s1: the weights are about which tap is the same surface, and
+// the buffer being averaged has none of that information in it.
+static void BlurPass(rw::Raster *target, rw::Raster *source, float tanX,
+                     float tanY, float metres) {
+  BindTarget(target);
+  // nil first, for the reason in HemispherePass: the cache can be wrong about
+  // what a stage holds after the texture was used as a render target.
+  rw::d3d::setRasterStage(0, nil);
+  rw::d3d::setRasterStage(1, nil);
+  rw::d3d::setRasterStage(0, source);
+  RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void *)rwFILTERLINEAR);
+  rw::d3d::setRasterStage(1, s_depth);
+  rw::d3d::d3ddevice->SetSamplerState(1, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
+  rw::d3d::d3ddevice->SetSamplerState(1, D3DSAMP_MINFILTER, D3DTEXF_POINT);
+  rw::d3d::d3ddevice->SetSamplerState(1, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+  rw::d3d::d3ddevice->SetSamplerState(1, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+  BlurConstants(tanX, tanY, metres);
+  DrawQuad(s_blurPS, s_halfWidth, s_halfHeight);
+}
+
+// The contact term and the sky term, at half resolution, before the scene camera
 // comes back up. The quad is in the AO camera's own raster space, which is the
 // size of every target here.
+//
+// The contact term is a hemisphere one or two metres wide: the dark line where a
+// wheel meets the road. The sky term is the same hemisphere opened to the whole
+// street, so a wall under an awning and the same wall in the open stop resolving
+// to the same ambient - it is what the lighting multiplies its ambient by, and
+// the point of the wide radius is that an awning two metres overhead has to be
+// inside it.
 static void RunScreenPasses(void) {
-  if (s_ao == nil || s_blur == nil || s_noise == nil)
+  if (s_ao == nil || s_blur == nil || s_sky == nil || s_skyBlur == nil ||
+      s_noise == nil)
     return;
 
   float tanX = s_camera->viewWindow.x;
@@ -614,49 +836,19 @@ static void RunScreenPasses(void) {
 
   QuadsState();
 
-  // The hemisphere. Point sampling on the depth buffer, because two packed
-  // depths must never be averaged into a third that belongs to neither.
-  BindTarget(s_ao);
-  RwRenderStateSet(rwRENDERSTATETEXTURERASTER, s_depth);
-  RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void *)rwFILTERNEAREST);
-  rw::d3d::setRasterStage(1, s_noise->raster);
-  rw::d3d::d3ddevice->SetSamplerState(1, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
-  rw::d3d::d3ddevice->SetSamplerState(1, D3DSAMP_MINFILTER, D3DTEXF_POINT);
-  rw::d3d::d3ddevice->SetSamplerState(1, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
-  rw::d3d::d3ddevice->SetSamplerState(1, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+  HemispherePass(s_ao, tanX, tanY, AORadius, AOSamples);
+  // A car's contact must not bleed onto the road behind it: the weight is gone
+  // after about fifteen centimetres of depth difference.
+  BlurPass(s_blur, s_ao, tanX, tanY, 0.15f);
 
-  {
-    float projection[4] = {tanX, tanY, s_far, 0.0f};
-    float params[4] = {AORadius, AORadius * 0.02f + 0.01f, (float)AOSamples,
-                       (float)s_halfWidth / 4.0f};
-    float texel[4] = {1.0f / (float)s_halfWidth, 1.0f / (float)s_halfHeight,
-                      (float)s_halfWidth, (float)s_halfHeight};
-    rw::d3d::d3ddevice->SetPixelShaderConstantF(0, projection, 1);
-    rw::d3d::d3ddevice->SetPixelShaderConstantF(1, params, 1);
-    rw::d3d::d3ddevice->SetPixelShaderConstantF(2, texel, 1);
-    rw::d3d::d3ddevice->SetPixelShaderConstantF(4, &ms_constants.kernel[0][0],
-                                                MAX_SAMPLES);
+  if (AOSkyStrength > 0.0f) {
+    HemispherePass(s_sky, tanX, tanY, AOSkyRadius, AOSamples);
+    // Sky visibility is smooth by nature - it changes over metres, not
+    // centimetres - so its blur is allowed to average taps two metres apart.
+    BlurPass(s_skyBlur, s_sky, tanX, tanY, 2.0f);
   }
-  DrawQuad(s_aoPS, s_halfWidth, s_halfHeight);
 
-  // The blur, depth weighted so an edge of a car does not smear onto the road.
-  BindTarget(s_blur);
-  RwRenderStateSet(rwRENDERSTATETEXTURERASTER, s_ao);
-  RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void *)rwFILTERLINEAR);
   rw::d3d::setRasterStage(1, nil);
-  {
-    float projection[4] = {tanX, tanY, s_far, 0.0f};
-    // The depth weight drops to a third over fifteen centimetres, so a car's
-    // contact does not bleed onto the road behind it.
-    float params[4] = {0.0f, s_far / 0.15f, 0.0f, 0.0f};
-    float texel[4] = {1.0f / (float)s_halfWidth, 1.0f / (float)s_halfHeight,
-                      (float)s_halfWidth, (float)s_halfHeight};
-    rw::d3d::d3ddevice->SetPixelShaderConstantF(0, projection, 1);
-    rw::d3d::d3ddevice->SetPixelShaderConstantF(1, params, 1);
-    rw::d3d::d3ddevice->SetPixelShaderConstantF(2, texel, 1);
-  }
-  DrawQuad(s_blurPS, s_halfWidth, s_halfHeight);
-
   // Hand the sampler back the way the rest of the frame expects it.
   rw::d3d::d3ddevice->SetSamplerState(1, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
   rw::d3d::d3ddevice->SetSamplerState(1, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
@@ -788,6 +980,50 @@ bool Enabled(void) {
 
 bool Ready(void) { return s_rendered && s_ao != nil && s_blur != nil; }
 
+RwRaster *SkyOcclusion(void) {
+  if (!s_rendered || AOSkyStrength <= 0.0f)
+    return nil;
+  return s_skyBlur;
+}
+
+float OcclusionStrength(void) {
+  if (!s_rendered || AOSkyStrength <= 0.0f)
+    return 0.0f;
+  return AOSkyStrength;
+}
+
+// The test hook: what is actually in the four buffers this frame, as numbers.
+void ProbeBuffers(void) {
+  LOGD(LOGCAT_RENDERER,
+       "coral ao probe: debug %d ready %d range %.1f radius %.2f sky %.2f\n",
+       (int32)AODebug, s_rendered ? 1 : 0, s_range, AORadius, AOSkyRadius);
+  LogBuffer("depth", s_depth);
+  LogBuffer("contact", s_ao);
+  LogBuffer("contact blurred", s_blur);
+  LogBuffer("sky", s_sky);
+  LogBuffer("sky blurred", s_skyBlur);
+  RwCamera *camera = Scene.camera;
+  LogBuffer("scene", camera != nil ? RwCameraGetRaster(camera) : nil);
+  // What the device says it is drawing into, against the surface the camera
+  // should be pointing at: "the prepass draws somewhere" and "it draws into this
+  // buffer" are different claims, and only the second one makes an AO pass.
+  IDirect3DSurface9 *rt = nil;
+  if (rw::d3d::d3ddevice != nil &&
+      SUCCEEDED(rw::d3d::d3ddevice->GetRenderTarget(0, &rt)) &&
+      rt != nil) {
+    void *depthSurface = rw::d3d::rasterGetSurface(s_depth);
+    LOGD(LOGCAT_RENDERER, "coral ao probe: render target %p, depth raster %p\n",
+         (void *)rt, depthSurface);
+    rt->Release();
+    if (depthSurface != nil)
+      ((IDirect3DSurface9 *)depthSurface)->Release();
+  }
+}
+
+// The prepass diagnosed stage by stage, which is the only way to tell "the
+// clear does not reach the buffer" from "the draws do not".
+void DiagnosePass(bool on) { s_diagnose = on; }
+
 const Constants *ShaderConstants(void) { return &ms_constants; }
 
 void BeginDepthPass(void) {
@@ -816,8 +1052,15 @@ void BeginDepthPass(void) {
   RwCameraSetNearClipPlane(s_camera, camera->nearPlane);
   RwCameraSetFarClipPlane(s_camera, camera->farPlane);
   RwCameraSetProjection(s_camera, (RwCameraProjection)camera->projection);
-  s_far = camera->farPlane;
-
+  // The packed value covers the distance the gather below actually draws, not
+  // the camera's far plane: sixteen bits over fifty five metres is under a
+  // millimetre, over the far plane it is centimetres, and the AO pass only ever
+  // reads a surface that close. The vertex shader reads the scale from c48.
+  s_range = AODistance;
+  if (rw::d3d::d3ddevice != nil) {
+    float depthScale[4] = {1.0f / s_range, 0.0f, 0.0f, 0.0f};
+    rw::d3d::d3ddevice->SetVertexShaderConstantF(48, depthScale, 1);
+  }
   RwFrame *aoFrame = RwCameraGetFrame(s_camera);
   RwMatrix *aoMatrix = RwFrameGetMatrix(aoFrame);
   *aoMatrix = *RwFrameGetLTM(cameraFrame);
@@ -837,7 +1080,17 @@ void BeginDepthPass(void) {
   RwRGBA clear;
   clear.red = clear.green = clear.blue = clear.alpha = 255;
 
+  if (s_diagnose) {
+    float readback[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    rw::d3d::d3ddevice->GetVertexShaderConstantF(48, readback, 1);
+    LOGD(LOGCAT_RENDERER,
+         "coral ao: c48 after upload %.6f %.6f %.6f %.6f (asked for %.6f)\n",
+         readback[0], readback[1], readback[2], readback[3],
+         1.0f / s_range);
+  }
   RwCameraClear(s_camera, &clear, rwCAMERACLEARZ | rwCAMERACLEARIMAGE);
+  if (s_diagnose)
+    LogBuffer("depth after clear", s_depth);
   if (RwCameraBeginUpdate(s_camera) != nil) {
     DepthPassState();
     auto started = std::chrono::steady_clock::now();
@@ -846,7 +1099,11 @@ void BeginDepthPass(void) {
         (int32)std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now() - started)
             .count();
+    if (s_diagnose)
+      LogBuffer("depth after draws", s_depth);
     RunScreenPasses();
+    if (s_diagnose)
+      LogBuffer("depth after screen", s_depth);
     RwCameraEndUpdate(s_camera);
     s_rendered = true;
   }
@@ -927,17 +1184,33 @@ void Resolve(void) {
   RwRenderStateSet(rwRENDERSTATETEXTUREADDRESSU, (void *)rwTEXTUREADDRESSCLAMP);
   RwRenderStateSet(rwRENDERSTATETEXTUREADDRESSV, (void *)rwTEXTUREADDRESSCLAMP);
 
+  // nil first: the composite samples a texture that was a render target earlier
+  // in this frame, and librw's per-stage cache can believe the stage already
+  // holds it when D3D9 has unbound it. A skipped bind samples white.
+  rw::d3d::setRasterStage(0, nil);
   if (AODebug) {
-    // The raw buffer, opaque: what the AO pass wrote before the blur.
+    // The raw buffers, opaque, one per value: 1 the contact term before the
+    // blur, 2 it after, 3 the sky term, 4 the depth prepass, 5 the AO pass's own
+    // numbers. Buffers that a frame multiplies in look the same on screen when
+    // something is wrong, and telling them apart by reading the source is how a
+    // wrong one survives.
     RwRenderStateSet(rwRENDERSTATESRCBLEND, (void *)rwBLENDONE);
     RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)rwBLENDZERO);
-    RwRenderStateSet(rwRENDERSTATETEXTURERASTER, s_ao);
+    rw::d3d::setRasterStage(0, AODebug == 1
+                                   ? s_ao
+                                   : (AODebug == 2
+                                          ? s_blur
+                                          : (AODebug == 3 ? s_skyBlur : s_depth)));
   } else {
     // dst * src: the frame is darkened by the factor, and nothing else about
-    // it is touched, so no colour has to be read back first.
+    // it is touched, so no colour has to be read back first. The factor comes
+    // from the source colour and the sum is the destination's own value, so the
+    // blend is zero * src + dst * src - writing DESTCOLOR as the destination
+    // factor instead would square the frame, which is a whole-frame fade with
+    // no occlusion in it.
     RwRenderStateSet(rwRENDERSTATESRCBLEND, (void *)rwBLENDZERO);
-    RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)rwBLENDDESTCOLOR);
-    RwRenderStateSet(rwRENDERSTATETEXTURERASTER, s_blur);
+    RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)rwBLENDSRCCOLOR);
+    rw::d3d::setRasterStage(0, s_blur);
   }
   {
     float projection[4] = {AOStrength, AODebug ? 1.0f : 0.0f, 0.0f, 0.0f};
@@ -979,9 +1252,15 @@ void AddDebugMenu(void) {
   DebugMenuAddVar("Coral|AO", "Radius", &AORadius, nil, 0.1f, 0.25f, 6.0f);
   DebugMenuAddVar("Coral|AO", "Distance", &AODistance, nil, 5.0f, 10.0f,
                   200.0f);
+  DebugMenuAddVar("Coral|AO", "Sky radius", &AOSkyRadius, nil, 1.0f, 1.0f,
+                  40.0f);
+  DebugMenuAddVar("Coral|AO", "Sky strength", &AOSkyStrength, nil, 0.05f, 0.0f,
+                  1.0f);
   DebugMenuAddVar("Coral|AO", "Samples", &AOSamples, nil, 1, 4, MAX_SAMPLES,
                   nil);
-  DebugMenuAddVarBool8("Coral|AO", "Debug view", &AODebug, nil);
+  // 0 off, 1 the raw contact term, 2 it after the blur, 3 the sky term, 4 the
+  // depth prepass itself.
+  DebugMenuAddVar("Coral|AO", "Debug view", &AODebug, nil, 1, 0, 4, nil);
   DebugMenuAddCmd("Coral|AO", "Print this frame's cost",
                   []() { s_lastLog = 0; });
 }
@@ -1013,6 +1292,10 @@ void EndDepthPass(void) {}
 void Resolve(void) {}
 const Constants *ShaderConstants(void) { return &ms_constants; }
 bool Ready(void) { return false; }
+RwRaster *SkyOcclusion(void) { return nil; }
+float OcclusionStrength(void) { return 0.0f; }
+void ProbeBuffers(void) {}
+void DiagnosePass(bool) {}
 void AddDebugMenu(void) {}
 
 } // namespace CoralAO

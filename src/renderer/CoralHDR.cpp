@@ -257,10 +257,10 @@ static bool CreateShaders(void) {
   if (s_toneShader)
     return true;
 
-#include "shaders/coralHDR_Bright_PS.inc"
-#include "shaders/coralHDR_Blur_PS.inc"
-#include "shaders/coralHDR_Average_PS.inc"
-#include "shaders/coralHDR_Tone_PS.inc"
+#include "shaders/obj/coralHDR_Bright_PS.inc"
+#include "shaders/obj/coralHDR_Blur_PS.inc"
+#include "shaders/obj/coralHDR_Average_PS.inc"
+#include "shaders/obj/coralHDR_Tone_PS.inc"
 
   s_brightShader = CreateShader(coralHDR_Bright_PS_cso, "bright");
   s_blurShader = CreateShader(coralHDR_Blur_PS_cso, "blur");

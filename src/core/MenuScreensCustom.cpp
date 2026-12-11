@@ -36,7 +36,7 @@
 #include "TrueTypeFont.h"
 #include "crossplatform.h"
 #include "coral.h"
-#include "custompipes.h"
+#include "pipes.h"
 #include "main.h"
 #include "platform.h"
 #include "postfx.h"

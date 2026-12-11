@@ -26,23 +26,25 @@
 //   fxc /T ps_3_0 /E AO         /Fo obj/coralao_AO_PS.cso         coralao_PS.hlsl
 //   fxc /T ps_3_0 /E Blur       /Fo obj/coralao_Blur_PS.cso       coralao_PS.hlsl
 //   fxc /T ps_3_0 /E Composite  /Fo obj/coralao_Composite_PS.cso  coralao_PS.hlsl
-// then wrap each .cso in a byte array the way makeinc_hlsl.sh does it. The .inc
-// files sit next to this file because obj/ is ignored by git while the module
-// includes the array.
+// then wrap each .cso in a byte array the way makeinc_hlsl.sh does it; or let
+// `python make_incs.py --hlsl` do all of it, which is what the build expects.
+// The arrays land in obj/ and the module includes them from there.
 
-// s0: the depth prepass in AO, the raw AO in Blur, the blurred AO in Composite.
-// s1: the four by four noise tile, AO only.
+// s0: the buffer this pass reads - the depth prepass in AO, the raw AO in Blur,
+//     the blurred AO in Composite.
+// s1: the pass's second input - the four by four noise tile in AO, the depth
+//     prepass in Blur. The blur needs the depths of the taps it averages, and
+//     reading them from s0 would mean reading the AO it is trying to weight.
 sampler2D src : register(s0);
-sampler2D noiseSrc : register(s1);
+sampler2D secondSrc : register(s1);
 
-// AO:    xy = tan(half field of view), z = far plane, w unused
-// Blur:  unused
-// Composite: x = strength, y = 1 shows the raw buffer, zw unused
+// AO:    xy = tan(half field of view), z = the prepass range in metres
+// Blur:  z = the prepass range in metres
 float4 aoProjection : register(c0);
 
 // AO:    x = radius in metres, y = depth bias in metres, z = samples,
 //        w = noise tiles across the frame
-// Blur:  x = 1 / far, y = 1 / metres a tap may differ and still average
+// Blur:  x = 1, y = 1 / metres a tap may differ and still average
 float4 aoParams : register(c1);
 
 // xy = one texel of the half resolution buffer, zw = its size
@@ -78,6 +80,12 @@ float4 EncodeDepth(float d)
 float DistanceAt(float2 uv)
 {
 	return DecodeDepth(Sample(uv).xy) * aoProjection.z;
+}
+
+// The same decode over the blur's own depth input, which is s1 there.
+float BlurDepthAt(float2 uv)
+{
+	return DecodeDepth(tex2Dlod(secondSrc, float4(uv, 0.0, 0.0)).xy) * aoProjection.z;
 }
 
 // The prepass wrote 1 for open pixels, so anything that close to the far plane
@@ -132,12 +140,21 @@ float4 AO(float2 uv : TEXCOORD0) : COLOR0
 	if(len < 1e-6)
 		return float4(1.0, 1.0, 1.0, 1.0);
 	N /= len;
-	if(N.z > 0.0)
+	/*
+	 * A derivative normal has no side, so it is turned towards the eye - the same
+	 * test the shading side uses. Testing the normal's view-space z instead looks
+	 * right and is not: a ground plane seen from above has almost no z in its
+	 * normal, so the sign that came out was the winding's, and a normal pointing
+	 * into the ground puts the entire hemisphere inside the surface. Every tap
+	 * then reads as occluded, which is a black near field and nothing else.
+	 */
+	float3 toEye = normalize(-P);
+	if(dot(N, toEye) < 0.0)
 		N = -N;
 
 	// A random tangent plane per pixel, four by four texels of noise repeated
 	// over the frame. Without it the kernel's banding is what the eye sees.
-	float4 noise = tex2Dlod(noiseSrc, float4(uv * aoParams.w, 0.0, 0.0));
+	float4 noise = tex2Dlod(secondSrc, float4(uv * aoParams.w, 0.0, 0.0));
 	float3 rnd = noise.xyz * 2.0 - 1.0;
 	float3 T = rnd - N * dot(rnd, N);
 	float tlen = length(T);
@@ -147,6 +164,14 @@ float4 AO(float2 uv : TEXCOORD0) : COLOR0
 	float radius = aoParams.x;
 	float bias = aoParams.y;
 	float count = max(aoParams.z, 1.0);
+	/*
+	 * A hemisphere wider than the pixel's own distance reaches past the frame and
+	 * into geometry that is not in front of it. At the bottom of a frame, where
+	 * the ground is a metre away and the horizon is not in view, that made every
+	 * tap read as occluded and the whole near field went to black. Clamping the
+	 * radius by the distance keeps the near field behaving like the far field.
+	 */
+	radius = min(radius, distance*0.5);
 	float occlusion = 0.0;
 	float taken = 0.0;
 
@@ -160,6 +185,11 @@ float4 AO(float2 uv : TEXCOORD0) : COLOR0
 		if(sp.z <= 0.05)
 			continue;
 		float2 suv = ProjectToUV(sp);
+		// A tap that falls off the frame is not evidence of occlusion: the depth
+		// buffer says nothing about it. Counting it as open sky is what keeps the
+		// bottom of a frame - where half the hemisphere is off screen - from
+		// reading as a solid block of contact. The divisor below is the whole
+		// kernel for the same reason.
 		if(suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0)
 			continue;
 
@@ -174,15 +204,13 @@ float4 AO(float2 uv : TEXCOORD0) : COLOR0
 			occlusion += range;
 	}
 
-	float ao = 1.0;
-	if(taken > 0.0)
-		ao = 1.0 - occlusion / taken;
+	float ao = 1.0 - occlusion / count;
 	return float4(ao, ao, ao, 1.0);
 }
 
 float4 Blur(float2 uv : TEXCOORD0) : COLOR0
 {
-	float centre = DistanceAt(uv);
+	float centre = BlurDepthAt(uv);
 	float tolerance = aoParams.y;
 	float total = 0.0;
 	float acc = 0.0;
@@ -191,7 +219,7 @@ float4 Blur(float2 uv : TEXCOORD0) : COLOR0
 	for(int y = -2; y <= 2; y++){
 		for(int x = -2; x <= 2; x++){
 			float2 o = float2(x, y) * aoTexel.xy;
-			float d = DistanceAt(uv + o);
+			float d = BlurDepthAt(uv + o);
 			float w = exp(-abs(d - centre) * tolerance) /
 			          (1.0 + abs(x) + abs(y));
 			acc += Sample(uv + o).r * w;

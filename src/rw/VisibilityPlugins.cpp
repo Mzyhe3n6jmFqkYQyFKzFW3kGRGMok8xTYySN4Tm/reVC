@@ -10,7 +10,7 @@
 #include "VisibilityPlugins.h"
 #include "World.h"
 #include "coral.h"
-#include "custompipes.h"
+#include "neopipes.h"
 #include "main.h"
 #include "templates.h"
 
@@ -198,7 +198,7 @@ void CVisibilityPlugins::RenderFadingEntities(
     if (e->m_rwObject == nil)
       continue;
 #ifdef EXTENDED_PIPELINES
-    if (CustomPipes::bRenderingEnvMap && (e->IsPed() || e->IsVehicle()))
+    if (NeoPipes::bRenderingEnvMap && (e->IsPed() || e->IsVehicle()))
       continue;
 #endif
     mi = (CSimpleModelInfo *)CModelInfo::GetModelInfo(e->GetModelIndex());

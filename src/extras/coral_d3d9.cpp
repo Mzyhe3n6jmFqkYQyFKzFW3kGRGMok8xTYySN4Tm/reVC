@@ -3,6 +3,8 @@
 
 #ifdef RW_D3D9
 #include "Clock.h"
+#include "CoralAO.h"
+#include "CoralMaterials.h"
 #include "CoralShadow.h"
 #include "FileMgr.h"
 #include "Lights.h"
@@ -14,7 +16,7 @@
 #include "Weather.h"
 #include "World.h"
 #include "coral.h"
-#include "custompipes.h"
+#include "pipes.h"
 #include "main.h"
 
 #ifdef EXTENDED_PIPELINES
@@ -58,6 +60,18 @@ enum {
   PSLOC_emissiveParams,  // 52: emissive on, strength, unused, unused
   PSLOC_emissiveColour,  // 53: linear rgb, w = 1
   PSLOC_coralNormalSize, // 54: the normal map's width, height
+  // The environment light: c55 the constant band, c56 the one that follows the
+  // normal's height, so the shader evaluates ambient(n) = c55 + c56*n.y, and c57
+  // x is how much of CoralAO's sky visibility reaches it.
+  PSLOC_ambientC0,    // 55
+  PSLOC_ambientC1,    // 56
+  PSLOC_occlusion,    // 57
+  // The standard set, from the material tables: c58 says which channels of the
+  // one packed RGBA texture (s5: R ao, G roughness, B metalness, A height) this
+  // material actually filled, c59 carries the emissive map's flag (s6) and the
+  // occlusion dial.
+  PSLOC_materialMaps,  // 58: has packed, has ao, has roughness, has metalness
+  PSLOC_materialMisc,  // 59: has emissive map, ao strength, unused, unused
   // The frame's lights: sixteen of them, four registers each (position and
   // 1/range^2, colour and intensity, direction and cos(outer), type and the
   // cone's slope), then the count and the gain.
@@ -112,6 +126,15 @@ static void uploadFrame() {
   d3ddevice->SetPixelShaderConstantF(PSLOC_skyHorizon, Lighting.skyHorizon, 1);
   d3ddevice->SetPixelShaderConstantF(PSLOC_ground, Lighting.ground, 1);
   d3ddevice->SetPixelShaderConstantF(PSLOC_ambient, Lighting.ambient, 1);
+  d3ddevice->SetPixelShaderConstantF(PSLOC_ambientC0, Lighting.ambientC0, 1);
+  d3ddevice->SetPixelShaderConstantF(PSLOC_ambientC1, Lighting.ambientC1, 1);
+  {
+    // How much of the sky occlusion buffer this frame's lighting uses. Zero when
+    // AO is off or this frame has no buffer, and the shader then leaves the
+    // ambient exactly as the bands say.
+    float occlusion[4] = {CoralAO::OcclusionStrength(), 0.0f, 0.0f, 0.0f};
+    d3ddevice->SetPixelShaderConstantF(PSLOC_occlusion, occlusion, 1);
+  }
 
   // The frame's lights. They are the whole of the brightness that is not the
   // sun or the sky: authored records and the map's 2dfx lights.
@@ -143,6 +166,14 @@ static void uploadFrame() {
   d3ddevice->SetPixelShaderConstantF(28, sc->texelSize, 1);
   d3ddevice->SetPixelShaderConstantF(29, sc->depthRange, 1);
   d3ddevice->SetPixelShaderConstantF(30, sc->bias, 1);
+
+  // The near map's copies: its rows, its texel size, its depth range and its
+  // bias. The direction and the sun's colour above are shared, because it is the
+  // same sun.
+  d3ddevice->SetPixelShaderConstantF(31, sc->nearWorldToShadow, 3);
+  d3ddevice->SetPixelShaderConstantF(34, sc->nearTexelSize, 1);
+  d3ddevice->SetPixelShaderConstantF(35, sc->nearDepthRange, 1);
+  d3ddevice->SetPixelShaderConstantF(36, sc->nearBias, 1);
 }
 
 /*
@@ -216,23 +247,50 @@ void SetMaterialConstants(rw::Material *material, int flags) {
   bool worldProjection = false;
   rw::Texture *normal =
       GetNormalTex(material, &normalParams[1], uvScale, &worldProjection);
+
+  // The standard set: one packed texture for occlusion, roughness, metalness
+  // and height, and the emissive map on its own stage. Both are sampled with
+  // the normal map's uv, so a material with no normal map takes the tiling and
+  // the projection from here instead.
+  MaterialMapSet maps;
+  GetMaterialMaps(material, &maps);
   normalParams[2] = uvScale[0];
   normalParams[3] = uvScale[1];
   if (normal != nil) {
     normalParams[0] = 1.0f;
   } else {
     normalParams[1] = 0.0f;
-    normalParams[2] = normalParams[3] = 1.0f;
+    if (maps.packed != nil) {
+      normalParams[2] = maps.uvScale[0];
+      normalParams[3] = maps.uvScale[1];
+      worldProjection = maps.worldProjection;
+    } else
+      normalParams[2] = normalParams[3] = 1.0f;
   }
   d3ddevice->SetPixelShaderConstantF(PSLOC_coralNormal, normalParams, 1);
+  // The map that decides whether a fragment's footprint is large enough to be
+  // filtered: the normal map when there is one, the packed set otherwise. Both
+  // share the uv, so one number serves both.
+  rw::Texture *gated = normal != nil ? normal : maps.packed;
   float normalSize[4] = {
-      normal != nil && normal->raster != nil ? (float)normal->raster->width
-                                             : 1.0f,
-      normal != nil && normal->raster != nil ? (float)normal->raster->height
-                                             : 1.0f,
+      gated != nil && gated->raster != nil ? (float)gated->raster->width : 1.0f,
+      gated != nil && gated->raster != nil ? (float)gated->raster->height : 1.0f,
       worldProjection ? 1.0f : 0.0f,
       0.0f};
   d3ddevice->SetPixelShaderConstantF(PSLOC_coralNormalSize, normalSize, 1);
+
+  // Which channels of the packed texture this material filled. A channel the
+  // table did not name keeps the scalar in c40, so turning a map off is the
+  // same picture as before the map existed.
+  float mapFlags[4];
+  mapFlags[0] = maps.packed != nil ? 1.0f : 0.0f;
+  mapFlags[1] = maps.ao ? 1.0f : 0.0f;
+  mapFlags[2] = maps.roughness ? 1.0f : 0.0f;
+  mapFlags[3] = maps.metalness ? 1.0f : 0.0f;
+  d3ddevice->SetPixelShaderConstantF(PSLOC_materialMaps, mapFlags, 1);
+  float mapMisc[4] = {maps.emissive != nil ? 1.0f : 0.0f, maps.aoStrength, 0.0f,
+                      0.0f};
+  d3ddevice->SetPixelShaderConstantF(PSLOC_materialMisc, mapMisc, 1);
 
   // The emission contract (see coral.h): c52 says whether and how hard, c53 the
   // linear colour. A table with no `emissive` uploads zeros.
@@ -250,6 +308,18 @@ void SetMaterialConstants(rw::Material *material, int flags) {
 
   d3d::setTexture(2, gloss);
   d3d::setTexture(3, normal);
+  /*
+   * One sampler for the four scalar maps, one for the emissive map. Both are
+   * nil when the table names none, and the shader's flags then say not to use
+   * them, so an install without these files samples nothing extra.
+   *
+   * The slots are what is left after everything else: s0 albedo, s1 MatFX
+   * dual/lightmap, s2 gloss, s3 normal, s4 CoralAO's sky visibility, s6 the
+   * shadow map's near cascade, s7 the shadow map. s5 and s8 are the two this
+   * set adds, which is one more than the four maps would have cost.
+   */
+  d3d::setTexture(5, maps.packed);
+  d3d::setTexture(8, maps.emissive);
 }
 
 // The lightmap is a second texture coordinate set, so a material that has one
@@ -331,22 +401,44 @@ bool BeginAtomic(rw::Atomic *atomic, int flags, bool skinned) {
       lastDbg = now;
       CoralShadow::Constants *sc =
           (CoralShadow::Constants *)CoralShadow::ShaderConstants();
+      // The far map's depth row is c26 (rows go to c24..c26) and the near map's
+      // is c33, so the two numbers beside each other say the attributes were
+      // filled from their own light and not once for both.
       LOGD(LOGCAT_DEFAULT,
            "coral debug: coralMisc.w %.1f (DebugView %d) pass %d | "
-           "shadow map flag %.1f strength %.2f depthTex %s\n",
+           "shadow map flag %.1f strength %.2f depthTex %s | near flag %.1f "
+           "nearTex %s | c26 %.4f %.4f %.4f %.4f c33 %.4f %.4f %.4f %.4f\n",
            misc[3], (int32)DebugView, flags, sc->texelSize[3],
            sc->lightDirection[3],
-           CoralShadow::DepthTexture() ? "bound" : "nil");
+           CoralShadow::DepthTexture() ? "bound" : "nil",
+           sc->nearTexelSize[3],
+           CoralShadow::NearDepthTexture() ? "bound" : "nil",
+           sc->worldToShadow[8], sc->worldToShadow[9], sc->worldToShadow[10],
+           sc->worldToShadow[11], sc->nearWorldToShadow[8],
+           sc->nearWorldToShadow[9], sc->nearWorldToShadow[10],
+           sc->nearWorldToShadow[11]);
     }
   }
 
   rw::d3d::setTexture(7, CoralShadow::DepthTexture());
+  // The near map: what moves. Its own sampler, one step down from the shadow's,
+  // and cleared by EndAtomic like the rest.
+  rw::d3d::setTexture(6, CoralShadow::NearDepthTexture());
+  // The sky visibility CoralAO built for this camera, half resolution, in screen
+  // space: the ambient term is multiplied by it, so a wall under an awning is
+  // darker than the same wall in the open without a second depth pass. It is a
+  // render target rather than a texture object, so it is bound as a raster.
+  rw::d3d::setRasterStage(4, CoralAO::SkyOcclusion());
   return true;
 }
 
 void EndAtomic(void) {
   using namespace rw::d3d;
   rw::d3d::setTexture(7, nil);
+  rw::d3d::setTexture(6, nil);
+  rw::d3d::setRasterStage(4, nil);
+  rw::d3d::setTexture(8, nil);
+  rw::d3d::setTexture(5, nil);
   rw::d3d::setTexture(3, nil);
   rw::d3d::setTexture(2, nil);
 }
@@ -372,7 +464,12 @@ static void vehicleRenderCB(rw::Atomic *atomic,
 
     SetMaterialConstants(m, CORAL_DRAW_VEHICLE);
 
-    if (m->texture)
+    // A table's `albedo` replaces the texture for this draw; the TXD keeps its
+    // own pixels and the material keeps pointing at it.
+    rw::Texture *albedo = CoralMaterials::Albedo(m);
+    if (albedo)
+      d3d::setTexture(0, albedo);
+    else if (m->texture)
       d3d::setTexture(0, m->texture);
     else
       d3d::setTexture(0, gpWhiteTexture);
@@ -448,7 +545,10 @@ static void shadedRenderCB(rw::Atomic *atomic,
       d3d::setTexture(1, nil);
     }
 
-    if (m->texture)
+    rw::Texture *albedo = CoralMaterials::Albedo(m);
+    if (albedo)
+      d3d::setTexture(0, albedo);
+    else if (m->texture)
       d3d::setTexture(0, m->texture);
     else
       d3d::setTexture(0, gpWhiteTexture);
@@ -499,7 +599,10 @@ static void pedRenderCB(rw::Atomic *atomic,
   for (rw::uint32 i = 0; i < header->numMeshes; i++) {
     Material *m = inst->material;
     SetMaterialConstants(m, CORAL_DRAW_PED);
-    if (m->texture)
+    rw::Texture *albedo = CoralMaterials::Albedo(m);
+    if (albedo)
+      d3d::setTexture(0, albedo);
+    else if (m->texture)
       d3d::setTexture(0, m->texture);
     else
       d3d::setTexture(0, gpWhiteTexture);

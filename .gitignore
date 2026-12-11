@@ -31,6 +31,11 @@ x86/
 bld/
 [Bb]in/
 [Oo]bj/
+
+# Generated shader byte arrays the sources include. They are build output, but a
+# checkout without them does not compile, and a diff of a shader shows both the
+# source and the bytes it produces - which is how a stale .inc gets caught.
+!src/extras/shaders/obj/
 [Ll]og/
 [Bb]uild/
 

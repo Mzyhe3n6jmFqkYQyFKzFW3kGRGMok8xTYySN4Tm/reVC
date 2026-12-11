@@ -351,13 +351,13 @@ configuration language.
 ### CustomPipes (the extended pipelines, what the brief calls Coral)
 
 There is no `Coral` identifier in the tree. The concrete artifacts are
-`src/extras/custompipes.{h,cpp}` and the two backends
-`custompipes_d3d9.cpp` and `custompipes_gl.cpp`, guarded by `EXTENDED_PIPELINES`.
+`src/extras/pipes.{h,cpp}` (the shared selector and material plugin) and `src/extras/neopipes.{h,cpp}` plus the two backends
+`neopipes_d3d9.cpp` and `neopipes_gl.cpp`, guarded by `EXTENDED_PIPELINES`.
 They provide four pipe families:
 
 | Pipe | What it adds | D3D9 | GL3 |
 | :--- | :--- | :--- | :--- |
-| vehicle | env map, fresnel, specular, neo or matfx mode | `custompipes_d3d9.cpp:46-180` | `custompipes_gl.cpp:42-180` |
+| vehicle | env map, fresnel, specular, neo or matfx mode | `neopipes_d3d9.cpp:46-180` | `neopipes_gl.cpp:42-180` |
 | world | lightmap blended by time of day | `:185-300` | `:185-300` |
 | gloss | specular highlight with a gloss texture | `:305-380` | `:305-380` |
 | rim | rim light, plus a skin variant | `:385-525` | `:385-540` |
@@ -386,7 +386,7 @@ it is why the shader phase comes before the pipe phase in section 7.
 
 `src/renderer/LodGen.cpp` does not add a new draw path: it attaches the world pipe
 (`LodGen.cpp:1453` `CustomPipes::AttachWorldPipe`) and draws through
-`WorldRender::DrawTileAtomic` (`custompipes.h:155`), which selects one of seven tile
+`WorldRender::DrawTileAtomic` (`pipes.h`), which selects one of seven tile
 modes (`WORLD_TILE_SOLID`, `CUTOUT`, `BLEND`, `ADD`, `COVER`, `FLAT`, `LOD`) and sets the
 matching blend/depth/alpha-test states before calling the atomic render. So the far
 field exercises: the world pipe, alpha test, three blend modes, depth write off in two
@@ -520,7 +520,7 @@ build-time, committed artefacts like the D3D9 headers. The GL3 path keeps its ow
 
 ### Phase 8 — Shared pipe decision layer
 
-Extract the decision layer from `custompipes_d3d9.cpp` / `custompipes_gl.cpp` into
+Extract the decision layer from `neopipes_d3d9.cpp` / `neopipes_gl.cpp` into
 backend-neutral code; both existing files become submission-only and keep their current
 behaviour; D3D12 and Vulkan implement `draw(PipeDraw)` once for all four families.
 
