@@ -14,8 +14,11 @@
 //
 // The distance is clip space w, which for this engine's projection is the
 // camera distance in metres - the same value the fog term of the Coral vertex
-// shaders reads. Register c12 is not touched by librw's matrix upload, so the
-// scale lives there.
+// shaders reads. The scale lives in c48, past every register librw's own
+// uploads write (the matrices are c0..c11, the material c12, the lighting
+// c13..c40), so the prepass cannot leave a wrong value behind for the world
+// draw that follows it. c12 is *not* free: it is librw's material colour, and
+// reading it here was what made the prepass write the far plane everywhere.
 //
 // Compile from this directory, one entry point at a time:
 //   fxc /T vs_3_0 /E Depth   /Fo obj/coralao_Depth_VS.cso    coralao_VS.hlsl
@@ -26,8 +29,9 @@
 
 float4x4 combinedMat : register(c0);
 
-// x: 1 / far plane, so the packed value is the distance over the prepass range
-float4 aoDepth : register(c12);
+// x: 1 / the prepass range in metres, so the packed value is the distance over
+// that range and anything beyond it saturates to 1, which is background.
+float4 aoDepth : register(c48);
 
 struct VS_in
 {

@@ -22,7 +22,7 @@
 #include "ModelIndices.h"
 #include "ModelInfo.h"
 #include "coral.h"
-#include "custompipes.h"
+#include "pipes.h"
 
 int8 CVehicleModelInfo::ms_compsToUse[2] = { -2, -2 };
 int8 CVehicleModelInfo::ms_compsUsed[2];

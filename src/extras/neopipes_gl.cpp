@@ -11,7 +11,8 @@
 #include "Weather.h"
 #include "World.h"
 #include "coral.h"
-#include "custompipes.h"
+#include "neopipes.h"
+#include "pipes.h"
 #include "main.h"
 
 #ifdef EXTENDED_PIPELINES
@@ -20,7 +21,7 @@
 #error "Need librw for EXTENDED_PIPELINES"
 #endif
 
-namespace CustomPipes {
+namespace NeoPipes {
 
 static int32 u_viewVec;
 static int32 u_rampStart;
@@ -78,7 +79,7 @@ static void vehicleRenderCB(rw::Atomic *atomic,
   using namespace rw::gl3;
 
   // TODO: make this less of a kludge
-  if (VehiclePipeSwitch != VEHICLEPIPE_NEO) {
+  if (CustomPipes::VehiclePipeSwitch != CustomPipes::VEHICLEPIPE_NEO) {
     matFXGlobals.pipelines[rw::platform]->render(atomic);
     return;
   }
@@ -185,7 +186,7 @@ static void worldRenderCB(rw::Atomic *atomic,
   using namespace rw;
   using namespace rw::gl3;
 
-  if (!LightmapEnable || VehiclePipeSwitch != VEHICLEPIPE_NEO) {
+  if (!LightmapEnable || CustomPipes::VehiclePipeSwitch != CustomPipes::VEHICLEPIPE_NEO) {
     gl3::defaultRenderCB(atomic, header);
     return;
   }
@@ -284,7 +285,7 @@ static void glossRenderCB(rw::Atomic *atomic,
   using namespace rw::gl3;
 
   worldRenderCB(atomic, header);
-  if (!GlossEnable || VehiclePipeSwitch != VEHICLEPIPE_NEO)
+  if (!GlossEnable || CustomPipes::VehiclePipeSwitch != CustomPipes::VEHICLEPIPE_NEO)
     return;return;
 
   Material *m;
@@ -396,7 +397,7 @@ static void rimSkinRenderCB(rw::Atomic *atomic,
   using namespace rw;
   using namespace rw::gl3;
 
-  if (!RimlightEnable || VehiclePipeSwitch != VEHICLEPIPE_NEO) {
+  if (!RimlightEnable || CustomPipes::VehiclePipeSwitch != CustomPipes::VEHICLEPIPE_NEO) {
     gl3::skinRenderCB(atomic, header);
     return;
   }
@@ -439,7 +440,7 @@ static void rimRenderCB(rw::Atomic *atomic,
   using namespace rw;
   using namespace rw::gl3;
 
-  if (!RimlightEnable || VehiclePipeSwitch != VEHICLEPIPE_NEO) {
+  if (!RimlightEnable || CustomPipes::VehiclePipeSwitch != CustomPipes::VEHICLEPIPE_NEO) {
     gl3::defaultRenderCB(atomic, header);
     return;
   }
@@ -551,7 +552,7 @@ void CustomPipeRegisterGL(void) {
   u_specColor = rw::gl3::registerUniform("u_specColor");
 }
 
-} // namespace CustomPipes
+} // namespace NeoPipes
 
 #endif
 

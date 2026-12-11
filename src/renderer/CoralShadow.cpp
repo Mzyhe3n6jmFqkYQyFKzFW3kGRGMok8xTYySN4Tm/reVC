@@ -106,6 +106,7 @@ static int32 ms_passVertices;
 static int32 ms_passAtomics;
 static int32 ms_passMicros;
 static int32 ms_droppedVertices;
+static int32 ms_vehiclesSeen, ms_vehiclesEmitted, ms_vehiclesDropped;
 static int32 ms_bigBuildings; // big buildings in the list this pass
 static int32 ms_bigDrawn;     // ... and how many of them were drawn
 static int32 ms_cacheHits;    // frames that reused the previous map
@@ -288,36 +289,48 @@ static uint16 QuantiseDepth(float d) {
   return (uint16)(d * DEPTH_STEPS + 0.5f);
 }
 
-// The 9-tap factor the shader computes, so the test can check the same thing
-// the picture will. `n` is the receiver's normal; the bias grows with the
-// angle between it and the sun.
+// The factor the shader computes, step for step, so the test and the probe
+// measure the picture and not a neighbour of it: the same one-and-a-half-texel
+// step along the normal, the same bias, and the same rotated 12-tap ring. `n`
+// is the receiver's normal; the bias grows with the angle between it and the
+// sun. The two bias numbers are arguments because the pass derives them from
+// the texel size every frame, so the shader's values are not constants.
 static float ShadowFactor(const Light &light, const uint16 *map, uint32 res,
-                          const CVector &p, const CVector &n) {
+                          const CVector &p, const CVector &n,
+                          float biasConstant, float slopeBias) {
+  // One and a half texels along the normal, before the projection: the shader
+  // moves the sample point, it does not bias the depth for this.
+  float texelWorld = 2.0f * light.halfSize / (float)res;
+  CVector offset = p + n * (texelWorld * 1.5f);
+
   float u, v, d;
-  Project(light, p, &u, &v, &d);
+  Project(light, offset, &u, &v, &d);
   if (u < 0.0f || u > 1.0f || v < 0.0f || v > 1.0f || d < 0.0f || d > 1.0f)
     return 1.0f; // outside the map nothing is known, so nothing is taken away
 
   float cosSun = Clamp(-DotProduct(n, light.at), 0.0f, 1.0f);
-  float bias = (BIAS + SLOPE_BIAS * (1.0f - cosSun)) / light.depth;
+  float bias = (biasConstant + slopeBias * (1.0f - cosSun)) / light.depth;
+  float depth = d - bias;
 
-  int32 tx = (int32)(u * res);
-  int32 ty = (int32)(v * res);
-  if (tx >= (int32)res)
-    tx = (int32)res - 1;
-  if (ty >= (int32)res)
-    ty = (int32)res - 1;
+  // The shader's own hash, on the same coordinate, so a probe reading and the
+  // pixel at that place turn the ring by the same angle.
+  static const float TWO_PI = 6.2831853f;
+  float hash = Sin(u * 12.9898f + v * 78.233f) * 43758.5453f;
+  hash -= Floor(hash);
+  float angle0 = hash * TWO_PI;
 
+  float invRes = 1.0f / (float)res;
   int32 lit = 0;
-  for (int32 oy = -1; oy <= 1; oy++) {
-    for (int32 ox = -1; ox <= 1; ox++) {
-      int32 sx = Clamp(tx + ox, 0, (int32)res - 1);
-      int32 sy = Clamp(ty + oy, 0, (int32)res - 1);
-      float stored = DecodeDepth(map[sy * res + sx]);
-      lit += d - bias > stored ? 0 : 1;
-    }
+  for (int32 i = 0; i < 12; i++) {
+    float a = (float)i / 12.0f * TWO_PI + angle0;
+    float su = u + Cos(a) * 1.5f * invRes;
+    float sv = v + Sin(a) * 1.5f * invRes;
+    int32 tx = Clamp((int32)(su * res), 0, (int32)res - 1);
+    int32 ty = Clamp((int32)(sv * res), 0, (int32)res - 1);
+    float stored = DecodeDepth(map[ty * res + tx]);
+    lit += depth > stored ? 0 : 1;
   }
-  return (float)lit / 9.0f;
+  return (float)lit / 12.0f;
 }
 
 //
@@ -809,10 +822,19 @@ static void DrawEntity(CEntity *ent, const CVector &centre, float reach) {
 
   uint32 type = RwObjectGetType(ent->m_rwObject);
   ms_currentName = info != nil ? info->GetModelName() : nil;
+  bool vehicle = ent->IsVehicle();
+  int32 before = ms_passVertices;
   if (type == rpCLUMP)
     RpClumpForAllAtomics(ent->GetClump(), EmitAtomicCB, nil);
   else if (type == rpATOMIC)
     EmitAtomic(ent->GetAtomic());
+  if (vehicle) {
+    ms_vehiclesSeen++;
+    if (ms_passVertices > before)
+      ms_vehiclesEmitted++;
+    else
+      ms_vehiclesDropped++;
+  }
 }
 
 // The world's bodies, taken from the sector lists the renderer scans and from
@@ -1057,27 +1079,37 @@ static void Probe(const CVector &centre) {
   // answer.
   CVector up(0.0f, 0.0f, 1.0f);
   auto factorAt = [&](const CVector &p, float *storedMetres, float *ownMetres) {
+    // The same step and the same ring as ShadowFactor and the shader: the
+    // probe's factor is only worth printing if it is the picture's factor.
+    float texelWorld = 2.0f * ms_light.halfSize / (float)size;
+    CVector offset = p + up * (texelWorld * 1.5f);
     float u, v, d;
-    Project(ms_light, p, &u, &v, &d);
+    Project(ms_light, offset, &u, &v, &d);
     *ownMetres = d * ms_light.depth;
     *storedMetres = 1.0f * ms_light.depth;
     if (u < 0.0f || u > 1.0f || v < 0.0f || v > 1.0f || d < 0.0f || d > 1.0f)
       return 1.0f;
-    float bias = (ms_constants.bias[0] + ms_constants.bias[1]) / ms_light.depth;
-    int32 tx = Clamp((int32)(u * size), 0, size - 1);
-    int32 ty = Clamp((int32)(v * height), 0, height - 1);
+    float cosSun = Clamp(-DotProduct(up, ms_light.at), 0.0f, 1.0f);
+    float bias =
+        (ms_constants.bias[0] + ms_constants.bias[1] * (1.0f - cosSun)) /
+        ms_light.depth;
+    float depth = d - bias;
+    static const float TWO_PI = 6.2831853f;
+    float hash = Sin(u * 12.9898f + v * 78.233f) * 43758.5453f;
+    hash -= Floor(hash);
+    float invRes = 1.0f / (float)size;
     int32 lit = 0;
-    for (int32 oy = -1; oy <= 1; oy++) {
-      for (int32 ox = -1; ox <= 1; ox++) {
-        float s = DecodeDepth((uint16)(texel(Clamp(tx + ox, 0, size - 1),
-                                             Clamp(ty + oy, 0, height - 1)) *
-                                       DEPTH_STEPS));
-        if (ox == 0 && oy == 0)
-          *storedMetres = s * ms_light.depth;
-        lit += d - bias > s ? 0 : 1;
-      }
+    for (int32 i = 0; i < 12; i++) {
+      float a = (float)i / 12.0f * TWO_PI + hash * TWO_PI;
+      int32 tx = Clamp((int32)((u + Cos(a) * 1.5f * invRes) * size), 0, size - 1);
+      int32 ty =
+          Clamp((int32)((v + Sin(a) * 1.5f * invRes) * height), 0, height - 1);
+      float s = texel(tx, ty);
+      if (i == 0)
+        *storedMetres = s * ms_light.depth;
+      lit += depth > s ? 0 : 1;
     }
-    return (float)lit / 9.0f;
+    return (float)lit / 12.0f;
   };
 
   CVector testPoint(100.0f, -890.0f, 9.9f);
@@ -1112,7 +1144,8 @@ static void Probe(const CVector &centre) {
       "%.2f %.2f dir %.2f "
       "%.2f %.2f strength %.2f light %.2f %.2f %.2f | clear %.3f "
       "drawn %.1f%% stored %.3f..%.3f | %s | %s | edges %.3f %.3f | map %s | "
-      "pass %d us, %d vertices, %d atomics, dropped %d\n",
+      "pass %d us, %d vertices, %d atomics, dropped %d | vehicles seen %d "
+      "emitted %d dropped %d\n",
       (int32)size, (int32)height, ms_light.halfSize * 2.0f,
       ms_light.halfSize * 2.0f / (float)size, ms_light.depth, ms_light.at.x,
       ms_light.at.y, ms_light.at.z, CTimeCycle::GetDirectionalRed(),
@@ -1122,7 +1155,8 @@ static void Probe(const CVector &centre) {
       pDirect ? pDirect->color.blue : -1.0f, hi,
       100.0f * (float)drawn / (float)total, lo, hi, what[0], what[1], edge,
       edge2, ms_rendered ? "written" : "stale", ms_passMicros, ms_passVertices,
-      ms_passAtomics, ms_droppedVertices);
+      ms_passAtomics, ms_droppedVertices, ms_vehiclesSeen, ms_vehiclesEmitted,
+      ms_vehiclesDropped);
 
   // The three things that must agree: the light camera the map was built for,
   // the flag the lit passes trust, and the constants the shader actually got.
@@ -1349,6 +1383,10 @@ void RenderDepth(RwCamera *cam) {
     ms_passVertices = 0;
     ms_passAtomics = 0;
     ms_droppedVertices = 0;
+    // Per pass, not cumulative: the probe line answers "what did this pass see",
+    // and a counter that kept yesterday's vehicles would say 3 seen / 0 emitted
+    // while the car in front of the camera was never looked for.
+    ms_vehiclesSeen = ms_vehiclesEmitted = ms_vehiclesDropped = 0;
     memset(ms_biggest, 0, sizeof(ms_biggest));
     auto started = std::chrono::steady_clock::now();
     GatherEntities(centre, halfSize * 1.5f + 25.0f);
@@ -1532,7 +1570,8 @@ bool FactorAt(const CVector &pos, const CVector &normal, float *factor,
     }
   RwRasterUnlock(raster);
 
-  *factor = ShadowFactor(ms_light, &map[0], res, pos, normal);
+  *factor = ShadowFactor(ms_light, &map[0], res, pos, normal,
+                        ms_constants.bias[0], ms_constants.bias[1]);
 
   float u, v, d;
   Project(ms_light, pos, &u, &v, &d);
@@ -1585,9 +1624,9 @@ bool SelfTest(void) {
   map.assign(res * res, QuantiseDepth(1.0f));
   CVector ground(0.0f, 0.0f, 0.0f);
   CVector up(0.0f, 0.0f, 1.0f);
-  ok &= Check(ShadowFactor(light, &map[0], res, ground, up) == 1.0f,
+  ok &= Check(ShadowFactor(light, &map[0], res, ground, up, BIAS, SLOPE_BIAS) == 1.0f,
               "a flat surface with nothing over it is lit",
-              ShadowFactor(light, &map[0], res, ground, up), 1.0f);
+              ShadowFactor(light, &map[0], res, ground, up, BIAS, SLOPE_BIAS), 1.0f);
 
   // A blocker box, 12 m across, hovering from 4 m to 14 m over the origin. The
   // sun is overhead, so the box's top face is what the map keeps.
@@ -1609,31 +1648,31 @@ bool SelfTest(void) {
     RasteriseTriangle(&map[0], res, light, corner[faces[t][0]],
                       corner[faces[t][1]], corner[faces[t][2]]);
 
-  ok &= Check(ShadowFactor(light, &map[0], res, ground, up) == 0.0f,
+  ok &= Check(ShadowFactor(light, &map[0], res, ground, up, BIAS, SLOPE_BIAS) == 0.0f,
               "the ground under the blocker is shadowed",
-              ShadowFactor(light, &map[0], res, ground, up), 0.0f);
+              ShadowFactor(light, &map[0], res, ground, up, BIAS, SLOPE_BIAS), 0.0f);
   // A point on the ground well clear of the box is lit.
   CVector beside(20.0f, 0.0f, 0.0f);
-  ok &= Check(ShadowFactor(light, &map[0], res, beside, up) == 1.0f,
+  ok &= Check(ShadowFactor(light, &map[0], res, beside, up, BIAS, SLOPE_BIAS) == 1.0f,
               "the ground beside the blocker is lit",
-              ShadowFactor(light, &map[0], res, beside, up), 1.0f);
+              ShadowFactor(light, &map[0], res, beside, up, BIAS, SLOPE_BIAS), 1.0f);
   // The box's own top face is right at the stored depth, so the bias has to
   // keep it out of its own shadow.
   CVector top(0.0f, 0.0f, 14.0f);
-  ok &= Check(ShadowFactor(light, &map[0], res, top, up) == 1.0f,
+  ok &= Check(ShadowFactor(light, &map[0], res, top, up, BIAS, SLOPE_BIAS) == 1.0f,
               "the blocker's lit face is not shadowed by itself",
-              ShadowFactor(light, &map[0], res, top, up), 1.0f);
+              ShadowFactor(light, &map[0], res, top, up, BIAS, SLOPE_BIAS), 1.0f);
   // Outside the map nothing is known, so nothing is taken away.
   CVector far(200.0f, 0.0f, 0.0f);
-  ok &= Check(ShadowFactor(light, &map[0], res, far, up) == 1.0f,
+  ok &= Check(ShadowFactor(light, &map[0], res, far, up, BIAS, SLOPE_BIAS) == 1.0f,
               "a receiver outside the map is lit",
-              ShadowFactor(light, &map[0], res, far, up), 1.0f);
+              ShadowFactor(light, &map[0], res, far, up, BIAS, SLOPE_BIAS), 1.0f);
   // A ground face that is not flat to the sun gets the slope-scaled bias, and
   // must still be dark: the bias must not stretch a shadow away.
   CVector tilted(0.7071f, 0.0f, 0.7071f);
-  ok &= Check(ShadowFactor(light, &map[0], res, ground, tilted) == 0.0f,
+  ok &= Check(ShadowFactor(light, &map[0], res, ground, tilted, BIAS, SLOPE_BIAS) == 0.0f,
               "a slope-scaled receiver under the blocker is still shadowed",
-              ShadowFactor(light, &map[0], res, ground, tilted), 0.0f);
+              ShadowFactor(light, &map[0], res, ground, tilted, BIAS, SLOPE_BIAS), 0.0f);
 
   // A sun that travels level or upwards is no sun at all for a shadow pass.
   Light unused;

@@ -9,8 +9,8 @@
 // raster a shader can read on both backends, so the depth pass writes depth
 // into the red and green channels of an 8888 camera texture: 65536 steps over
 // depthRange.y metres. coralShadow.inc decodes that, applies the slope-scaled
-// bias and does the 3x3 PCF; CoralShadow::SelfTest checks the same maths
-// without a device.
+// bias and does the rotated 12-tap ring; CoralShadow::SelfTest checks the same
+// maths without a device.
 //
 // While the switch is off nothing is allocated, nothing is drawn and no render
 // state is read or written, so a build that never turns it on behaves exactly
@@ -139,12 +139,12 @@ void QuadModelCounts(int32 *hidden, int32 *pending, int32 *rejected);
 bool SelfTest(void);
 
 /*
- * The factor a receiver at pos with normal 
-ormal gets from this frame's
- * map, decoded and compared exactly as the shader does: the same 3x3 PCF and the
- * same bias. For the test bridge, so a shadowed spot can be found by arithmetic
- * instead of by guessing coordinates. Answers false when no map was rendered for
- * the frame; stored and own are metres along the light axis, for the message.
+ * The factor a receiver at pos with normal `normal` gets from this frame's
+ * map, decoded and compared exactly as the shader does: the same step along the
+ * normal, the same bias and the same rotated 12-tap ring. For the test bridge, so
+ * a shadowed spot can be found by arithmetic instead of by guessing coordinates.
+ * Answers false when no map was rendered for the frame; stored and own are metres
+ * along the light axis, for the message.
  */
 bool FactorAt(const CVector &pos, const CVector &normal, float *factor,
               float *stored, float *own);

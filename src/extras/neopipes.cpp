@@ -4,61 +4,27 @@
 #ifdef EXTENDED_PIPELINES
 
 #include "Clock.h"
-#include "FileMgr.h"
-#include "Lights.h"
 #include "Renderer.h"
 #include "RwHelper.h"
 #include "Timecycle.h"
-#include "TxdStore.h"
 #include "Weather.h"
 #include "World.h"
-#include "coral.h"
-#include "custompipes.h"
 #include "main.h"
+#include "neopipes.h"
 
 #ifndef LIBRW
 #error "Need librw for EXTENDED_PIPELINES"
 #endif
 
-namespace CustomPipes {
+// Neo: the environment map, the per-hour and per-weather tweak values, and the
+// four pipelines that use them (vehicle, world, gloss, rim). The selector that
+// picks one of these and the material plugin they read are in pipes.cpp; the
+// pipeline bodies themselves are neopipes_d3d9.cpp and neopipes_gl.cpp.
+namespace NeoPipes {
 
-rw::int32 CustomMatOffset;
-
-void *CustomMatCtor(void *object, int32, int32) {
-  CustomMatExt *ext = GetCustomMatExt((rw::Material *)object);
-  ext->glossTex = nil;
-  ext->haveGloss = false;
-  ext->normalTex = nil;
-  ext->normalStrength = 0.0f;
-  ext->haveNormal = false;
-  ext->uvScale[0] = ext->uvScale[1] = 1.0f;
-  ext->worldProjection = false;
-  ext->emissive = false;
-  ext->emissiveColor[0] = ext->emissiveColor[1] = ext->emissiveColor[2] = 1.0f;
-  ext->emissiveStrength = 0.0f;
-  ext->generation = 0;
-  return object;
-}
-
-void *CustomMatCopy(void *dst, void *src, int32, int32) {
-  CustomMatExt *srcext = GetCustomMatExt((rw::Material *)src);
-  CustomMatExt *dstext = GetCustomMatExt((rw::Material *)dst);
-  dstext->glossTex = srcext->glossTex;
-  dstext->haveGloss = srcext->haveGloss;
-  dstext->normalTex = srcext->normalTex;
-  dstext->normalStrength = srcext->normalStrength;
-  dstext->haveNormal = srcext->haveNormal;
-  dstext->uvScale[0] = srcext->uvScale[0];
-  dstext->uvScale[1] = srcext->uvScale[1];
-  dstext->worldProjection = srcext->worldProjection;
-  dstext->emissive = srcext->emissive;
-  dstext->emissiveColor[0] = srcext->emissiveColor[0];
-  dstext->emissiveColor[1] = srcext->emissiveColor[1];
-  dstext->emissiveColor[2] = srcext->emissiveColor[2];
-  dstext->emissiveStrength = srcext->emissiveStrength;
-  dstext->generation = srcext->generation;
-  return dst;
-}
+/*
+ * The environment map
+ */
 
 rw::TexDictionary *neoTxd;
 
@@ -133,7 +99,7 @@ void RenderEnvMapScene(void) {
 }
 
 void EnvMapRender(void) {
-  if (VehiclePipeSwitch != VEHICLEPIPE_NEO)
+  if (CustomPipes::VehiclePipeSwitch != CustomPipes::VEHICLEPIPE_NEO)
     return;
 
   RwCameraEndUpdate(Scene.camera);
@@ -336,7 +302,6 @@ char *ReadTweakValueTable(char *fp, InterpolatedValue &interp) {
  * Neo Vehicle pipe
  */
 
-int32 VehiclePipeSwitch = VEHICLEPIPE_MATFX;
 float VehicleShininess = 1.0f;
 float VehicleSpecularity = 1.0f;
 InterpolatedFloat Fresnel(0.4f);
@@ -345,15 +310,7 @@ InterpolatedLight DiffColor(Color(0.0f, 0.0f, 0.0f, 0.0f));
 InterpolatedLight SpecColor(Color(0.7f, 0.7f, 0.7f, 1.0f));
 rw::ObjPipeline *vehiclePipe;
 
-void AttachVehiclePipe(rw::Atomic *atomic) {
-  if (VehiclePipeSwitch == VEHICLEPIPE_CORAL) {
-    Coral::AttachVehiclePipe(atomic);
-    return;
-  }
-  if (VehiclePipeSwitch != VEHICLEPIPE_NEO)
-    return;
-  atomic->pipeline = vehiclePipe;
-}
+void AttachVehiclePipe(rw::Atomic *atomic) { atomic->pipeline = vehiclePipe; }
 
 void AttachVehiclePipe(rw::Clump *clump) {
   FORLIST(lnk, clump->atomics)
@@ -369,15 +326,7 @@ float LightmapMult = 1.0f;
 InterpolatedFloat WorldLightmapBlend(1.0f);
 rw::ObjPipeline *worldPipe;
 
-void AttachWorldPipe(rw::Atomic *atomic) {
-  if (VehiclePipeSwitch == VEHICLEPIPE_CORAL) {
-    Coral::AttachWorldPipe(atomic);
-    return;
-  }
-  if (VehiclePipeSwitch != VEHICLEPIPE_NEO)
-    return;
-  atomic->pipeline = worldPipe;
-}
+void AttachWorldPipe(rw::Atomic *atomic) { atomic->pipeline = worldPipe; }
 
 void AttachWorldPipe(rw::Clump *clump) {
   FORLIST(lnk, clump->atomics)
@@ -395,7 +344,7 @@ rw::ObjPipeline *glossPipe;
 rw::Texture *GetGlossTex(rw::Material *mat) {
   if (neoTxd == nil)
     return nil;
-  CustomMatExt *ext = GetCustomMatExt(mat);
+  CustomPipes::CustomMatExt *ext = CustomPipes::GetCustomMatExt(mat);
   if (!ext->haveGloss) {
     char glossname[128];
     strcpy(glossname, mat->texture->name);
@@ -406,21 +355,11 @@ rw::Texture *GetGlossTex(rw::Material *mat) {
   return ext->glossTex;
 }
 
-void AttachGlossPipe(rw::Atomic *atomic) {
-  // Coral shades the wet-road gloss inside its own pass, so the model only has
-  // to reach the pipeline that draws it.
-  if (VehiclePipeSwitch == VEHICLEPIPE_CORAL) {
-    Coral::AttachWorldPipe(atomic);
-    return;
-  }
-  if (VehiclePipeSwitch != VEHICLEPIPE_NEO)
-    return;
-  atomic->pipeline = glossPipe;
-}
+void AttachGlossPipe(rw::Atomic *atomic) { atomic->pipeline = glossPipe; }
 
 void AttachGlossPipe(rw::Clump *clump) {
   FORLIST(lnk, clump->atomics)
-  AttachWorldPipe(rw::Atomic::fromClump(lnk));
+  AttachGlossPipe(rw::Atomic::fromClump(lnk));
 }
 
 /*
@@ -438,12 +377,6 @@ rw::ObjPipeline *rimPipe;
 rw::ObjPipeline *rimSkinPipe;
 
 void AttachRimPipe(rw::Atomic *atomic) {
-  if (VehiclePipeSwitch == VEHICLEPIPE_CORAL) {
-    Coral::AttachRimPipe(atomic);
-    return;
-  }
-  if (VehiclePipeSwitch != VEHICLEPIPE_NEO)
-    return;
   if (rw::Skin::get(atomic->geometry))
     atomic->pipeline = rimSkinPipe;
   else
@@ -462,9 +395,9 @@ void AttachRimPipe(rw::Clump *clump) {
 void CustomPipeInit(void) {
   RwStream *stream =
       RwStreamOpen(rwSTREAMFILENAME, rwSTREAMREAD, "neo/neo.txd");
-  if (stream == nil)
+  if (stream == nil) {
     printf("Error: couldn't open 'neo/neo.txd'\n");
-  else {
+  } else {
     if (RwStreamFindChunk(stream, rwID_TEXDICTIONARY, nil, nil))
       neoTxd = RwTexDictionaryGtaStreamRead(stream);
     RwStreamClose(stream, nil);
@@ -492,39 +425,6 @@ void CustomPipeShutdown(void) {
   }
 }
 
-void CustomPipeRegister(void) {
-#ifdef RW_OPENGL
-  CustomPipeRegisterGL();
-#endif
-
-  CustomMatOffset = rw::Material::registerPlugin(
-      sizeof(CustomMatExt), MAKECHUNKID(rwVENDORID_ROCKSTAR, 0x80),
-      CustomMatCtor, nil, CustomMatCopy);
-}
-
-// Load textures from generic as fallback
-
-rw::TexDictionary *genericTxd;
-rw::Texture *(*defaultFindCB)(const char *name);
-
-static rw::Texture *customFindCB(const char *name) {
-  rw::Texture *res = defaultFindCB(name);
-  if (res == nil)
-    res = genericTxd->find(name);
-  return res;
-}
-
-void SetTxdFindCallback(void) {
-  int slot = CTxdStore::FindTxdSlot("generic");
-  CTxdStore::AddRef(slot);
-  // TODO: function for this
-  genericTxd = CTxdStore::GetSlot(slot)->texDict;
-  assert(genericTxd);
-  if (defaultFindCB == nil)
-    defaultFindCB = rw::Texture::findCB;
-  rw::Texture::findCB = customFindCB;
-}
-
-} // namespace CustomPipes
+} // namespace NeoPipes
 
 #endif

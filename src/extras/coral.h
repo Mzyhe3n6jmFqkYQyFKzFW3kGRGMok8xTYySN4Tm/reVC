@@ -7,7 +7,7 @@
 // Coral: the shaded pipeline. Metallic/roughness shading for the world and the
 // vehicles, a directional sun shadow and an HDR frame, off by default.
 //
-// Coral is not Neo. Neo lives in custompipes.h with its own settings, its own
+// Coral is not Neo. Neo lives in pipes.h with its own settings, its own
 // shaders and its own look, and the two are never attached at the same time:
 // [Graphics] VehiclePipeline selects MatFX, Neo or Coral, and the selected one
 // owns every atomic. Neo's Attach* functions dispatch here when Coral is the
@@ -36,6 +36,12 @@ extern float SunIntensity;
 // sun, so a shadow costs most of the light instead of a few percent. 1.0 is
 // the old ambient-heavy frame, 0.0 makes the sun the only daylight.
 extern float AmbientShare;
+
+// How much of the sky that comes down comes back up off the ground. The bounce
+// is the lower half of the environment light: it is what an underside sees, and
+// with the ground's own albedo on it, it is why an underside is warm while the
+// pavement above it is cool. 0 flattens the ambient back to a sky-only gradient.
+extern float GroundBounce;
 
 // What the shaded model folds in instead of running as separate passes.
 extern bool LightmapEnable;
@@ -83,6 +89,20 @@ struct FrameLighting {
   float skyHorizon[4]; // rgb: horizon radiance
   float ground[4];     // rgb: what the sky bounces off the ground
   float ambient[4];    // rgb: the hour's ambient, nearly nothing indoors
+  /*
+   * The ambient as two spherical harmonic bands, which is what "environment
+   * light" means at this cost: ambient(n) = c0 + c1*n.y, evaluated per pixel.
+   *
+   * A single colour is a fill, and a fill is what the frame looked like. Two
+   * bands already carry the three reads that matter: an up-facing surface sees
+   * the sky (bright, cool), a wall sees half sky and half ground (mixed), and an
+   * underside sees mostly the ground's bounce (dim, warm - its own albedo tints
+   * it). The bands are built so the up-facing term is exactly `ambient`, so the
+   * frame's exposure does not move; what moves is every surface that is not
+   * pointing at the sky.
+   */
+  float ambientC0[4]; // rgb: the constant band
+  float ambientC1[4]; // rgb: the band that follows the normal's height
   float fog[4];        // rgb: the fog's colour, the horizon's own
   // The camera the sky is drawn for: its axes and the view window, so the
   // fragment stage can turn a screen position into a direction.
@@ -208,7 +228,7 @@ bool HasLightmap(rw::Material *mat);
 
 /*
  * The pipelines Coral builds. Created once at level load and attached by the
- * selector in custompipes.cpp; destroyed with the level.
+ * selector in pipes.cpp; destroyed with the level.
  */
 void CreatePipes(void);
 void DestroyPipes(void);

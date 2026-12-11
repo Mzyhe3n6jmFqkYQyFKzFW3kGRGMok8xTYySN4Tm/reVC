@@ -59,7 +59,7 @@
 #include "ZoneCull.h"
 #include "Zones.h"
 #include "coral.h"
-#include "custompipes.h"
+#include "neopipes.h"
 #include "debugmenu.h"
 #include "main.h"
 #include "postfx.h"
@@ -131,13 +131,13 @@ void CustomFrontendOptionsPopulate(void) {
                             (int8 *)&CustomPipes::VehiclePipeSwitch, false, nil,
                             "Graphics", "VehiclePipeline");
     FrontendOptionAddSelect("FED_PRM", 0, 0, MENUALIGN_LEFT, off_on, 2,
-                            (int8 *)&CustomPipes::RimlightEnable, false, nil,
+                            (int8 *)&NeoPipes::RimlightEnable, false, nil,
                             "Graphics", "NeoRimLight");
     FrontendOptionAddSelect("FED_WLM", 0, 0, MENUALIGN_LEFT, off_on, 2,
-                            (int8 *)&CustomPipes::LightmapEnable, false, nil,
+                            (int8 *)&NeoPipes::LightmapEnable, false, nil,
                             "Graphics", "NeoLightMaps");
     FrontendOptionAddSelect("FED_RGL", 0, 0, MENUALIGN_LEFT, off_on, 2,
-                            (int8 *)&CustomPipes::GlossEnable, false, nil,
+                            (int8 *)&NeoPipes::GlossEnable, false, nil,
                             "Graphics", "NeoRoadGloss");
     CFileMgr::CloseFile(fd);
   }
@@ -733,17 +733,17 @@ bool LoadINISettings() {
     // its own look. Both are read every start; the selector below decides which
     // one attaches to the world.
     ReadIniIfExists("CustomPipesValues", "NeoVehicleShininess",
-                    &CustomPipes::VehicleShininess);
+                    &NeoPipes::VehicleShininess);
     ReadIniIfExists("CustomPipesValues", "NeoVehicleSpecularity",
-                    &CustomPipes::VehicleSpecularity);
+                    &NeoPipes::VehicleSpecularity);
     ReadIniIfExists("CustomPipesValues", "RimlightMult",
-                    &CustomPipes::RimlightMult);
+                    &NeoPipes::RimlightMult);
     ReadIniIfExists("CustomPipesValues", "LightmapMult",
-                    &CustomPipes::LightmapMult);
-    ReadIniIfExists("CustomPipesValues", "GlossMult", &CustomPipes::GlossMult);
-    ReadIniIfExists("Graphics", "NeoRimLight", &CustomPipes::RimlightEnable);
-    ReadIniIfExists("Graphics", "NeoLightMaps", &CustomPipes::LightmapEnable);
-    ReadIniIfExists("Graphics", "NeoRoadGloss", &CustomPipes::GlossEnable);
+                    &NeoPipes::LightmapMult);
+    ReadIniIfExists("CustomPipesValues", "GlossMult", &NeoPipes::GlossMult);
+    ReadIniIfExists("Graphics", "NeoRimLight", &NeoPipes::RimlightEnable);
+    ReadIniIfExists("Graphics", "NeoLightMaps", &NeoPipes::LightmapEnable);
+    ReadIniIfExists("Graphics", "NeoRoadGloss", &NeoPipes::GlossEnable);
 
     // Coral: the shaded pipeline, its options and the material guesses that
     // stand in for the metalness and roughness the game's materials do not
@@ -756,6 +756,7 @@ bool LoadINISettings() {
     ReadIniIfExists("Coral", "WorldRoughness", &Coral::WorldRoughness);
     ReadIniIfExists("Coral", "SunIntensity", &Coral::SunIntensity);
   ReadIniIfExists("Coral", "AmbientShare", &Coral::AmbientShare);
+  ReadIniIfExists("Coral", "GroundBounce", &Coral::GroundBounce);
   ReadIniIfExists("Coral", "Hdr", &CoralHDR::Hdr);
   ReadIniIfExists("Coral", "Exposure", &CoralHDR::Exposure);
   ReadIniIfExists("Coral", "ToneMap", &CoralHDR::ToneMap);
@@ -987,15 +988,15 @@ void SaveINISettings() {
 #endif
 #ifdef EXTENDED_PIPELINES
   StoreIni("CustomPipesValues", "NeoVehicleShininess",
-           CustomPipes::VehicleShininess);
+           NeoPipes::VehicleShininess);
   StoreIni("CustomPipesValues", "NeoVehicleSpecularity",
-           CustomPipes::VehicleSpecularity);
-  StoreIni("CustomPipesValues", "RimlightMult", CustomPipes::RimlightMult);
-  StoreIni("CustomPipesValues", "LightmapMult", CustomPipes::LightmapMult);
-  StoreIni("CustomPipesValues", "GlossMult", CustomPipes::GlossMult);
-  StoreIni("Graphics", "NeoRimLight", CustomPipes::RimlightEnable);
-  StoreIni("Graphics", "NeoLightMaps", CustomPipes::LightmapEnable);
-  StoreIni("Graphics", "NeoRoadGloss", CustomPipes::GlossEnable);
+           NeoPipes::VehicleSpecularity);
+  StoreIni("CustomPipesValues", "RimlightMult", NeoPipes::RimlightMult);
+  StoreIni("CustomPipesValues", "LightmapMult", NeoPipes::LightmapMult);
+  StoreIni("CustomPipesValues", "GlossMult", NeoPipes::GlossMult);
+  StoreIni("Graphics", "NeoRimLight", NeoPipes::RimlightEnable);
+  StoreIni("Graphics", "NeoLightMaps", NeoPipes::LightmapEnable);
+  StoreIni("Graphics", "NeoRoadGloss", NeoPipes::GlossEnable);
 
   StoreIni("Coral", "Enabled", Coral::Enabled);
   StoreIni("Coral", "Pbr", Coral::UsePbr);
@@ -1005,6 +1006,7 @@ void SaveINISettings() {
   StoreIni("Coral", "WorldRoughness", Coral::WorldRoughness);
   StoreIni("Coral", "SunIntensity", Coral::SunIntensity);
   StoreIni("Coral", "AmbientShare", Coral::AmbientShare);
+  StoreIni("Coral", "GroundBounce", Coral::GroundBounce);
   // The HDR keys are read but not written back: a settings save can run before
   // the module has read them, and writing the not-yet-read default would turn
   // HDR off in the file on every start. The file is the source; the menu edits
@@ -1667,20 +1669,20 @@ void DebugMenuPopulate(void) {
                         CustomPipes::VEHICLEPIPE_CORAL, vehpipenames);
     DebugMenuEntrySetWrap(e, true);
     DebugMenuAddVar("Render", "Neo Vehicle Shininess",
-                    &CustomPipes::VehicleShininess, nil, 0.1f, 0, 1.0f);
+                    &NeoPipes::VehicleShininess, nil, 0.1f, 0, 1.0f);
     DebugMenuAddVar("Render", "Neo Vehicle Specularity",
-                    &CustomPipes::VehicleSpecularity, nil, 0.1f, 0, 1.0f);
+                    &NeoPipes::VehicleSpecularity, nil, 0.1f, 0, 1.0f);
     DebugMenuAddVarBool8("Render", "Neo Ped Rim light enable",
-                         &CustomPipes::RimlightEnable, nil);
-    DebugMenuAddVar("Render", "Mult", &CustomPipes::RimlightMult, nil, 0.1f, 0,
+                         &NeoPipes::RimlightEnable, nil);
+    DebugMenuAddVar("Render", "Mult", &NeoPipes::RimlightMult, nil, 0.1f, 0,
                     1.0f);
     DebugMenuAddVarBool8("Render", "Neo World Lightmaps enable",
-                         &CustomPipes::LightmapEnable, nil);
-    DebugMenuAddVar("Render", "Mult", &CustomPipes::LightmapMult, nil, 0.1f, 0,
+                         &NeoPipes::LightmapEnable, nil);
+    DebugMenuAddVar("Render", "Mult", &NeoPipes::LightmapMult, nil, 0.1f, 0,
                     1.0f);
     DebugMenuAddVarBool8("Render", "Neo Road Gloss enable",
-                         &CustomPipes::GlossEnable, nil);
-    DebugMenuAddVar("Render", "Mult", &CustomPipes::GlossMult, nil, 0.1f, 0,
+                         &NeoPipes::GlossEnable, nil);
+    DebugMenuAddVar("Render", "Mult", &NeoPipes::GlossMult, nil, 0.1f, 0,
                     1.0f);
 
     // The Coral page: every switch the shaded pipeline has, so a look can be

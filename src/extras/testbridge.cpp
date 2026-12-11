@@ -41,6 +41,7 @@
 #include "Camera.h"
 #include "Coronas.h"
 #ifdef EXTENDED_PIPELINES
+#include "CoralAO.h"
 #include "CoralHDR.h"
 #include "CoralMaterials.h"
 #include "coral.h"
@@ -2680,6 +2681,34 @@ static void RunCommand(char *line) {
     CoralHDR::SetEnabled(strcmp(line + 4, "on") == 0);
     LOGD(LOGCAT_TESTBRIDGE, "testbridge: hdr %s\n",
          CoralHDR::Enabled() ? "on" : "off");
+  } else if (strncmp(line, "ao", 2) == 0) {
+    // The occlusion switches, for the pair a run has to take without moving the
+    // camera: off allocates nothing at all, so the difference between the two
+    // pictures is the effect and the frame rate of running it.
+    const char *arg = line[2] == '\0' ? "" : line + 3;
+    if (strcmp(arg, "on") == 0) {
+      CoralAO::SetEnabled(true);
+      LOGD(LOGCAT_TESTBRIDGE, "testbridge: ao on\n");
+    } else if (strcmp(arg, "off") == 0) {
+      CoralAO::SetEnabled(false);
+      LOGD(LOGCAT_TESTBRIDGE, "testbridge: ao off\n");
+    } else if (strncmp(arg, "debug", 5) == 0) {
+      CoralAO::AODebug = arg[5] == '\0' ? 1 : (int8_t)atoi(arg + 6);
+      LOGD(LOGCAT_TESTBRIDGE, "testbridge: ao debug %d\n",
+           (int32)CoralAO::AODebug);
+    } else if (strcmp(arg, "probe") == 0) {
+      CoralAO::ProbeBuffers();
+    } else if (strncmp(arg, "diagnose", 8) == 0) {
+      CoralAO::DiagnosePass(strcmp(arg + 9, "on") == 0);
+      LOGD(LOGCAT_TESTBRIDGE, "testbridge: ao diagnose %s\n", arg + 9);
+    } else if (strcmp(arg, "info") == 0) {
+      LOGD(LOGCAT_TESTBRIDGE,
+           "testbridge: ao %d sky strength %.2f ready %d\n", CoralAO::AO != 0,
+           CoralAO::OcclusionStrength(), CoralAO::Ready() ? 1 : 0);
+    } else {
+      LOGD(LOGCAT_TESTBRIDGE,
+           "testbridge: ao on|off | ao debug 0-4 | ao info | ao probe\n");
+    }
   } else if (strncmp(line, "coralzerolights ", 16) == 0) {
     // The light-ownership test: zero the engine's ambient and directional
     // colours for every frame, so an A/B taken here differs only by what the

@@ -68,13 +68,19 @@ float CoralShadowFactor(vec3 worldPos, vec3 normal) {
                coralShadowDepthRange.y;
   float depth = sc.z - bias;
 
+  // A rotated ring rather than a 3x3 box: the box's taps land on the texel grid
+  // and read as stairs, a ring turned per pixel by a hash of the coordinate
+  // breaks the grid into a gradient. 12 taps, one and a half texels out, so the
+  // penumbra is ~3 texels like the box was but without the alignment.
+  float ang = fract(sin(dot(sc.xy, vec2(12.9898, 78.233))) * 43758.5453) * 6.2831853;
   float lit = 0.0;
-  for (int y = -1; y <= 1; y++)
-    for (int x = -1; x <= 1; x++) {
-      vec2 uv = sc.xy + vec2(float(x), float(y)) * coralShadowTexel.xy;
-      lit += depth > CoralShadowDepth(uv) ? 0.0 : 1.0;
-    }
-  lit /= 9.0;
+  for (int i = 0; i < 12; i++) {
+    float a = (float(i) / 12.0) * 6.2831853 + ang;
+    vec2 d = vec2(cos(a), sin(a)) * 1.5;
+    lit += depth > CoralShadowDepth(sc.xy + d * coralShadowTexel.xy) ? 0.0 : 1.0;
+  }
+  lit /= 12.0;
+
 
   // The hour's own strength: the shadow at dusk is not the shadow at noon.
   return mix(1.0, lit, coralShadowDirection.w);
@@ -124,13 +130,18 @@ float CoralShadowFactor(float3 worldPos, float3 normal) {
                coralShadowDepthRange.y;
   float depth = sc.z - bias;
 
+  // A rotated ring rather than a 3x3 box: the box's taps land on the texel grid
+  // and read as stairs, a ring turned per pixel by a hash of the coordinate
+  // breaks the grid into a gradient. 12 taps, one and a half texels out, so the
+  // penumbra is ~3 texels like the box was but without the alignment.
+  float ang = frac(sin(dot(sc.xy, float2(12.9898, 78.233))) * 43758.5453) * 6.2831853;
   float lit = 0.0;
-  [unroll] for (int y = -1; y <= 1; y++)
-      [unroll] for (int x = -1; x <= 1; x++) {
-    float2 uv = sc.xy + float2(x, y) * coralShadowTexel.xy;
-    lit += depth > CoralShadowDepth(uv) ? 0.0 : 1.0;
+  [unroll] for (int i = 0; i < 12; i++) {
+    float a = (float(i) / 12.0) * 6.2831853 + ang;
+    float2 d = float2(cos(a), sin(a)) * 1.5;
+    lit += depth > CoralShadowDepth(sc.xy + d * coralShadowTexel.xy) ? 0.0 : 1.0;
   }
-  lit /= 9.0;
+  lit /= 12.0;
 
   // The hour's own strength: the shadow at dusk is not the shadow at noon.
   return lerp(1.0, lit, coralShadowDirection.w);

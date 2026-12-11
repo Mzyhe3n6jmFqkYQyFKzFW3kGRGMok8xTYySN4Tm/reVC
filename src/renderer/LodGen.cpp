@@ -32,7 +32,7 @@
 #include "Timer.h"
 #include "Treadable.h"
 #include "coral.h"
-#include "custompipes.h"
+#include "pipes.h"
 
 // The far field, baked once from the map's own models.
 //

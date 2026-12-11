@@ -14,7 +14,7 @@
 #include "Weather.h"
 #include "World.h"
 #include "coral.h"
-#include "custompipes.h"
+#include "pipes.h"
 #include "main.h"
 
 #ifdef EXTENDED_PIPELINES

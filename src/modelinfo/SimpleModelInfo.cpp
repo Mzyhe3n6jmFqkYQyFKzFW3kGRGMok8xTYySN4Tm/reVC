@@ -7,7 +7,7 @@
 #include "Renderer.h"
 #include "LodGen.h"
 #include "coral.h"
-#include "custompipes.h"
+#include "pipes.h"
 
 void CSimpleModelInfo::DeleteRwObject(void) {
   int i;

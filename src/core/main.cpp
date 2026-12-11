@@ -77,7 +77,7 @@
 #include "Ropes.h"
 #include "postfx.h"
 #include "coral.h"
-#include "custompipes.h"
+#include "neopipes.h"
 #include "CoralAO.h"
 #include "CoralHDR.h"
 #include "CoralShadow.h"
@@ -1421,7 +1421,7 @@ Idle(void *arg)
 		// HDR resolve and the HUD: the text and the radar are drawn afterwards
 		// and are never darkened.
 		CoralAO::Resolve();
-		CustomPipes::EnvMapRender();
+		NeoPipes::EnvMapRender();
 #endif
 
 		RenderDebugShit();

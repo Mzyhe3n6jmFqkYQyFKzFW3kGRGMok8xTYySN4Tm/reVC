@@ -30,19 +30,21 @@
 // files sit next to this file because obj/ is ignored by git while the module
 // includes the array.
 
-// s0: the depth prepass in AO, the raw AO in Blur, the blurred AO in Composite.
-// s1: the four by four noise tile, AO only.
+// s0: the buffer this pass reads - the depth prepass in AO, the raw AO in Blur,
+//     the blurred AO in Composite.
+// s1: the pass's second input - the four by four noise tile in AO, the depth
+//     prepass in Blur. The blur needs the depths of the taps it averages, and
+//     reading them from s0 would mean reading the AO it is trying to weight.
 sampler2D src : register(s0);
-sampler2D noiseSrc : register(s1);
+sampler2D secondSrc : register(s1);
 
-// AO:    xy = tan(half field of view), z = far plane, w unused
-// Blur:  unused
-// Composite: x = strength, y = 1 shows the raw buffer, zw unused
+// AO:    xy = tan(half field of view), z = the prepass range in metres
+// Blur:  z = the prepass range in metres
 float4 aoProjection : register(c0);
 
 // AO:    x = radius in metres, y = depth bias in metres, z = samples,
 //        w = noise tiles across the frame
-// Blur:  x = 1 / far, y = 1 / metres a tap may differ and still average
+// Blur:  x = 1, y = 1 / metres a tap may differ and still average
 float4 aoParams : register(c1);
 
 // xy = one texel of the half resolution buffer, zw = its size
@@ -78,6 +80,12 @@ float4 EncodeDepth(float d)
 float DistanceAt(float2 uv)
 {
 	return DecodeDepth(Sample(uv).xy) * aoProjection.z;
+}
+
+// The same decode over the blur's own depth input, which is s1 there.
+float BlurDepthAt(float2 uv)
+{
+	return DecodeDepth(tex2Dlod(secondSrc, float4(uv, 0.0, 0.0)).xy) * aoProjection.z;
 }
 
 // The prepass wrote 1 for open pixels, so anything that close to the far plane
@@ -137,7 +145,7 @@ float4 AO(float2 uv : TEXCOORD0) : COLOR0
 
 	// A random tangent plane per pixel, four by four texels of noise repeated
 	// over the frame. Without it the kernel's banding is what the eye sees.
-	float4 noise = tex2Dlod(noiseSrc, float4(uv * aoParams.w, 0.0, 0.0));
+	float4 noise = tex2Dlod(secondSrc, float4(uv * aoParams.w, 0.0, 0.0));
 	float3 rnd = noise.xyz * 2.0 - 1.0;
 	float3 T = rnd - N * dot(rnd, N);
 	float tlen = length(T);
@@ -182,7 +190,7 @@ float4 AO(float2 uv : TEXCOORD0) : COLOR0
 
 float4 Blur(float2 uv : TEXCOORD0) : COLOR0
 {
-	float centre = DistanceAt(uv);
+	float centre = BlurDepthAt(uv);
 	float tolerance = aoParams.y;
 	float total = 0.0;
 	float acc = 0.0;
@@ -191,7 +199,7 @@ float4 Blur(float2 uv : TEXCOORD0) : COLOR0
 	for(int y = -2; y <= 2; y++){
 		for(int x = -2; x <= 2; x++){
 			float2 o = float2(x, y) * aoTexel.xy;
-			float d = DistanceAt(uv + o);
+			float d = BlurDepthAt(uv + o);
 			float w = exp(-abs(d - centre) * tolerance) /
 			          (1.0 + abs(x) + abs(y));
 			acc += Sample(uv + o).r * w;

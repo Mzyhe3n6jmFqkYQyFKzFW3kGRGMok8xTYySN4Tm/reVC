@@ -30,6 +30,10 @@ struct VS_out {
 	float3 WorldPos		: TEXCOORD2;
 	float3 Normal		: TEXCOORD3;
 	float4 Color		: COLOR0;
+	// The pixel's place on the frame, so the fragment stage can read the sky
+	// occlusion CoralAO built for this camera: it is a screen space buffer and
+	// nothing else in this shader knows where the pixel is.
+	float2 ScreenUV		: TEXCOORD4;
 };
 
 VS_out main(in VS_in input)
@@ -38,6 +42,9 @@ VS_out main(in VS_in input)
 
 	output.Position = mul(combinedMat, input.Position);
 	output.WorldPos = mul(worldMat, input.Position).xyz;
+	// Clip space to the frame: x in -w..w, y in w..-w, so v is flipped.
+	output.ScreenUV = output.Position.xy / max(output.Position.w, 1e-4) *
+	                  float2(0.5, -0.5) + 0.5;
 #ifndef NO_NORMAL
 	output.Normal = mul(normalMat, input.Normal);
 #else

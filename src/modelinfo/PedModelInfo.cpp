@@ -9,7 +9,7 @@
 #include "SurfaceTable.h"
 #include "VisibilityPlugins.h"
 #include "coral.h"
-#include "custompipes.h"
+#include "pipes.h"
 
 void CPedModelInfo::DeleteRwObject(void) {
   CClumpModelInfo::DeleteRwObject();

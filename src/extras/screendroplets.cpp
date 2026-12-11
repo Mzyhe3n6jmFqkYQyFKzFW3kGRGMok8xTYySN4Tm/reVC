@@ -18,7 +18,7 @@
 #include "World.h"
 #include "ZoneCull.h"
 #include "coral.h"
-#include "custompipes.h"
+#include "pipes.h"
 #include "main.h"
 #include "postfx.h"
 #include "screendroplets.h"

@@ -20,6 +20,15 @@
 // the hemisphere is a metre or two wide; the AO target is then blurred with a
 // depth weight and upsampled by the composite.
 //
+// That one depth buffer answers two questions, because they are the same
+// question at two sizes:
+//
+//   contact   a hemisphere AORadius wide (a metre or two), multiplied onto the
+//             whole frame by the composite: the dark line under a wheel;
+//   sky       the same hemisphere at AOSkyRadius (ten metres), multiplied onto
+//             the ambient term by the lighting: what a wall under an awning
+//             loses and the same wall in the open keeps.
+//
 // The passes, in frame order:
 //
 //     BeginDepthPass();                    // before CoralHDR::BeginScene
@@ -51,6 +60,8 @@ extern int8_t AO;         // 0: nothing allocated, nothing drawn
 extern float AOStrength;  // how much of the occlusion reaches the frame
 extern float AORadius;    // metres of hemisphere, the size of the contact
 extern float AODistance;  // metres of world the prepass covers
+extern float AOSkyRadius; // metres of hemisphere, the size of the sky term
+extern float AOSkyStrength; // how much of the sky term the lighting uses
 extern int32_t AOSamples; // hemisphere taps per pixel
 extern int8_t AODebug;    // show the raw AO buffer instead of the frame
 
@@ -58,7 +69,7 @@ extern int8_t AODebug;    // show the raw AO buffer instead of the frame
 // because Resolve is what binds them and a caller that wants to fold the
 // multiplier into its own composite can read the same numbers.
 struct Constants {
-  // AO: xy = tan(half field of view), z = far plane
+  // AO: xy = tan(half field of view), z = the prepass range in metres
   // Composite: x = strength, y = 1 for the raw buffer
   float projection[4];
   // AO: x = radius, y = bias, z = samples, w = noise tiles
@@ -100,11 +111,27 @@ const Constants *ShaderConstants(void);
 // True when this frame's AO buffer was built and can be sampled.
 bool Ready(void);
 
+// The test hook: the numbers in this frame's buffers, logged. See ProbeBuffers
+// in the source for why a picture is not enough.
+void ProbeBuffers(void);
+// Log the depth buffer stage by stage through the prepass, which is the only way
+// to tell "the clear does not reach it" from "the draws do not".
+void DiagnosePass(bool on);
+
+// The sky visibility the lighting multiplies its ambient term by: an occlusion
+// factor per half resolution pixel, 1 for open sky, lower under anything wide.
+// Nil when this frame has none - the lighting then leaves the ambient alone -
+// and OcclusionStrength() is 0 for the same reason, so a caller can fold the
+// answer into a shader constant without asking twice.
+RwRaster *SkyOcclusion(void);
+float OcclusionStrength(void);
+
 // The "Coral|AO" rows of the debug menu. Called from re3.cpp with the other
 // pages; a caller that never calls it loses only the rows.
 void AddDebugMenu(void);
 
-// [Coral] AO, AOStrength, AORadius, AODistance, AOSamples, AODebug.
+// [Coral] AO, AOStrength, AORadius, AODistance, AOSkyRadius, AOSkyStrength,
+// AOSamples, AODebug.
 void LoadSettings(void);
 void SaveSettings(void);
 
