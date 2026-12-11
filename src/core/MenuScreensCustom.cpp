@@ -974,8 +974,10 @@ void ModsMenuRefresh(void) {
 static wchar *ModsProfileDraw(bool *disabled, bool) {
   char text[128];
   int index = CModLoader::GetProfileIndex();
-  sprintf(text, "%s (%d/%d)", CModLoader::GetProfileName(index), index + 1,
-          CModLoader::GetProfileCount());
+  // the profile name is written in mods.toml, so it is as long as its author
+  // made it; the row keeps what fits
+  snprintf(text, sizeof(text), "%s (%d/%d)", CModLoader::GetProfileName(index),
+           index + 1, CModLoader::GetProfileCount());
   if (CModLoader::IsProfileLocked())
     *disabled = true;
   return ModsWide(0, text);

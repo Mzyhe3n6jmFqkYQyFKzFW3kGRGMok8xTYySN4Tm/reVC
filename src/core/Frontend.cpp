@@ -520,7 +520,12 @@ void CMenuManager::SwitchToNewScreen(int8 screen) {
     SlotMenuRefresh();
   else if (m_nCurrScreen == MENUPAGE_NEW_GAME)
     NewGameMenuRefresh();
-  else if (m_nCurrScreen == MENUPAGE_LANGUAGE_SETTINGS) {
+  else if (m_nCurrScreen == MENUPAGE_MODS) {
+    // one row per mod, so the page is laid out for the list as it is now: a mod
+    // enabled, disabled or added since the loader last rebuilt the rows must not
+    // be drawn from a row count that no longer matches
+    ModsMenuRefresh();
+  } else if (m_nCurrScreen == MENUPAGE_LANGUAGE_SETTINGS) {
     // the rows are the language files, and the cursor lands on the language
     // that is in use
     LanguageMenuRefresh();
