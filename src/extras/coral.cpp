@@ -190,7 +190,6 @@ static CustomPipes::CustomMatExt *ResolveMaterial(rw::Material *mat) {
   ext->worldProjection = false;
   ext->mapTex = nil;
   ext->hasMapAO = ext->hasMapRough = ext->hasMapMetal = false;
-  ext->mapAOStrength = 0.0f;
   ext->emissiveTex = nil;
   ext->emissive = false;
   ext->emissiveStrength = 0.0f;
@@ -223,8 +222,6 @@ static CustomPipes::CustomMatExt *ResolveMaterial(rw::Material *mat) {
       ext->mapTex = CoralMaterials::Packed(entry);
       if (ext->mapTex == nil)
         ext->hasMapAO = ext->hasMapRough = ext->hasMapMetal = false;
-      ext->mapAOStrength = MaterialAO < 0.0f ? 0.0f
-                         : (MaterialAO > 1.0f ? 1.0f : MaterialAO);
     }
     // The maps all ride one uv: a PBR set is one set, so the normal map, the
     // packed set and the emissive map are sampled where the table's tiling and
@@ -309,7 +306,10 @@ bool GetMaterialMaps(rw::Material *mat, MaterialMapSet *maps) {
       maps->ao = ext->hasMapAO;
       maps->roughness = ext->hasMapRough;
       maps->metalness = ext->hasMapMetal;
-      maps->aoStrength = ext->mapAOStrength;
+      // The dial is read per draw, not cached with the material: it is a switch
+      // on the term, and a switch that only moves after a reload is not one.
+      maps->aoStrength =
+          MaterialAO < 0.0f ? 0.0f : (MaterialAO > 1.0f ? 1.0f : MaterialAO);
     }
   }
   return ext->mapTex != nil || ext->emissiveTex != nil;

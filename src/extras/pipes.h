@@ -40,9 +40,6 @@ struct CustomMatExt {
   bool hasMapAO;
   bool hasMapRough;
   bool hasMapMetal;
-  // The map's own material occlusion dial, already folded with Coral::MaterialAO
-  // so the backend uploads one number: 0 forces the channel away, 1 as authored.
-  float mapAOStrength;
   // The emissive map: its own texture, because it is a colour and not one of the
   // four scalar channels above. Nil when the table names none.
   rw::Texture *emissiveTex;

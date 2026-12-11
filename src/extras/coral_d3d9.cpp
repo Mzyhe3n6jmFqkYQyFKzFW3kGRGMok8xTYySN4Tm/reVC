@@ -401,12 +401,22 @@ bool BeginAtomic(rw::Atomic *atomic, int flags, bool skinned) {
       lastDbg = now;
       CoralShadow::Constants *sc =
           (CoralShadow::Constants *)CoralShadow::ShaderConstants();
+      // The far map's depth row is c26 (rows go to c24..c26) and the near map's
+      // is c33, so the two numbers beside each other say the attributes were
+      // filled from their own light and not once for both.
       LOGD(LOGCAT_DEFAULT,
            "coral debug: coralMisc.w %.1f (DebugView %d) pass %d | "
-           "shadow map flag %.1f strength %.2f depthTex %s\n",
+           "shadow map flag %.1f strength %.2f depthTex %s | near flag %.1f "
+           "nearTex %s | c26 %.4f %.4f %.4f %.4f c33 %.4f %.4f %.4f %.4f\n",
            misc[3], (int32)DebugView, flags, sc->texelSize[3],
            sc->lightDirection[3],
-           CoralShadow::DepthTexture() ? "bound" : "nil");
+           CoralShadow::DepthTexture() ? "bound" : "nil",
+           sc->nearTexelSize[3],
+           CoralShadow::NearDepthTexture() ? "bound" : "nil",
+           sc->worldToShadow[8], sc->worldToShadow[9], sc->worldToShadow[10],
+           sc->worldToShadow[11], sc->nearWorldToShadow[8],
+           sc->nearWorldToShadow[9], sc->nearWorldToShadow[10],
+           sc->nearWorldToShadow[11]);
     }
   }
 

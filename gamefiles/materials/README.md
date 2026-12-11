@@ -308,26 +308,49 @@ Coral page has both.
 
 One CC0 set ([Poly Haven `metal_plate`](https://polyhaven.com/a/metal_plate),
 CC0 1.0; recorded with the other test assets in the install's own
-`materials/README.md`), applied to the pavement's table at a fixed camera under
-the same clock, three states of that one entry:
+`materials/README.md`), applied to one pavement table, one camera, one clock,
+three states of that one entry (Debug, D3D9, 16:20, weather 0):
 
-| table says | frame mean | fps (median of 6) |
+| the table says | frame mean | fps, median of 6 |
 | --- | --- | --- |
-| no maps | 190.5 | 218 |
-| albedo + normal | 185.0 | 206 |
-| all five | 179.5 | 219 |
+| no maps | 72.2 | 310 |
+| albedo + normal | 63.5 | 328 |
+| all five | 64.8 | 226 |
 
-The maps cost nothing measurable in frame rate: the spread between the three is
-larger within one state than between states. The shading difference is the
-albedo and the relief, then the per-pixel roughness and metalness.
+* **albedo + normal against no maps** is the plate art and its relief: 63.8 % of
+  the surface's pixels change, by up to 104 levels.
+* **all five against albedo + normal** is the metal: with roughness and
+  metalness per pixel the plate stops scattering the sunlight as a warm diffuse
+  surface and starts reflecting the sky as steel, and the polished and rough
+  parts of the same plate take different highlights. Mean difference 24.4
+  levels over the crop, 63.8 % of pixels changed.
+* **fps**: the two-map state is the fastest, and the five-map state costs about
+  a third of the frame rate - 328 down to 226 - because the world's new
+  metallic/roughness lobe is real shading work on every world pixel. That is
+  the number to watch if the world's look is kept: a cheaper sky reflection, or
+  running the lobe only where a table asks for it, are both open.
 
-The reload with all five maps, measured by the game's own log line:
+The occlusion channel, as a picture (debug view 15) and as a number, on the
+same surface with the dial at 1 and at 0:
+
+| occlusion view | as authored | forced to 1 |
+| --- | --- | --- |
+| mean over the surface | 235.5 | 255.0 |
+| darkest crevice | 156 | 255 |
+
+19.5 levels darker on average and 99 in the rivet seams, so the channel is
+being read and it does darken the crevices. On the shaded frame at 16:20 the
+difference is small (67.3 against 67.1) because the sun is 91 % of the light
+and the ambient is the term the occlusion multiplies - the same reason AO reads
+as a shadow-hour effect rather than a noon one.
+
+The reload with all five maps, from the game's own log:
 
 ```
-coral materials: reloaded, generation 4 in 1903 us (1.90 ms)
+coral materials: reloaded, generation 4 in 1835 us (1.84 ms)
 coral materials: [kbpavement_testconc] packed 4 maps into one 512x512 RGBA (R ao, G rough, B metal, A height)
 ```
 
-1.5-2.5 ms for the table, and about 90 ms on the next draw for the six PNGs it
-names (four of them into the one packed texture) - decoding, packing and the
-upload, once, not per frame.
+1.4-1.8 ms for the table, and about 90 ms once on the next draw for the six
+PNGs it names (four of them packed into the one texture) - decoding, packing
+and upload, once, not per frame.

@@ -120,6 +120,27 @@ static bool ms_probe;      // [Debug] ShadowProbe: log what reached the map
 static float ms_boundFlag; // texelSize[3] as the last bind published it
 static Constants ms_constants;
 
+// A few vertices of a depth pass, kept as world position plus the depth the
+// encoder gave them. Reading the raster back at the texture coordinate the map's
+// matrix gives those same positions is what tells "the raster and the matrix
+// describe one box" from "each describes its own": if they agree, the stored
+// depth at that texel is the vertex's own depth, in metres. Both maps keep their
+// own eight, so one line can compare them.
+static const int32 MARK_COUNT = 8;
+struct Mark {
+  CVector world;
+  float q; // the depth the encoder stored for it, 0..1
+};
+static Mark ms_marks[2][MARK_COUNT]; // [0] far, [1] near
+static int32 ms_markCount[2];
+static int32 ms_markSeen[2]; // vertices walked since the list started
+static int32 ms_markSlot;    // which list the pass being drawn fills
+// The light each list was encoded with. The far map is cached, so the frame that
+// reads its marks is usually not the frame that built them: the matrix has to be
+// the one the raster was drawn with, or the comparison is between a map and a
+// box that moved since.
+static Light ms_markLight[2];
+
 // What the engine asked for a blob shadow, since the last probe line. Only
 // counted while ms_probe is on: the point of the line is to say whether the
 // store calls the engine makes are the ones the probe expects, and it costs
@@ -554,12 +575,25 @@ static void FlushBatch(void) {
 static void PushVertex(const RwV3d &p) {
   const Light &L = *ms_passLight;
   float along = p.x * L.at.x + p.y * L.at.y + p.z * L.at.z;
-  uint16 q = QuantiseDepth((along - L.eyeAlong) / L.depth);
+  float q = (along - L.eyeAlong) / L.depth;
+  uint16 quantised = QuantiseDepth(q);
 
   RwIm3DVertexSetPos(&ms_batch[ms_batchCount], p.x, p.y, p.z);
-  RwIm3DVertexSetRGBA(&ms_batch[ms_batchCount], (uint8)(q >> 8),
-                      (uint8)(q & 0xFF), 0, 255);
+  RwIm3DVertexSetRGBA(&ms_batch[ms_batchCount], (uint8)(quantised >> 8),
+                      (uint8)(quantised & 0xFF), 0, 255);
   ms_batchCount++;
+
+  // A spread of vertices through the pass, for the agreement line: the depth
+  // this vertex was encoded with, and where the matrix says it belongs. Every
+  // 211th vertex keeps the marks from all landing in the first caster's first
+  // triangle, which for the far map can be a building at the edge of the box.
+  int32 slot = ms_markSlot;
+  if (slot >= 0 && ms_markCount[slot] < MARK_COUNT &&
+      (ms_markSeen[slot]++ % 211) == 0) {
+    ms_marks[slot][ms_markCount[slot]].world = CVector(p.x, p.y, p.z);
+    ms_marks[slot][ms_markCount[slot]].q = q;
+    ms_markCount[slot]++;
+  }
 }
 
 static void PushTriangle(int32 a, int32 b, int32 c) {
@@ -1119,6 +1153,93 @@ static void SetPassState(bool movingOnly) {
  * [Debug] ShadowProbe = 1. Throttled, because reading a render target back
  * costs a copy of the whole surface.
  */
+/*
+ * Which way round is this raster? For each vertex the pass encoded, the map's
+ * matrix gives a texture coordinate, and the raster at that coordinate is read
+ * back - as published, and at the three mirrors of it. The variant whose stored
+ * depth is the vertex's own depth is the orientation the sampler has to use, and
+ * the difference is printed in metres of light-axis depth. This is the one
+ * measurement a wrong sign cannot survive: on a drawn texel the raster holds a
+ * surface, so a mirror of the coordinate lands in geometry metres away, or in
+ * the clear - and the clear is counted, not averaged away.
+ */
+static void AgreeLine(const char *which, const Light &light, RwRaster *raster,
+                      const Mark *marks, int32 count) {
+  if (raster == nil || count <= 0)
+    return;
+  int32 w = RwRasterGetWidth(raster);
+  int32 h = RwRasterGetHeight(raster);
+  int32 stride = raster->stride;
+  if (stride < w * 4)
+    stride = w * 4;
+  uint8 *pixels = RwRasterLock(raster, 0, rwRASTERLOCKREAD);
+  if (pixels == nil)
+    return;
+
+  // 0 as published, 1 u flipped, 2 v flipped, 3 both.
+  float sum[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+  float worst[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+  int32 drawn[4] = {0, 0, 0, 0};
+  int32 clear[4] = {0, 0, 0, 0};
+  for (int32 i = 0; i < count; i++) {
+    float u, v, d;
+    Project(light, marks[i].world, &u, &v, &d);
+    for (int32 k = 0; k < 4; k++) {
+      float s = (k & 1) ? 1.0f - u : u;
+      float t = (k & 2) ? 1.0f - v : v;
+      if (s < 0.0f || s >= 1.0f || t < 0.0f || t >= 1.0f) {
+        clear[k]++;
+        continue;
+      }
+      int32 tx = Clamp((int32)(s * (float)w), 0, w - 1);
+      int32 ty = Clamp((int32)(t * (float)h), 0, h - 1);
+      uint8 *q = pixels + ty * stride + tx * 4;
+#ifdef RW_GL3
+      uint32 r = q[0], g = q[1];
+#else
+      uint32 r = q[2], g = q[1];
+#endif
+      float stored = (float)(r * 256 + g) / DEPTH_STEPS;
+      if (stored >= 0.995f) {
+        clear[k]++; // the clear value, so nothing was drawn there
+        continue;
+      }
+      drawn[k]++;
+      float metres = (stored - marks[i].q) * light.depth;
+      if (metres < 0.0f)
+        metres = -metres;
+      sum[k] += metres;
+      if (metres > worst[k])
+        worst[k] = metres;
+    }
+  }
+  RwRasterUnlock(raster);
+
+  float mean[4];
+  for (int32 k = 0; k < 4; k++)
+    mean[k] = drawn[k] > 0 ? sum[k] / (float)drawn[k] : -1.0f;
+  // The first mark on its own, so a line that disagrees says whether it is the
+  // coordinate, the depth or the raster that is off.
+  float u0, v0, d0;
+  Project(light, marks[0].world, &u0, &v0, &d0);
+  LOGD(LOGCAT_RENDERER,
+       "coral shadow probe: agree %s %dx%d box %.0f m depth %.0f m, %d vertices"
+       " | first uvd %.3f %.3f %.3f at world %.1f %.1f %.1f q %.3f"
+       " eye %.1f %.1f %.1f at %.2f %.2f %.2f"
+       " | as published drawn %d clear %d mean %.1f worst %.1f m"
+       " | u flipped drawn %d clear %d mean %.1f worst %.1f m"
+       " | v flipped drawn %d clear %d mean %.1f worst %.1f m"
+       " | both drawn %d clear %d mean %.1f worst %.1f m\n",
+       which, w, h, light.halfSize * 2.0f, light.depth, count,
+       u0, v0, d0,
+       marks[0].world.x, marks[0].world.y, marks[0].world.z, marks[0].q,
+       light.eye.x, light.eye.y, light.eye.z, light.at.x, light.at.y, light.at.z,
+       drawn[0], clear[0], mean[0], worst[0],
+       drawn[1], clear[1], mean[1], worst[1],
+       drawn[2], clear[2], mean[2], worst[2],
+       drawn[3], clear[3], mean[3], worst[3]);
+}
+
 static void Probe(const CVector &centre) {
   if (!ms_probe || ms_camera == nil)
     return;
@@ -1361,6 +1482,15 @@ static void Probe(const CVector &centre) {
 
   RwRasterUnlock(raster);
 
+  // Which way round each raster is, measured on the vertices the passes encoded.
+  // The far map first: it is the one whose picture the accepted screenshots
+  // guard, so its answer decides whether the orientation has been wrong there
+  // too and the shadows merely happened to read as shadows.
+  AgreeLine("far", ms_markLight[0], raster, ms_marks[0], ms_markCount[0]);
+  if (ms_nearCamera != nil)
+    AgreeLine("near", ms_markLight[1], RwCameraGetRaster(ms_nearCamera),
+              ms_marks[1], ms_markCount[1]);
+
   LOGD(
       LOGCAT_RENDERER,
       "coral shadow probe: top casters %s %d | %s %d | %s %d | %s %d | %s %d | "
@@ -1495,6 +1625,12 @@ static bool DrawMap(RwCamera *camera, const Light &light, const CVector &centre,
   ms_passLight = &light;
   ms_passBudget = budget;
   ms_passRecord = record;
+  // The agreement marks belong to the map the pass fills: the far pass keeps its
+  // own eight, the near pass starts its list from nothing.
+  ms_markSlot = movingOnly ? 1 : 0;
+  ms_markCount[ms_markSlot] = 0;
+  ms_markSeen[ms_markSlot] = 0;
+  ms_markLight[ms_markSlot] = light;
   // Per pass, not cumulative: the probe line answers "what did this pass see",
   // and a counter that kept yesterday's vehicles would say 3 seen / 0 emitted
   // while the car in front of the camera was never looked for.

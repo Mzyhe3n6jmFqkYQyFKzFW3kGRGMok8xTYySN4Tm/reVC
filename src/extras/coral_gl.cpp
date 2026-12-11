@@ -571,6 +571,23 @@ static void setupShader(void) {
   // sampler is named here and put on unit 4.
   GLint normalMap = pbrShader->location("tex4");
   glUniform1i(normalMap, 4);
+
+  /*
+   * Say once what the near map resolved to. A name GL did not find leaves -1, and
+   * glUniform on -1 is silently ignored: the shader would then read zeros for the
+   * near rows and the near factor would be a constant, which on screen is
+   * indistinguishable from a map that is not there. The six uniforms plus the
+   * sampler are the whole of the near path, so one line at startup answers
+   * "did the near sample ever have its numbers".
+   */
+  LOGD(LOGCAT_RENDERER,
+       "coral gl: near uniforms rows %d %d %d texel %d depth %d bias %d map "
+       "%d | far rows %d %d %d texel %d depth %d bias %d map %d | normal %d\n",
+       shaded.nearRow[0], shaded.nearRow[1], shaded.nearRow[2],
+       shaded.nearTexel, shaded.nearDepthRange, shaded.nearBias, shaded.nearMap,
+       shaded.shadowRow[0], shaded.shadowRow[1], shaded.shadowRow[2],
+       shaded.shadowTexel, shaded.shadowDepthRange, shaded.shadowBias,
+       shaded.shadowMap, normalMap);
 }
 
 void CreatePipes(void) {
