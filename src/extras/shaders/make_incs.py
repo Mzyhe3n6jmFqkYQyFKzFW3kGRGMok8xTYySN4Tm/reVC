@@ -1,0 +1,145 @@
+"""Regenerates the .inc shader sources the C++ includes.
+
+GLSL: every .vert/.frag becomes a "const char *name_vert_src = "...";" with one
+quoted C string per line, the same shape makeinc_glsl.sh produces.
+
+HLSL: every .hlsl is compiled to shader byte code and written as the C array
+makeinc_hlsl.sh would produce. The compiler comes from utils/hlslc, which takes
+either fxc.exe from the Windows SDK or d3dx9_43.dll's D3DXCompileShader; see
+utils/hlslc/README.md for which of the two reproduces the committed .inc.
+
+    python make_incs.py [--glsl] [--hlsl] [--fxc PATH] [--engine ENGINE]
+                        [--print-compiler]
+
+A shader is compiled once for every _VS.hlsl and _PS.hlsl in this directory,
+into obj/<name>.inc. A source that needs several entry points is compiled once
+per entry point with utils/hlslc/hlslc.py directly; the README there shows how.
+"""
+import importlib.util
+import os
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+OBJ = os.path.join(HERE, "obj")
+HLSLC = os.path.join(HERE, os.pardir, os.pardir, os.pardir, "utils", "hlslc", "hlslc.py")
+
+# Shader model by suffix. The D3D9 renderer is a 2.0 target; Coral's PBR set
+# loops and branches per pixel and needs 3, which is why it is named here.
+HLSL_PROFILE = {
+    "_VS": "vs_2_0",
+    "_PS": "ps_2_0",
+}
+HLSL_PROFILE_PREFIX = {
+    "coralPbr": ("vs_3_0", "ps_3_0"),
+}
+
+# Sources the game compiles itself at runtime (their .inc is the text, not byte
+# code), so there is nothing here to build for them.
+RUNTIME = ("coralwater_VS", "coralwater_PS")
+
+
+def load_hlslc():
+    spec = importlib.util.spec_from_file_location("hlslc", os.path.abspath(HLSLC))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def external_compiler():
+    """HLSLC: an outside compiler with the same <source> <profile> <out> command
+    line, for whoever has one they prefer."""
+    exe = os.environ.get("HLSLC")
+    if not exe:
+        return None
+    if not os.path.isfile(exe):
+        raise SystemExit("HLSLC points at %s, which does not exist" % exe)
+    return exe
+
+
+def inline_includes(path, depth=0):
+    """The GLSL side has no preprocessor of its own: named includes are
+    resolved here, the same way the HLSL compiler resolves them."""
+    out = []
+    with open(path, "r", encoding="utf-8") as f:
+        for line in f:
+            stripped = line.strip()
+            if depth < 8 and stripped.startswith("#include"):
+                name = stripped.split('"')[1]
+                full = os.path.join(os.path.dirname(os.path.abspath(path)), name)
+                if not os.path.isfile(full):
+                    raise SystemExit("missing include %s" % full)
+                out.append(inline_includes(full, depth + 1))
+                continue
+            out.append(line)
+    return "".join(out)
+
+
+def glsl(name, ext):
+    src = os.path.join(HERE, name + "." + ext)
+    out = os.path.join(OBJ, "%s_%s.inc" % (name, ext))
+    text = ["const char *%s_%s_src =" % (name, ext)]
+    for line in inline_includes(src).splitlines():
+        if not line:
+            continue
+        text.append('    "%s\\n"' % line.replace("\\", "\\\\").replace('"', '\\"'))
+    text[-1] += ";"
+    with open(out, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(text) + "\n")
+    print("  %s" % os.path.basename(out))
+
+
+def profile_of(name):
+    for prefix, (vertex, pixel) in HLSL_PROFILE_PREFIX.items():
+        if name.startswith(prefix):
+            return pixel if name.endswith("_PS") else vertex
+    return HLSL_PROFILE["_" + name.rsplit("_", 1)[-1]]
+
+
+def hlsl(hlslc, name, engine, fxc, external=None):
+    src = os.path.join(HERE, name + ".hlsl")
+    out = os.path.join(OBJ, name + ".inc")
+    if external:
+        subprocess.run([external, src, profile_of(name), out], check=True)
+        print("  %-28s %-8s (HLSLC)" % (name + ".inc", profile_of(name)))
+        return
+    data, used = hlslc.compile_shader(src, profile_of(name), "main", (), (), engine, fxc)
+    hlslc.write_inc(data, out)
+    print("  %-28s %-8s %6d bytes  (%s)" % (name + ".inc", profile_of(name), len(data), used))
+
+
+def main():
+    argv = sys.argv[1:]
+    engine = "auto"
+    fxc = None
+    if "--engine" in argv:
+        engine = argv[argv.index("--engine") + 1]
+    if "--fxc" in argv:
+        fxc = argv[argv.index("--fxc") + 1]
+    hlslc = load_hlslc()
+    if "--print-compiler" in argv:
+        try:
+            print(hlslc.find_fxc(fxc))
+        except hlslc.CompilerNotFound:
+            print("no fxc; the d3dx9 engine is %s"
+                  % ("available" if hlslc.d3dx9_available() else "missing too"))
+        return
+
+    if "--glsl" in argv or "--hlsl" not in argv:
+        for entry in sorted(os.listdir(HERE)):
+            if entry.endswith(".vert") or entry.endswith(".frag"):
+                if entry.startswith("coral"):
+                    name, ext = entry.split(".")
+                    glsl(name, ext)
+
+    if "--hlsl" in argv:
+        external = external_compiler()
+        for entry in sorted(os.listdir(HERE)):
+            if entry.endswith("_VS.hlsl") or entry.endswith("_PS.hlsl"):
+                if entry[:-5] in RUNTIME:
+                    continue
+                hlsl(hlslc, entry[:-5], engine, fxc, external)
+
+
+if __name__ == "__main__":
+    main()
