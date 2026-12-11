@@ -149,7 +149,15 @@ enum {
   WORLD_TILE_COVER,     // solid, and pushed much further: a stage-0 box slab
   WORLD_TILE_FLAT,      // solid, pushed: a stand-in coplanar with the ground
 };
-void DrawTileAtomic(RpAtomic *atomic, int mode);
+// Draws one installed tile part. `classes` is a bit per material class
+// (LOD_CLASS_BUILDINGS/LOD_CLASS_FLOOR/LOD_CLASS_SEA): a class that is not
+// asked for is skipped, which is what the debug menu's layer switches do.
+void DrawTileAtomic(RpAtomic *atomic, int mode, int classes);
+
+// DIAGNOSTIC (temporary): the floor parts of a tile drawn flat pink with the
+// depth test off, so their screen footprint can be compared with a hole.
+#define WORLD_TILE_FLOOR 99
+
 } // namespace WorldRender
 
 #endif

@@ -593,6 +593,22 @@ static void UpdateCursor(void) {
     s_mouseY = s_screenHeight - 1.0f;
 }
 
+// Opens or closes the menu from a script, so a page can be photographed without
+// a keyboard: the same state Ctrl+J toggles.
+void DebugMenuSetOpen(bool on) {
+  s_menuOn = on;
+  if (on) {
+    s_mouseX = (s_screenWidth > 0 ? s_screenWidth : 1280) * 0.5f;
+    s_mouseY = (s_screenHeight > 0 ? s_screenHeight : 720) * 0.5f;
+  }
+}
+
+// Selects a page by name from a script, so a page can be photographed.
+void DebugMenuSetPage(const char *name) {
+  if (name != nil && name[0] != '\0')
+    s_selectedPage = name;
+}
+
 bool DebugMenuActive(void) {
   // the game recentres the mouse every frame unless this says otherwise, and
   // the console needs the pointer as much as the menu does

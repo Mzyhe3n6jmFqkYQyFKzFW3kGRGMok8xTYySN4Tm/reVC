@@ -365,3 +365,8 @@ codewarrior/Debug/
 
 src/extras/GitSHA1.cpp
 .idea/
+
+# cargo's output for the LOD crate in lodgen/, which the game links against. Every
+# build of this tree produces it, so it is project build output and not a local
+# artefact.
+/lodgen/target/

@@ -14,6 +14,17 @@ pub const LOD_LEVELS: usize = 4;
 pub const MAX_TILE_VERTICES: usize = 32768;
 pub const NO_WATER: i8 = -128;
 
+/// The material index the synthetic grid geometry carries out of the merge: a
+/// floor quad is not a building, and the renderer has to be able to draw one
+/// without the other (the debug menu's layer switches, and the readback that
+/// names a sheet of ground). The install turns this into a second, untextured
+/// material of its own.
+pub const LOD_FLOOR_MAT: u16 = 0xFFFD;
+/// The same for a sea quad. Nothing emits one today - the sea is the engine's
+/// one water surface - but the install and the switches understand it, so a
+/// surface added later cannot quietly piggyback on the buildings.
+pub const LOD_SEA_MAT: u16 = 0xFFFE;
+
 #[repr(i32)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum LodStatus {
@@ -154,12 +165,23 @@ pub struct LodColTri {
 }
 
 #[repr(C)]
+#[derive(Copy, Clone, Debug, Default)]
+pub struct LodColSphere {
+    pub center: LodVec3,
+    pub radius: f32,
+    pub surface: u8,
+    pub pad: [u8; 3],
+}
+
+#[repr(C)]
 #[derive(Copy, Clone, Debug)]
 pub struct LodColSilhouetteDesc {
     pub bmin: LodVec3,
     pub bmax: LodVec3,
     pub boxes: *const LodColBox,
     pub num_boxes: u32,
+    pub spheres: *const LodColSphere,
+    pub num_spheres: u32,
     pub col_vertices: *const LodVec3,
     pub num_col_vertices: u32,
     pub col_triangles: *const LodColTri,
@@ -201,7 +223,8 @@ pub struct LodTileInstance {
     pub up: LodVec3,
     pub pos: LodVec3,
     pub clip: u8,
-    pub pad: [u8; 3],
+    pub water: u8,
+    pub pad: [u8; 2],
 }
 
 impl Default for LodTileInstance {
@@ -213,7 +236,8 @@ impl Default for LodTileInstance {
             up: LodVec3::new(0.0, 0.0, 1.0),
             pos: LodVec3::new(0.0, 0.0, 0.0),
             clip: 0,
-            pad: [0; 3],
+            water: 0,
+            pad: [0; 2],
         }
     }
 }
@@ -327,6 +351,7 @@ pub struct LodMemoryStats {
     pub ready_proxies: [u32; LOD_LEVELS],
     pub pending_jobs: u32,
     pub completed_jobs: u32,
+    pub card_models: u32,
 }
 
 // Owned Rust representation of a mesh (either source snapshot or clustered stand-in).

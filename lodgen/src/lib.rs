@@ -15,7 +15,7 @@ use std::slice;
 use crate::atlas::TextureEntry;
 use crate::cluster::cluster_model;
 use crate::merge::{TileBuildOutput, WaterMaskGrid};
-use crate::silhouette::ColSilhouette;
+use crate::silhouette::{ColSilhouette, ColSphere};
 use crate::types::{
     LodColSilhouetteDesc, LodMaterialDesc, LodMemoryStats, LodMeshInput, LodPartView, LodStatus,
     LodTextureDesc, LodTileJobDesc, LodTileOutputView, LodWaterMaskDesc, MaterialEntry, MeshData,
@@ -297,6 +297,19 @@ pub unsafe extern "C" fn lodgen_register_silhouette(
         } else {
             Vec::new()
         };
+        let spheres = if d.num_spheres > 0 && !d.spheres.is_null() {
+            let raw = unsafe { slice::from_raw_parts(d.spheres, d.num_spheres as usize) };
+            raw.iter()
+                .map(|s| ColSphere {
+                    center: s.center,
+                    radius: s.radius,
+                    surface: s.surface,
+                    piece: 0,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let col_vertices = if d.num_col_vertices > 0 && !d.col_vertices.is_null() {
             unsafe { slice::from_raw_parts(d.col_vertices, d.num_col_vertices as usize).to_vec() }
         } else {
@@ -313,7 +326,7 @@ pub unsafe extern "C" fn lodgen_register_silhouette(
                 bmin: d.bmin,
                 bmax: d.bmax,
                 boxes,
-                spheres: Vec::new(),
+                spheres,
                 col_vertices,
                 col_triangles,
             },

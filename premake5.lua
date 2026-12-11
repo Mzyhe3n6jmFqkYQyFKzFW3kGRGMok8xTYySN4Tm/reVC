@@ -500,6 +500,22 @@ project "reVC"
 	files { addSrcFiles("src/weapons") }
 	files { addSrcFiles("src/extras") }
 
+	-- The generated chain's tile merge, per-model clustering and atlas bake
+	-- live in the Rust crate in lodgen/. It is built by the same build that
+	-- compiles this project, from the crate's own manifest, and linked in: the
+	-- far field is not drawn without it, and there is no C++ fallback build. A
+	-- machine whose Rust toolchain does not target MSVC says so in one line
+	-- instead of failing at link time.
+	filter "system:windows"
+		prebuildcommands { '"%{prj.location}..\\lodgen\\build-release.cmd"' }
+		libdirs { "%{prj.location}/../lodgen/target/release" }
+		links { "lodgen", "advapi32", "userenv", "ntdll", "bcrypt", "ws2_32" }
+	filter "system:not windows"
+		prebuildcommands { 'cargo build --release --manifest-path "%{prj.location}/../lodgen/Cargo.toml"' }
+		libdirs { "%{prj.location}/../lodgen/target/release" }
+		links { "lodgen" }
+	filter {}
+
 	-- Lua, the script system. Only the library is compiled; lua.c/luac.c are the
 	-- standalone tools and ltests.c is Lua's own test harness.
 	files { path.join(Vendor, "lua/*.c") }

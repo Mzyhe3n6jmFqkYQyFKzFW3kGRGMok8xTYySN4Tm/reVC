@@ -73,6 +73,22 @@ extern int8 ModeIndex;
 extern int8 ActiveMode;
 extern bool Started;
 
+// Which side merges a tile: the C++ merge in this file, or the Rust crate in
+// lodgen/. Both take the same instances and the same level parameters, so they
+// can be compared in one session with `lod backend cpp|rust`; the C++ merge is
+// the reference. The difference is what a tile does about a model whose DFF is
+// not resident: C++ waits for it and then builds without it, Rust fills the
+// instance from the model's boot collision silhouette so the chunk is never
+// empty.
+enum {
+  LOD_BACKEND_CPP = 0,
+  LOD_BACKEND_RUST = 1,
+};
+extern int8 Backend;
+// Switches the backend on the spot: what the other one built is dropped and the
+// chain rebuilds from its cache. No restart.
+void SetBackend(int8 backend);
+
 extern bool Enabled;
 // How many instances of the map's authored stand-in models are in the world and
 // not drawn, because generated mode covers them. Reported once at level load.
@@ -183,6 +199,15 @@ int CapturedSilhouettes(void);
 // borrows the table's arrays, which outlive every CColModel.
 bool SilhouetteOf(int32 model, ColSilhouette *out);
 bool WaterMaskOf(ColWaterMask *out);
+// Prints what the water raster says about one world position and the sub-cells
+// around it, so a chunk with a hole in its floor says why.
+void DumpWater(float x, float y);
+// One tile's instances and what the chain holds for each of them.
+void DumpTileInfo(float x, float y);
+// Where a screen pixel lands on the ground plane.
+void ScreenToGround(float px, float py);
+// The whole raster as a coarse land/water picture.
+void DumpWaterMap(void);
 // Logs what was captured for one model next to what the engine has left of it,
 // so a copy that survived the eviction can be seen without a debugger.
 void DumpSilhouette(int32 model);
@@ -201,6 +226,37 @@ void Update(void);
 // Draws the stand-ins of the levels that are visible right now. Called from the
 // scene render, after the horizon and before the world bodies.
 void Render(void);
+// What the chain is allowed to draw, one switch per thing it draws. The debug
+// menu's LOD page and the bridge's "lod show" both drive these; the render path
+// reads them every frame, so nothing is rebuilt when one changes.
+extern int8 ShowCover;      // the stage-0 cover boxes
+extern int8 ShowLevel[4];   // one per level, coarsest last
+extern int8 ShowFloor;      // the land floor quads
+extern int8 ShowSea;        // the sea quads (none are emitted today)
+extern int8 ShowBuildings;  // the merged instance geometry
+extern int8 OnlyChain;      // hide the rest of the world
+
+// What the last frame's draw list actually held, per layer, so a switch that
+// has nothing to switch says so instead of looking broken. A stage-0 cover is
+// transient by design and a settled chain has none.
+extern int LastFrameCoverBatches;
+extern int LastFrameLevelParts[4];
+extern int LastFrameClassParts[3];   // buildings, floor, sea
+
+// The material classes an installed part can carry. A part is drawn as up to
+// three meshes, one per class, because the class is a material and a material
+// is what a switch can skip.
+enum {
+  LOD_CLASS_BUILDINGS = 0,
+  LOD_CLASS_FLOOR = 1,
+  LOD_CLASS_SEA = 2,
+  LOD_CLASSES = 3,
+};
+
+// The material index the crate uses for its synthetic grid geometry.
+#define LOD_FLOOR_MAT 0xFFFDu
+#define LOD_SEA_MAT 0xFFFEu
+
 // Logs one line per tile near the camera: what level it wants, what each level
 // has built, whether its sphere passes the frustum test, and what the cover
 // says. This is the diagnostic that separates "never built" from "built but not
@@ -230,6 +286,27 @@ extern size_t AtlasBytes;
 extern int PendingTiles;
 // Tiles built per level, so the chain can be seen refining in `state.lod`.
 extern int BuiltPerLevel[LEVELS];
+// What the last drawn frame owed and did not have: tiles inside the frustum with
+// nothing on screen at all, and tiles drawn coarser than their distance asks
+// for. These are the two that matter - a count over the whole map is mostly
+// tiles nobody is looking at.
+extern int MissingInView;
+extern int CoarserInView;
+// Tiles the draw skipped because they are inside SwitchDistance while the camera
+// is low: the rule that assumes the real world covers that ground. Printing it
+// with the camera height says whether the rule is being applied from the air.
+extern int SkippedNear;
+extern float CameraHeight;
+// How complete the built chunks are, counted over every level: a chunk built
+// from boot silhouettes has every placed instance represented but no baked DFF
+// surface yet, and one built from floor alone has neither. A merged chunk is
+// built from DFF proxies only, which is what "done" looks like.
+extern int MergedChunks;
+extern int SilhouetteChunks;
+extern int ApronChunks;
+// Triangles drawn per alpha class over every level, so a stand-in that ended up
+// blended is visible in the numbers. Indexed by ALPHA_*.
+extern int ClassTris[4];
 // Tiles currently standing on a stage-0 box (no models needed), and how long
 // after a level load or a camera jump the chain took to reach each stage. The
 // times are -1 until that stage has been reached since the last jump.

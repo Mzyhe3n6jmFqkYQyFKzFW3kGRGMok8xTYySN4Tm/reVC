@@ -63,6 +63,54 @@ target_link_libraries(${EXECUTABLE} PRIVATE
         Threads::Threads
 )
 
+# The generated LOD chain's tile merge, per-model clustering and atlas bake are a
+# Rust crate in lodgen/, linked into the game as a static library. The far field
+# is not drawn without it: there is no C++ fallback build, so a machine with no
+# cargo that can target MSVC stops here with one line instead of failing at link
+# time.
+find_program(LODGEN_CARGO cargo)
+if (NOT LODGEN_CARGO)
+    message(FATAL_ERROR
+        "lodgen: cargo was not found on PATH. The far field's tile merge is the "
+        "Rust crate in lodgen/ and cannot be skipped; install a Rust toolchain "
+        "with the MSVC target (rustup default stable-msvc) or put cargo on PATH.")
+endif ()
+set(LODGEN_DIR "${PROJECT_SOURCE_DIR}/lodgen")
+if (WIN32)
+    set(LODGEN_STATICLIB "${LODGEN_DIR}/target/release/lodgen.lib")
+else ()
+    set(LODGEN_STATICLIB "${LODGEN_DIR}/target/release/liblodgen.a")
+endif ()
+file(GLOB_RECURSE LODGEN_SOURCES CONFIGURE_DEPENDS "${LODGEN_DIR}/src/*.rs")
+list(APPEND LODGEN_SOURCES "${LODGEN_DIR}/Cargo.toml")
+if (WIN32)
+    # The script checks the toolchain's host and names it in one line when it is
+    # not an MSVC one, so both build systems report the same thing.
+    add_custom_command(
+            OUTPUT "${LODGEN_STATICLIB}"
+            COMMAND cmd /c "${LODGEN_DIR}/build-release.cmd"
+            DEPENDS ${LODGEN_SOURCES}
+            COMMENT "Building lodgen (the Rust tile merge)"
+            VERBATIM
+    )
+else ()
+    add_custom_command(
+            OUTPUT "${LODGEN_STATICLIB}"
+            COMMAND ${LODGEN_CARGO} build --release
+                    --manifest-path "${LODGEN_DIR}/Cargo.toml"
+            DEPENDS ${LODGEN_SOURCES}
+            COMMENT "Building lodgen (the Rust tile merge)"
+            VERBATIM
+    )
+endif ()
+add_custom_target(lodgen_rust DEPENDS "${LODGEN_STATICLIB}")
+add_dependencies(${EXECUTABLE} lodgen_rust)
+target_link_libraries(${EXECUTABLE} PRIVATE "${LODGEN_STATICLIB}")
+if (WIN32)
+    # What the Rust standard library resolves against once it is linked in.
+    target_link_libraries(${EXECUTABLE} PRIVATE advapi32 userenv ntdll bcrypt ws2_32)
+endif ()
+
 if (ANDROID)
     target_link_libraries(${EXECUTABLE} PRIVATE
             log

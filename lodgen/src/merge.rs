@@ -3,7 +3,8 @@ use crate::atlas::{build_atlas_with_mips, AtlasPlan, BuiltAtlas, TextureEntry};
 use crate::cluster::{ClusterAccum, PartBuild};
 use crate::types::{
     clamp_byte, cluster_key, LodChunkStage, LodTileInstance, LodTri, LodVec3, MeshData,
-    LOD_ALPHA_CLASSES, LOD_ALPHA_OPAQUE, LOD_LIT_CLASSES, LOD_LIT_OFF, MAX_TILE_VERTICES, NO_WATER,
+    LOD_ALPHA_CLASSES, LOD_ALPHA_OPAQUE, LOD_FLOOR_MAT, LOD_LIT_CLASSES, LOD_LIT_OFF,
+    MAX_TILE_VERTICES, NO_WATER,
 };
 
 #[derive(Clone, Debug, Default)]
@@ -21,8 +22,19 @@ pub struct WaterMaskGrid {
 }
 
 impl WaterMaskGrid {
-    /// Returns true if `(world_x, world_y)` is marked as land (`NO_WATER == -128`).
-    /// When no water mask is registered (`cells.is_empty()`), defaults to land (`true`).
+    /// Returns true if `(world_x, world_y)` is covered by land: either the mask
+    /// says `NO_WATER` there, or the point is outside the mask altogether.
+    ///
+    /// Outside is land on purpose. The raster is built from the game's own
+    /// coast data, so it knows every coastline inside it; a point beyond it has
+    /// no coast information at all, and leaving such a tile without a floor is
+    /// exactly the magenta hole this floor exists to close (maps from mods
+    /// extend past the vanilla raster). The sea outside the raster is covered by
+    /// `CWaterLevel` to its own draw distance, so an apron under it is not
+    /// visible there either.
+    ///
+    /// When no mask is registered at all (`cells.is_empty()`), everything is
+    /// land: a chain with no coast information still has to cover the map.
     pub fn is_land_at(&self, world_x: f32, world_y: f32) -> bool {
         if self.cells.is_empty() || self.width <= 0 || self.height <= 0 || self.cell_size <= 0.0 {
             return true;
@@ -32,10 +44,24 @@ impl WaterMaskGrid {
         let mx = cx - self.x0;
         let my = cy - self.y0;
         if mx < 0 || mx >= self.width || my < 0 || my >= self.height {
-            return false; // outside the raster is open sea
+            return true;
         }
         let idx = (mx as usize) * (self.height as usize) + (my as usize);
         self.cells.get(idx).copied().unwrap_or(0) == NO_WATER
+    }
+
+    /// Whether the raster has anything to say about a tile at all. A tile clear
+    /// of it has no coast to clip to, and its own "outside reads as land" answer
+    /// is not information about the ground there.
+    pub fn covers_tile(&self, origin: LodVec3, block_size: f32) -> bool {
+        if self.cells.is_empty() || self.width <= 0 || self.height <= 0 || self.cell_size <= 0.0 {
+            return true; // no raster at all: every tile is its business
+        }
+        let x0 = self.start_x + (self.x0 as f32) * self.cell_size - self.x_offset;
+        let x1 = x0 + (self.width as f32) * self.cell_size;
+        let y0 = self.start_y + (self.y0 as f32) * self.cell_size;
+        let y1 = y0 + (self.height as f32) * self.cell_size;
+        origin.x < x1 && origin.x + block_size > x0 && origin.y < y1 && origin.y + block_size > y0
     }
 }
 
@@ -402,14 +428,122 @@ fn total_part_vertices(parts: &[[PartBuild; LOD_LIT_CLASSES]; LOD_ALPHA_CLASSES]
     total
 }
 
+/// Appends the two triangles of an upward-facing quad, both ways round.
+///
+/// A floor is a horizontal plane, and which way a plane is wound is a property
+/// of the backend, not of the floor: a quad wound counter-clockwise seen from
+/// above is front-facing in GL, whose viewport has y up, and back-facing in
+/// D3D9, whose viewport has y down and whose CULLBACK therefore culls the same
+/// winding on screen. Emitting one winding means the ground exists on one
+/// backend and is culled on the other, which is what the air view showed: a
+/// hole over geometry the resolver had built. Two extra triangles per quad is
+/// the whole cost of not having to know which backend is running.
+fn push_upward_quad(part: &mut OutPart, base: u16, mat: u16) {
+    part.tri.push(LodTri {
+        v: [base, base + 1, base + 2],
+        mat,
+    });
+    part.tri.push(LodTri {
+        v: [base, base + 2, base + 3],
+        mat,
+    });
+    part.tri.push(LodTri {
+        v: [base, base + 2, base + 1],
+        mat,
+    });
+    part.tri.push(LodTri {
+        v: [base, base + 3, base + 2],
+        mat,
+    });
+}
+
 /// Emits a coast-clipped land floor over the 8x8 sub-cells of the tile so that
 /// gaps between clustered buildings never show the below-horizon background, while
 /// ocean sub-cells remain free of artificial brown slabs.
+/// The land/water raster and the floor are laid out on the same 8x8 division of
+/// a 250 m tile, so a sub-cell is one entry of the floor and one sample of the
+/// mask.
+const FLOOR_SUB: usize = 8;
+
+/// How far below a tile's median land bottom a model's own bottom may be before
+/// it stops counting as ground for the sub-cell it stands in. A street, a wharf
+/// and a beach through one tile vary by a few metres; anything tens of metres
+/// down is a seabed, a sunk stand-in or a cable, not the surface the tile is
+/// covering.
+const FLOOR_BELOW_GROUND: f32 = 20.0;
+
+/// How far above the engine's own water level the chain draws the sea and the
+/// shore floor. The engine's water is drawn after the chain and keeps its depth,
+/// so a chain surface under that level is never the surface you see: the water's
+/// own depth decides, and at a shallow angle its colour is the sky it reflects -
+/// a field of horizon colour where the sea is. Above it, the chain's sea is the
+/// sea, which is what these quads exist for.
+const SEA_ABOVE_WATER: f32 = 0.10;
+
+/// What the land models of one tile say about the ground: the lowest point of a
+/// land model in each sub-cell, their average colour, and how many contributed.
+#[derive(Clone, Debug, Default)]
+struct LandFloor {
+    low: [[Option<f32>; FLOOR_SUB]; FLOOR_SUB],
+    tone: LodVec3,
+    models: usize,
+}
+
+fn land_floor_of(items: &[&ResolvedTileItem], origin: LodVec3, block_size: f32) -> LandFloor {
+    let step = block_size / (FLOOR_SUB as f32);
+    let mut floor = LandFloor {
+        low: [[None; FLOOR_SUB]; FLOOR_SUB],
+        tone: LodVec3::new(0.0, 0.0, 0.0),
+        models: 0,
+    };
+
+    for item in items {
+        if item.instance.water != 0 {
+            continue;
+        }
+        let mesh = item.mesh();
+        let inst = &item.instance;
+        for p in &mesh.pos {
+            let w = LodVec3::new(
+                inst.pos.x + inst.right.x * p.x + inst.forward.x * p.y + inst.up.x * p.z,
+                inst.pos.y + inst.right.y * p.x + inst.forward.y * p.y + inst.up.y * p.z,
+                inst.pos.z + inst.right.z * p.x + inst.forward.z * p.y + inst.up.z * p.z,
+            );
+            if !w.x.is_finite() || !w.y.is_finite() || !w.z.is_finite() {
+                continue;
+            }
+            let ix = ((w.x - origin.x) / step).floor();
+            let iy = ((w.y - origin.y) / step).floor();
+            if ix < 0.0 || iy < 0.0 || ix >= FLOOR_SUB as f32 || iy >= FLOOR_SUB as f32 {
+                continue;
+            }
+            let (ix, iy) = (ix as usize, iy as usize);
+            let slot = &mut floor.low[iy][ix];
+            *slot = Some(match *slot {
+                Some(z) if z < w.z => z,
+                _ => w.z,
+            });
+        }
+        if let Some(mat) = mesh.materials.first() {
+            floor.tone.x += (mat.avg_rgb[0] as f32) / 255.0;
+            floor.tone.y += (mat.avg_rgb[1] as f32) / 255.0;
+            floor.tone.z += (mat.avg_rgb[2] as f32) / 255.0;
+            floor.models += 1;
+        }
+    }
+    floor
+}
+
+/// Emits a coast-clipped land floor over the 8x8 sub-cells of the tile so that
+/// gaps between clustered buildings never show the below-horizon background, while
+/// ocean sub-cells remain free of artificial brown slabs.
+
 fn emit_coast_clipped_floor(
     res: &mut TileBuildOutput,
     origin: LodVec3,
     block_size: f32,
     water_mask: Option<&WaterMaskGrid>,
+    land_floor: &LandFloor,
 ) {
     let mut tone = LodVec3::new(0.0, 0.0, 0.0);
     let mut counted = 0usize;
@@ -430,6 +564,14 @@ fn emit_coast_clipped_floor(
         }
     }
 
+    // The tone is the land models' colour when the tile has any: the seabed's
+    // green is not the colour of the street it lies under, and it is what made
+    // the coast read as a lime fringe. A tile whose visible geometry is all
+    // water keeps the average it computed above.
+    if land_floor.models > 0 && land_floor.tone.magnitude() > 0.0 {
+        tone = land_floor.tone.scale(1.0 / (land_floor.models as f32));
+    }
+
     if counted == 0 {
         tone = LodVec3::new(0.30, 0.27, 0.21);
         low = 0.0;
@@ -441,80 +583,146 @@ fn emit_coast_clipped_floor(
         low = low.max(-2.0);
     }
 
-    let z = low - 0.05;
+    // The floor of a sub-cell is the lowest point of a land model standing in
+    // it - a street, a wharf, a building's footprint. Only a land sub-cell with
+    // no land model in it at all falls back to the tile's own minimum: that is
+    // the case a chunk of scattered buildings leaves behind, and leaving it
+    // without a floor is what opened the ground up, so it keeps the old answer.
+    // A sub-cell with no land model of its own takes the tile's median land
+    // bottom, never the tile minimum: that minimum is a seabed and a floor 300 m
+    // under the street is a hole with extra steps.
+    let mut bottoms: Vec<f32> = Vec::new();
+    for iy in 0..FLOOR_SUB {
+        for ix in 0..FLOOR_SUB {
+            if let Some(z) = land_floor.low[iy][ix] {
+                bottoms.push(z);
+            }
+        }
+    }
+    let fallback = if bottoms.is_empty() {
+        low
+    } else {
+        bottoms.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        bottoms[bottoms.len() / 2]
+    };
+    // The floor of a land sub-cell is never below the sea this tile draws: a
+    // floor under the water is not a floor, it is a hole with a lid. The sea
+    // quads above it then read as a table you can see under at a shallow angle,
+    // which is a plate of background across the shore.
+    let sea_floor = water_mask.map(|m| m.default_sea_z + SEA_ABOVE_WATER);
+    let mut height = [[fallback; FLOOR_SUB]; FLOOR_SUB];
+    for iy in 0..FLOOR_SUB {
+        for ix in 0..FLOOR_SUB {
+            if let Some(z) = land_floor.low[iy][ix] {
+                // A model whose bottom is far below the tile's own median land
+                // bottom is not standing on this ground: a seabed, a district
+                // slab whose stand-in was sunk by its estimated bounds, a cable.
+                // Its bottom cannot be the floor here, because a floor that far
+                // down is not a floor at all - at a shallow angle it leaves the
+                // band it should cover empty, and the background shows through.
+                height[iy][ix] = if z < fallback - FLOOR_BELOW_GROUND {
+                    fallback
+                } else {
+                    z
+                };
+            }
+        }
+    }
+    // Every sub-cell, including the ones that fell back to the tile median: the
+    // sea this tile draws is the lowest thing a floor may be.
+    if let Some(sea) = sea_floor {
+        for iy in 0..FLOOR_SUB {
+            for ix in 0..FLOOR_SUB {
+                if height[iy][ix] < sea {
+                    height[iy][ix] = sea;
+                }
+            }
+        }
+    }
+
+    // The lowest surface the tile draws: its own floor at the sea it draws, so
+    // every step above it can be closed down to one plane and neighbouring
+    // tiles meet instead of leaving a slot between them.
+    let skirt_z = sea_floor.unwrap_or_else(|| {
+        height.iter().flatten().copied().fold(f32::MAX, f32::min)
+    }) - 0.05;
+
     let r = clamp_byte(tone.x * 255.0);
     let g = clamp_byte(tone.y * 255.0);
     let b = clamp_byte(tone.z * 255.0);
 
     // Subdivide the 250 m tile into an 8x8 grid (31.25 m sub-cells) and test each
     // sub-cell centre against the water mask, then greedily merge adjacent land cells
-    // along X within each row.
-    const SUB: usize = 8;
-    let step = block_size / (SUB as f32);
-    let mut land = [[true; SUB]; SUB];
+    // along X within each row and down the rows that repeat it exactly.
+    let step = block_size / (FLOOR_SUB as f32);
+    let mut land = [[true; FLOOR_SUB]; FLOOR_SUB];
 
     if let Some(mask) = water_mask {
-        for iy in 0..SUB {
+        for iy in 0..FLOOR_SUB {
             let wy = origin.y + (iy as f32 + 0.5) * step;
-            for ix in 0..SUB {
+            for ix in 0..FLOOR_SUB {
                 let wx = origin.x + (ix as f32 + 0.5) * step;
                 land[iy][ix] = mask.is_land_at(wx, wy);
             }
         }
     }
+    // A tile clear of the raster with nothing placed in it is open sea: the
+    // raster stops at the map's edge, its "outside reads as land" answer is not
+    // information about the ground there, and the sea beyond it is exactly where
+    // the engine's own water gives out. Such a tile gets the sea over its whole
+    // cell instead of an apron of ground painted over open water.
+    let empty_of_ground = land_floor.models == 0
+        && land_floor.low.iter().all(|row| row.iter().all(|c| c.is_none()));
+    let blind = match water_mask {
+        Some(mask) => !mask.covers_tile(origin, block_size),
+        None => false,
+    };
+    if empty_of_ground && blind {
+        for row in land.iter_mut() {
+            for cell in row.iter_mut() {
+                *cell = false;
+            }
+        }
+    }
 
-    // Greedy 2D meshing over the 8x8 land mask: merges full-land tiles into a single quad.
-    let mut visited = [[false; SUB]; SUB];
+    // One quad per land sub-cell. A greedy merge over the whole 8x8 mask used
+    // to turn a district into two or three quads at the *lowest* height of the
+    // cells they covered, which is a flat plane cutting through the buildings
+    // that stand higher, and one atlas chart stretched across all of it - a
+    // sheet of picture over the city. Per cell, the height is the height of the
+    // ground under that cell, so the floor follows the streets, and the tone is
+    // the tone of that cell's own models.
     let part = &mut res.parts[LOD_ALPHA_OPAQUE][LOD_LIT_OFF];
     if part.pos.is_empty() {
         part.bmin = LodVec3::new(f32::MAX, f32::MAX, f32::MAX);
         part.bmax = LodVec3::new(f32::MIN, f32::MIN, f32::MIN);
     }
 
-    for iy in 0..SUB {
-        for ix in 0..SUB {
-            if !land[iy][ix] || visited[iy][ix] {
+    // A texel of the atlas that is a flat tone, not a picture of anything: a
+    // floor has no texture of its own, and sampling an arbitrary chart of the
+    // atlas stretched the ground into one stretched photograph per cell.
+    let flat_uv = [0.004f32, 0.004f32];
+
+    for iy in 0..FLOOR_SUB {
+        for ix in 0..FLOOR_SUB {
+            if !land[iy][ix] {
                 continue;
             }
-            let mut w = 1usize;
-            while ix + w < SUB && land[iy][ix + w] && !visited[iy][ix + w] {
-                w += 1;
-            }
-            let mut h = 1usize;
-            'row_loop: while iy + h < SUB {
-                for kx in ix..(ix + w) {
-                    if !land[iy + h][kx] || visited[iy + h][kx] {
-                        break 'row_loop;
-                    }
-                }
-                h += 1;
-            }
-            for dy in 0..h {
-                for dx in 0..w {
-                    visited[iy + dy][ix + dx] = true;
-                }
-            }
-
             if part.pos.len() + 4 > 0xFFFF {
                 break;
             }
 
             let x0 = origin.x + (ix as f32) * step;
-            let x1 = origin.x + ((ix + w) as f32) * step;
+            let x1 = x0 + step;
             let y0 = origin.y + (iy as f32) * step;
-            let y1 = origin.y + ((iy + h) as f32) * step;
-
-            let u0 = (ix as f32) / (SUB as f32);
-            let u1 = ((ix + w) as f32) / (SUB as f32);
-            let v0 = (iy as f32) / (SUB as f32);
-            let v1 = ((iy + h) as f32) / (SUB as f32);
-
+            let y1 = y0 + step;
+            let z = height[iy][ix] - 0.05;
             let base = part.pos.len() as u16;
             let corners = [
-                (LodVec3::new(x0, y0, z), [u0, v0]),
-                (LodVec3::new(x1, y0, z), [u1, v0]),
-                (LodVec3::new(x1, y1, z), [u1, v1]),
-                (LodVec3::new(x0, y1, z), [u0, v1]),
+                (LodVec3::new(x0, y0, z), flat_uv),
+                (LodVec3::new(x1, y0, z), flat_uv),
+                (LodVec3::new(x1, y1, z), flat_uv),
+                (LodVec3::new(x0, y1, z), flat_uv),
             ];
             for (p, uv) in corners {
                 part.bmin = part.bmin.min(p);
@@ -524,24 +732,123 @@ fn emit_coast_clipped_floor(
                 part.col.extend_from_slice(&[r, g, b, 255]);
                 part.uv.extend_from_slice(&uv);
             }
-            part.tri.push(LodTri {
-                v: [base, base + 1, base + 2],
-                mat: 0,
-            });
-            part.tri.push(LodTri {
-                v: [base, base + 2, base + 3],
-                mat: 0,
-            });
+            push_upward_quad(part, base, LOD_FLOOR_MAT);
             res.total_vertices += 4;
             res.total_triangles += 2;
+
+            // Its sides, down to the lowest surface the tile draws, so a step
+            // between two cells is a wall and not a way through to the sky.
+            if z > skirt_z {
+                for (ia, ib) in [(0usize, 1usize), (1, 2), (2, 3), (3, 0)] {
+                    let top_a = part.pos[base as usize + ia];
+                    let top_b = part.pos[base as usize + ib];
+                    let side = part.pos.len() as u16;
+                    for p in [
+                        LodVec3::new(top_a.x, top_a.y, skirt_z),
+                        LodVec3::new(top_b.x, top_b.y, skirt_z),
+                        LodVec3::new(top_b.x, top_b.y, z),
+                        LodVec3::new(top_a.x, top_a.y, z),
+                    ] {
+                        part.bmin = part.bmin.min(p);
+                        part.bmax = part.bmax.max(p);
+                        part.pos.push(p);
+                        part.nrm.push(LodVec3::new(0.0, 0.0, 1.0));
+                        part.col.extend_from_slice(&[r, g, b, 255]);
+                        part.uv.extend_from_slice(&flat_uv);
+                    }
+                    // Both windings: which way a step faces depends on which
+                    // side of it the camera is on.
+                    part.tri.push(LodTri { v: [side, side + 1, side + 2], mat: LOD_FLOOR_MAT });
+                    part.tri.push(LodTri { v: [side, side + 2, side + 3], mat: LOD_FLOOR_MAT });
+                    part.tri.push(LodTri { v: [side, side + 2, side + 1], mat: LOD_FLOOR_MAT });
+                    part.tri.push(LodTri { v: [side, side + 3, side + 2], mat: LOD_FLOOR_MAT });
+                    res.total_vertices += 4;
+                    res.total_triangles += 4;
+                }
+            }
         }
     }
+
+    // No sea quads: the sea is the engine's, drawn from the one water mask by
+    // CWaterLevel at 2400-4000 m. A second surface laid on top of it is a second
+    // answer to "where is the sea", and the only thing it can do is fight the
+    // first one for depth or paint a sheet of flat tone across the water. A
+    // tile that is water and nothing else gets no floor and no sea, and the
+    // engine's water covers it.
+
+    // A tile that placed something and still has no surface at all - every
+    // instance was dropped as degenerate, or the whole tile is water with no
+    // land sub-cell to clip to - gets one flat quad over the whole chunk, which
+    // is what the C++ reference draws for the same tile. An empty chunk of the
+    // map is the void showing through, and "no chunk is an empty apron" is the
+    // invariant this whole floor exists for.
+    if res.total_triangles == 0 {
+        let mut z = 0.0f32;
+        for iy in 0..FLOOR_SUB {
+            for ix in 0..FLOOR_SUB {
+                let cell = height[iy][ix] - 0.05;
+                if cell < z {
+                    z = cell;
+                }
+            }
+        }
+        let base = part.pos.len() as u16;
+        let corners = [
+            (LodVec3::new(origin.x, origin.y, z), [0.0, 0.0]),
+            (LodVec3::new(origin.x + block_size, origin.y, z), [1.0, 0.0]),
+            (
+                LodVec3::new(origin.x + block_size, origin.y + block_size, z),
+                [1.0, 1.0],
+            ),
+            (LodVec3::new(origin.x, origin.y + block_size, z), [0.0, 1.0]),
+        ];
+        for (p, uv) in corners {
+            part.bmin = part.bmin.min(p);
+            part.bmax = part.bmax.max(p);
+            part.pos.push(p);
+            part.nrm.push(LodVec3::new(0.0, 0.0, 1.0));
+            part.col.extend_from_slice(&[r, g, b, 255]);
+            part.uv.extend_from_slice(&uv);
+        }
+        push_upward_quad(part, base, LOD_FLOOR_MAT);
+        res.total_vertices += 4;
+        res.total_triangles += 2;
+    }
+
 }
 
-/// A total, deterministic key over a placed instance: model first, then the bit
-/// patterns of the placement matrix. Two builds of the same set of instances
-/// normalise to the same order, so the merged vertex and triangle order does
-/// not depend on how the caller happened to enumerate them.
+/// A model whose stand-in is a billboard: a handful of large upright quads. The
+/// far field must not show a tree as a cross of two flat cards, so such a model
+/// is drawn from its boot silhouette - a box, which is volume - instead of from
+/// its DFF proxy.
+pub fn looks_like_cards(mesh: &MeshData) -> bool {
+    if mesh.tri.is_empty() || mesh.tri.len() > 24 {
+        return false;
+    }
+    let mut upright = 0.0f32;
+    let mut total = 0.0f32;
+    for tri in &mesh.tri {
+        let (a, b, c) = (tri.v[0] as usize, tri.v[1] as usize, tri.v[2] as usize);
+        if a >= mesh.pos.len() || b >= mesh.pos.len() || c >= mesh.pos.len() {
+            continue;
+        }
+        let e1 = mesh.pos[b].sub(mesh.pos[a]);
+        let e2 = mesh.pos[c].sub(mesh.pos[a]);
+        let cross = LodVec3::new(
+            e1.y * e2.z - e1.z * e2.y,
+            e1.z * e2.x - e1.x * e2.z,
+            e1.x * e2.y - e1.y * e2.x,
+        );
+        let len = cross.magnitude();
+        let area = len * 0.5;
+        total += area;
+        if len > 1e-6 && (cross.z / len).abs() < 0.3 && area > 2.0 {
+            upright += area;
+        }
+    }
+    total > 0.0 && upright / total > 0.6
+}
+
 fn instance_sort_key(inst: &LodTileInstance) -> (u32, u8, [u32; 12]) {
     (
         inst.model_id,
@@ -660,7 +967,9 @@ pub fn merge_tile(params: &TileMergeParams<'_>) -> TileBuildOutput {
 
     let had_building_tris = res.total_triangles > 0;
     if params.emit_floor {
-        emit_coast_clipped_floor(&mut res, origin, params.block_size, params.water_mask);
+        let land_floor = land_floor_of(&ordered_items, origin, params.block_size);
+        emit_coast_clipped_floor(&mut res, origin, params.block_size, params.water_mask,
+                                 &land_floor);
     }
 
     res.floor_only = !had_building_tris && res.total_triangles > 0;

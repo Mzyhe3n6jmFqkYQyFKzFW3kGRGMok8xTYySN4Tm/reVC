@@ -701,7 +701,19 @@ void RenderBlendPass(int pass) {
 // caller. The depth push of the D3D9 version has no equivalent here (the
 // combined matrix is built by the device), so the state is what keeps a real
 // surface in front: an opaque tile writes depth, a blended one does not.
-void DrawTileAtomic(RpAtomic *atomic, int mode) {
+// The material class of one drawn mesh: the floor and the sea are separate
+// materials of their own, everything else is the tile's buildings.
+static int ClassOfMesh(RpAtomic *atomic, rw::Material *material) {
+  if (material == nil || atomic == nil || atomic->geometry == nil)
+    return 0;
+  rw::MaterialList *list = &atomic->geometry->matList;
+  for (int i = 0; i < (int)list->numMaterials; i++)
+    if (list->materials[i] == material)
+      return i < 3 ? i : 0;
+  return 0;
+}
+
+void DrawTileAtomic(RpAtomic *atomic, int mode, int classes) {
   using namespace rw;
   using namespace rw::gl3;
 
@@ -738,6 +750,8 @@ void DrawTileAtomic(RpAtomic *atomic, int mode) {
   InstanceData *inst = header->inst;
   for (rw::uint32 i = 0; i < header->numMeshes; i++, inst++) {
     Material *m = inst->material;
+    if ((classes & (1 << ClassOfMesh(atomic, m))) == 0)
+      continue;
     setMaterial(atomic->geometry->flags, m->color, m->surfaceProps);
     setTexture(0, m->texture);
     drawInst(header, inst);

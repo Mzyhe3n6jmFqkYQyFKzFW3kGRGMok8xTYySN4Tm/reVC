@@ -44,7 +44,25 @@ struct SharedStore {
     // A `.lod` cache file stores a material's texture name, not the runtime
     // texture id, so a proxy restored from disk resolves its textures here.
     texture_id_by_name: BTreeMap<String, u32>,
+    // The source geometry of every model that has been snapshotted. A snapshot
+    // is a main-thread copy of a model that is resident right now; it is not
+    // clustered here, because the map has far more of those than one frame
+    // should cluster and most of them are only ever wanted at the coarsest
+    // level. `proxy_for` clusters a level on the worker that first needs it.
+    sources: BTreeMap<u32, Arc<SourceEntry>>,
     proxies: [BTreeMap<u32, Arc<MeshData>>; LOD_LEVELS],
+    // Models whose proxy turned out to be a billboard: their tiles use the boot
+    // silhouette instead, so the far field never shows a tree as two crossed
+    // cards.
+    cards: std::collections::BTreeSet<u32>,
+}
+
+/// One model's source geometry, with everything needed to cluster it later.
+struct SourceEntry {
+    name: String,
+    mesh: Arc<MeshData>,
+    source_hash: u64,
+    details: [f32; LOD_LEVELS],
 }
 
 impl Default for SharedStore {
@@ -56,12 +74,14 @@ impl Default for SharedStore {
             silhouette_meshes: BTreeMap::new(),
             textures: BTreeMap::new(),
             texture_id_by_name: BTreeMap::new(),
+            sources: BTreeMap::new(),
             proxies: [
                 BTreeMap::new(),
                 BTreeMap::new(),
                 BTreeMap::new(),
                 BTreeMap::new(),
             ],
+            cards: std::collections::BTreeSet::new(),
         }
     }
 }
@@ -175,6 +195,30 @@ impl LodContext {
         let mut ordered_textures = Vec::new();
         let water_mask_clone;
 
+        // Clustering happens here, on the worker that is building the tile, and
+        // only for the models this tile actually places at this level. A tile
+        // of the coarsest level therefore clusters a model once at 0.2 detail
+        // and never pays for the finer levels nobody asked for.
+        let mut needed: Vec<u32> = Vec::new();
+        {
+            let guard = match store.read() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            for inst in &job.instances {
+                if guard.proxies[level_idx].contains_key(&inst.model_id)
+                    || !guard.sources.contains_key(&inst.model_id)
+                    || needed.contains(&inst.model_id)
+                {
+                    continue;
+                }
+                needed.push(inst.model_id);
+            }
+        }
+        for model_id in needed {
+            Self::proxy_for(store, model_id, level_idx);
+        }
+
         {
             let guard = match store.read() {
                 Ok(g) => g,
@@ -183,7 +227,9 @@ impl LodContext {
             water_mask_clone = guard.water_mask.clone();
 
             for inst in &job.instances {
-                if let Some(proxy) = guard.proxies[level_idx].get(&inst.model_id) {
+                let proxy = guard.proxies[level_idx].get(&inst.model_id);
+                let cards = guard.cards.contains(&inst.model_id);
+                if let Some(proxy) = proxy.filter(|_| !cards) {
                     if job.textured {
                         for mat in &proxy.materials {
                             if mat.texture_id != 0 {
@@ -263,6 +309,11 @@ impl LodContext {
             for p in &mut guard.proxies {
                 p.clear();
             }
+            // The source snapshots go too: they are copies of models that were
+            // resident when they were taken, and the chain re-snapshots what it
+            // needs. Keeping them would hold the level's geometry for a mode the
+            // chain is no longer drawing.
+            guard.sources.clear();
         }
     }
 
@@ -293,6 +344,78 @@ impl LodContext {
         }
     }
 
+    /// The clustered proxy of one model at one level, clustered here on the
+    /// calling worker the first time a tile of that level asks for it: the disk
+    /// cache is consulted first, then the model's own geometry, and the result
+    /// is both written back and kept for the next tile.
+    fn proxy_for(
+        store: &Arc<RwLock<SharedStore>>,
+        model_id: u32,
+        level: usize,
+    ) -> Option<Arc<MeshData>> {
+        {
+            let guard = match store.read() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            if let Some(proxy) = guard.proxies[level].get(&model_id) {
+                return Some(Arc::clone(proxy));
+            }
+        }
+
+        let (source, cache_dir) = {
+            let guard = match store.read() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            let source = Arc::clone(guard.sources.get(&model_id)?);
+            (source, guard.cache_dir.clone())
+        };
+        let detail = source.details[level];
+        let hash = compute_level_hash(source.source_hash, detail);
+
+        // The cache is read before any clustering: a hit is the whole point of
+        // it. A miss (missing, truncated, stale version or another hash) falls
+        // through to a fresh cluster and a rewrite.
+        let mut mesh = None;
+        if let Some(ref dir) = cache_dir {
+            if let Ok(mut cached) = read_cache_file(dir, &source.name, level as i32, hash) {
+                if let Ok(guard) = store.read() {
+                    for mat in &mut cached.materials {
+                        if mat.texture_id == 0 && !mat.tex_name.is_empty() {
+                            if let Some(&id) = guard.texture_id_by_name.get(&mat.tex_name) {
+                                mat.texture_id = id;
+                            }
+                        }
+                    }
+                }
+                mesh = Some(cached);
+            }
+        }
+        let clustered = match mesh {
+            Some(cached) => cached,
+            None => {
+                let fresh = cluster_model(&source.mesh, detail);
+                if fresh.tri.is_empty() {
+                    return None;
+                }
+                if let Some(ref dir) = cache_dir {
+                    let _ = write_cache_file(dir, &source.name, level as i32, hash, &fresh);
+                }
+                fresh
+            }
+        };
+
+        let arc = Arc::new(clustered);
+        if let Ok(mut guard) = store.write() {
+            if crate::merge::looks_like_cards(&arc) {
+                guard.cards.insert(model_id);
+            }
+            guard.proxies[level].insert(model_id, Arc::clone(&arc));
+        }
+        Some(arc)
+    }
+
     pub fn submit_model_snapshot(
         &self,
         model_id: u32,
@@ -300,49 +423,18 @@ impl LodContext {
         src: &MeshData,
         details: [f32; LOD_LEVELS],
     ) {
-        let source_hash = compute_source_hash(src);
-        let (cache_dir, texture_ids) = match self.store.read() {
-            Ok(g) => (g.cache_dir.clone(), g.texture_id_by_name.clone()),
-            Err(_) => (None, BTreeMap::new()),
-        };
-
-        let mut clustered_levels: [Option<Arc<MeshData>>; LOD_LEVELS] =
-            [None, None, None, None];
-        for level in 0..LOD_LEVELS {
-            let detail = details[level];
-            let hash = compute_level_hash(source_hash, detail);
-
-            // The cache is read before any clustering: a hit is the whole point
-            // of it. A miss (missing, truncated, stale version or another
-            // hash) falls through to a fresh cluster and a rewrite.
-            if let Some(ref dir) = cache_dir {
-                if let Ok(mut cached) = read_cache_file(dir, model_name, level as i32, hash) {
-                    for mat in &mut cached.materials {
-                        if mat.texture_id == 0 && !mat.tex_name.is_empty() {
-                            if let Some(&id) = texture_ids.get(&mat.tex_name) {
-                                mat.texture_id = id;
-                            }
-                        }
-                    }
-                    clustered_levels[level] = Some(Arc::new(cached));
-                    continue;
-                }
-            }
-
-            let clustered = cluster_model(src, detail);
-            if !clustered.tri.is_empty() {
-                if let Some(ref dir) = cache_dir {
-                    let _ = write_cache_file(dir, model_name, level as i32, hash, &clustered);
-                }
-                clustered_levels[level] = Some(Arc::new(clustered));
-            }
-        }
-
+        let entry = Arc::new(SourceEntry {
+            name: model_name.to_string(),
+            mesh: Arc::new(src.clone()),
+            source_hash: compute_source_hash(src),
+            details,
+        });
         if let Ok(mut guard) = self.store.write() {
-            for (level, opt) in clustered_levels.into_iter().enumerate() {
-                if let Some(m) = opt {
-                    guard.proxies[level].insert(model_id, m);
-                }
+            guard.sources.insert(model_id, entry);
+            // A model that was snapshotted again is a different version of
+            // itself: whatever was clustered from the old copy is stale.
+            for level in 0..LOD_LEVELS {
+                guard.proxies[level].remove(&model_id);
             }
         }
     }
@@ -410,6 +502,13 @@ impl LodContext {
             stats.registered_textures = guard.textures.len() as u32;
             stats.texture_pixel_bytes = guard.textures.values().map(|t| t.pixel_bytes()).sum();
 
+            // The source snapshots are the crate's real working set: a proxy is
+            // a smaller clustered copy of one, so both are reported together.
+            stats.proxy_mesh_bytes += guard
+                .sources
+                .values()
+                .map(|s| s.mesh.byte_size() + s.name.len())
+                .sum::<usize>();
             for level in 0..LOD_LEVELS {
                 stats.ready_proxies[level] = guard.proxies[level].len() as u32;
                 stats.proxy_mesh_bytes += guard.proxies[level]
@@ -423,6 +522,9 @@ impl LodContext {
         }
         if let Ok(c) = self.completed.lock() {
             stats.completed_jobs = c.len() as u32;
+        }
+        if let Ok(guard) = self.store.read() {
+            stats.card_models = guard.cards.len() as u32;
         }
         stats
     }

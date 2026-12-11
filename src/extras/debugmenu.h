@@ -223,6 +223,8 @@ extern bool gbShowDebugInfo;
 extern bool gbShowPlayerInfo;
 void DebugWindowsLoadSettings(void);
 void DebugWindowsSaveSettings(void);
+void DebugMenuSetOpen(bool on);
+void DebugMenuSetPage(const char *name);
 bool DebugMenuActive(void);
 
 // Some overloads for simplicity

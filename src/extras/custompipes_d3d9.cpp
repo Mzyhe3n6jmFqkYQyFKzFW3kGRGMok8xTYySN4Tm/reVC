@@ -716,7 +716,20 @@ static void SetTileDepthBias(float units, float slopeUnits) {
   rw::d3d::flushCache();
 }
 
-void DrawTileAtomic(RpAtomic *atomic, int mode) {
+// The material class of one drawn mesh: the floor and the sea are separate
+// materials of their own (LOD_CLASS_FLOOR / LOD_CLASS_SEA), everything else is
+// the tile's buildings.
+static int ClassOfMesh(RpAtomic *atomic, RpMaterial *material) {
+  if (material == nil || atomic == nil || atomic->geometry == nil)
+    return 0;
+  rw::MaterialList *list = &atomic->geometry->matList;
+  for (int i = 0; i < (int)list->numMaterials; i++)
+    if (list->materials[i] == material)
+      return i < 3 ? i : 0;
+  return 0;
+}
+
+void DrawTileAtomic(RpAtomic *atomic, int mode, int classes) {
   using namespace rw;
   using namespace rw::d3d;
   using namespace rw::d3d9;
@@ -751,6 +764,26 @@ void DrawTileAtomic(RpAtomic *atomic, int mode) {
   else
     setAmbient(black);
 
+  if (mode == WORLD_TILE_FLOOR) {
+    // Flat pink, no depth, no texture: where the floor is on screen, exactly.
+    SetRenderState(ALPHATESTFUNC, ALPHAALWAYS);
+    SetRenderState(SRCBLEND, BLENDONE);
+    SetRenderState(DESTBLEND, BLENDZERO);
+    for (rw::uint32 i = 0; i < header->numMeshes; i++) {
+      InstanceData *inst2 = header->inst + i;
+      if ((classes & (1 << ClassOfMesh(atomic, inst2->material))) == 0)
+        continue;
+      d3d::setTexture(0, nil);
+      setPixelShader(default_PS);
+      RGBA pink = {255, 0, 200, 255};
+      setMaterial(atomic->geometry->flags, pink, inst2->material->surfaceProps);
+      drawInst(header, inst2);
+    }
+    SetRenderState(ZTESTENABLE, TRUE);
+    SetRenderState(ZWRITEENABLE, TRUE);
+    return;
+  }
+
   bool cutout = mode == WORLD_TILE_CUTOUT;
   bool cover = mode == WORLD_TILE_COVER;
   bool flat = mode == WORLD_TILE_FLAT;
@@ -778,6 +811,8 @@ void DrawTileAtomic(RpAtomic *atomic, int mode) {
 
   InstanceData *inst = header->inst;
   for (rw::uint32 i = 0; i < header->numMeshes; i++, inst++) {
+    if ((classes & (1 << ClassOfMesh(atomic, inst->material))) == 0)
+      continue;
     Material *m = inst->material;
     setMaterial(atomic->geometry->flags, m->color, m->surfaceProps);
     if (m->texture) {

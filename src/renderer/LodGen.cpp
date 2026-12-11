@@ -1,5 +1,11 @@
 #include "common.h"
 
+// The engine's own world passes, switched off while "only the chain" is on.
+extern bool gbRenderWorld0;
+extern bool gbRenderWorld1;
+extern bool gbRenderWorld2;
+extern bool gbRenderWater;
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -27,6 +33,8 @@
 #include "FileMgr.h"
 #include "Lights.h"
 #include "LodGen.h"
+#include "LodGenRust.h"
+#include "LodGenRustShim.h"
 #include "ModelInfo.h"
 #include "Occlusion.h"
 #include "PlayerInfo.h"
@@ -95,7 +103,14 @@
 #define BLOCK_CELLS (2 * BLOCK_RANGE)
 #define NUM_BLOCK_SLOTS (BLOCK_CELLS * BLOCK_CELLS)
 
+// Below this height the camera is down among the real models, so the tile it
+// stands in is left to them. Above it the chain draws the near ring as well:
+// from the air that ring is where the real world ends and a skyline a few
+// hundred metres away would otherwise be missing entirely.
+#define NEAR_GROUND_HEIGHT 80.0f
+
 namespace LodGen {
+
 // The shipped default is the map's own stand-ins: the generated mode is still
 // being worked on and its far field does not read as the city yet, so the
 // authored LODs are what a fresh install gets. The mode switch stays live, and
@@ -103,6 +118,11 @@ namespace LodGen {
 int8 ModeIndex = LOD_MODE_ORIGINAL;
 int8 ActiveMode = LOD_MODE_ORIGINAL;
 bool Started = false;
+
+// The crate merges, and the C++ merge is kept next to it as the reference. A
+// build always has both: the FFI boundary is plain data, so the choice is one
+// flag and a rebuild, and the two can be compared in one session.
+int8 Backend = LOD_BACKEND_RUST;
 
 bool Enabled = true;
 // Descending detail: L1 keeps nearly the whole model, L4 is a silhouette. The
@@ -137,6 +157,14 @@ int AtlasTiles = 0;
 size_t AtlasBytes = 0;
 int PendingTiles = 0;
 int BuiltPerLevel[LEVELS] = {0, 0, 0, 0};
+int MergedChunks = 0;
+int SilhouetteChunks = 0;
+int ApronChunks = 0;
+int ClassTris[4] = {0, 0, 0, 0};
+int MissingInView = 0;
+int CoarserInView = 0;
+int SkippedNear = 0;
+float CameraHeight = 0.0f;
 long long GeometryBytes = 0;
 long long TexturePixelBytes = 0;
 long long SilhouetteBytes = 0;
@@ -148,6 +176,14 @@ float TimeToFineMs = -1.0f;
 bool Generated(void) { return ActiveMode == LOD_MODE_GENERATED; }
 
 bool Wanted(void) { return Generated() && Enabled; }
+
+// Whether the crate merges this frame's tiles. The C++ merge is the reference
+// and the two build the same tiles from the same instances, so the flag is the
+// only thing that has to change; a build where the crate could not start says so
+// once and falls back to the reference instead of drawing nothing.
+static bool RustBackend(void) {
+  return Backend == LOD_BACKEND_RUST && LodGenRust::Ready();
+}
 
 float WorldDrawDistance(void) {
   float scale = CRenderer::ms_lodDistScale;
@@ -366,6 +402,9 @@ struct Batch {
   uint16 missing; // models it could not get last time
   uint32 tris;
   uint32 draws;
+  // Triangles per alpha class, so a stand-in that ended up blended says so in
+  // the numbers instead of only in the picture.
+  uint32 trisByClass[ALPHA_CLASSES];
   size_t geomBytes;  // its vertex and index buffers
   size_t atlasBytes; // what this tile's atlas is charged to the budget
   uint32 drawnFrame; // the last render frame that drew it
@@ -375,6 +414,11 @@ struct Batch {
   // arrived. Such a batch is drawable but it is not finished: the draw asks for
   // it again instead of leaving a slab of ground colour where a district is.
   uint8 floorOnly;
+  // How complete the chunk is (LOD_STAGE_*): merged from DFF proxies only,
+  // standing on boot silhouettes, or floor alone. A silhouette chunk is a
+  // finished chunk for as long as its models are not streamed, and it is merged
+  // again when one of them arrives.
+  uint8 stage;
   uint32 rebuildAt;  // NowMs() after which a tile built with gaps is redone
   float nextAttempt; // NowMs() before which a waiting tile is not retried
   int32 cursor;      // how far into its instance list the item list is built
@@ -526,6 +570,24 @@ enum {
 };
 static std::vector<ProxyEntry> s_proxy[LEVELS];
 static int s_proxyCursor[LEVELS];
+
+// The rust backend's copy of the same idea, one entry per model and not per
+// level: the crate clusters a model for the level a tile asks for, on the worker
+// that builds that tile. What the main thread does is copy the model's geometry
+// out of RenderWare once, while it is resident, and hand it over.
+enum {
+  RUST_PROXY_NONE = 0, // never looked at, or a resident model worth copying
+  RUST_PROXY_WAIT,     // streamed in later, or waiting for this frame's budget
+  RUST_PROXY_SENT,     // the crate has the source geometry
+  RUST_PROXY_GAVEUP,   // no usable geometry at all
+};
+static std::vector<uint8> s_rustProxy;
+// Models the boot capture did not know and a tile still placed, registered from
+// their outer box so the crate always has something to draw for them.
+static int s_rustSynthetic;
+// How many empty results the crate has handed back, so the first few say which
+// tile and why instead of hiding behind a silent GAVEUP.
+static int s_rustEmpty;
 
 // Textures, copied out of the device once. The key is checked against the name
 // so a freed and re-created texture that lands on the same address is not
@@ -2603,8 +2665,12 @@ static void MergeTile(TileResult &res, const std::vector<TileItem> &items,
           part.uv.push_back(fu[c]);
           part.uv.push_back(fv[c]);
         }
+        // Both windings, for the same reason the Rust backend does it: a
+        // quad wound counter-clockwise from above is front-facing in GL and
+        // back-facing in D3D9, whose viewport has y down, and a floor that
+        // exists on only one backend is a hole over geometry that was built.
         MeshTri tri;
-        tri.mat = 0;
+        tri.mat = LOD_FLOOR_MAT;
         tri.v[0] = (uint16)(base + 0);
         tri.v[1] = (uint16)(base + 1);
         tri.v[2] = (uint16)(base + 2);
@@ -2613,7 +2679,15 @@ static void MergeTile(TileResult &res, const std::vector<TileItem> &items,
         tri.v[1] = (uint16)(base + 2);
         tri.v[2] = (uint16)(base + 3);
         part.tri.push_back(tri);
-        res.triangles += 2;
+        tri.v[0] = (uint16)(base + 0);
+        tri.v[1] = (uint16)(base + 2);
+        tri.v[2] = (uint16)(base + 1);
+        part.tri.push_back(tri);
+        tri.v[0] = (uint16)(base + 0);
+        tri.v[1] = (uint16)(base + 3);
+        tri.v[2] = (uint16)(base + 2);
+        part.tri.push_back(tri);
+        res.triangles += 4;
       }
     }
   }
@@ -2777,6 +2851,10 @@ static void DestroyBatch(Batch &batch) {
   batch.draws = 0;
   batch.missing = 0;
   batch.warned = 0;
+  batch.floorOnly = 0;
+  batch.stage = LOD_STAGE_EMPTY;
+  for (int cls = 0; cls < ALPHA_CLASSES; cls++)
+    batch.trisByClass[cls] = 0;
   batch.centre = CVector(0.0f, 0.0f, 0.0f);
   batch.radius = 0.0f;
   batch.bmin = CVector(0.0f, 0.0f, 0.0f);
@@ -3094,6 +3172,75 @@ static bool BatchDrawable(const Batch &batch) {
   return false;
 }
 
+// Swaps one freshly built set of parts into a tile's slot and charges it to the
+// budgets. Both backends end here: what a tile is made of differs, how it is
+// installed and accounted does not. The old parts die only now, so a rebuild
+// never leaves a hole in the map.
+static void InstallTile(Batch &batch, Batch::Part fresh[ALPHA_CLASSES][2],
+                        uint32 tris, size_t geometryBytes, size_t atlasBytes,
+                        const CVector &bmin, const CVector &bmax,
+                        const CVector &camera, uint8 floorOnly, uint8 stage,
+                        float rebuildDelayMs, int level, int bx, int by) {
+  for (int cls = 0; cls < ALPHA_CLASSES; cls++)
+    for (int lit = 0; lit < 2; lit++) {
+      DestroyPart(batch.part[cls][lit]);
+      batch.part[cls][lit] = fresh[cls][lit];
+    }
+  uint32 made = 0;
+  for (int cls = 0; cls < ALPHA_CLASSES; cls++)
+    for (int lit = 0; lit < 2; lit++)
+      if (fresh[cls][lit].atomic != nil)
+        made++;
+
+  s_geomBytes -= batch.geomBytes;
+  batch.geomBytes = geometryBytes;
+  s_geomBytes += geometryBytes;
+  s_atlasBytes -= batch.atlasBytes;
+  if (batch.atlasBytes > 0 && s_atlasTiles > 0)
+    s_atlasTiles--;
+  batch.atlasBytes = atlasBytes;
+  s_atlasBytes += atlasBytes;
+  if (atlasBytes > 0)
+    s_atlasTiles++;
+  batch.tris = tris;
+  batch.draws = made;
+  for (int cls = 0; cls < ALPHA_CLASSES; cls++) {
+    batch.trisByClass[cls] = 0;
+    for (int lit = 0; lit < 2; lit++)
+      batch.trisByClass[cls] += fresh[cls][lit].tris;
+  }
+  batch.bmin = bmin;
+  batch.bmax = bmax;
+  batch.centre = (bmin + bmax) * 0.5f;
+  float radius = (bmax - bmin).Magnitude() * 0.5f;
+  batch.radius = radius > 1.0f ? radius : 1.0f;
+  batch.builtFor = camera;
+  batch.state = BATCH_BUILT;
+  batch.job = 0;
+  batch.floorOnly = floorOnly;
+  batch.stage = stage;
+  // A staged level is here: the stage-0 box of this tile goes away, so the
+  // chain only ever goes up and a tile is never half one stage, half another.
+  {
+    int slot = SlotIndex(bx, by);
+    if (!s_cover.empty() && s_cover[slot].atomic != nil)
+      DestroyCover(slot);
+  }
+  batch.pending.clear();
+  batch.items.clear();
+  batch.cursor = 0;
+  batch.waitSince = 0.0f;
+  batch.missing = 0;
+  // A chunk built without some of its own surfaces is done for now and is
+  // merged again later, so a model that arrives after it was built still ends
+  // up in it instead of waiting for the camera to move.
+  batch.rebuildAt = rebuildDelayMs > 0.0f ? (uint32)(NowMs() + rebuildDelayMs) : 0;
+  s_builtBlocks[level]++;
+  s_builtTris[level] += (int)tris;
+  s_builtDraws[level] += (int)made;
+  s_seedBuilt++;
+}
+
 // Turns one worker result into atomics. The old parts stay drawn until the new
 // ones exist, so a rebuild never leaves a hole in the map.
 static bool FinishTile(Batch &batch, TileResult *res) {
@@ -3192,12 +3339,17 @@ static bool FinishTile(Batch &batch, TileResult *res) {
         if (p.z > bmax.z)
           bmax.z = p.z;
       }
+      bool hasFloor = false;
+      for (size_t t = 0; t < part.tri.size(); t++)
+        if (part.tri[t].mat == LOD_FLOOR_MAT)
+          hasFloor = true;
       RpTriangle *trisOut = RpGeometryGetTriangles(geo);
       for (size_t t = 0; t < part.tri.size(); t++) {
         trisOut[t].v[0] = part.tri[t].v[0];
         trisOut[t].v[1] = part.tri[t].v[1];
         trisOut[t].v[2] = part.tri[t].v[2];
-        trisOut[t].matId = 0;
+        trisOut[t].matId = part.tri[t].mat == LOD_FLOOR_MAT ? LOD_CLASS_FLOOR
+                                                            : LOD_CLASS_BUILDINGS;
       }
 
       RpMaterial *mat = RpMaterialCreate();
@@ -3205,6 +3357,11 @@ static bool FinishTile(Batch &batch, TileResult *res) {
         RpMaterialSetTexture(mat, atlas);
       geo->matList.appendMaterial(mat);
       RpMaterialDestroy(mat);
+      if (hasFloor) {
+        RpMaterial *floorMat = RpMaterialCreate();
+        geo->matList.appendMaterial(floorMat);
+        RpMaterialDestroy(floorMat);
+      }
 
       geo->calculateBoundingSphere();
       RpGeometryUnlock(geo);
@@ -3262,54 +3419,12 @@ static bool FinishTile(Batch &batch, TileResult *res) {
     return false;
   }
 
-  // Swap in: the old parts die only now, and the atlas budget follows the
-  // texture that is really there.
-  for (int cls = 0; cls < ALPHA_CLASSES; cls++)
-    for (int lit = 0; lit < 2; lit++) {
-      DestroyPart(batch.part[cls][lit]);
-      batch.part[cls][lit] = fresh[cls][lit];
-    }
-  s_geomBytes -= batch.geomBytes;
-  batch.geomBytes = geometryBytes;
-  s_geomBytes += geometryBytes;
-  s_atlasBytes -= batch.atlasBytes;
-  if (batch.atlasBytes > 0 && s_atlasTiles > 0)
-    s_atlasTiles--;
-  batch.atlasBytes = atlasBytes;
-  s_atlasBytes += atlasBytes;
-  if (atlasBytes > 0)
-    s_atlasTiles++;
-  batch.tris = tris;
-  batch.draws = (uint32)made;
-  batch.bmin = bmin;
-  batch.bmax = bmax;
-  batch.centre = (bmin + bmax) * 0.5f;
-  float radius = (bmax - bmin).Magnitude() * 0.5f;
-  batch.radius = radius > 1.0f ? radius : 1.0f;
-  batch.builtFor = res->camera;
-  batch.state = BATCH_BUILT;
-  batch.job = 0;
-  batch.floorOnly = res->floorOnly ? 1 : 0;
-  // A staged level is here: the stage-0 box of this tile goes away, so the
-  // chain only ever goes up and a tile is never half one stage, half another.
-  {
-    int slot = SlotIndex(res->bx, res->by);
-    if (!s_cover.empty() && s_cover[slot].atomic != nil)
-      DestroyCover(slot);
-  }
-  // A tile that had to be built without models the streamer never delivered is
-  // redone once, later, so the gaps heal by themselves instead of waiting for
-  // the camera to move.
-  batch.rebuildAt = res->missing > 0 ? (uint32)(NowMs() + 8000.0f) : 0;
-  batch.pending.clear();
-  batch.items.clear();
-  batch.cursor = 0;
-  batch.waitSince = 0.0f;
-  batch.missing = 0;
-  s_builtBlocks[res->level]++;
-  s_builtTris[res->level] += (int)tris;
-  s_builtDraws[res->level] += made;
-  s_seedBuilt++;
+  uint8 stage = res->floorOnly ? LOD_STAGE_APRON
+                               : (res->missing > 0 ? LOD_STAGE_SILHOUETTE
+                                                   : LOD_STAGE_MERGED);
+  InstallTile(batch, fresh, tris, geometryBytes, atlasBytes, bmin, bmax,
+              res->camera, res->floorOnly ? 1 : 0, stage,
+              res->missing > 0 ? 8000.0f : 0.0f, res->level, res->bx, res->by);
   return true;
 }
 
@@ -3471,6 +3586,7 @@ void CaptureBootSilhouettes(void) {
 
   float start = NowMs();
   int missing = 0, noColModel = 0;
+  int estimated = 0;
   int surfaceTally[256];
 
   s_silByModel.assign(MODELINFOSIZE, -1);
@@ -3532,6 +3648,42 @@ void CaptureBootSilhouettes(void) {
         rec.bmin = CVector(0.0f, 0.0f, 0.0f);
         rec.bmax = CVector(0.0f, 0.0f, 0.0f);
         rec.radius = 0.0f;
+      }
+    }
+
+    // A model whose collision volumes were already gone keeps only the box the
+    // engine cached on the CColModel header, and for a lot of Vice City's
+    // downtown that box is flat - the plate of a facade rather than the building
+    // behind it. A flat stand-in is exactly what makes a skyline disappear, so a
+    // box that has no height next to its width gets one from the model's own
+    // bounding sphere. It is an estimate and it is marked as one (`hasVolumes`
+    // stays 0), but a cube is the right kind of crude: the alternative is a
+    // plate.
+    if (!hasVolumes) {
+      float spanX = rec.bmax.x - rec.bmin.x;
+      float spanY = rec.bmax.y - rec.bmin.y;
+      float spanZ = rec.bmax.z - rec.bmin.z;
+      float wide = spanX > spanY ? spanX : spanY;
+      if (spanZ < wide * 0.5f) {
+        CVector centre(-1e30f, -1e30f, -1e30f);
+        float reach = 0.0f;
+        RwSphere *atomicSphere = mi->m_atomics[0] != nil
+                                    ? RpAtomicGetBoundingSphere(mi->m_atomics[0])
+                                    : nil;
+        if (atomicSphere != nil && atomicSphere->radius > 1.0f) {
+          centre = CVector(atomicSphere->center.x, atomicSphere->center.y,
+                           atomicSphere->center.z);
+          reach = atomicSphere->radius;
+        } else if (col != nil && col->boundingSphere.radius > 1.0f) {
+          centre = col->boundingSphere.center;
+          reach = col->boundingSphere.radius;
+        }
+        if (reach > 1.0f) {
+          rec.bmin = centre - CVector(reach, reach, reach);
+          rec.bmax = centre + CVector(reach, reach, reach);
+          rec.radius = reach;
+          estimated++;
+        }
       }
     }
 
@@ -3637,10 +3789,11 @@ void CaptureBootSilhouettes(void) {
   LOGD(LOGCAT_LOD,
        "lod: captured %d collision silhouettes (%d boxes, %d spheres, %d col tris, "
        "%d vertices, %d eligible models with no collision, %d of those with no col "
-       "model, %d KB) in %.0f ms, before the col slots are evicted\n",
+       "model, %d given a height from their bounding sphere, %d KB) in %.0f ms, "
+       "before the col slots are evicted\n",
        (int)s_sil.size(), (int)s_silBoxes.size(), (int)s_silSpheres.size(),
        (int)s_silTris.size(), (int)s_silVertices.size(), missing, noColModel,
-       (int)(s_silBytes / 1024), NowMs() - start);
+       estimated, (int)(s_silBytes / 1024), NowMs() - start);
 }
 
 void CaptureBootWaterMask(void) {
@@ -3745,11 +3898,192 @@ bool SilhouetteOf(int32 model, ColSilhouette *out) {
   return true;
 }
 
+// A coarse picture of the water raster: one character per 4x4 cells, '#' when
+// any of them is land. The whole table is 128x128 cells, so this is 32x32 and
+// fits a log without wrapping.
+void DumpWaterMap(void) {
+  if (!s_waterCaptured) {
+    LOGD(LOGCAT_LOD, "lod: the water mask has not been captured\n");
+    return;
+  }
+  LOGD(LOGCAT_LOD, "lod: water raster %dx%d at cell %d,%d, %.0f m per cell\n",
+       (int)s_water.width, (int)s_water.height, (int)s_water.x0, (int)s_water.y0,
+       (double)s_water.cellSize);
+  for (int by = 0; by < s_water.height; by += 4) {
+    char row[64];
+    int at = 0;
+    for (int bx = 0; bx < s_water.width && at < (int)sizeof(row) - 1; bx += 4) {
+      bool land = false;
+      for (int y = by; y < by + 4 && y < s_water.height && !land; y++)
+        for (int x = bx; x < bx + 4 && x < s_water.width && !land; x++)
+          land = s_water.cells[(size_t)x * s_water.height + y] == NO_WATER;
+      row[at++] = land ? '#' : '~';
+    }
+    row[at] = '\0';
+    LOGD(LOGCAT_LOD, "lod:   y cell %3d: %s\n", by, row);
+  }
+}
+
 bool WaterMaskOf(ColWaterMask *out) {
   if (out == nil || !s_waterCaptured)
     return false;
   *out = s_water;
   return true;
+}
+
+// Where a screen pixel lands on the ground plane, so a hole in the picture can
+// be named as a tile instead of guessed at.
+void ScreenToGround(float px, float py) {
+  CMatrix &m = TheCamera.GetMatrix();
+  CVector fwd = m.GetForward();
+  CVector right = m.GetRight();
+  CVector up = m.GetUp();
+  float tanY = tanf(DEGTORAD(CDraw::GetFOV()) * 0.5f);
+  float aspect = (float)SCREEN_WIDTH / (float)SCREEN_HEIGHT;
+  float nx = (2.0f * px / (float)SCREEN_WIDTH - 1.0f) * tanY * aspect;
+  float ny = (1.0f - 2.0f * py / (float)SCREEN_HEIGHT) * tanY;
+  CVector dir = fwd + right * nx + up * ny;
+  CVector cam = m.GetPosition();
+  float t = (dir.z < -1e-6f) ? (-cam.z / dir.z) : 0.0f;
+  CVector hit = cam + dir * t;
+  LOGD(LOGCAT_LOD,
+       "lod: screen %.0f,%.0f is ground %.0f,%.0f (%.0f m away), tile %d,%d\\n",
+       (double)px, (double)py, (double)hit.x, (double)hit.y, (double)t,
+       (int)floorf(hit.x / BLOCK_SIZE), (int)floorf(hit.y / BLOCK_SIZE));
+}
+
+// One tile's instances and what the chain has for each of them: the answer to
+// "this tile has 4000 triangles and no skyline, so where did the towers go".
+void DumpTileInfo(float x, float y) {
+  int bx = (int)floorf(x / BLOCK_SIZE);
+  int by = (int)floorf(y / BLOCK_SIZE);
+  if (!SlotInRange(bx, by)) {
+    LOGD(LOGCAT_LOD, "lod: tile %.0f,%.0f is outside the map grid\n", x / BLOCK_SIZE,
+         y / BLOCK_SIZE);
+    return;
+  }
+  int slot = SlotIndex(bx, by);
+  const std::vector<int32> &insts = s_tileInstances[slot];
+  LOGD(LOGCAT_LOD, "lod: tile %d,%d holds %d instances\n", bx, by, (int)insts.size());
+  int withSource = 0, silhouetteOnly = 0, nothing = 0, standIns = 0, district = 0;
+  for (size_t k = 0; k < insts.size() && k < 64; k++) {
+    const Instance &inst = s_instances[insts[k]];
+    CBaseModelInfo *base = CModelInfo::GetModelInfo(inst.model);
+    const char *name = base != nil ? base->GetModelName() : "?";
+    LodGen::ColSilhouette sil;
+    bool haveSil = SilhouetteOf(inst.model, &sil);
+    uint8 state = inst.model < (int)s_rustProxy.size() ? s_rustProxy[inst.model]
+                                                       : (uint8)RUST_PROXY_NONE;
+    bool lodModel = base != nil && base->IsSimple() &&
+                    ((CSimpleModelInfo *)base)->m_isLodModel;
+    if (lodModel)
+      standIns++;
+    if (state == RUST_PROXY_SENT)
+      withSource++;
+    else if (haveSil)
+      silhouetteOnly++;
+    else
+      nothing++;
+    // A collision box wider than the slab threshold is a district: it covers
+    // ground, it does not describe a building.
+    float spanX = haveSil ? sil.bmax[0] - sil.bmin[0] : 0.0f;
+    float spanY = haveSil ? sil.bmax[1] - sil.bmin[1] : 0.0f;
+    if (haveSil && (spanX > 200.0f || spanY > 200.0f))
+      district++;
+    LOGD(LOGCAT_LOD,
+         "lod:   %2d model %4d %-20s: source %d, silhouette %d (%u boxes, %u tris, "
+         "span %.0fx%.0f m, radius %.1f), authored stand-in %d, clip %d\n",
+         (int)k, (int)inst.model, name, state == RUST_PROXY_SENT ? 1 : 0,
+         haveSil ? 1 : 0, haveSil ? sil.numBoxes : 0u,
+         haveSil ? sil.numTriangles : 0u, (double)spanX, (double)spanY,
+         haveSil ? (double)sil.radius : 0.0, lodModel ? 1 : 0, inst.clip ? 1 : 0);
+    if (haveSil)
+      LOGD(LOGCAT_LOD, "lod:      z span %.1f..%.1f m (%s)\n", (double)sil.bmin[2],
+           (double)sil.bmax[2], sil.hasVolumes ? "collision volumes" : "estimated");
+  }
+  LOGD(LOGCAT_LOD,
+       "lod: tile %d,%d: %d with a DFF source, %d silhouette only, %d with nothing, "
+       "%d authored stand-ins, %d district-sized\n",
+       bx, by, withSource, silhouetteOnly, nothing, standIns, district);
+
+  // DIAGNOSTIC (temporary): what each level of this tile is doing right now - a
+  // tile that is drawn is not the same as a tile that is built, and a hole is
+  // whichever of the two is missing.
+  uint32 frame = CTimer::GetRenderFrameCounter();
+  for (int level = 0; level < LEVELS; level++) {
+    const Batch &b = s_batches[level][slot];
+    LOGD(LOGCAT_LOD,
+         "lod: tile %d,%d L%d: state %d drawable %d parts %d tris %d "
+         "floorOnly %d stage %d, built for %.0f %.0f, drawn %d frames ago\n",
+         bx, by, level, (int)b.state, BatchDrawable(b) ? 1 : 0, (int)b.draws,
+         (int)b.tris, (int)b.floorOnly, (int)b.stage, (double)b.builtFor.x,
+         (double)b.builtFor.y, (int)(frame - b.drawnFrame));
+  }
+  if (s_cover.size() > (size_t)slot)
+    LOGD(LOGCAT_LOD, "lod: tile %d,%d cover: state %d atomic %d\n", bx, by,
+         (int)s_cover[slot].state, s_cover[slot].atomic != nil ? 1 : 0);
+}
+
+
+void DumpWater(float x, float y) {
+  if (!s_waterCaptured) {
+    LOGD(LOGCAT_LOD, "lod: the water mask has not been captured\n");
+    return;
+  }
+  int32 cx = (int32)floorf((x + WATER_X_OFFSET - WATER_START_X) /
+                           (float)SMALL_SECTOR_SIZE);
+  int32 cy = (int32)floorf((y - WATER_START_Y) / (float)SMALL_SECTOR_SIZE);
+  int32 mx = cx - s_water.x0;
+  int32 my = cy - s_water.y0;
+  int8 stored = -1;
+  if (mx >= 0 && mx < s_water.width && my >= 0 && my < s_water.height)
+    stored = s_water.cells[(size_t)mx * s_water.height + my];
+  int8 live = CWaterLevel::GetBlock(cx, cy);
+  int8 raw = 0;
+  if (CWaterLevel::ms_pWaterMask != nil &&
+      (uint32)mx < (uint32)CWaterLevel::ms_nWaterMaskWidth &&
+      (uint32)my < (uint32)CWaterLevel::ms_nWaterMaskHeight)
+    raw = CWaterLevel::ms_pWaterMask[(size_t)mx * CWaterLevel::ms_nWaterMaskHeight +
+                                     my];
+  LOGD(LOGCAT_LOD,
+       "lod: water at %.0f,%.0f is cell %d,%d (raster %d,%d): raw %d%s, stored "
+       "%d, engine %d, %s\n",
+       (double)x, (double)y, (int)cx, (int)cy, (int)mx, (int)my, (int)raw,
+       raw == MASK_GAP ? " (a gap: no water picture covers it)" : "",
+       (int)stored, (int)live, stored == NO_WATER ? "land" : "water");
+
+  // The 8x8 sub-cells of the 250 m tile the point is in, as the floor reads
+  // them: '#' land (a floor is emitted), '~' water (none).
+  int bx = (int)floorf(x / BLOCK_SIZE);
+  int by = (int)floorf(y / BLOCK_SIZE);
+  const float step = BLOCK_SIZE / 8.0f;
+  char row[16];
+  for (int iy = 0; iy < 8; iy++) {
+    for (int ix = 0; ix < 8; ix++) {
+      float wx = (float)bx * BLOCK_SIZE + ((float)ix + 0.5f) * step;
+      float wy = (float)by * BLOCK_SIZE + ((float)iy + 0.5f) * step;
+      int32 sx = (int32)floorf((wx + WATER_X_OFFSET - WATER_START_X) /
+                               (float)SMALL_SECTOR_SIZE) -
+                  s_water.x0;
+      int32 sy = (int32)floorf((wy - WATER_START_Y) / (float)SMALL_SECTOR_SIZE) -
+                  s_water.y0;
+      bool land = true;
+      if (sx >= 0 && sx < s_water.width && sy >= 0 && sy < s_water.height)
+        land = s_water.cells[(size_t)sx * s_water.height + sy] == NO_WATER;
+      row[ix] = land ? '#' : '~';
+      if (ix == 0 || ix == 7) {
+        LOGD(LOGCAT_LOD,
+             "lod:   tile %d,%d sub %d,%d: cell %d,%d value %d (%s), sea %.1f m\n",
+             bx, by, ix, iy, (int)sx + s_water.x0, (int)sy + s_water.y0,
+             (int)(land ? -128 : 0),
+             land ? "land: a floor is emitted"
+                  : "water: no floor, the sea is drawn",
+             (double)s_water.openSeaZ);
+      }
+    }
+    row[8] = '\0';
+    LOGD(LOGCAT_LOD, "lod:   tile %d,%d sub-row %d: %s\n", bx, by, iy, row);
+  }
 }
 
 void DumpSilhouette(int32 model) {
@@ -4031,6 +4365,648 @@ static std::shared_ptr<const MeshData> ProxyFor(int level, int32 model) {
   return nil;
 }
 
+/*
+ * The rust backend.
+ *
+ * A tile is merged by the crate in lodgen/. The C++ side hands it the tile's
+ * instances and the level's parameters, and the crate resolves every instance
+ * itself: from the model's clustered DFF proxy when it has one, and from the
+ * model's boot collision silhouette when it does not. That is the whole point of
+ * the split - a chunk is built from all of its placed instances on the frame it
+ * is wanted, whether or not the streamer has delivered them, so no chunk can
+ * come out as an empty apron.
+ */
+
+// Uploads the crate's chart atlas: one contiguous RGBA pyramid, base level
+// first, copied into the device raster level by level. The filtering is done.
+static RwTexture *UploadRustAtlas(const LodTileOutputView &view) {
+  if (view.atlas_base_size < 64 || view.atlas_rgba_mips == nil ||
+      view.atlas_total_bytes == 0)
+    return nil;
+  RwRaster *ras = RwRasterCreate((int32)view.atlas_base_size,
+                                 (int32)view.atlas_base_size, 32,
+                                 rwRASTERTYPETEXTURE | rwRASTERFORMAT8888 |
+                                     rwRASTERFORMATMIPMAP);
+  if (ras == nil)
+    return nil;
+
+  int levels = ras->getNumLevels();
+  LOGD(LOGCAT_LOD,
+       "lod: atlas %u px: the raster has %d levels, the crate sent %u in %u bytes\n",
+       view.atlas_base_size, levels, view.atlas_mip_count,
+       (unsigned)view.atlas_total_bytes);
+  const uint8 *src = view.atlas_rgba_mips;
+  size_t left = view.atlas_total_bytes;
+  uint32 size = view.atlas_base_size;
+  for (int i = 0; i < levels && size >= 1; i++) {
+    size_t bytes = (size_t)size * size * 4;
+    if (bytes > left)
+      break;
+    uint8 *dst =
+        ras->lock(i, rw::Raster::LOCKWRITE | rw::Raster::LOCKNOFETCH);
+    if (dst == nil)
+      break;
+    int stride = ras->stride;
+    for (uint32 y = 0; y < size; y++) {
+      uint8 *row = dst + (size_t)y * stride;
+      const uint8 *in = src + (size_t)y * size * 4;
+      for (uint32 x = 0; x < size; x++) {
+#ifdef RW_D3D9
+        // A8R8G8B8 in memory is B, G, R, A.
+        row[x * 4 + 0] = in[x * 4 + 2];
+        row[x * 4 + 1] = in[x * 4 + 1];
+        row[x * 4 + 2] = in[x * 4 + 0];
+#else
+        row[x * 4 + 0] = in[x * 4 + 0];
+        row[x * 4 + 1] = in[x * 4 + 1];
+        row[x * 4 + 2] = in[x * 4 + 2];
+#endif
+        row[x * 4 + 3] = in[x * 4 + 3];
+      }
+    }
+    ras->unlock(i);
+    src += bytes;
+    left -= bytes;
+    size = size > 1 ? size / 2 : 0;
+  }
+
+  RwTexture *tex = RwTextureCreate(ras);
+  if (tex == nil) {
+    RwRasterDestroy(ras);
+    return nil;
+  }
+  RwTextureSetFilterMode(tex, rwFILTERLINEAR);
+  return tex;
+}
+
+// Turns one result of the crate into atomics and swaps it in. The parts of the
+// old build stay drawn until the new ones exist, so a rebuild never leaves a
+// hole in the map - the same contract the C++ merge keeps.
+static bool FinishTileRust(Batch &batch, const LodTileOutputView &view) {
+  RwTexture *atlas = nil;
+  size_t atlasBytes = 0;
+  if (view.atlas_base_size > 0) {
+    atlasBytes = AtlasEstimate((int)view.atlas_base_size);
+    if (s_atlasBytes + atlasBytes > AtlasQuota())
+      LOGD(LOGCAT_LOD, "lod: atlases over budget: %.0f of %.0f MB\n",
+            (double)(s_atlasBytes + atlasBytes) / (1024.0 * 1024.0),
+            (double)AtlasQuota() / (1024.0 * 1024.0));
+    atlas = UploadRustAtlas(view);
+    if (atlas == nil) {
+      LOGD(LOGCAT_LOD, "lod: tile %d,%d L%d: the atlas could not be uploaded, the "
+            "tile keeps a flat colour\n",
+            view.bx, view.by, view.level + 1);
+      atlasBytes = 0;
+    }
+  }
+
+  Batch::Part fresh[ALPHA_CLASSES][2];
+  memset(fresh, 0, sizeof(fresh));
+  int made = 0;
+  uint32 tris = 0;
+  size_t geometryBytes = 0;
+  CVector bmin(1e30f, 1e30f, 1e30f), bmax(-1e30f, -1e30f, -1e30f);
+
+  for (int cls = 0; cls < ALPHA_CLASSES; cls++)
+    for (int lit = 0; lit < 2; lit++) {
+      const LodPartView &part = view.parts[cls][lit];
+      if (part.num_vertices == 0 || part.num_triangles == 0 ||
+          part.positions == nil || part.triangles == nil)
+        continue;
+
+      uint32 flags = rpGEOMETRYNORMALS | rpGEOMETRYPRELIT;
+      if (atlas != nil)
+        flags |= rpGEOMETRYTEXTURED;
+      if (lit)
+        flags |= rpGEOMETRYLIGHT;
+
+      RpGeometry *geo =
+          RpGeometryCreate((int32)part.num_vertices, (int32)part.num_triangles,
+                           flags);
+      if (geo == nil)
+        continue;
+      RpGeometryLock(geo, rpGEOMETRYLOCKVERTICES | rpGEOMETRYLOCKNORMALS |
+                              rpGEOMETRYLOCKPRELIGHT | rpGEOMETRYLOCKPOLYGONS |
+                              rpGEOMETRYLOCKTEXCOORDS);
+      RpMorphTarget *morph = RpGeometryGetMorphTarget(geo, 0);
+      RwV3d *verts = RpMorphTargetGetVertices(morph);
+      RwV3d *normals = RpMorphTargetGetVertexNormals(morph);
+      RwRGBA *colours = RpGeometryGetPreLightColors(geo);
+      RwTexCoords *uv0 =
+          RpGeometryGetVertexTexCoords(geo, rwTEXTURECOORDINATEINDEX0);
+      for (uint32 v = 0; v < part.num_vertices; v++) {
+        const LodVec3 &p = part.positions[v];
+        verts[v].x = p.x;
+        verts[v].y = p.y;
+        verts[v].z = p.z;
+        if (part.normals != nil) {
+          normals[v].x = part.normals[v].x;
+          normals[v].y = part.normals[v].y;
+          normals[v].z = part.normals[v].z;
+        } else {
+          normals[v].x = normals[v].y = normals[v].z = 0.0f;
+        }
+        if (part.colours_rgba != nil) {
+          colours[v].red = part.colours_rgba[v * 4 + 0];
+          colours[v].green = part.colours_rgba[v * 4 + 1];
+          colours[v].blue = part.colours_rgba[v * 4 + 2];
+          colours[v].alpha = part.colours_rgba[v * 4 + 3];
+        } else {
+          colours[v].red = colours[v].green = colours[v].blue = colours[v].alpha = 255;
+        }
+        if (uv0 != nil) {
+          uv0[v].u = part.uvs != nil ? part.uvs[v * 2 + 0] : 0.0f;
+          uv0[v].v = part.uvs != nil ? part.uvs[v * 2 + 1] : 0.0f;
+        }
+        if (p.x < bmin.x)
+          bmin.x = p.x;
+        if (p.y < bmin.y)
+          bmin.y = p.y;
+        if (p.z < bmin.z)
+          bmin.z = p.z;
+        if (p.x > bmax.x)
+          bmax.x = p.x;
+        if (p.y > bmax.y)
+          bmax.y = p.y;
+        if (p.z > bmax.z)
+          bmax.z = p.z;
+      }
+      // The crate marks its own grid geometry with a sentinel material index:
+      // a floor is not a building, and the layer switches have to be able to
+      // draw one without the other. Each sentinel that appears becomes a real
+      // material of its own, untextured, in a fixed order.
+      bool hasFloor = false, hasSea = false;
+      for (uint32 t = 0; t < part.num_triangles; t++) {
+        if (part.triangles[t].mat == LOD_FLOOR_MAT)
+          hasFloor = true;
+        else if (part.triangles[t].mat == LOD_SEA_MAT)
+          hasSea = true;
+      }
+      RpTriangle *trisOut = RpGeometryGetTriangles(geo);
+      for (uint32 t = 0; t < part.num_triangles; t++) {
+        trisOut[t].v[0] = part.triangles[t].v[0];
+        trisOut[t].v[1] = part.triangles[t].v[1];
+        trisOut[t].v[2] = part.triangles[t].v[2];
+        uint16 mat = part.triangles[t].mat;
+        trisOut[t].matId =
+            mat == LOD_FLOOR_MAT ? LOD_CLASS_FLOOR
+            : mat == LOD_SEA_MAT ? LOD_CLASS_SEA
+                                 : LOD_CLASS_BUILDINGS;
+      }
+
+      // A stand-in box has no UVs of its own - every one of them is (0,0) - so
+      // the atlas only gives it whatever single texel sits at the atlas corner:
+      // a flat colour from another material's texture, which is how a district
+      // of cardboard boxes came out as flat magenta. A part with no real UVs
+      // keeps its own vertex colour and takes no atlas at all.
+      bool hasUvs = false;
+      if (part.uvs != nil) {
+        for (uint32 v = 0; v < part.num_vertices && !hasUvs; v++)
+          if (part.uvs[v * 2 + 0] != 0.0f || part.uvs[v * 2 + 1] != 0.0f)
+            hasUvs = true;
+      }
+      RpMaterial *mat = RpMaterialCreate();
+      if (atlas != nil && hasUvs)
+        RpMaterialSetTexture(mat, atlas);
+      geo->matList.appendMaterial(mat);
+      RpMaterialDestroy(mat);
+      // One untextured material for each synthetic class present, in class
+      // order, so a mesh's material index is its class.
+      if (hasFloor) {
+        RpMaterial *floorMat = RpMaterialCreate();
+        geo->matList.appendMaterial(floorMat);
+        RpMaterialDestroy(floorMat);
+      }
+      if (hasSea) {
+        RpMaterial *seaMat = RpMaterialCreate();
+        geo->matList.appendMaterial(seaMat);
+        RpMaterialDestroy(seaMat);
+      }
+
+      geo->calculateBoundingSphere();
+      RpGeometryUnlock(geo);
+
+      RpAtomic *atomic = RpAtomicCreate();
+      if (atomic == nil) {
+        RpGeometryDestroy(geo);
+        continue;
+      }
+      RpAtomicSetGeometry(atomic, geo, 0);
+      // The atomic holds its own reference; ours goes, exactly as the C++ path
+      // does it, or every rebuild leaks the geometry and its buffers.
+      RpGeometryDestroy(geo);
+      RwFrame *frame = RwFrameCreate();
+      RwMatrixSetIdentity(RwFrameGetMatrix(frame));
+      RwFrameUpdateObjects(frame);
+      RpAtomicSetFrame(atomic, frame);
+#ifdef EXTENDED_PIPELINES
+      CustomPipes::AttachWorldPipe(atomic);
+      atomic->getPipeline()->instance(atomic);
+#endif
+      fresh[cls][lit].atomic = atomic;
+      fresh[cls][lit].geometry = geo; // borrowed: the atomic owns it
+      fresh[cls][lit].cls = (uint8)cls;
+      fresh[cls][lit].lit = (uint8)lit;
+      fresh[cls][lit].tris = part.num_triangles;
+      s_classBatches[cls]++;
+      geometryBytes += (size_t)part.num_vertices * 32 +
+                       (size_t)part.num_triangles * 8;
+      tris += part.num_triangles;
+      made++;
+    }
+
+  if (atlas != nil)
+    RwTextureDestroy(atlas);
+  if (made == 0) {
+    if (s_rustEmpty < 12) {
+      s_rustEmpty++;
+      LOGD(LOGCAT_LOD, "lod: tile %d,%d L%d: the crate built nothing (stage %d, "
+            "%u mesh / %u silhouette instances, %u vertices, %u triangles)\n",
+            view.bx, view.by, view.level + 1, (int)view.stage,
+            view.used_mesh_count, view.used_silhouette_count,
+            view.total_vertices, view.total_triangles);
+    }
+    batch.state = BATCH_GAVEUP;
+    return false;
+  }
+
+  // A chunk that is still standing on silhouettes is done for as long as its
+  // models are not streamed, and is merged again when one of them arrives.
+  float rebuild = view.used_silhouette_count > 0 ? 2000.0f : 0.0f;
+  InstallTile(batch, fresh, tris, geometryBytes, atlasBytes, bmin, bmax,
+              CVector(view.camera.x, view.camera.y, view.camera.z),
+              view.floor_only != 0, view.stage, rebuild, view.level, view.bx,
+              view.by);
+  return true;
+}
+
+// Whether a rebuild of this chunk could use a model it does not have yet: one of
+// its instances is resident now and has not been handed to the crate. A chunk
+// whose models are all silhouettes is left alone instead of being merged again
+// every second for the same answer.
+static bool RustChunkCanGain(int slot) {
+  if (s_rustProxy.empty() || s_instances.empty())
+    return false;
+  const std::vector<int32> &insts = s_tileInstances[slot];
+  for (size_t k = 0; k < insts.size(); k++) {
+    int32 model = s_instances[insts[k]].model;
+    if (model < 0 || model >= (int)s_rustProxy.size())
+      continue;
+    uint8 state = s_rustProxy[model];
+    if (state == RUST_PROXY_SENT || state == RUST_PROXY_GAVEUP)
+      continue;
+    if (CStreaming::HasModelLoaded(model))
+      return true;
+  }
+  return false;
+}
+
+// Makes sure the crate has something to draw for this instance: the boot
+// capture's silhouette when it is usable, and the model's outer box otherwise.
+//
+// Two kinds of model end up needing the box. One the capture does not know at
+// all (a mod model placed after it ran, or one that never had a col file), and
+// one it captured with nothing in it - a model with no collision volumes whose
+// atomics were not loaded when the capture ran leaves a zero box, and a zero box
+// is not geometry. Both would otherwise contribute nothing to their tile, and a
+// tile of nothing over water is the void showing through again.
+static void EnsureRustStandIn(int32 model, CSimpleModelInfo *mi) {
+  LodGen::ColSilhouette known;
+  bool captured = LodGen::SilhouetteOf(model, &known);
+  if (captured) {
+    if (known.numBoxes + known.numSpheres + known.numTriangles > 0)
+      return;
+    CVector d(known.bmax[0] - known.bmin[0], known.bmax[1] - known.bmin[1],
+              known.bmax[2] - known.bmin[2]);
+    if (d.Magnitude() >= 1.0f)
+      return; // only the outer box survived, and the crate can expand that
+  }
+
+  CVector lo(-4.0f, -4.0f, 0.0f), hi(4.0f, 4.0f, 8.0f);
+  CColModel *col = mi->GetColModel();
+  if (col != nil && (col->boundingBox.max - col->boundingBox.min).Magnitude() > 1.0f) {
+    lo = col->boundingBox.min;
+    hi = col->boundingBox.max;
+  } else if (mi->m_atomics[0] != nil) {
+    RwSphere *sphere = RpAtomicGetBoundingSphere(mi->m_atomics[0]);
+    if (sphere != nil && sphere->radius > 0.5f) {
+      CVector centre(sphere->center.x, sphere->center.y, sphere->center.z);
+      CVector reach(sphere->radius, sphere->radius, sphere->radius);
+      lo = centre - reach;
+      hi = centre + reach;
+    }
+  }
+
+  LodVec3 bmin, bmax;
+  bmin.x = lo.x;
+  bmin.y = lo.y;
+  bmin.z = lo.z;
+  bmax.x = hi.x;
+  bmax.y = hi.y;
+  bmax.z = hi.z;
+  if (LodGenRust::RegisterSilhouette((uint32)model, bmin, bmax))
+    s_rustSynthetic++;
+}
+
+// Copies one resident model out of RenderWare and hands it to the crate, which
+// clusters it for the level a tile later asks for. Returns false when this
+// frame's copy budget is spent, so the caller's walk continues next frame.
+static bool EnsureRustProxy(int32 model) {
+  if (model < 0 || model >= (int)s_rustProxy.size())
+    return true;
+  uint8 &state = s_rustProxy[model];
+  if (state == RUST_PROXY_SENT || state == RUST_PROXY_GAVEUP)
+    return true;
+
+  CSimpleModelInfo *mi = (CSimpleModelInfo *)CModelInfo::GetModelInfo(model);
+  if (mi == nil || !mi->IsSimple()) {
+    state = RUST_PROXY_GAVEUP;
+    return true;
+  }
+  if (state == RUST_PROXY_NONE)
+    EnsureRustStandIn(model, mi);
+
+  if (!CStreaming::HasModelLoaded(model)) {
+    // Nothing to copy yet: the crate draws the model's silhouette meanwhile.
+    if (state == RUST_PROXY_NONE && s_requests < MAX_PROXY_REQUESTS_PER_TICK) {
+      RequestBlockModel(model);
+      s_requests++;
+    }
+    state = RUST_PROXY_WAIT;
+    return true;
+  }
+
+  // A copy costs a device lock per texture and a read of every atomic, so it is
+  // budgeted like the C++ path's snapshots are.
+  if (s_snapshots >= MAX_FRAME_SNAPSHOTS || s_texturesThisFrame > 0) {
+    state = RUST_PROXY_WAIT;
+    return false;
+  }
+  if (!HasTxdForModel(model)) {
+    if (s_requests < MAX_PROXY_REQUESTS_PER_TICK) {
+      RequestBlockModel(model);
+      s_requests++;
+    }
+    state = RUST_PROXY_WAIT;
+    return true;
+  }
+  RwTexture *fresh = FirstFreshTexture(mi, true);
+  if (fresh != nil) {
+    // One new texture copy per frame: the lock is the most expensive thing this
+    // path does on the main thread.
+    TextureOf(fresh, true);
+    s_texturesThisFrame++;
+    state = RUST_PROXY_WAIT;
+    return false;
+  }
+
+  s_snapshots++;
+  MeshData src;
+  if (!SnapshotModel(mi, src) || src.pos.size() > 0xFFFF ||
+      src.tri.size() > 0xFFFF) {
+    state = RUST_PROXY_GAVEUP;
+    return true;
+  }
+
+  // The materials as the crate wants them, each with the id of its texture's
+  // <=64x64 copy: a textured level bakes its chart from those pixels, and a
+  // material without one keeps its average colour.
+  std::vector<LodMaterialDesc> mats(src.numMaterials());
+  for (int m = 0; m < src.numMaterials(); m++) {
+    LodMaterialDesc &out = mats[m];
+    memset(&out, 0, sizeof(out));
+    out.alpha_class = src.matClass[m];
+    out.lit = src.matLit[m];
+    out.has_alpha = (size_t)m < src.matHasAlpha.size() ? src.matHasAlpha[m] : 0;
+    for (int c = 0; c < 4; c++)
+      out.colour_rgba[c] = src.matColour[(size_t)m * 4 + c];
+    for (int c = 0; c < 3; c++)
+      out.avg_rgb[c] = src.matAvg[(size_t)m * 3 + c];
+    if (src.matTexName[m].empty())
+      continue;
+    RwTexture *tex = FindTexture(mi, src.matTexName[m].c_str());
+    if (tex == nil)
+      continue;
+    strncpy(out.tex_name, tex->name, sizeof(out.tex_name) - 1);
+    std::shared_ptr<const TextureData> data = TextureOf(tex, true);
+    if (data && data->w > 0)
+      out.texture_id = LodGenRust::TextureId(
+          tex, tex->name, data->w, data->h, data->hasAlpha, data->average.x,
+          data->average.y, data->average.z, data->rgba.data());
+  }
+
+  static_assert(sizeof(CVector) == 3 * sizeof(float),
+                "a CVector has to be three floats to cross the FFI");
+  LodMeshInput input;
+  memset(&input, 0, sizeof(input));
+  input.bmin.x = src.bmin.x;
+  input.bmin.y = src.bmin.y;
+  input.bmin.z = src.bmin.z;
+  input.bmax.x = src.bmax.x;
+  input.bmax.y = src.bmax.y;
+  input.bmax.z = src.bmax.z;
+  input.avg_prelit.x = src.avgPrelit.x;
+  input.avg_prelit.y = src.avgPrelit.y;
+  input.avg_prelit.z = src.avgPrelit.z;
+  input.positions = (const LodVec3 *)src.pos.data();
+  input.normals = src.nrm.size() == src.pos.size()
+                      ? (const LodVec3 *)src.nrm.data()
+                      : nil;
+  input.colours_rgba = src.col.size() == src.pos.size() * 4 ? src.col.data() : nil;
+  input.uvs = src.uv.size() == src.pos.size() * 2 ? src.uv.data() : nil;
+  input.triangles = (const LodTri *)src.tri.data();
+  input.materials = mats.empty() ? nil : mats.data();
+  input.num_vertices = (uint32)src.pos.size();
+  input.num_triangles = (uint32)src.tri.size();
+  input.num_materials = (uint32)mats.size();
+
+  if (!LodGenRust::SubmitModel((uint32)model, mi->GetModelName(), &input,
+                               Detail)) {
+    state = RUST_PROXY_GAVEUP;
+    return true;
+  }
+  state = RUST_PROXY_SENT;
+  // The copy is all the chain needs from this model now: the streamer may take
+  // it, and its dictionary, back.
+  if (Requested(model)) {
+    ReleaseChainModel(model);
+    CStreaming::SetModelTxdIsDeletable(model);
+    ForgetRequest(model);
+  } else {
+    CStreaming::SetModelIsDeletable(model);
+    CStreaming::SetModelTxdIsDeletable(model);
+  }
+  return true;
+}
+
+static float BlockDistance(int bx, int by, const CVector &cam);
+
+// Does the chain owe this slot a floor? A slot with nothing placed in it is
+// open water or bare ground, and it is owed one when it lies inside the water
+// raster - that raster is the map. The slots beyond it are open sea the engine's
+// own water covers, and floor quads out there would be thousands of quads over
+// nothing, taken from the tiles that do have something in them.
+static bool TileOwed(int bx, int by, const CVector &camera) {
+  if (!SlotInRange(bx, by))
+    return false;
+  if (s_blockInstances[SlotIndex(bx, by)] > 0)
+    return true;
+  // Nothing placed in it: open water, and the crate paints it as sea. It is
+  // owed a floor out to the distance the sea reads at - four switch distances,
+  // the same factor the far clip uses. Beyond that the fog has taken the far
+  // field and a whole grid of quads over nothing would only be taken from the
+  // tiles that do have something in them.
+  return BlockDistance(bx, by, camera) < SwitchDistance() * 4.0f;
+}
+
+static bool TryBuildTileRust(int level, int bx, int by, const CVector &camera,
+                             float deadline) {
+  Batch *batch = FindBatch(level, bx, by);
+  if (batch == nil)
+    return false;
+  int slot = SlotIndex(bx, by);
+  if (!TileOwed(bx, by, camera)) {
+    batch->state = BATCH_EMPTY;
+    return true;
+  }
+  if (batch->job)
+    return false;
+
+  // A chunk that is already built and still standing on silhouettes is merged
+  // again only when one of its models has since become resident; otherwise the
+  // same answer would be recomputed every second for the whole map.
+  if (BatchDrawable(*batch) && batch->stage != LOD_STAGE_MERGED &&
+      batch->stage != LOD_STAGE_EMPTY && !RustChunkCanGain(slot)) {
+    batch->state = BATCH_BUILT;
+    batch->rebuildAt = (uint32)(NowMs() + 2000.0f);
+    return false;
+  }
+
+  // The walk copies the tile's models that are resident and not yet in the
+  // crate, and stops at the frame's budget without losing its place. It never
+  // waits: a model that is not there is a silhouette in this build.
+  const std::vector<int32> &insts = s_tileInstances[slot];
+  while (batch->cursor < (int32)insts.size()) {
+    if (NowMs() > deadline)
+      return false;
+    const Instance &inst = s_instances[insts[batch->cursor]];
+    batch->cursor++;
+    if (!EnsureRustProxy(inst.model))
+      return false;
+  }
+
+  static std::vector<LodTileInstance> instances;
+  instances.clear();
+  instances.reserve(insts.size());
+  for (size_t k = 0; k < insts.size(); k++) {
+    const Instance &inst = s_instances[insts[k]];
+    LodTileInstance out;
+    memset(&out, 0, sizeof(out));
+    out.model_id = (uint32)inst.model;
+    out.right.x = inst.right.x;
+    out.right.y = inst.right.y;
+    out.right.z = inst.right.z;
+    out.forward.x = inst.forward.x;
+    out.forward.y = inst.forward.y;
+    out.forward.z = inst.forward.z;
+    out.up.x = inst.up.x;
+    out.up.y = inst.up.y;
+    out.up.z = inst.up.z;
+    out.pos.x = inst.pos.x;
+    out.pos.y = inst.pos.y;
+    out.pos.z = inst.pos.z;
+    out.clip = inst.clip ? 1 : 0;
+    // Sea, seabed and water surfaces do not set the land floor's height or its
+    // colour: a seabed's lowest point is metres under the coast and its green is
+    // not the colour of the street.
+    {
+      LodGen::ColSilhouette sil;
+      bool water = false;
+      const char *name = CModelInfo::GetModelInfo(inst.model) != nil
+                             ? CModelInfo::GetModelInfo(inst.model)->GetModelName()
+                             : "";
+      if (name != nil &&
+          (strncmp(name, "cdseabed", 8) == 0 || strstr(name, "seabed") != nil))
+        water = true;
+      if (!water && SilhouetteOf(inst.model, &sil))
+        water = sil.dominantSurface == SURFACE_WATER;
+      out.water = water ? 1 : 0;
+    }
+    instances.push_back(out);
+  }
+
+  // The tile can only afford a texture if the budget has room for it: the same
+  // decision, from the same numbers, as the C++ path's DispatchTile.
+  int atlasSize = AtlasSizeOfLevel(level);
+  size_t have = s_atlasBytes - batch->atlasBytes;
+  if (atlasSize > 0 && have + AtlasEstimate(atlasSize) > AtlasQuota()) {
+    if (s_atlasEvictions < 1 && FreeFarthestAtlas(camera))
+      s_atlasEvictions++;
+    have = s_atlasBytes - batch->atlasBytes;
+    if (have + AtlasEstimate(atlasSize) > AtlasQuota())
+      atlasSize = 0;
+  }
+  float peel = SwitchDistance() - SwitchDistance() * TILE_REBUILD_FRACTION;
+  if (peel < 25.0f)
+    peel = 25.0f;
+  // The peel exists so a coarse stand-in does not lie over the real street the
+  // player is standing on. That is a fact about the camera being *near the
+  // ground*, not about a radius: from 315 m the real world covers the ground
+  // under the player but not a 200 m wedge to the side, and a radius peel then
+  // removes exactly the geometry that wedge needs - the hole under the player.
+  if (camera.z >= NEAR_GROUND_HEIGHT)
+    peel = 0.0f;
+  CVector ambient(0.0f, 0.0f, 0.0f);
+  if (pAmbient != nil)
+    ambient = CVector(pAmbient->color.red, pAmbient->color.green,
+                      pAmbient->color.blue);
+
+  LodTileJobDesc job;
+  memset(&job, 0, sizeof(job));
+  job.generation = s_generation;
+  job.level = level;
+  job.bx = bx;
+  job.by = by;
+  // Coarse tiles first: L4 is the layer that makes the whole map exist.
+  job.priority = level == LEVEL_L4 ? 0 : 2;
+  job.textured = atlasSize > 0 ? 1 : 0;
+  job.emit_floor = 1;
+  job.atlas_size = atlasSize;
+  job.block_size = BLOCK_SIZE;
+  job.cell_size = s_cellSize[level];
+  job.peel_radius = peel;
+  job.inset = InsetShrink();
+  job.camera.x = camera.x;
+  job.camera.y = camera.y;
+  job.camera.z = camera.z;
+  job.ambient.x = ambient.x;
+  job.ambient.y = ambient.y;
+  job.ambient.z = ambient.z;
+  job.instances = instances.data();
+  job.num_instances = (uint32)instances.size();
+
+  if (LodGenRust::SubmitTile(&job) != LOD_STATUS_OK) {
+    if (!batch->warned) {
+      batch->warned = 1;
+      LOGD(LOGCAT_LOD, "lod: tile %d,%d L%d: the crate refused the job\n", bx, by,
+            level + 1);
+    }
+    batch->state = BATCH_GAVEUP;
+    batch->cursor = 0;
+    return true;
+  }
+
+  batch->job = 1;
+  batch->jobFrame = CTimer::GetRenderFrameCounter();
+  batch->state = BATCH_WORKING;
+  batch->triedFrame = CTimer::GetRenderFrameCounter();
+  batch->missing = 0;
+  batch->cursor = 0;
+  batch->waitSince = 0.0f;
+  batch->nextAttempt = 0.0f;
+  return true;
+}
+
 static void DispatchTile(int level, int bx, int by, std::vector<TileItem> items,
                          const CVector &camera, int missing) {
   Batch *batch = FindBatch(level, bx, by);
@@ -4109,12 +5085,15 @@ static bool TryBuildTile(int level, int bx, int by, const CVector &camera,
   if (batch == nil)
     return false;
   int slot = SlotIndex(bx, by);
-  if (s_blockInstances[slot] == 0) {
+  if (!TileOwed(bx, by, camera)) {
     batch->state = BATCH_EMPTY;
     return true;
   }
   if (batch->job)
     return false;
+
+  if (RustBackend())
+    return TryBuildTileRust(level, bx, by, camera, deadline);
 
   // The instance list is walked with a cursor that lives in the batch, so a
   // tile with more models than one frame can afford continues where it stopped.
@@ -4408,11 +5387,50 @@ void SwitchMode(int8 mode) {
         ActiveMode == LOD_MODE_ORIGINAL ? "original" : "generated");
 }
 
+void SetBackend(int8 backend) {
+  backend = backend == LOD_BACKEND_CPP ? LOD_BACKEND_CPP : LOD_BACKEND_RUST;
+  if (backend == Backend)
+    return;
+  // Neither backend's output outlives the switch: every tile is dropped and the
+  // chain rebuilds from its cache, which is what makes the two comparable in
+  // one session instead of one start later.
+  Backend = backend;
+  Invalidate();
+  if (Wanted())
+    SeedAtLevelLoad();
+  LOGD(LOGCAT_LOD, "lod: backend %s%s\n",
+        Backend == LOD_BACKEND_RUST ? "rust" : "cpp",
+        Backend == LOD_BACKEND_RUST && !LodGenRust::Ready()
+            ? " (the crate is not ready, the C++ merge builds the tiles)"
+            : "");
+}
+
 void SeedAtLevelLoad(void) {
   if (!Wanted())
     return;
   EnsureTables();
   ClampDistances();
+
+  // The crate's context for this level. Everything that does not depend on the
+  // camera is registered here, once: the boot collision silhouettes, the water
+  // mask, and (as models are copied) the texture copies and the source geometry.
+  // Every tile after this is an instance list.
+  if (Backend == LOD_BACKEND_RUST) {
+    LodGenRust::Reset(CacheDir().c_str());
+    if (!LodGenRust::Ready()) {
+      Backend = LOD_BACKEND_CPP;
+      LOGD(LOGCAT_LOD,
+           "lod: the Rust crate did not start, so this level is merged by the "
+           "C++ path\n");
+    } else {
+      int silhouettes = LodGenRust::RegisterLevelData();
+      s_rustProxy.assign(MODELINFOSIZE, RUST_PROXY_NONE);
+      s_rustSynthetic = 0;
+      LOGD(LOGCAT_LOD, "lod: backend rust, %d boot silhouettes registered with the "
+            "crate\n",
+            silhouettes);
+    }
+  }
 
   for (int level = 0; level < LEVELS; level++) {
     FreeLevelProxies(level);
@@ -4579,6 +5597,33 @@ static void DrainDone(void) {
         s_tileDone.push_back(tiles[k]);
       break;
     }
+  }
+
+  // The crate's finished tiles, through the same per-frame upload budget: an
+  // upload is the only part of a build that has to be on the main thread, and it
+  // is the same job whether the merge ran here or in the crate.
+  while (LodGenRust::Ready() && s_uploads < MAX_FRAME_UPLOADS &&
+         (s_uploads == 0 || NowMs() < deadline)) {
+    LodTileOutputHandle *handle = nil;
+    LodTileOutputView view;
+    memset(&view, 0, sizeof(view));
+    if (LodGenRust::PollTile(&handle, &view) != LOD_STATUS_OK)
+      break;
+    if (view.generation != LodGenRust::Generation()) {
+      LodGenRust::FreeTile(handle);
+      continue;
+    }
+    Batch *batch = FindBatch(view.level, view.bx, view.by);
+    if (batch != nil && Wanted()) {
+      float t0 = NowMs();
+      s_uploads++;
+      FinishTileRust(*batch, view);
+      float used = NowMs() - t0;
+      if (used > s_worstUpload)
+        s_worstUpload = used;
+      batch->job = 0;
+    }
+    LodGenRust::FreeTile(handle);
   }
 }
 
@@ -4815,12 +5860,13 @@ void Update(void) {
       RefreshCounts();
       LOGD(LOGCAT_LOD, "lod: %d tiles built (%d/%d/%d/%d by level), %d with an atlas "
             "(%.0f MB), %.1f MB of texture pixels, %d/%d/%d/%d models had no "
-            "usable stand-in\n",
+            "usable stand-in; %d merged, %d on silhouettes, %d apron only\n",
             BuiltTiles, BuiltPerLevel[LEVEL_L1], BuiltPerLevel[LEVEL_L2],
             BuiltPerLevel[LEVEL_L3], BuiltPerLevel[LEVEL_L4], AtlasTiles,
             (double)AtlasBytes / (1024.0 * 1024.0),
             (double)s_textureBytes / (1024.0 * 1024.0), s_noStandIn[LEVEL_L1],
-            s_noStandIn[LEVEL_L2], s_noStandIn[LEVEL_L3], s_noStandIn[LEVEL_L4]);
+            s_noStandIn[LEVEL_L2], s_noStandIn[LEVEL_L3], s_noStandIn[LEVEL_L4],
+            MergedChunks, SilhouetteChunks, ApronChunks);
     }
   }
 
@@ -4868,6 +5914,9 @@ void ResetStats(void) {
 
 void RefreshCounts(void) {
   int built = 0, atlas = 0, pending = 0;
+  MergedChunks = SilhouetteChunks = ApronChunks = 0;
+  for (int cls = 0; cls < 4; cls++)
+    ClassTris[cls] = 0;
   for (int level = 0; level < LEVELS; level++) {
     BuiltPerLevel[level] = 0;
     if ((int)s_batches[level].size() != NUM_BLOCK_SLOTS)
@@ -4879,6 +5928,14 @@ void RefreshCounts(void) {
         BuiltPerLevel[level]++;
         if (b.atlasBytes > 0)
           atlas++;
+        for (int cls = 0; cls < 4; cls++)
+          ClassTris[cls] += (int)b.trisByClass[cls];
+        if (b.stage == LOD_STAGE_MERGED)
+          MergedChunks++;
+        else if (b.stage == LOD_STAGE_SILHOUETTE)
+          SilhouetteChunks++;
+        else if (b.stage == LOD_STAGE_APRON)
+          ApronChunks++;
       }
       if (b.state == BATCH_WANTED || b.state == BATCH_WORKING)
         pending++;
@@ -4904,6 +5961,63 @@ void RefreshCounts(void) {
   AtlasBytes = s_atlasBytes;
 }
 
+int LastFrameCoverBatches;
+int LastFrameLevelParts[4];
+int LastFrameClassParts[3];
+
+int8 ShowCover = 1;
+int8 ShowLevel[4] = {1, 1, 1, 1};
+int8 ShowFloor = 1;
+int8 ShowSea = 1;
+int8 ShowBuildings = 1;
+int8 OnlyChain = 0;
+
+// The mask DrawTileAtomic takes: one bit per material class.
+static int ShownClasses(void) {
+  int mask = 0;
+  if (ShowBuildings)
+    mask |= 1 << LOD_CLASS_BUILDINGS;
+  if (ShowFloor)
+    mask |= 1 << LOD_CLASS_FLOOR;
+  if (ShowSea)
+    mask |= 1 << LOD_CLASS_SEA;
+  return mask;
+}
+
+// "Only the chain": the world passes are switched off while the switch is on,
+// and put back the way they were when it goes off.
+static void ApplyOnlyChain(void) {
+  static bool saved;
+  static bool prev0, prev1, prev2, prevWater;
+  bool want = OnlyChain != 0;
+  if (want && !saved) {
+    prev0 = gbRenderWorld0;
+    prev1 = gbRenderWorld1;
+    prev2 = gbRenderWorld2;
+    prevWater = gbRenderWater;
+    saved = true;
+    gbRenderWorld0 = gbRenderWorld1 = gbRenderWorld2 = gbRenderWater = false;
+  } else if (!want && saved) {
+    gbRenderWorld0 = prev0;
+    gbRenderWorld1 = prev1;
+    gbRenderWorld2 = prev2;
+    gbRenderWater = prevWater;
+    saved = false;
+  }
+}
+
+// Which level a staged batch belongs to, for the per-level switches.
+static int LevelOfBatch(const Batch *batch) {
+  for (int level = 0; level < LEVELS; level++) {
+    if ((int)s_batches[level].size() != NUM_BLOCK_SLOTS)
+      continue;
+    const Batch *first = s_batches[level].data();
+    if (batch >= first && batch < first + NUM_BLOCK_SLOTS)
+      return level;
+  }
+  return -1;
+}
+
 void Render(void) {
   LastFrameMs = 0.0f;
   LastFrameDraws = 0;
@@ -4912,6 +6026,8 @@ void Render(void) {
     return;
   if (s_batches[LEVEL_L1].empty())
     return;
+
+  ApplyOnlyChain();
 
   uint32 startCycles = CTimer::GetCurrentTimeInCycles();
 
@@ -4924,31 +6040,54 @@ void Render(void) {
   static std::vector<Cover *> coverList;
   drawList.clear();
   coverList.clear();
+  int missingInView = 0;
+  int coarser = 0;
+  int skippedNear = 0;
   s_visibleTiles.clear();
   int drew = 0;
   int occluded = 0;
   uint32 renderFrame = CTimer::GetRenderFrameCounter();
 
   for (int i = 0; i < NUM_BLOCK_SLOTS; i++) {
-    if (s_blockInstances[i] == 0)
-      continue;
+    // A slot with nothing placed in it is open water or plain ground, not a
+    // slot to forget: inside the map its floor quad is the only thing that
+    // covers it, and the engine's water reaches only so far.
     int by = i / BLOCK_CELLS - BLOCK_RANGE;
     int bx = i % BLOCK_CELLS - BLOCK_RANGE;
+    if (!TileOwed(bx, by, cam))
+      continue;
 
     // The tile the camera stands in is the detail models' business: it is
     // smaller than the detail distance, so drawing it here would put coarse
-    // surfaces on top of the walls they stand for.
+    // surfaces on top of the walls they stand for. That holds from the ground,
+    // where the real models are. From the air the same ring is exactly where the
+    // real world ends and nothing else covers it - the skyline a few hundred
+    // metres away simply disappeared - so up there the chain draws it too, at
+    // the finest level, which is nearly the source.
     float d = BlockDistance(bx, by, cam);
     float farCorner = sqrtf(
         SQR(fmaxf(Abs(cam.x - (bx * BLOCK_SIZE)),
                   Abs(cam.x - (bx * BLOCK_SIZE + BLOCK_SIZE)))) +
         SQR(fmaxf(Abs(cam.y - (by * BLOCK_SIZE)),
                   Abs(cam.y - (by * BLOCK_SIZE + BLOCK_SIZE)))));
-    if (farCorner <= switchDist)
+    if (farCorner <= switchDist && cam.z < NEAR_GROUND_HEIGHT) {
+      if (TheCamera.IsSphereVisible(
+              CVector((float)bx * BLOCK_SIZE + BLOCK_SIZE * 0.5f,
+                      (float)by * BLOCK_SIZE + BLOCK_SIZE * 0.5f, 100.0f),
+              BLOCK_SIZE * 0.7072f))
+        skippedNear++;
       continue;
+    }
 
     // The level this tile's distance asks for.
     int want = LevelAt(d < switchDist ? switchDist : d);
+    // The band a tile asks for is a radius rule, and from the air the tile under
+    // the player is in the band nothing else covers: its L4 is a few plates and
+    // the real world under the camera is the only thing drawn there. At altitude
+    // the near band is built at L1, which is nearly the source, so the ground
+    // under the player comes with it.
+    if (cam.z >= NEAR_GROUND_HEIGHT && d < switchDist)
+      want = LEVEL_L1;
     // The chain only owes anything to the tiles in front of the camera; the
     // rest are asked for when the camera turns to them. Without this the queue
     // is the whole map and the nearest tiles share the frame budget with eight
@@ -4957,6 +6096,10 @@ void Render(void) {
     CVector tileCentre((float)bx * BLOCK_SIZE + half,
                        (float)by * BLOCK_SIZE + half, 100.0f);
     bool inView = TheCamera.IsSphereVisible(tileCentre, half + 300.0f);
+    // Whether the tile is really inside the frustum, judged by its own box and
+    // not by the padded sphere the request uses: a tile behind the camera is not
+    // something the chain owes.
+    bool inFrustum = TheCamera.IsSphereVisible(tileCentre, half);
     if (inView)
       s_visibleTiles.push_back(i);
 
@@ -4964,6 +6107,7 @@ void Render(void) {
     // built yet falls through to the coarser one, so the map is covered from
     // the first frame and never has a hole in it.
     Batch *chosen = nil;
+    int chosenLevel = -1;
     for (int level = want; level < LEVELS && chosen == nil; level++) {
       Batch &batch = s_batches[level][i];
       if (!BatchDrawable(batch))
@@ -4971,6 +6115,7 @@ void Render(void) {
       if (!TheCamera.IsSphereVisible(batch.centre, batch.radius))
         continue;
       chosen = &batch;
+      chosenLevel = level;
     }
 
     // Nothing staged for this tile yet: the stage-0 cover is what stands in, so
@@ -5003,9 +6148,18 @@ void Render(void) {
       chosen->drawnFrame = CTimer::GetRenderFrameCounter();
       drawList.push_back(chosen);
       drew++;
+      // A tile with nothing placed in it has no finer level to draw: its floor
+      // is the whole of it, so drawing it coarse is what it asked for.
+      if (chosenLevel > want && s_blockInstances[i] > 0)
+        coarser++;
     } else if (cover != nil) {
       coverList.push_back(cover);
       drew++;
+    } else if (inFrustum && (farCorner > switchDist || cam.z >= NEAR_GROUND_HEIGHT)) {
+      // A tile in front of the camera with nothing on screen at all. That is the
+      // number the far field is judged by; a count over the whole map is mostly
+      // tiles nobody is looking at.
+      missingInView++;
     }
 
     bool request = false;
@@ -5123,7 +6277,9 @@ void Render(void) {
         request = true;
       }
     }
-    if (request) {
+    // A tile with nothing placed in it has no finer level to ask for: its floor
+    // is the whole of it, and that is the coarse layer.
+    if (request && s_blockInstances[i] > 0) {
       wantBatch.state = BATCH_WANTED;
       WantSlot wantSlot;
       wantSlot.slot = i;
@@ -5137,16 +6293,32 @@ void Render(void) {
   // Opaque and cut-out first, with depth write; blended and additive after,
   // without. A cut-out keeps its alpha test and a blended surface never writes
   // depth as if it were solid.
+  //
+  // The whole state is set here and not only the states the tiles happen to
+  // touch: this pass runs early in the frame and everything it leaves inherited
+  // is whatever the previous frame ended with. A stencil test left enabled
+  // rejects the chain's fragments over the screen region that wrote it - a hole
+  // shaped like another pass's marks - and a blend mode left at zero source
+  // writes depth and no colour, which is the same hole by another route. Opaque
+  // means replace, so the blend is ONE/ZERO and the stencil is off.
   RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void *)TRUE);
   RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void *)TRUE);
   RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)TRUE);
   RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)FALSE);
+  RwRenderStateSet(rwRENDERSTATESRCBLEND, (void *)rwBLENDONE);
+  RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)rwBLENDZERO);
+  RwRenderStateSet(rwRENDERSTATESTENCILENABLE, (void *)FALSE);
   SetCullMode(rwCULLMODECULLBACK);
   SetAmbientColours();
   DeActivateDirectional();
 
   for (size_t k = 0; k < drawList.size(); k++) {
     Batch *batch = drawList[k];
+    {
+      int level = LevelOfBatch(batch);
+      if (level >= 0 && !ShowLevel[level])
+        continue;
+    }
     // A tile whose surfaces are all on the ground (a road, a beach, a plain) is
     // the one case where shrinking does not separate it from the real surface:
     // it is coplanar with the world's own ground whatever its scale. That one
@@ -5159,29 +6331,69 @@ void Render(void) {
               batch->part[cls][lit].atomic,
               cls == ALPHA_CUTOUT ? WorldRender::WORLD_TILE_CUTOUT
                                   : (flat ? WorldRender::WORLD_TILE_FLAT
-                                          : WorldRender::WORLD_TILE_SOLID));
+                                          : WorldRender::WORLD_TILE_SOLID),
+              ShownClasses());
   }
-  for (size_t k = 0; k < coverList.size(); k++)
-    if (coverList[k]->atomic != nil)
-      WorldRender::DrawTileAtomic(coverList[k]->atomic,
-                                  WorldRender::WORLD_TILE_COVER);
+  if (ShowCover)
+    for (size_t k = 0; k < coverList.size(); k++)
+      if (coverList[k]->atomic != nil)
+        WorldRender::DrawTileAtomic(coverList[k]->atomic,
+                                    WorldRender::WORLD_TILE_COVER,
+                                    ShownClasses());
 
   RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)TRUE);
   RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)FALSE);
   for (size_t k = 0; k < drawList.size(); k++) {
     Batch *batch = drawList[k];
+    {
+      int level = LevelOfBatch(batch);
+      if (level >= 0 && !ShowLevel[level])
+        continue;
+    }
     for (int cls = ALPHA_BLEND; cls < ALPHA_CLASSES; cls++)
       for (int lit = 0; lit < 2; lit++)
         if (batch->part[cls][lit].atomic != nil)
           WorldRender::DrawTileAtomic(batch->part[cls][lit].atomic,
                                       cls == ALPHA_ADD ? WorldRender::WORLD_TILE_ADD
-                                                       : WorldRender::WORLD_TILE_BLEND);
+                                                       : WorldRender::WORLD_TILE_BLEND,
+                                      ShownClasses());
   }
   RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)TRUE);
   RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)rwBLENDINVSRCALPHA);
   RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)FALSE);
 
+  // What the switches had to switch: counted from the draw list itself, not
+  // from the switches, so a count does not change when a class is hidden.
+  LastFrameCoverBatches = (int)coverList.size();
+  for (int level = 0; level < LEVELS; level++)
+    LastFrameLevelParts[level] = 0;
+  for (int cls = 0; cls < LOD_CLASSES; cls++)
+    LastFrameClassParts[cls] = 0;
+  for (size_t k = 0; k < drawList.size(); k++) {
+    Batch *batch = drawList[k];
+    int level = LevelOfBatch(batch);
+    if (level >= 0)
+      LastFrameLevelParts[level]++;
+    int materials = 0;
+    for (int cls = ALPHA_OPAQUE; cls <= ALPHA_CUTOUT; cls++)
+      for (int lit = 0; lit < 2; lit++)
+        if (batch->part[cls][lit].geometry != nil &&
+            (int)batch->part[cls][lit].geometry->matList.numMaterials > materials)
+          materials = (int)batch->part[cls][lit].geometry->matList.numMaterials;
+    // A part carries one material for its buildings plus one for each synthetic
+    // class it holds, in class order, so the count is the class mask.
+    LastFrameClassParts[LOD_CLASS_BUILDINGS]++;
+    if (materials > 1)
+      LastFrameClassParts[LOD_CLASS_FLOOR]++;
+    if (materials > 2)
+      LastFrameClassParts[LOD_CLASS_SEA]++;
+  }
+
   LastFrameDraws = drew;
+  MissingInView = missingInView;
+  CoarserInView = coarser;
+  SkippedNear = skippedNear;
+  CameraHeight = cam.z;
   LastFrameOccluded = occluded;
   LastFrameMs = (CTimer::GetCurrentTimeInCycles() - startCycles) /
                 (float)CTimer::GetCyclesPerMillisecond();
@@ -5215,13 +6427,20 @@ void Render(void) {
 // One line per level: how it merges (cell size) and what its charts cost, so a
 // level that falls back to a flat colour says so instead of being guessed at.
 void DumpLevels(void) {
-  LOGD(LOGCAT_LOD, "lod: the camera draws to %.0f m, the world draw distance is "
-        "%.0f m\n",
-        RwCameraGetFarClipPlane(TheCamera.m_pRwCamera), WorldDrawDistance());
+  LOGD(LOGCAT_LOD, "lod: %d near tiles skipped at camera height %.0f m, %d missing, "
+        "%d coarser in view\\n", SkippedNear, (double)CameraHeight, MissingInView,
+        CoarserInView);
+  LOGD(LOGCAT_LOD, "lod: backend %s, the camera draws to %.0f m, the world draw "
+        "distance is %.0f m, %d model(s) registered from their outer box alone\n",
+        RustBackend() ? "rust" : "cpp",
+        RwCameraGetFarClipPlane(TheCamera.m_pRwCamera), WorldDrawDistance(),
+        s_rustSynthetic);
   for (int level = 0; level < LEVELS; level++) {
-    int tiles = 0, draws = 0, flat = 0, apron = 0, missing = 0;
+    int tiles = 0, draws = 0, flat = 0, apron = 0, missing = 0, silh = 0;
+    int apronInstances = 0;
     size_t atlasBytes = 0;
     uint32 tris = 0;
+    uint32 clsTris[ALPHA_CLASSES] = {0, 0, 0, 0};
     if ((int)s_batches[level].size() == NUM_BLOCK_SLOTS) {
       for (int i = 0; i < NUM_BLOCK_SLOTS; i++) {
         const Batch &b = s_batches[level][i];
@@ -5234,22 +6453,45 @@ void DumpLevels(void) {
         tiles++;
         draws += (int)b.draws;
         tris += b.tris;
+        for (int cls = 0; cls < ALPHA_CLASSES; cls++)
+          clsTris[cls] += b.trisByClass[cls];
         atlasBytes += b.atlasBytes;
-        if (b.floorOnly)
+        if (b.floorOnly) {
           apron++;
+          apronInstances += s_blockInstances[i];
+        }
+        if (b.stage == LOD_STAGE_SILHOUETTE)
+          silh++;
         if (b.atlasBytes == 0)
           flat++;
       }
     }
     LOGD(LOGCAT_LOD, "lod: L%d %.0f+ m: cell %.1f m, atlas %d texels, %d tiles with "
-          "geometry (%d of them apron only), %d missing, %d draws, %u triangles, "
-          "%.1f MB of atlas, %d without one\n",
+          "geometry (%d of them apron only, holding %d instances, %d on "
+          "silhouettes), %d missing, %d draws, %u triangles (op/cut/blend/add "
+          "%u/%u/%u/%u), %.1f MB of atlas, %d without one\n",
           level + 1, level == 0 ? SwitchDistance()
                                 : (level == 1 ? FarDistanceClamped()
                                               : (level == 2 ? CoarseDistanceClamped()
                                                             : WorldDrawDistance())),
-          s_cellSize[level], AtlasSizeOfLevel(level), tiles, apron, missing, draws,
-          tris, (double)atlasBytes / (1024.0 * 1024.0), flat);
+          s_cellSize[level], AtlasSizeOfLevel(level), tiles, apron, apronInstances,
+          silh, missing, draws, tris, clsTris[ALPHA_OPAQUE], clsTris[ALPHA_CUTOUT],
+          clsTris[ALPHA_BLEND], clsTris[ALPHA_ADD],
+          (double)atlasBytes / (1024.0 * 1024.0), flat);
+    // A chunk with instances and no geometry is a hole in the far field, so the
+    // ones that are not built are named: which tile, how many instances it
+    // places, and what its build state is.
+    int named = 0;
+    for (int i = 0; i < NUM_BLOCK_SLOTS && named < 8; i++) {
+      if (s_blockInstances[i] == 0 || BatchDrawable(s_batches[level][i]))
+        continue;
+      const Batch &b = s_batches[level][i];
+      LOGD(LOGCAT_LOD, "lod:   L%d tile %d,%d has no geometry: %d instances, state "
+            "%d, stray %d\n",
+            level + 1, i % BLOCK_CELLS - BLOCK_RANGE, i / BLOCK_CELLS - BLOCK_RANGE,
+            (int)s_blockInstances[i], (int)b.state, (int)b.stage);
+      named++;
+    }
   }
 }
 
@@ -5353,6 +6595,11 @@ void Invalidate(void) {
   s_atlasBytes = 0;
   s_atlasTiles = 0;
   s_atlasSkips = 0;
+  // The crate drops what it clustered and keeps the level's immutable inputs,
+  // so a switch does not re-register 2,000 silhouettes to throw them away.
+  LodGenRust::Invalidate();
+  for (size_t i = 0; i < s_rustProxy.size(); i++)
+    s_rustProxy[i] = RUST_PROXY_NONE;
   // The texture copies are kept: they are plain pixel arrays, a mode switch
   // does not touch the dictionaries, and re-reading six hundred textures out of
   // the device is what made a switch take half a minute to fill the map again.
@@ -5363,6 +6610,7 @@ void Invalidate(void) {
 void Shutdown(void) {
   Invalidate();
   StopWorkers();
+  LodGenRust::Destroy();
   // The boot capture is the one part of the chain that is not rebuilt from any
   // file: it belongs to the level that was loaded, and the next level load
   // captures its own.

@@ -188,6 +188,23 @@ static bool TrueTypeOnFor(const CFontRenderState &state) {
   return !state.bitmapTextOnly && CTrueTypeFonts::Enabled();
 }
 
+// The style a render state is drawn with, kept inside the styles the tables and
+// the sprites have. The state is a record of the render buffer rather than of
+// this draw, so the question is asked of whatever was queued there: a value
+// outside the table would index memory past its end - a font size read eleven
+// megabytes away from the table is a crash, not a width - and the sprite of a
+// style is asked for the same value.
+static int16 StyleOf(const CFontRenderState &state) {
+  return state.style >= 0 && state.style < MAX_FONTS ? state.style : FONT_STANDARD;
+}
+
+// The sprite a render state is drawn with is asked for its own range: the
+// Japanese style has a sprite although it has no row in the size tables.
+static int16 SpriteStyleOf(const CFontRenderState &state) {
+  return state.style >= 0 && state.style < MAX_FONT_SPRITES ? state.style
+                                                            : FONT_STANDARD;
+}
+
 // The text font style a draw asks for. The zone label of the HUD is the cursive
 // face of its own style; the bank font is the display font of the game - the
 // money counter, the clock - and a heading is the display face as well; the
@@ -247,7 +264,7 @@ static void BindFontSprite(const CFontRenderState &state) {
   RwTexture *texture =
       state.bitmapTextOnly && CFont::HudSprite.m_pTexture != nil
           ? CFont::HudSprite.m_pTexture
-          : CFont::Sprite[state.style].m_pTexture;
+          : CFont::Sprite[SpriteStyleOf(state)].m_pTexture;
   if (texture == BoundFontSprite)
     return;
   // What is already batched belongs to the font that is bound now.
@@ -1152,14 +1169,24 @@ void CFont::RenderFontBuffer() {
   tFontRenderStatePointer pRenderStateBufPointer;
   pRenderStateBufPointer.pRenderState =
       (CFontRenderState *)&FontRenderStateBuf[0];
+  // The text of a line ends where its state says it does, and the walk keeps to
+  // the buffer whatever the tip holds: a state that would not fit is the end of
+  // what can be drawn, because the text after the last one has no terminator to
+  // find and the walk would read whatever follows the buffer instead.
+  uint8 *const bufEnd = &FontRenderStateBuf[ARRAY_SIZE(FontRenderStateBuf)];
   for (++pRenderStateBufPointer.pRenderState;
-       pRenderStateBufPointer.pStr < FontRenderStatePointer.pStr;
+       pRenderStateBufPointer.pStr < FontRenderStatePointer.pStr &&
+       (uint8 *)pRenderStateBufPointer.pRenderState < bufEnd;
        pRenderStateBufPointer.pStr++) {
     if (*pRenderStateBufPointer.pStr == '\0') {
       tFontRenderStatePointer tmpPointer = pRenderStateBufPointer;
       tmpPointer.pStr++;
       tmpPointer.Align();
-      if (tmpPointer.pStr >= FontRenderStatePointer.pStr)
+      // The state of the line that follows has to be inside the buffer as a
+      // whole: one that only starts in it is a state read out of the bytes after
+      // the last line, which is what the walk must never do.
+      if (tmpPointer.pStr >= FontRenderStatePointer.pStr ||
+          (uint8 *)(tmpPointer.pRenderState + 1) > bufEnd)
         break;
 
       RenderState = *(tmpPointer.pRenderState++);
@@ -1280,6 +1307,15 @@ void CFont::RenderFontBuffer() {
 void CFont::PrintString(float x, float y, uint32, wchar *start, wchar *end,
                         float spwidth) {
   wchar *s;
+
+  // A line with nothing in it has nothing to draw, and a state with no text
+  // after it is one the buffer cannot be walked over: the walk steps over the
+  // text to its terminator, so an empty one sends it into the next state's
+  // bytes looking for a zero. The Latin layout below returns before it queues
+  // anything for an empty string; this is the same answer for the layouts that
+  // hand their lines over directly.
+  if (start >= end)
+    return;
 
   if (RenderState.style != Details.style) {
     RenderFontBuffer();
@@ -1712,15 +1748,19 @@ float CFont::GetCharacterWidth(wchar c) {
   // The HUD's numbers and icons are always the Latin font1 of models/fonts.txd,
   // whose tables are the EFIGS ones whatever language the game is in.
   const int set = RenderState.bitmapTextOnly ? FONT_LANGSET_EFIGS : LanguageSet;
+  const int style = StyleOf(RenderState);
+  const wchar cell = c < ARRAY_SIZE(Size[set][style]) ? c : (wchar)('?' - ' ');
   if (RenderState.proportional)
-    return Size[set][RenderState.style][c];
+    return Size[set][style][cell];
   else
-    return Size[set][RenderState.style][209];
+    return Size[set][style][209];
 #else
+  const int style = StyleOf(RenderState);
+  const wchar cell = c < ARRAY_SIZE(Size[style]) ? c : (wchar)('?' - ' ');
   if (RenderState.proportional)
-    return Size[RenderState.style][c];
+    return Size[style][cell];
   else
-    return Size[RenderState.style][209];
+    return Size[style][209];
 #endif
 }
 
@@ -2031,8 +2071,13 @@ wchar *CFont::ParseToken(wchar *str, CRGBA &color, bool &flash, bool &bold) {
       break;
     }
   }
-  while (*s != '~')
+  // The token ends at its closing '~', and at the end of the string when there
+  // is none: a text with one stray '~' must not walk off the line looking for a
+  // closing mark in whatever memory follows it.
+  while (*s != '~' && *s != '\0')
     ++s;
+  if (*s == '\0')
+    return s;
   if (*(++s) == '~')
     s = ParseToken(s, color, flash, bold);
   return s;
@@ -2190,8 +2235,14 @@ wchar *CFont::ParseToken(wchar *s) {
       break;
 #endif
     }
-  while (*s != '~')
-    s++;
+  // The same end as the other overload: the closing '~', or the end of the
+  // string. The text that is copied out of this one goes straight into the
+  // render buffer, so a scan that ran past the string would copy memory that is
+  // not text into the buffer and overflow it.
+  while (*s != '~' && *s != '\0')
+    ++s;
+  if (*s == '\0')
+    return s;
   if (*(++s) == '~')
     s = ParseToken(s);
   return s;

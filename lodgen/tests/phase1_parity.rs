@@ -857,6 +857,8 @@ fn merge_is_byte_identical_for_permuted_instance_orders() {
         bmax: cbox.bmax,
         boxes: &cbox,
         num_boxes: 1,
+        spheres: ptr::null(),
+        num_spheres: 0,
         col_vertices: ptr::null(),
         num_col_vertices: 0,
         col_triangles: ptr::null(),
@@ -1020,7 +1022,35 @@ fn context_reuses_a_cached_proxy_instead_of_reclustering() {
 
     let details = [3.0f32, 3.0, 3.0, 3.0];
 
-    // First context: a real snapshot writes the cache.
+    let inst = LodTileInstance {
+        model_id: 900,
+        pos: LodVec3::new(0.0, 0.0, 0.0),
+        ..Default::default()
+    };
+    let level = 0i32;
+    let job = LodTileJobDesc {
+        generation: 1,
+        level,
+        bx: 0,
+        by: 0,
+        priority: 0,
+        textured: 0,
+        emit_floor: 0,
+        pad0: 0,
+        atlas_size: 0,
+        block_size: 250.0,
+        cell_size: 4.0,
+        peel_radius: 0.0,
+        inset: 1.0,
+        camera: LodVec3::new(-1000.0, -1000.0, 0.0),
+        ambient: LodVec3::new(0.3, 0.3, 0.3),
+        instances: &inst,
+        num_instances: 1,
+    };
+
+    // First context: the tile build clusters the model and writes the cache.
+    // Clustering happens where the geometry is finally needed, not at snapshot
+    // time, so the cache file appears with the first tile of that level.
     let mut writes: *mut LodContext = ptr::null_mut();
     let dir_c = std::ffi::CString::new(dir.to_string_lossy().as_bytes()).unwrap();
     assert_eq!(
@@ -1039,13 +1069,23 @@ fn context_reuses_a_cached_proxy_instead_of_reclustering() {
         },
         LodStatus::Ok
     );
+    let mut first_handle: *mut LodTileOutputHandle = ptr::null_mut();
+    let mut first_view = LodTileOutputView::default();
+    assert_eq!(
+        unsafe { lodgen_build_tile_sync(writes, &job, &mut first_handle, &mut first_view) },
+        LodStatus::Ok
+    );
+    assert!(
+        first_view.parts[LOD_ALPHA_OPAQUE][LOD_LIT_ON].num_triangles > 0,
+        "the snapshot produced no geometry"
+    );
+    unsafe { lodgen_free_tile_output(first_handle) };
     unsafe { lodgen_context_destroy(writes) };
 
     let src_hash = lodgen::cache::compute_source_hash(&cube);
-    let level = 0i32;
     let hash = lodgen::cache::compute_level_hash(src_hash, details[level as usize]);
     let path = dir.join(cache_file_name("cache_probe", level, hash));
-    assert!(path.is_file(), "the snapshot did not write a cache file");
+    assert!(path.is_file(), "the tile build did not write a cache file");
     fs::write(&path, encode_cache_blob(&fake, level, hash)).unwrap();
 
     // Second context: the same source must resolve to the cached stand-in.
@@ -1067,30 +1107,6 @@ fn context_reuses_a_cached_proxy_instead_of_reclustering() {
         LodStatus::Ok
     );
 
-    let inst = LodTileInstance {
-        model_id: 900,
-        pos: LodVec3::new(0.0, 0.0, 0.0),
-        ..Default::default()
-    };
-    let job = LodTileJobDesc {
-        generation: 1,
-        level,
-        bx: 0,
-        by: 0,
-        priority: 0,
-        textured: 0,
-        emit_floor: 0,
-        pad0: 0,
-        atlas_size: 0,
-        block_size: 250.0,
-        cell_size: 4.0,
-        peel_radius: 0.0,
-        inset: 1.0,
-        camera: LodVec3::new(-1000.0, -1000.0, 0.0),
-        ambient: LodVec3::new(0.3, 0.3, 0.3),
-        instances: &inst,
-        num_instances: 1,
-    };
     let mut handle: *mut LodTileOutputHandle = ptr::null_mut();
     let mut view = LodTileOutputView::default();
     assert_eq!(

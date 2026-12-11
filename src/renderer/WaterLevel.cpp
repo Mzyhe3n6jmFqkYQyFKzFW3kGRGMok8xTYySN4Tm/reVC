@@ -1367,12 +1367,43 @@ void CWaterLevel::RenderWater() {
 
   // no clamp to a grid size: the page lookups answer for any coordinate
 
+  // DIAGNOSTIC (temporary): what the near water decides, and specifically what
+  // it decides at the shore the chain's floor ends on. A sector that is not
+  // drawn, or one that is drawn with a level of -1, is the answer being looked
+  // for; the counts say whether the water came back at all.
+  int diagDrawn = 0, diagLand = 0, diagFar = 0, diagCulled = 0;
+  {
+    static uint32 lastWaterDiag;
+    uint32 f = CTimer::GetRenderFrameCounter();
+    if (f - lastWaterDiag > 90) {
+      lastWaterDiag = f;
+      int32 px = WaterHugeIndexX(-650.0f);
+      int32 py = WaterHugeIndexY(1450.0f);
+      LOGD(LOGCAT_RENDERER,
+           "water: zone %d, draw dist %.0f, cam %.0f %.0f %.0f fwd %.2f, "
+           "sectors x %d..%d y %d..%d, cam bounds %d%d%d%d; plate sector %d,%d "
+           "coarse %d %d %d %d fine %d %d %d %d\n",
+           CGame::CanSeeWaterFromCurrArea() ? 1 : 0,
+           (double)_GetWaterDrawDist(), (double)camPos.x, (double)camPos.y,
+           (double)TheCamera.GetPosition().z, (double)TheCamera.GetForward().z,
+           nStartX, nEndX, nStartY, nEndY, bUseCamStartY, bUseCamEndY,
+           bUseCamStartX, bUseCamEndX, px, py, GetCoarseBlock(2 * px, 2 * py),
+           GetCoarseBlock(2 * px + 1, 2 * py), GetCoarseBlock(2 * px, 2 * py + 1),
+           GetCoarseBlock(2 * px + 1, 2 * py + 1), GetBlock(4 * px, 4 * py),
+           GetBlock(4 * px + 1, 4 * py), GetBlock(4 * px, 4 * py + 1),
+           GetBlock(4 * px + 1, 4 * py + 1));
+    }
+  }
+
   for (int32 x = nStartX; x <= nEndX; x++) {
     for (int32 y = nStartY; y <= nEndY; y++) {
       int8 b00 = GetCoarseBlock(2 * x + 0, 2 * y + 0);
       int8 b10 = GetCoarseBlock(2 * x + 1, 2 * y + 0);
       int8 b01 = GetCoarseBlock(2 * x + 0, 2 * y + 1);
       int8 b11 = GetCoarseBlock(2 * x + 1, 2 * y + 1);
+
+      if (b00 < 0 && b10 < 0 && b01 < 0 && b11 < 0)
+        diagLand++;
 
       if (b00 >= 0 || b10 >= 0 || b01 >= 0 || b11 >= 0) {
         float fX = WATER_FROM_HUGE_SECTOR_X(x) - WATER_X_OFFSET;
@@ -1385,9 +1416,11 @@ void CWaterLevel::RenderWater() {
             (camPos - vecHugeSectorCentre).MagnitudeSqr();
 
         if (fHugeSectorMaxRenderDistSqr > fHugeSectorDistToCamSqr) {
-          if (TheCamera.IsSphereVisible(
+          if (!TheCamera.IsSphereVisible(
                   CVector(vecHugeSectorCentre.x, vecHugeSectorCentre.y, 0.0f),
-                  SectorRadius(HUGE_SECTOR_SIZE))) {
+                  SectorRadius(HUGE_SECTOR_SIZE)))
+            diagCulled++;
+          else {
 #ifndef PC_WATER
             WavesCalculatedThisFrame = true;
 #endif
@@ -1403,6 +1436,7 @@ void CWaterLevel::RenderWater() {
             if (b11 >= 0)
               fZ = ms_aWaterZs[b11];
 
+            diagDrawn++;
             if (fHugeSectorDistToCamSqr >= SQR(500.0f)) {
               // One quad per cell unless the whole sector is the
               // same level (the open sea). A single 128 unit quad
@@ -1519,6 +1553,16 @@ void CWaterLevel::RenderWater() {
     }
   }
   RenderAndEmptyRenderBuffer();
+
+  {
+    static uint32 lastCount;
+    uint32 f = CTimer::GetRenderFrameCounter();
+    if (f - lastCount > 90) {
+      lastCount = f;
+      LOGD(LOGCAT_RENDERER, "water: near loop drew %d sectors, %d were all land, "
+            "far sphere-culled %d of them\n", diagDrawn, diagLand, diagCulled);
+    }
+  }
 
   RwRenderStateSet(rwRENDERSTATESRCBLEND, (void *)rwBLENDSRCALPHA);
   RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)rwBLENDINVSRCALPHA);

@@ -89,6 +89,12 @@ const FACE_SHADE: [f32; 6] = [0.86, 1.06, 0.94, 1.00, 0.90, 0.97];
 
 const SPHERE_SEGMENTS: usize = 8;
 
+/// A collision box wider than this is the ground a model covers, not a wall: it
+/// is drawn as a slab this tall at its own base. A district model 678 m across
+/// otherwise stands in front of the whole skyline.
+const DISTRICT_SPAN: f32 = 200.0;
+const DISTRICT_SLAB: f32 = 1.5;
+
 fn shaded_rgb(surface: u8, shade: f32) -> [u8; 3] {
     let rgb = surface_type_rgb(surface);
     [
@@ -203,6 +209,19 @@ fn append_box_to_mesh(mesh: &mut MeshData, bmin: LodVec3, bmax: LodVec3, surface
     if mesh.pos.len() + 24 > 0xFFFF {
         return;
     }
+    // A model as wide as a district is not a building: its collision box is the
+    // ground it covers (an island, the airport tarmac, a golf course). Drawn
+    // whole, that box is a wall across the view that hides everything behind it
+    // - the downtown skyline disappeared behind one. It is flattened to a slab
+    // at its own base instead, which covers the ground it stands for and leaves
+    // the sky behind it.
+    let mut top = bmax.z;
+    let span_x = bmax.x - bmin.x;
+    let span_y = bmax.y - bmin.y;
+    if span_x > DISTRICT_SPAN || span_y > DISTRICT_SPAN {
+        top = bmin.z + DISTRICT_SLAB;
+    }
+    let bmax = LodVec3::new(bmax.x, bmax.y, top);
     let corners = [
         LodVec3::new(bmin.x, bmin.y, bmin.z),
         LodVec3::new(bmax.x, bmin.y, bmin.z),

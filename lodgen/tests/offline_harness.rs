@@ -682,6 +682,8 @@ fn test_4_ladder_coverage_and_silhouette_to_merged_transition() {
             bmax: cbox.bmax,
             boxes: &cbox,
             num_boxes: 1,
+            spheres: ptr::null(),
+            num_spheres: 0,
             col_vertices: ptr::null(),
             num_col_vertices: 0,
             col_triangles: ptr::null(),
@@ -921,12 +923,21 @@ fn test_5_empty_chunk_and_determinism() {
         unsafe { lodgen_build_tile_sync(ctx, &coastal_job, &mut handle_a, &mut view_a) },
         LodStatus::Ok
     );
-    // The west half [0..125] is land, the east half [125..250] is open water:
-    // the coast-clipped floor must stop at x = 125.0 and not protrude into the sea!
+    // An empty tile on a coast is plain ground on its land half and open water
+    // on its sea half. The land half carries the land floor, one quad per
+    // sub-cell so the ground follows its own height; the sea half carries
+    // nothing, because the sea is the engine's one water surface and the chain
+    // has no second answer to it.
     let pv_a = &view_a.parts[LOD_ALPHA_OPAQUE][LOD_LIT_OFF];
-    assert_eq!(pv_a.num_triangles, 2);
+    assert!(pv_a.num_triangles > 0);
     assert!((pv_a.bmin.x - 0.0).abs() < 1e-3);
+    // The land half stops at x = 125: the 8x8 grid is 31.25 m a cell, so the
+    // first four columns are land and the floor never reaches over the water.
     assert!((pv_a.bmax.x - 125.0).abs() < 1e-3);
+    let pos = unsafe { slice::from_raw_parts(pv_a.positions, pv_a.num_vertices as usize) };
+    for p in pos {
+        assert!(p.x <= 125.0 + 1e-3);
+    }
 
     // Run the exact same build a second time and assert bit-identical positions.
     let mut handle_b: *mut LodTileOutputHandle = ptr::null_mut();

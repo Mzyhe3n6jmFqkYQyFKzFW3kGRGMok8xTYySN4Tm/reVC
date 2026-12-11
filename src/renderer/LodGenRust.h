@@ -116,13 +116,26 @@ typedef struct LodColTri {
   uint8_t pad;
 } LodColTri;
 
+// One collision sphere from CColModel::spheres.
+typedef struct LodColSphere {
+  LodVec3 center;
+  float radius;
+  uint8_t surface; // eSurfaceType
+  uint8_t pad[3];
+} LodColSphere;
+
 // Boot-captured collision silhouette of an eligible model, taken right after
 // CColStore::LoadAllCollision() before distant .col volumes are evicted.
+// The array layouts are the ones in LodGen.h (ColSilBox, ColSilSphere,
+// ColSilVertex, ColSilTri) on purpose, so the table can be passed by pointer
+// instead of being copied a second time.
 typedef struct LodColSilhouetteDesc {
   LodVec3 bmin;
   LodVec3 bmax;
   const LodColBox *boxes;         // length = num_boxes (NULL if 0)
   uint32_t num_boxes;
+  const LodColSphere *spheres;    // length = num_spheres (NULL if 0)
+  uint32_t num_spheres;
   const LodVec3 *col_vertices;    // length = num_col_vertices (NULL if 0)
   uint32_t num_col_vertices;
   const LodColTri *col_triangles; // length = num_col_triangles (NULL if 0)
@@ -163,8 +176,10 @@ typedef struct LodTileInstance {
   LodVec3 forward;
   LodVec3 up;
   LodVec3 pos;
-  uint8_t clip; // 1 if model spans > 250 m and must be clipped to tile bounds
-  uint8_t pad[3];
+  uint8_t clip;  // 1 if model spans > 250 m and must be clipped to tile bounds
+  uint8_t water; // 1 if the model is sea, a seabed or a water surface: it does
+                 // not set the land floor's height or colour
+  uint8_t pad[2];
 } LodTileInstance;
 
 // Parameters for building one 250 m tile at one level.
@@ -235,6 +250,10 @@ typedef struct LodMemoryStats {
   uint32_t ready_proxies[4];
   uint32_t pending_jobs;
   uint32_t completed_jobs;
+  // Models whose stand-in turned out to be a billboard and that are therefore
+  // drawn from their boot silhouette. Reported so the crossed-card rule can be
+  // seen working instead of only looked at.
+  uint32_t card_models;
 } LodMemoryStats;
 
 // Lifecycle & configuration

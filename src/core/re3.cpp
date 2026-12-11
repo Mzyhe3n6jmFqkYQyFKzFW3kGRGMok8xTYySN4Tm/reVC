@@ -756,6 +756,14 @@ bool LoadINISettings() {
       LodGen::ModeIndex = cpstricmp(mode, "original") == 0 ? LOD_MODE_ORIGINAL
                                                           : LOD_MODE_GENERATED;
   }
+  {
+    // Which side merges a tile: the Rust crate (the default) or the C++ merge
+    // it replaces, kept as the reference.
+    char backend[16];
+    if (ReadIniIfExists("Lod", "Backend", backend, sizeof(backend)))
+      LodGen::Backend = cpstricmp(backend, "cpp") == 0 ? LodGen::LOD_BACKEND_CPP
+                                                       : LodGen::LOD_BACKEND_RUST;
+  }
   // The mode is switchable in game, so the stored one is the one this start
   // begins with; LodGen::Started only tells a first start from a reload.
   LodGen::ActiveMode = LodGen::ModeIndex;
@@ -954,6 +962,9 @@ void SaveINISettings() {
     strcpy(modeName, LodGen::ModeIndex == LOD_MODE_ORIGINAL ? "original"
                                                             : "generated");
     StoreIni("Lod", "Mode", modeName, sizeof(modeName));
+    char backendName[16];
+    strcpy(backendName, LodGen::Backend == LodGen::LOD_BACKEND_CPP ? "cpp" : "rust");
+    StoreIni("Lod", "Backend", backendName, sizeof(backendName));
   }
 #ifdef PROPER_SCALING
   StoreIni("Draw", "ProperScaling", CDraw::ms_bProperScaling);
@@ -1481,6 +1492,22 @@ void DebugMenuPopulate(void) {
                          nil);
     DebugMenuAddVarBool8("Debug Render", "gbRenderWorld2", &gbRenderWorld2,
                          nil);
+
+    // The generated chain, one switch per thing it draws. These are read every
+    // frame by the draw path, so a switch takes effect on the next frame and
+    // nothing is rebuilt. "Only the chain" hides the rest of the world, so the
+    // layer under the switch is the only thing on screen.
+    DebugMenuAddVarBool8("LOD", "Cover boxes (transient)",
+                         &LodGen::ShowCover, nil);
+    DebugMenuAddVarBool8("LOD", "Level 1 (nearest)", &LodGen::ShowLevel[0], nil);
+    DebugMenuAddVarBool8("LOD", "Level 2", &LodGen::ShowLevel[1], nil);
+    DebugMenuAddVarBool8("LOD", "Level 3", &LodGen::ShowLevel[2], nil);
+    DebugMenuAddVarBool8("LOD", "Level 4 (coarsest)", &LodGen::ShowLevel[3], nil);
+    DebugMenuAddVarBool8("LOD", "Floor quads", &LodGen::ShowFloor, nil);
+    DebugMenuAddVarBool8("LOD", "Sea quads (none emitted)",
+                         &LodGen::ShowSea, nil);
+    DebugMenuAddVarBool8("LOD", "Buildings", &LodGen::ShowBuildings, nil);
+    DebugMenuAddVarBool8("LOD", "Only the chain", &LodGen::OnlyChain, nil);
 #endif
 
 #ifdef EXTENDED_COLOURFILTER
