@@ -23,6 +23,11 @@
 bool ReadSettingFromFile(const char *file, const char *cat, const char *key,
                          uint32 *out);
 
+// One value out of the settings table LoadINISettings loaded, the same view the
+// rest of the engine acts on and writes back. Used for [Debug] ShadowProbe,
+// which is not this module's setting: see ReadSettings.
+bool ReadIniIfExists(const char *cat, const char *key, bool *out);
+
 namespace CoralShadow {
 
 // 1024 over 150 m is one texel per 15 cm, an edge the eye does not see the
@@ -54,6 +59,14 @@ static const int32 MAX_BATCH = 9000;
 // millisecond and drops the farthest casters when a mod's map asks for more.
 static const int32 MAX_PASS_VERTICES = 120000;
 
+// The near map: 512 over 40 m, so 7.8 cm of ground per texel, twice the far
+// map's detail, and it is cleared and drawn every frame because what it holds
+// moves. Vehicles only, so 60k vertices is a ceiling a street cannot reach: a
+// car is one to two thousand.
+static const uint32 NEAR_RESOLUTION = 512;
+static const float NEAR_BOX = 40.0f;
+static const int32 NEAR_MAX_VERTICES = 60000;
+
 struct Light {
   CVector at;    // the direction the light travels
   CVector right; // the axes of the map's own image plane
@@ -74,10 +87,46 @@ static uint32 ms_distance = DEFAULT_DISTANCE;
 static RwCamera *ms_camera;
 static RwTexture *ms_texture;
 
+// The near map: its own camera and raster, and the switch that lets one run
+// measure the same frame with it on and off.
+static RwCamera *ms_nearCamera;
+static RwTexture *ms_nearTexture;
+static bool ms_nearEnabled = true;
+static bool ms_nearRendered;
+static Light ms_nearLight;
+static int32 ms_nearVertices;
+static int32 ms_nearAtomics;
+static int32 ms_nearMicros;
+static int32 ms_nearDropped;
+static int32 ms_nearVehicles;
+static int32 ms_nearEmittedNow; // vehicles that reached the map, per the last pass
+static int32 ms_nearGatherUs;   // the near pass's two halves, for the probe
+static int32 ms_nearFlushUs;
+static int32 ms_lastGatherUs;   // what the last DrawMap call spent where
+static int32 ms_lastFlushUs;
+
 static bool ms_rendered;   // the depth pass ran for this frame
 static bool ms_probe;      // [Debug] ShadowProbe: log what reached the map
 static float ms_boundFlag; // texelSize[3] as the last bind published it
 static Constants ms_constants;
+
+// What the engine asked for a blob shadow, since the last probe line. Only
+// counted while ms_probe is on: the point of the line is to say whether the
+// store calls the engine makes are the ones the probe expects, and it costs
+// nothing when nobody asks.
+static const int32 PROBE_NEAREST = 3;
+struct StoreProbe {
+  int32 asked;    // vehicles that called StoreShadowForVehicle
+  int32 stored;   // ... and got a blob, drawn or static
+  int32 strength; // the timecycle strength they were offered
+  int32 nearestCount;
+  struct {
+    char name[24];
+    float dist;
+  } nearest[PROBE_NEAREST];
+};
+static StoreProbe ms_storeProbe;
+static uint32 ms_storeProbeLast; // when the last store line was written
 
 // This frame's sun, straight out of CTimeCycle.
 static CVector ms_sunDir;    // towards the sun
@@ -107,6 +156,14 @@ static int32 ms_passAtomics;
 static int32 ms_passMicros;
 static int32 ms_droppedVertices;
 static int32 ms_vehiclesSeen, ms_vehiclesEmitted, ms_vehiclesDropped;
+// What the pass being drawn takes: the gather's filter (the near map takes only
+// what moves), its vertex budget, and whether its biggest casters are recorded
+// (only the far map's are, so the near pass cannot overwrite the answer).
+static bool ms_movingOnly;
+static const Light *ms_passLight = &ms_light; // the map being drawn
+static int32 ms_passBudget = MAX_PASS_VERTICES;
+static bool ms_passRecord;
+static bool ms_entityTruncated; // the entity being walked lost triangles
 static int32 ms_bigBuildings; // big buildings in the list this pass
 static int32 ms_bigDrawn;     // ... and how many of them were drawn
 static int32 ms_cacheHits;    // frames that reused the previous map
@@ -144,8 +201,14 @@ static void ReadSettings(void) {
     ms_resolution = Clamp(value, MIN_RESOLUTION, MAX_RESOLUTION);
   if (ReadSettingFromFile("revc.toml", "Coral", "ShadowDistance", &value))
     ms_distance = Clamp(value, MIN_DISTANCE, MAX_DISTANCE);
-  if (ReadSettingFromFile("revc.toml", "Debug", "ShadowProbe", &value))
-    ms_probe = value != 0;
+  // The probe is the one key here that belongs to the run, not to this module:
+  // it is read from the table the engine loaded, so the value is the one every
+  // other system sees, and nothing writes it back (a save that echoed the
+  // runtime switch would overwrite the next run's file with this run's
+  // toggle). Set by hand as `ShadowProbe = 1` under [Debug].
+  bool probe = false;
+  if (ReadIniIfExists("Debug", "ShadowProbe", &probe))
+    ms_probe = probe;
 
   if (ms_probe)
     LOGD(LOGCAT_RENDERER,
@@ -337,44 +400,9 @@ static float ShadowFactor(const Light &light, const uint16 *map, uint32 res,
 // The resources
 //
 
-static void DestroyResources(void) {
-  if (ms_camera != nil) {
-    RwRaster *z = RwCameraGetZRaster(ms_camera);
-    RwRaster *colour = RwCameraGetRaster(ms_camera);
-    RwFrame *frame = RwCameraGetFrame(ms_camera);
-
-    if (z != nil)
-      RwCameraSetZRaster(ms_camera, nil);
-    if (colour != nil)
-      RwCameraSetRaster(ms_camera, nil);
-    if (frame != nil) {
-      RwCameraSetFrame(ms_camera, nil);
-      RwFrameDestroy(frame);
-    }
-    if (ms_texture != nil) {
-      RwTextureSetRaster(ms_texture, nil);
-      RwTextureDestroy(ms_texture);
-      ms_texture = nil;
-    }
-    if (colour != nil)
-      RwRasterDestroy(colour);
-    if (z != nil)
-      RwRasterDestroy(z);
-
-    RwCameraDestroy(ms_camera);
-    ms_camera = nil;
-  }
-
-  ms_rendered = false;
-  ms_cached = false;
-}
-
-static bool EnsureResources(void) {
-  if (ms_camera != nil)
-    return true;
-
-  uint32 size = RasterSize();
-
+// One map's camera, colour raster and texture: the two maps differ only in size,
+// so this is written once.
+static bool CreateMap(uint32 size, RwCamera **cameraOut, RwTexture **textureOut) {
   RwCamera *camera = RwCameraCreate();
   if (camera == nil)
     return false;
@@ -409,11 +437,62 @@ static bool EnsureResources(void) {
   RwTextureSetAddressing(texture, rwTEXTUREADDRESSCLAMP);
   // Depth is packed into the channels, so a filtered tap would average two
   // depths into a third that belongs to neither: nearest is part of the
-  // encoding, not a quality choice. The 3x3 PCF takes its nine taps itself.
+  // encoding, not a quality choice. The PCF takes its taps itself.
   RwTextureSetFilterMode(texture, rwFILTERNEAREST);
 
-  ms_camera = camera;
-  ms_texture = texture;
+  *cameraOut = camera;
+  *textureOut = texture;
+  return true;
+}
+
+static void DestroyMap(RwCamera **camera, RwTexture **texture) {
+  if (*camera == nil)
+    return;
+  RwRaster *z = RwCameraGetZRaster(*camera);
+  RwRaster *colour = RwCameraGetRaster(*camera);
+  RwFrame *frame = RwCameraGetFrame(*camera);
+
+  if (z != nil)
+    RwCameraSetZRaster(*camera, nil);
+  if (colour != nil)
+    RwCameraSetRaster(*camera, nil);
+  if (frame != nil) {
+    RwCameraSetFrame(*camera, nil);
+    RwFrameDestroy(frame);
+  }
+  if (*texture != nil) {
+    RwTextureSetRaster(*texture, nil);
+    RwTextureDestroy(*texture);
+    *texture = nil;
+  }
+  if (colour != nil)
+    RwRasterDestroy(colour);
+  if (z != nil)
+    RwRasterDestroy(z);
+
+  RwCameraDestroy(*camera);
+  *camera = nil;
+}
+
+static void DestroyResources(void) {
+  DestroyMap(&ms_camera, &ms_texture);
+  DestroyMap(&ms_nearCamera, &ms_nearTexture);
+
+  ms_rendered = false;
+  ms_nearRendered = false;
+  ms_cached = false;
+}
+
+static bool EnsureResources(void) {
+  if (ms_camera != nil && ms_nearCamera != nil)
+    return true;
+
+  uint32 size = RasterSize();
+  if (ms_camera == nil && !CreateMap(size, &ms_camera, &ms_texture))
+    return false;
+  if (ms_nearCamera == nil &&
+      !CreateMap(NEAR_RESOLUTION, &ms_nearCamera, &ms_nearTexture))
+    return false;
 
   ms_constants.texelSize[0] = 1.0f / (float)size;
   ms_constants.texelSize[1] = 1.0f / (float)size;
@@ -421,7 +500,15 @@ static bool EnsureResources(void) {
   ms_constants.texelSize[3] = 0.0f;
   ms_constants.bias[0] = BIAS;
   ms_constants.bias[1] = SLOPE_BIAS;
+
+  ms_constants.nearTexelSize[0] = 1.0f / (float)NEAR_RESOLUTION;
+  ms_constants.nearTexelSize[1] = 1.0f / (float)NEAR_RESOLUTION;
+  ms_constants.nearTexelSize[2] = (float)NEAR_RESOLUTION;
+  ms_constants.nearTexelSize[3] = 0.0f;
+  ms_constants.nearBias[0] = BIAS;
+  ms_constants.nearBias[1] = SLOPE_BIAS;
   ms_rendered = false;
+  ms_nearRendered = false;
   return true;
 }
 
@@ -449,9 +536,15 @@ static void FlushBatch(void) {
   ms_batchCount = 0;
 }
 
-static void PushVertex(const CVector &p) {
-  float d = (DotProduct(p, ms_light.at) - ms_light.eyeAlong) / ms_light.depth;
-  uint16 q = QuantiseDepth(d);
+// The depth of one vertex, in the map being drawn, packed into the two colour
+// bytes the shader decodes. `ms_passLight`, not `ms_light`: the near map has its
+// own eye and depth range, and encoding a vertex against the far light while the
+// raster's depth is the near camera's is a map whose colour and z disagree -
+// which reads as a shadow in the wrong place on one map and none on the other.
+static void PushVertex(const RwV3d &p) {
+  const Light &L = *ms_passLight;
+  float along = p.x * L.at.x + p.y * L.at.y + p.z * L.at.z;
+  uint16 q = QuantiseDepth((along - L.eyeAlong) / L.depth);
 
   RwIm3DVertexSetPos(&ms_batch[ms_batchCount], p.x, p.y, p.z);
   RwIm3DVertexSetRGBA(&ms_batch[ms_batchCount], (uint8)(q >> 8),
@@ -463,9 +556,9 @@ static void PushTriangle(int32 a, int32 b, int32 c) {
   if (ms_batchCount + 3 > MAX_BATCH)
     FlushBatch();
   ms_passVertices += 3;
-  PushVertex(CVector(ms_world[a].x, ms_world[a].y, ms_world[a].z));
-  PushVertex(CVector(ms_world[b].x, ms_world[b].y, ms_world[b].z));
-  PushVertex(CVector(ms_world[c].x, ms_world[c].y, ms_world[c].z));
+  PushVertex(ms_world[a]);
+  PushVertex(ms_world[b]);
+  PushVertex(ms_world[c]);
 }
 
 // The RenderWare matrix product, kept here because the compatibility layer
@@ -544,7 +637,9 @@ static const RwMatrix *BuildBones(RpAtomic *atomic, RpSkin *skin,
 // Is any of this atomic inside the box the map covers? The pass pays for every
 // vertex it hands to the immediate-mode path, and most of a 137 m gather lies
 // outside a 75 m box when the sun is low, so it is worth a sphere test first.
-static bool CasterVisible(RwMatrix *ltm, RwSphere *sphere) {
+// `light` is the map being drawn: the near map's box is a quarter as wide, and
+// testing it against the far one would hand it casters it will only clip.
+static bool CasterVisible(const Light &light, RwMatrix *ltm, RwSphere *sphere) {
   if (sphere == nil)
     return true;
   RwV3d centre;
@@ -554,16 +649,14 @@ static bool CasterVisible(RwMatrix *ltm, RwSphere *sphere) {
   float radius = sphere->radius * (scale > 1e-4f ? scale : 1.0f);
 
   CVector c(centre.x, centre.y, centre.z);
-  float alongRight =
-      DotProduct(c, ms_light.right) - DotProduct(ms_light.eye, ms_light.right);
-  float alongUp =
-      DotProduct(c, ms_light.up) - DotProduct(ms_light.eye, ms_light.up);
-  float alongAt = DotProduct(c, ms_light.at) - ms_light.eyeAlong;
+  float alongRight = DotProduct(c, light.right) - DotProduct(light.eye, light.right);
+  float alongUp = DotProduct(c, light.up) - DotProduct(light.eye, light.up);
+  float alongAt = DotProduct(c, light.at) - light.eyeAlong;
 
-  float limit = ms_light.halfSize + radius;
+  float limit = light.halfSize + radius;
   if (Abs(alongRight) > limit || Abs(alongUp) > limit)
     return false;
-  return alongAt > -radius && alongAt < ms_light.depth + radius;
+  return alongAt > -radius && alongAt < light.depth + radius;
 }
 
 // 76 models in the shipped map data exist only to be a fake shadow: a flat dark
@@ -701,8 +794,8 @@ static void RecordCaster(const char *name, int32 vertices) {
 static void EmitAtomic(RpAtomic *atomic) {
   if (atomic == nil)
     return;
-  if (ms_passVertices >= MAX_PASS_VERTICES)
-    return; // the frame's budget is spent
+  if (ms_passVertices >= ms_passBudget)
+    return; // the pass's budget is spent
   RpGeometry *geo = RpAtomicGetGeometry(atomic);
   if (geo == nil)
     return;
@@ -725,7 +818,7 @@ static void EmitAtomic(RpAtomic *atomic) {
     return;
 
   RwSphere *sphere = RpAtomicGetBoundingSphere(atomic);
-  if (!CasterVisible(ltm, sphere))
+  if (!CasterVisible(*ms_passLight, ltm, sphere))
     return;
 
   ms_passAtomics++;
@@ -766,16 +859,18 @@ static void EmitAtomic(RpAtomic *atomic) {
     RwV3dTransformPoints(&ms_world[v], &p, 1, ltm);
   }
 
-  // The frame's vertex budget: draw what fits, count what does not.
-  int32 budget = MAX_PASS_VERTICES - ms_passVertices;
+  // The pass's vertex budget: draw what fits, count what does not.
+  int32 budget = ms_passBudget - ms_passVertices;
   int32 tris = numTriangles;
   if (tris * 3 > budget) {
     tris = budget > 0 ? budget / 3 : 0;
     ms_droppedVertices += (numTriangles - tris) * 3;
+    ms_entityTruncated = true;
   }
   if (tris <= 0)
     return;
-  RecordCaster(ms_currentName, tris * 3);
+  if (ms_passRecord)
+    RecordCaster(ms_currentName, tris * 3);
 
   for (int32 t = 0; t < tris; t++) {
     const RpTriangle &tri = triangles[t];
@@ -798,6 +893,16 @@ static void DrawEntity(CEntity *ent, const CVector &centre, float reach) {
     return;
   if (!ent->IsBuilding() && !ent->IsVehicle() && !ent->IsPed() &&
       !ent->IsObject())
+    return;
+  // Peds are skinned, and a ped's shadow is only as right as the bone palette
+  // the depth pass rebuilds. Until that is settled a ped stands in no map at
+  // all: a wrong-shaped shadow is worse than none.
+  if (ent->IsPed())
+    return;
+  // What moves belongs to the near map. A vehicle left in the far map would
+  // keep its shadow where it stood when that map was last rebuilt - a ghost that
+  // stands a metre behind the car the moment the car drives.
+  if (ent->IsVehicle() != ms_movingOnly)
     return;
   if (HidesModel(ent->GetModelIndex()))
     return; // a fake shadow quad is not a caster
@@ -824,16 +929,20 @@ static void DrawEntity(CEntity *ent, const CVector &centre, float reach) {
   ms_currentName = info != nil ? info->GetModelName() : nil;
   bool vehicle = ent->IsVehicle();
   int32 before = ms_passVertices;
+  ms_entityTruncated = false;
   if (type == rpCLUMP)
     RpClumpForAllAtomics(ent->GetClump(), EmitAtomicCB, nil);
   else if (type == rpATOMIC)
     EmitAtomic(ent->GetAtomic());
   if (vehicle) {
+    // Emitted means the whole car reached the map. A car the budget cut in half
+    // is a car with half a shadow, and counting it as emitted is how
+    // "seen 3 emitted 3" once hid the real problem.
     ms_vehiclesSeen++;
-    if (ms_passVertices > before)
-      ms_vehiclesEmitted++;
-    else
+    if (ms_entityTruncated || ms_passVertices == before)
       ms_vehiclesDropped++;
+    else
+      ms_vehiclesEmitted++;
   }
 }
 
@@ -878,8 +987,8 @@ static void GatherEntities(const CVector &centre, float reach) {
   }
 }
 
-static void PlaceCamera(const Light &light) {
-  RwFrame *frame = RwCameraGetFrame(ms_camera);
+static void PlaceCamera(RwCamera *camera, const Light &light) {
+  RwFrame *frame = RwCameraGetFrame(camera);
   RwMatrix *matrix = RwFrameGetMatrix(frame);
 
   matrix->right.x = light.right.x;
@@ -900,9 +1009,9 @@ static void PlaceCamera(const Light &light) {
   RwV2d window;
   window.x = light.halfSize;
   window.y = light.halfSize;
-  RwCameraSetViewWindow(ms_camera, &window);
-  RwCameraSetNearClipPlane(ms_camera, 0.05f);
-  RwCameraSetFarClipPlane(ms_camera, light.depth);
+  RwCameraSetViewWindow(camera, &window);
+  RwCameraSetNearClipPlane(camera, 0.05f);
+  RwCameraSetFarClipPlane(camera, light.depth);
 }
 
 // What the depth pass changes, and what it puts back: the world's own draw
@@ -958,7 +1067,7 @@ static void RestoreState(const PassState &state) {
   RwRenderStateSet(rwRENDERSTATETEXTURERASTER, state.texture);
 }
 
-static void SetPassState(void) {
+static void SetPassState(bool movingOnly) {
   // No texture, no blending, no fog: the only thing that reaches the raster is
   // the vertex colour, which carries the depth, and the z-test decides which
   // surface's depth that is.
@@ -969,7 +1078,14 @@ static void SetPassState(void) {
   RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)FALSE);
   RwRenderStateSet(rwRENDERSTATESRCBLEND, (void *)rwBLENDONE);
   RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)rwBLENDZERO);
-  RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)rwCULLMODECULLNONE);
+  // The world's polygons are often one-sided facades and a wall seen from behind
+  // still casts, so the far map draws everything twice. A vehicle is a closed
+  // hull: the faces pointing away from the sun are behind the ones pointing at
+  // it, so culling them keeps the same nearest surface and halves the vertices -
+  // which is the whole cost of a pass this small.
+  RwRenderStateSet(rwRENDERSTATECULLMODE,
+                   (void *)(movingOnly ? rwCULLMODECULLBACK
+                                       : rwCULLMODECULLNONE));
   RwRenderStateSet(rwRENDERSTATESHADEMODE, (void *)rwSHADEMODEGOURAUD);
 }
 
@@ -1035,6 +1151,102 @@ static void Probe(const CVector &centre) {
         lo = d;
       if (d > hi)
         hi = d;
+    }
+  }
+
+  // The near map's own numbers, read with the same decode: whether it holds any
+  // geometry at all, and the depths it holds. A pass that reports vertices and a
+  // map that reads as clear is a draw that never reached the raster, and that is
+  // a different bug from a wrong compare.
+  {
+    float nearDrawn = 0.0f, nearLo = 1.0f, nearHi = 1.0f;
+    RwRaster *nearRaster =
+        ms_nearCamera != nil ? RwCameraGetRaster(ms_nearCamera) : nil;
+    if (nearRaster != nil) {
+      int32 nw = RwRasterGetWidth(nearRaster);
+      int32 nh = RwRasterGetHeight(nearRaster);
+      int32 nstride = nearRaster->stride;
+      if (nstride < nw * 4)
+        nstride = nw * 4;
+      uint8 *np = RwRasterLock(nearRaster, 0, rwRASTERLOCKREAD);
+      if (np != nil) {
+        int32 ntotal = 0, ndrawn = 0;
+        for (int32 y = 0; y < nh; y += 4)
+          for (int32 x = 0; x < nw; x += 4) {
+            uint8 *q = np + y * nstride + x * 4;
+#ifdef RW_GL3
+            uint32 r = q[0], g = q[1];
+#else
+            uint32 r = q[2], g = q[1];
+#endif
+            float d = (float)(r * 256 + g) / DEPTH_STEPS;
+            if (d < 0.995f)
+              ndrawn++;
+            ntotal++;
+            if (d < nearLo)
+              nearLo = d;
+            if (d > nearHi)
+              nearHi = d;
+          }
+        RwRasterUnlock(nearRaster);
+        nearDrawn = 100.0f * (float)ndrawn / (float)ntotal;
+      }
+    }
+    LOGD(LOGCAT_RENDERER,
+         "coral shadow probe: near map %dx%d drawn %.1f%% stored %.3f..%.3f "
+         "rendered %d | eye %.1f %.1f %.1f at %.2f %.2f %.2f depth %.0f box "
+         "%.0f\n",
+         ms_nearCamera ? RwRasterGetWidth(RwCameraGetRaster(ms_nearCamera)) : 0,
+         ms_nearCamera ? RwRasterGetHeight(RwCameraGetRaster(ms_nearCamera)) : 0,
+         nearDrawn, nearLo, nearHi, ms_nearRendered ? 1 : 0,
+         ms_nearLight.eye.x, ms_nearLight.eye.y, ms_nearLight.eye.z,
+         ms_nearLight.at.x, ms_nearLight.at.y, ms_nearLight.at.z,
+         ms_nearLight.depth, ms_nearLight.halfSize * 2.0f);
+
+    // The near map as a picture, one line: '#' where a texel holds geometry and
+    // '.' where it is the clear value, top row first. A map with 2% of its texels
+    // drawn tells nothing about *where* those texels are, and "the car's shadow
+    // is missing" is almost always "the geometry is somewhere else in the map".
+    static uint32 lastDump;
+    uint32 now2 = CTimer::GetTimeInMilliseconds();
+    if (nearRaster != nil && now2 - lastDump >= 2000) {
+      lastDump = now2;
+      int32 nw = RwRasterGetWidth(nearRaster);
+      int32 nh = RwRasterGetHeight(nearRaster);
+      int32 nstride = nearRaster->stride;
+      if (nstride < nw * 4)
+        nstride = nw * 4;
+      uint8 *np = RwRasterLock(nearRaster, 0, rwRASTERLOCKREAD);
+      if (np != nil) {
+        char grid[33 * 33];
+        const int32 N = 32;
+        for (int32 gy = 0; gy < N; gy++) {
+          for (int32 gx = 0; gx < N; gx++) {
+            int32 x = (int32)((gx + 0.5f) * (float)nw / (float)N);
+            int32 y = (int32)((gy + 0.5f) * (float)nh / (float)N);
+            uint8 *q = np + y * nstride + x * 4;
+#ifdef RW_GL3
+            uint32 r = q[0], g = q[1];
+#else
+            uint32 r = q[2], g = q[1];
+#endif
+            float d = (float)(r * 256 + g) / DEPTH_STEPS;
+            grid[gy * (N + 1) + gx] = d < 0.995f ? '#' : '.';
+          }
+          grid[gy * (N + 1) + N] = gy + 1 < N ? '|' : '\0';
+        }
+        RwRasterUnlock(nearRaster);
+        // The two anchors that make the picture readable: the centre of the box
+        // and a point 10 m to its north, in the same 32-cell grid.
+        CVector mid = ms_nearLight.eye + ms_nearLight.at * (ms_nearLight.depth * 0.5f);
+        float cu, cv, cd, nu, nv, nd;
+        Project(ms_nearLight, mid, &cu, &cv, &cd);
+        Project(ms_nearLight, mid + CVector(0.0f, 10.0f, 0.0f), &nu, &nv, &nd);
+        LOGD(LOGCAT_RENDERER,
+             "coral shadow probe: near picture (top row is v=0, '#' drawn) "
+             "centre %.2f,%.2f north10m %.2f,%.2f\n%s\n",
+             cu, cv, nu, nv, grid);
+      }
     }
   }
 
@@ -1145,7 +1357,8 @@ static void Probe(const CVector &centre) {
       "%.2f %.2f strength %.2f light %.2f %.2f %.2f | clear %.3f "
       "drawn %.1f%% stored %.3f..%.3f | %s | %s | edges %.3f %.3f | map %s | "
       "pass %d us, %d vertices, %d atomics, dropped %d | vehicles seen %d "
-      "emitted %d dropped %d\n",
+      "emitted %d dropped %d | near %dx%d box %.0f m texel %.3f m %d us "
+      "(%d gather, %d flush), %d vertices, %d atomics, dropped %d, casters %d\n",
       (int32)size, (int32)height, ms_light.halfSize * 2.0f,
       ms_light.halfSize * 2.0f / (float)size, ms_light.depth, ms_light.at.x,
       ms_light.at.y, ms_light.at.z, CTimeCycle::GetDirectionalRed(),
@@ -1156,7 +1369,10 @@ static void Probe(const CVector &centre) {
       100.0f * (float)drawn / (float)total, lo, hi, what[0], what[1], edge,
       edge2, ms_rendered ? "written" : "stale", ms_passMicros, ms_passVertices,
       ms_passAtomics, ms_droppedVertices, ms_vehiclesSeen, ms_vehiclesEmitted,
-      ms_vehiclesDropped);
+      ms_vehiclesDropped, (int32)NEAR_RESOLUTION, (int32)NEAR_RESOLUTION,
+      NEAR_BOX, NEAR_BOX / (float)NEAR_RESOLUTION, ms_nearMicros,
+      ms_nearGatherUs, ms_nearFlushUs, ms_nearVertices, ms_nearAtomics,
+      ms_nearDropped, ms_vehiclesEmitted);
 
   // The three things that must agree: the light camera the map was built for,
   // the flag the lit passes trust, and the constants the shader actually got.
@@ -1197,6 +1413,96 @@ static void UpdateSun(void) {
 //
 // The public interface
 //
+
+// Everything one map's uniforms need, from its own light: the rows, the depth
+// range, and the bias a texel of that size needs. The flag that says "this
+// frame's map" is left at 0 and published by BindForShading once the pass ran,
+// so a shader bound to a texture from an older frame can tell.
+static void FillMapConstants(const Light &light, uint32 res, float *rows,
+                             float *texelSize, float *depthRange, float *bias) {
+  memcpy(rows, light.matrix, sizeof(light.matrix));
+
+  float texel = 2.0f * light.halfSize / (float)res;
+  texelSize[0] = 1.0f / (float)res;
+  texelSize[1] = 1.0f / (float)res;
+  texelSize[2] = (float)res;
+  texelSize[3] = 0.0f;
+
+  depthRange[0] = 0.0f;
+  depthRange[1] = light.depth;
+  // The width of the box in metres, which the shader multiplies by 1/resolution
+  // for its one-and-a-half-texel step along the receiver's normal. Writing this
+  // after the four fields above is the difference between a normal offset and
+  // none: it used to be zeroed by the line after it.
+  depthRange[2] = light.halfSize * 2.0f;
+  depthRange[3] = 0.0f;
+
+  // The bias has to cover one texel of the map, projected along the sun: at a
+  // low sun a texel of 15 cm is 0.7 m of light-space depth on the ground, and a
+  // fixed slope term leaves acne that reads as metre-scale blocks. One texel,
+  // scaled by (1 - N.L) in the shader, is the physical number - but never more
+  // than a couple of texels: an unbounded 1/sin at a low sun lifts a thin caster
+  // (a pole, a wall edge) out of the compare entirely.
+  float sunHeight = light.at.z < 0.0f ? -light.at.z : 0.0f;
+  bias[0] = BIAS;
+  bias[1] = Min(texel / Max(sunHeight, 0.15f), 2.0f * texel);
+}
+
+// One depth map: clear it, draw the casters the gather's filter allows, and
+// report what it cost. False means the device did not take the camera and the
+// map below is not this frame's.
+static bool DrawMap(RwCamera *camera, const Light &light, const CVector &centre,
+                    float reach, bool movingOnly, int32 budget, bool record,
+                    int32 *vertices, int32 *atomics, int32 *dropped,
+                    int32 *micros) {
+  static RwRGBA clear = {255, 255, 255, 255};
+
+  PlaceCamera(camera, light);
+  RwCameraClear(camera, &clear, rwCAMERACLEARZ | rwCAMERACLEARIMAGE);
+  if (RwCameraBeginUpdate(camera) == nil) {
+    *micros = 0;
+    return false;
+  }
+  RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void *)TRUE);
+  RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)TRUE);
+  SetPassState(movingOnly);
+
+  ms_batchCount = 0;
+  ms_passVertices = 0;
+  ms_passAtomics = 0;
+  ms_droppedVertices = 0;
+  ms_movingOnly = movingOnly;
+  ms_passLight = &light;
+  ms_passBudget = budget;
+  ms_passRecord = record;
+  // Per pass, not cumulative: the probe line answers "what did this pass see",
+  // and a counter that kept yesterday's vehicles would say 3 seen / 0 emitted
+  // while the car in front of the camera was never looked for.
+  ms_vehiclesSeen = ms_vehiclesEmitted = ms_vehiclesDropped = 0;
+  if (record)
+    memset(ms_biggest, 0, sizeof(ms_biggest));
+
+  auto started = std::chrono::steady_clock::now();
+  GatherEntities(centre, reach);
+  auto gathered = std::chrono::steady_clock::now();
+  FlushBatch();
+  auto flushed = std::chrono::steady_clock::now();
+  ms_lastGatherUs =
+      (int32)std::chrono::duration_cast<std::chrono::microseconds>(gathered -
+                                                                  started)
+          .count();
+  ms_lastFlushUs =
+      (int32)std::chrono::duration_cast<std::chrono::microseconds>(flushed -
+                                                                  gathered)
+          .count();
+  *micros = ms_lastGatherUs + ms_lastFlushUs;
+
+  RwCameraEndUpdate(camera);
+  *vertices = ms_passVertices;
+  *atomics = ms_passAtomics;
+  *dropped = ms_droppedVertices;
+  return true;
+}
 
 // The maths check the build can run by itself: [Debug] ShadowTest starts the
 // game, runs SelfTest and logs the verdict, which is the only way to see the
@@ -1275,29 +1581,26 @@ void RenderDepth(RwCamera *cam) {
     return;
   }
 
-  memcpy(ms_constants.worldToShadow, ms_light.matrix,
-         sizeof(ms_constants.worldToShadow));
-  // The bias has to cover one texel of the map, projected along the sun: at a
-  // low sun a texel of 15 cm is 0.7 m of light-space depth on the ground, and a
-  // fixed 12 cm slope term leaves acne that reads as metre-scale blocks. One
-  // texel, scaled by (1 - N.L) in the shader, is the physical number.
-  {
-    float texel = 2.0f * ms_light.halfSize / (float)RasterSize();
-    float sunHeight = ms_light.at.z < 0.0f ? -ms_light.at.z : 0.0f;
-    // Never more than a couple of texels: an unbounded 1/sin at a low sun lifts
-    // a thin caster (a pole, a wall edge) out of the compare entirely. A metre
-    // of acne is worse than a metre of penumbra, but no shadow at all is worse
-    // than both, and the shader's normal offset is what absorbs grazing acne
-    // now.
-    ms_constants.bias[1] = Min(texel / Max(sunHeight, 0.15f), 2.0f * texel);
-    // The shader needs the world size of a texel for its normal offset: it has
-    // 1/resolution and the box width, so it can multiply them.
-    ms_constants.depthRange[2] = ms_light.halfSize * 2.0f;
-  }
-  ms_constants.depthRange[0] = 0.0f;
-  ms_constants.depthRange[1] = ms_light.depth;
-  ms_constants.depthRange[2] = 0.0f;
-  ms_constants.depthRange[3] = 0.0f;
+  // The near light: the same sun over a box a quarter as wide, snapped to its
+  // own texels. It is rebuilt every frame, so it is not compared with anything.
+  bool hasNear =
+      ms_nearEnabled &&
+      BuildLight(centre, ms_sunDir, NEAR_BOX * 0.5f, NEAR_BOX * 3.0f,
+                 NEAR_RESOLUTION, ms_nearLight);
+
+  // Both maps' uniforms, filled every frame: the rows are what the shader uses
+  // and they are cheap, and the flags that say "this frame's" are published by
+  // BindForShading once the passes have run.
+  FillMapConstants(ms_light, RasterSize(), ms_constants.worldToShadow,
+                   ms_constants.texelSize, ms_constants.depthRange,
+                   ms_constants.bias);
+  if (hasNear)
+    FillMapConstants(ms_nearLight, NEAR_RESOLUTION,
+                     ms_constants.nearWorldToShadow, ms_constants.nearTexelSize,
+                     ms_constants.nearDepthRange, ms_constants.nearBias);
+  else
+    ms_constants.nearTexelSize[3] = 0.0f;
+
   ms_constants.lightDirection[0] = ms_light.at.x;
   ms_constants.lightDirection[1] = ms_light.at.y;
   ms_constants.lightDirection[2] = ms_light.at.z;
@@ -1346,66 +1649,63 @@ void RenderDepth(RwCamera *cam) {
   if (now - ms_lastRate >= 1000) {
     LOGD(LOGCAT_RENDERER,
          "coral shadow: cache hit %d / miss %d (cell frames %d, casters %d, "
-         "vertices %d)\n",
+         "vertices %d) | near %d us, %d vertices, %d vehicles of %d\n",
          ms_cacheHits, ms_cacheMisses, ms_framesInCell, ms_cachedAtomics,
-         ms_cachedVertices);
+         ms_cachedVertices, ms_nearMicros, ms_nearVertices, ms_nearEmittedNow,
+         ms_nearVehicles);
     ms_cacheHits = 0;
     ms_cacheMisses = 0;
+    ms_nearEmittedNow = 0;
     ms_lastRate = now;
   }
 
-  if (cached) {
-    ms_rendered = true;
-    ms_passMicros = 0;
-    ms_cacheHits++;
-    return;
-  }
-  ms_cacheMisses++;
-
-  PlaceCamera(ms_light);
-
-  RwRGBA clear;
-  clear.red = clear.green = clear.blue = clear.alpha = 255;
-
-  // The frame is in the middle of its own camera's pass; the depth pass takes
-  // the device for a while and hands it back the way it found it, which is what
+  // The frame is in the middle of its own camera's pass; the depth passes take
+  // the device for a while and hand it back the way it found it, which is what
   // the engine already does for its environment map.
   PassState state;
   SaveState(state);
   RwCameraEndUpdate(cam);
-  RwCameraClear(ms_camera, &clear, rwCAMERACLEARZ | rwCAMERACLEARIMAGE);
-  if (RwCameraBeginUpdate(ms_camera) != nil) {
-    RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void *)TRUE);
-    RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)TRUE);
-    SetPassState();
 
-    ms_batchCount = 0;
-    ms_passVertices = 0;
-    ms_passAtomics = 0;
-    ms_droppedVertices = 0;
-    // Per pass, not cumulative: the probe line answers "what did this pass see",
-    // and a counter that kept yesterday's vehicles would say 3 seen / 0 emitted
-    // while the car in front of the camera was never looked for.
-    ms_vehiclesSeen = ms_vehiclesEmitted = ms_vehiclesDropped = 0;
-    memset(ms_biggest, 0, sizeof(ms_biggest));
-    auto started = std::chrono::steady_clock::now();
-    GatherEntities(centre, halfSize * 1.5f + 25.0f);
-    FlushBatch();
-    ms_passMicros =
-        (int32)std::chrono::duration_cast<std::chrono::microseconds>(
-            std::chrono::steady_clock::now() - started)
-            .count();
-
-    RwCameraEndUpdate(ms_camera);
-    ms_rendered = true;
-    ms_cachedLight = ms_light;
-    ms_cached = true;
-    ms_lastBuild = now;
-    ms_cachedAtomics = ms_passAtomics;
-    ms_cachedVertices = ms_passVertices;
+  bool drawnFar = false;
+  if (cached) {
+    ms_passMicros = 0;
+    ms_cacheHits++;
+  } else {
+    ms_cacheMisses++;
+    ms_bigBuildings = ms_bigDrawn = 0;
+    drawnFar = DrawMap(ms_camera, ms_light, centre, halfSize * 1.5f + 25.0f,
+                       false, MAX_PASS_VERTICES, true, &ms_passVertices,
+                       &ms_passAtomics, &ms_droppedVertices, &ms_passMicros);
+    if (drawnFar) {
+      ms_cachedLight = ms_light;
+      ms_cached = true;
+      ms_lastBuild = now;
+      ms_cachedAtomics = ms_passAtomics;
+      ms_cachedVertices = ms_passVertices;
+    }
   }
+
+  // The near map is drawn every frame: it is the only place a car's shadow can
+  // be, because the far map is a photograph of where the world stood.
+  if (hasNear) {
+    ms_nearRendered =
+        DrawMap(ms_nearCamera, ms_nearLight, centre, NEAR_BOX * 0.5f + 12.0f,
+                true, NEAR_MAX_VERTICES, false, &ms_nearVertices,
+                &ms_nearAtomics, &ms_nearDropped, &ms_nearMicros);
+    ms_nearGatherUs = ms_lastGatherUs;
+    ms_nearFlushUs = ms_lastFlushUs;
+    ms_nearVehicles = ms_vehiclesSeen;
+    ms_nearEmittedNow = ms_vehiclesEmitted;
+  } else {
+    ms_nearRendered = false;
+    ms_nearMicros = 0;
+    ms_nearVertices = 0;
+  }
+
   RwCameraBeginUpdate(cam);
   RestoreState(state);
+
+  ms_rendered = cached || drawnFar;
 
   if (ms_rendered)
     Probe(centre);
@@ -1421,12 +1721,11 @@ void RenderDepth(RwCamera *cam) {
 void ReleaseAfterShading(void) {}
 
 void BindForShading(void) {
-  // The matrix and the uniforms are already the frame's; what this publishes is
-  // that the map below is the one they describe.
-  if (!ms_rendered)
-    ms_constants.texelSize[3] = 0.0f;
-  else
-    ms_constants.texelSize[3] = 1.0f;
+  // The matrices and the uniforms are already the frame's; what this publishes
+  // is that the maps below are the ones they describe.
+  ms_constants.texelSize[3] = ms_rendered ? 1.0f : 0.0f;
+  ms_constants.nearTexelSize[3] =
+      (ms_nearRendered && ms_nearTexture != nil) ? 1.0f : 0.0f;
   ms_boundFlag = ms_constants.texelSize[3];
 }
 
@@ -1434,11 +1733,100 @@ void *ShaderConstants(void) { return &ms_constants; }
 
 RwTexture *DepthTexture(void) { return ms_rendered ? ms_texture : nil; }
 
+RwTexture *NearDepthTexture(void) {
+  return ms_nearRendered ? ms_nearTexture : nil;
+}
+
 bool Ready(void) { return ms_rendered && ms_texture != nil; }
 
 bool ProbeEnabled(void) { return ms_probe; }
 
-void SetProbe(bool on) { ms_probe = on; }
+void SetProbe(bool on) {
+  ms_probe = on;
+  // A switch thrown mid-run starts its own window: whatever the last second
+  // counted belongs to the run before it.
+  ms_storeProbe.asked = 0;
+  ms_storeProbe.stored = 0;
+  ms_storeProbe.nearestCount = 0;
+  ms_storeProbeLast = 0;
+}
+
+/*
+ * What the engine asked the blob shadows for, since the last line. The old
+ * shape of this was a LOGD per vehicle per frame, which is a frame spent in
+ * fprintf: 515 KB in sixteen seconds, and a frame nobody can time afterwards.
+ * The answer does not need that rate - how many were asked for, how many got a
+ * blob, and the nearest three are the same facts at one hertz.
+ *
+ * Nothing is formatted unless ms_probe is set, so the switch is what decides
+ * whether this costs anything at all.
+ */
+void NoteVehicleShadowStore(int32 modelIndex, float dist, int32 strength,
+                            bool stored) {
+  if (!ms_probe)
+    return;
+
+  StoreProbe &probe = ms_storeProbe;
+  probe.asked++;
+  probe.strength = strength;
+  if (stored)
+    probe.stored++;
+
+  // Nearest first, at most PROBE_NEAREST: a car in front of the camera missing
+  // from the map is either a store that never happened or a map that never took
+  // it, and which vehicles were offered says which.
+  int32 count = probe.nearestCount;
+  bool keep =
+      count < PROBE_NEAREST || dist < probe.nearest[PROBE_NEAREST - 1].dist;
+  if (keep) {
+    int32 at = count < PROBE_NEAREST ? count : PROBE_NEAREST - 1;
+    while (at > 0 && probe.nearest[at - 1].dist > dist) {
+      probe.nearest[at] = probe.nearest[at - 1];
+      at--;
+    }
+    CBaseModelInfo *info = CModelInfo::GetModelInfo(modelIndex);
+    snprintf(probe.nearest[at].name, sizeof(probe.nearest[at].name), "%s",
+             info ? info->GetModelName() : "?");
+    probe.nearest[at].dist = dist;
+    if (count < PROBE_NEAREST)
+      probe.nearestCount = count + 1;
+  }
+
+  uint32 now = CTimer::GetTimeInMilliseconds();
+  if (ms_storeProbeLast == 0) {
+    ms_storeProbeLast = now;
+    return;
+  }
+  if (now - ms_storeProbeLast < 1000)
+    return;
+  ms_storeProbeLast = now;
+
+  char list[PROBE_NEAREST * 32];
+  int32 len = 0;
+  list[0] = '\0';
+  for (int32 i = 0; i < probe.nearestCount; i++)
+    if (len < (int32)sizeof(list) - 32)
+      len += snprintf(list + len, sizeof(list) - len, "%s%s %.1f",
+                      i ? ", " : "", probe.nearest[i].name,
+                      probe.nearest[i].dist);
+
+  LOGD(LOGCAT_RENDERER,
+       "coral shadow store: asked %d stored %d dropped %d strength %d | "
+       "nearest %s\n",
+       probe.asked, probe.stored, probe.asked - probe.stored, probe.strength,
+       probe.nearestCount > 0 ? list : "none");
+
+  probe.asked = 0;
+  probe.stored = 0;
+  probe.nearestCount = 0;
+}
+
+void SetNearEnabled(bool on) {
+  ReadSettings();
+  ms_nearEnabled = on;
+}
+
+bool NearEnabled(void) { return ms_nearEnabled; }
 
 /*
  * Classify every model the game knows about, once. `HidesModel` is lazy per
@@ -1538,11 +1926,13 @@ static bool Check(bool condition, const char *what, float got, float expected) {
   return false;
 }
 
-bool FactorAt(const CVector &pos, const CVector &normal, float *factor,
-              float *stored, float *own) {
-  if (!ms_rendered || ms_camera == nil)
+// One raster, decoded into the packed depths the compare works on. False when
+// the map is not this frame's or the device will not let it be read.
+static bool ReadMap(RwCamera *camera, RwTexture *texture, std::vector<uint16> &map,
+                    uint32 *resolution) {
+  if (camera == nil || texture == nil)
     return false;
-  RwRaster *raster = RwCameraGetRaster(ms_camera);
+  RwRaster *raster = RwCameraGetRaster(camera);
   if (raster == nil)
     return false;
   uint32 res = (uint32)RwRasterGetWidth(raster);
@@ -1555,7 +1945,7 @@ bool FactorAt(const CVector &pos, const CVector &normal, float *factor,
   int32 stride = raster->stride;
   if (stride < (int32)res * 4)
     stride = res * 4;
-  std::vector<uint16> map(res * res);
+  map.resize(res * res);
   for (uint32 y = 0; y < res; y++)
     for (uint32 x = 0; x < res; x++) {
       uint8 *p = pixels + y * stride + x * 4;
@@ -1569,9 +1959,33 @@ bool FactorAt(const CVector &pos, const CVector &normal, float *factor,
       map[y * res + x] = (uint16)(r * 256 + g);
     }
   RwRasterUnlock(raster);
+  *resolution = res;
+  return true;
+}
 
-  *factor = ShadowFactor(ms_light, &map[0], res, pos, normal,
-                        ms_constants.bias[0], ms_constants.bias[1]);
+bool FactorAt(const CVector &pos, const CVector &normal, float *factor,
+              float *stored, float *own) {
+  if (!ms_rendered || ms_camera == nil)
+    return false;
+
+  std::vector<uint16> far, near;
+  uint32 farRes = 0, nearRes = 0;
+  if (!ReadMap(ms_camera, ms_texture, far, &farRes))
+    return false;
+  bool haveNear =
+      ms_nearRendered && ReadMap(ms_nearCamera, ms_nearTexture, near, &nearRes);
+
+  *factor = ShadowFactor(ms_light, &far[0], farRes, pos, normal,
+                         ms_constants.bias[0], ms_constants.bias[1]);
+  if (haveNear) {
+    // The darker of the two, exactly as coralShadow.inc takes it: the near map
+    // is where a car's shadow lives, the far map where the world's is.
+    float nearFactor = ShadowFactor(ms_nearLight, &near[0], nearRes, pos, normal,
+                                    ms_constants.nearBias[0],
+                                    ms_constants.nearBias[1]);
+    if (nearFactor < *factor)
+      *factor = nearFactor;
+  }
 
   float u, v, d;
   Project(ms_light, pos, &u, &v, &d);
@@ -1579,10 +1993,70 @@ bool FactorAt(const CVector &pos, const CVector &normal, float *factor,
   if (u < 0.0f || u > 1.0f || v < 0.0f || v > 1.0f) {
     *stored = -1.0f;
   } else {
-    int32 tx = Clamp((int32)(u * res), 0, (int32)res - 1);
-    int32 ty = Clamp((int32)(v * res), 0, (int32)res - 1);
-    *stored = DecodeDepth(map[ty * res + tx]) * ms_light.depth;
+    int32 tx = Clamp((int32)(u * farRes), 0, (int32)farRes - 1);
+    int32 ty = Clamp((int32)(v * farRes), 0, (int32)farRes - 1);
+    *stored = DecodeDepth(far[ty * farRes + tx]) * ms_light.depth;
   }
+  return true;
+}
+
+// The same sampling as FactorAt, along a line and with the two rasters read
+// once: a profile is dozens of points, and a lock per point would copy the
+// whole surface dozens of times.
+bool LineFactors(const CVector &from, const CVector &to, int32 count,
+                 float *out) {
+  if (count <= 0 || out == nil)
+    return false;
+  if (!ms_rendered || ms_camera == nil)
+    return false;
+
+  std::vector<uint16> far, near;
+  uint32 farRes = 0, nearRes = 0;
+  if (!ReadMap(ms_camera, ms_texture, far, &farRes))
+    return false;
+  bool haveNear =
+      ms_nearRendered && ReadMap(ms_nearCamera, ms_nearTexture, near, &nearRes);
+
+  CVector up(0.0f, 0.0f, 1.0f);
+  CVector step = (to - from) * (1.0f / (float)(count > 1 ? count - 1 : 1));
+  for (int32 i = 0; i < count; i++) {
+    CVector p = from + step * (float)i;
+    float f = ShadowFactor(ms_light, &far[0], farRes, p, up,
+                           ms_constants.bias[0], ms_constants.bias[1]);
+    if (haveNear) {
+      float n = ShadowFactor(ms_nearLight, &near[0], nearRes, p, up,
+                             ms_constants.nearBias[0],
+                             ms_constants.nearBias[1]);
+      if (n < f)
+        f = n;
+    }
+    out[i] = f;
+  }
+  return true;
+}
+
+bool NearFactorAt(const CVector &pos, const CVector &normal, float *factor,
+                  float *stored) {
+  if (!ms_nearRendered || ms_nearCamera == nil)
+    return false;
+  std::vector<uint16> near;
+  uint32 nearRes = 0;
+  if (!ReadMap(ms_nearCamera, ms_nearTexture, near, &nearRes))
+    return false;
+
+  *factor = ShadowFactor(ms_nearLight, &near[0], nearRes, pos, normal,
+                         ms_constants.nearBias[0], ms_constants.nearBias[1]);
+
+  float u, v, d;
+  Project(ms_nearLight, pos, &u, &v, &d);
+  if (u < 0.0f || u > 1.0f || v < 0.0f || v > 1.0f) {
+    *stored = -1.0f;
+    return true;
+  }
+  *stored = d * ms_nearLight.depth;
+  int32 tx = Clamp((int32)(u * nearRes), 0, (int32)nearRes - 1);
+  int32 ty = Clamp((int32)(v * nearRes), 0, (int32)nearRes - 1);
+  *stored = DecodeDepth(near[ty * nearRes + tx]) * ms_nearLight.depth;
   return true;
 }
 
@@ -1700,7 +2174,10 @@ void SaveSettings(void) {
   StoreIni("Coral", "Shadow", (int32)(ms_enabled ? 1 : 0));
   StoreIni("Coral", "ShadowDistance", (int32)ms_distance);
   StoreIni("Coral", "ShadowResolution", (int32)ms_resolution);
-  StoreIni("Debug", "ShadowProbe", (int32)(ms_probe ? 1 : 0));
+  // [Debug] ShadowProbe is deliberately not written. It was loaded from the
+  // settings table, so a save keeps the value the user gave it; writing the
+  // runtime switch back would make one run's debug toggle the next run's
+  // setting, which is how a run with the probe off still logged.
 }
 
 } // namespace CoralShadow

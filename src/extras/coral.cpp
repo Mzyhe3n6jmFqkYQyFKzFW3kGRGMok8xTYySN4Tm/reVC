@@ -54,6 +54,12 @@ float GlossMult = 1.0f;
 bool NormalMaps = true;
 float NormalStrength = 1.0f;
 
+// The standard set: on means the tables' albedo, occlusion, roughness,
+// metalness, height and emissive maps are used; off is the pipeline with only
+// what it had before the files existed, which is what makes an A/B honest.
+bool MaterialMaps = true;
+float MaterialAO = 1.0f;
+
 int32 DebugView;
 int32 DebugZeroLights;
 
@@ -182,6 +188,10 @@ static CustomPipes::CustomMatExt *ResolveMaterial(rw::Material *mat) {
   ext->haveNormal = true; // the lookup happens now; "no map" is an answer too
   ext->uvScale[0] = ext->uvScale[1] = 1.0f;
   ext->worldProjection = false;
+  ext->mapTex = nil;
+  ext->hasMapAO = ext->hasMapRough = ext->hasMapMetal = false;
+  ext->mapAOStrength = 0.0f;
+  ext->emissiveTex = nil;
   ext->emissive = false;
   ext->emissiveStrength = 0.0f;
   ext->emissiveColor[0] = ext->emissiveColor[1] = ext->emissiveColor[2] = 1.0f;
@@ -200,6 +210,33 @@ static CustomPipes::CustomMatExt *ResolveMaterial(rw::Material *mat) {
     ext->uvScale[0] = entry->uvScale[0];
     ext->uvScale[1] = entry->uvScale[1];
     ext->worldProjection = entry->worldProjection;
+  }
+  if (MaterialMaps) {
+    // One texture for the four scalar maps, built on the first draw that needs
+    // it and shared by every material whose table names the same files. A table
+    // that names only a height map builds nothing: its channel would be packed
+    // and never read, so it costs no sampler until something reads it.
+    ext->hasMapAO = entry->hasAO;
+    ext->hasMapRough = entry->hasRoughMap;
+    ext->hasMapMetal = entry->hasMetalMap;
+    if (ext->hasMapAO || ext->hasMapRough || ext->hasMapMetal) {
+      ext->mapTex = CoralMaterials::Packed(entry);
+      if (ext->mapTex == nil)
+        ext->hasMapAO = ext->hasMapRough = ext->hasMapMetal = false;
+      ext->mapAOStrength = MaterialAO < 0.0f ? 0.0f
+                         : (MaterialAO > 1.0f ? 1.0f : MaterialAO);
+    }
+    // The maps all ride one uv: a PBR set is one set, so the normal map, the
+    // packed set and the emissive map are sampled where the table's tiling and
+    // projection put them, whether or not a normal map is present.
+    if (entry->hasNormal || entry->hasAO || entry->hasRoughMap ||
+        entry->hasMetalMap || entry->hasHeight) {
+      ext->uvScale[0] = entry->uvScale[0];
+      ext->uvScale[1] = entry->uvScale[1];
+      ext->worldProjection = entry->worldProjection;
+    }
+    if (entry->hasEmissiveMap)
+      ext->emissiveTex = CoralMaterials::Texture(entry->emissiveMap);
   }
   if (entry->hasGloss) {
     ext->glossTex = CoralMaterials::Texture(entry->gloss);
@@ -239,6 +276,43 @@ rw::Texture *GetNormalTex(rw::Material *mat, float *strength,
   if (worldProjection)
     *worldProjection = ext->worldProjection;
   return ext->normalTex;
+}
+
+/*
+ * The standard set's maps for one material. The packed texture carries four
+ * grayscale channels; which of them the shader reads is the table's answer, and
+ * a channel the table did not name is left to the scalar the material already
+ * has - so a roughness map alone changes roughness and nothing else.
+ */
+bool GetMaterialMaps(rw::Material *mat, MaterialMapSet *maps) {
+  if (maps != nil) {
+    maps->packed = nil;
+    maps->emissive = nil;
+    maps->ao = maps->roughness = maps->metalness = false;
+    maps->aoStrength = 0.0f;
+    maps->uvScale[0] = maps->uvScale[1] = 1.0f;
+    maps->worldProjection = false;
+  }
+  if (mat == nil || mat->texture == nil || !MaterialMaps)
+    return false;
+  CustomPipes::CustomMatExt *ext = ResolveMaterial(mat);
+  if (maps != nil) {
+    maps->packed = ext->mapTex;
+    maps->emissive = ext->emissiveTex;
+    maps->uvScale[0] = ext->uvScale[0];
+    maps->uvScale[1] = ext->uvScale[1];
+    maps->worldProjection = ext->worldProjection;
+    // The flags only mean something with a texture behind them: a map that did
+    // not load leaves the scalars in charge, not a flag the shader would read as
+    // "sample an unbound stage".
+    if (ext->mapTex != nil) {
+      maps->ao = ext->hasMapAO;
+      maps->roughness = ext->hasMapRough;
+      maps->metalness = ext->hasMapMetal;
+      maps->aoStrength = ext->mapAOStrength;
+    }
+  }
+  return ext->mapTex != nil || ext->emissiveTex != nil;
 }
 
 bool GetMaterialEmission(rw::Material *mat, float colour[3], float *strength) {

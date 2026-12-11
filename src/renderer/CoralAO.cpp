@@ -249,6 +249,11 @@ static void LogBuffer(const char *name, rw::Raster *raster) {
   int32 lo[3] = {255, 255, 255};
   int32 hi[3] = {0, 0, 0};
   double sum[3] = {0.0, 0.0, 0.0};
+  // Samples that the depth prepass wrote (it always writes blue 0 and the clear
+  // is white), and of those, the ones at the far end - which is what "the buffer
+  // is empty" looks like once the clear has covered it.
+  int32 written = 0;
+  int32 atFar = 0;
   // Every eighth pixel of every eighth row: the statistic the eye wants is
   // whether there is anything in the buffer, not a survey of every texel. The
   // bytes of A8R8G8B8 are B, G, R, A in memory, and the three numbers logged are
@@ -266,6 +271,11 @@ static void LogBuffer(const char *name, rw::Raster *raster) {
           hi[c] = v;
         sum[c] += v;
       }
+      if (p[0] < 128) { // blue: only EncodeDepth writes a zero here
+        written++;
+        if (p[2] == 255 && p[1] == 255)
+          atFar++;
+      }
       n++;
     }
   }
@@ -277,9 +287,10 @@ static void LogBuffer(const char *name, rw::Raster *raster) {
   }
   LOGD(LOGCAT_RENDERER,
        "coral ao buffer %s: %ux%u fmt %d, min %d %d %d mean %.1f %.1f %.1f "
-       "max %d %d %d\n",
+       "max %d %d %d, prepass wrote %d%% of which %d%% at the far end\n",
        name, desc.Width, desc.Height, (int)desc.Format, lo[0], lo[1], lo[2],
-       sum[0] / n, sum[1] / n, sum[2] / n, hi[0], hi[1], hi[2]);
+       sum[0] / n, sum[1] / n, sum[2] / n, hi[0], hi[1], hi[2],
+       written * 100 / n, written ? atFar * 100 / written : 0);
 }
 
 static void DestroyResources(void) {
@@ -333,11 +344,16 @@ static bool EnsureShaders(void) {
   if (s_aoPS != nil)
     return true;
 
-#include "shaders/coralao_AO_PS.inc"
-#include "shaders/coralao_Blur_PS.inc"
-#include "shaders/coralao_Composite_PS.inc"
-#include "shaders/coralao_Depth_PS.inc"
-#include "shaders/coralao_DepthClip_PS.inc"
+  // The arrays are the ones make_incs.py writes, in obj/ beside the sources like
+  // every other shader in the tree. For a while this module included a second
+  // copy next to the sources, which nothing regenerated: the pass then ran a week
+  // old bytecode - a depth scale read from librw's material colour - while the
+  // source and the .inc in obj/ both said otherwise. One copy, one generator.
+#include "shaders/obj/coralao_AO_PS.inc"
+#include "shaders/obj/coralao_Blur_PS.inc"
+#include "shaders/obj/coralao_Composite_PS.inc"
+#include "shaders/obj/coralao_Depth_PS.inc"
+#include "shaders/obj/coralao_DepthClip_PS.inc"
 
   s_aoPS = CreateShader(coralao_AO_PS_cso, "AO");
   s_blurPS = CreateShader(coralao_Blur_PS_cso, "blur");
@@ -345,8 +361,8 @@ static bool EnsureShaders(void) {
   s_depthPS = CreateShader(coralao_Depth_PS_cso, "depth");
   s_depthClipPS = CreateShader(coralao_DepthClip_PS_cso, "depth clip");
 
-#include "shaders/coralao_Depth_VS.inc"
-#include "shaders/coralao_DepthUV_VS.inc"
+#include "shaders/obj/coralao_Depth_VS.inc"
+#include "shaders/obj/coralao_DepthUV_VS.inc"
   s_depthVS = rw::d3d::createVertexShader(coralao_Depth_VS_cso);
   s_depthUVVS = rw::d3d::createVertexShader(coralao_DepthUV_VS_cso);
 
@@ -360,6 +376,15 @@ static bool EnsureShaders(void) {
   rw::d3d::d3ddevice->SetSamplerState(
       1, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
   rw::d3d::d3ddevice->SetSamplerState(1, D3DSAMP_MAXANISOTROPY, 1);
+
+  // s4 is where the lit passes read the sky term from. Half resolution and
+  // already blurred, so it wants a linear filter and a clamp; nothing else in
+  // the frame puts a texture on that stage.
+  rw::d3d::d3ddevice->SetSamplerState(4, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+  rw::d3d::d3ddevice->SetSamplerState(4, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+  rw::d3d::d3ddevice->SetSamplerState(4, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+  rw::d3d::d3ddevice->SetSamplerState(4, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+  rw::d3d::d3ddevice->SetSamplerState(4, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
   return true;
 }
 
@@ -721,9 +746,13 @@ static void OcclusionConstants(float tanX, float tanY, float radius,
                      (float)s_halfWidth / 4.0f};
   float texel[4] = {1.0f / (float)s_halfWidth, 1.0f / (float)s_halfHeight,
                     (float)s_halfWidth, (float)s_halfHeight};
+  // Debug view 5 wants the pass's own numbers in the buffer instead of the
+  // occlusion; 1, 2, 3 and 4 only change what the composite shows.
+  float debug[4] = {AODebug == 5 ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f};
   rw::d3d::d3ddevice->SetPixelShaderConstantF(0, projection, 1);
   rw::d3d::d3ddevice->SetPixelShaderConstantF(1, params, 1);
   rw::d3d::d3ddevice->SetPixelShaderConstantF(2, texel, 1);
+  rw::d3d::d3ddevice->SetPixelShaderConstantF(3, debug, 1);
   rw::d3d::d3ddevice->SetPixelShaderConstantF(4, &ms_constants.kernel[0][0],
                                               MAX_SAMPLES);
 }
@@ -1020,7 +1049,6 @@ void BeginDepthPass(void) {
     float depthScale[4] = {1.0f / s_range, 0.0f, 0.0f, 0.0f};
     rw::d3d::d3ddevice->SetVertexShaderConstantF(48, depthScale, 1);
   }
-
   RwFrame *aoFrame = RwCameraGetFrame(s_camera);
   RwMatrix *aoMatrix = RwFrameGetMatrix(aoFrame);
   *aoMatrix = *RwFrameGetLTM(cameraFrame);
@@ -1040,6 +1068,14 @@ void BeginDepthPass(void) {
   RwRGBA clear;
   clear.red = clear.green = clear.blue = clear.alpha = 255;
 
+  if (s_diagnose) {
+    float readback[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    rw::d3d::d3ddevice->GetVertexShaderConstantF(48, readback, 1);
+    LOGD(LOGCAT_RENDERER,
+         "coral ao: c48 after upload %.6f %.6f %.6f %.6f (asked for %.6f)\n",
+         readback[0], readback[1], readback[2], readback[3],
+         1.0f / s_range);
+  }
   RwCameraClear(s_camera, &clear, rwCAMERACLEARZ | rwCAMERACLEARIMAGE);
   if (s_diagnose)
     LogBuffer("depth after clear", s_depth);
@@ -1144,10 +1180,10 @@ void Resolve(void) {
     RwRenderStateSet(rwRENDERSTATESRCBLEND, (void *)rwBLENDONE);
     RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)rwBLENDZERO);
     RwRenderStateSet(rwRENDERSTATETEXTURERASTER,
-                     AODebug == 1 ? s_ao
-                                  : (AODebug == 2 ? s_blur
-                                                  : (AODebug == 3
-                                                         ? s_skyBlur
+                     AODebug == 1 || AODebug == 5
+                         ? s_ao
+                         : (AODebug == 2 ? s_blur
+                                         : (AODebug == 3 ? s_skyBlur
                                                          : s_depth)));
   } else {
     // dst * src: the frame is darkened by the factor, and nothing else about
@@ -1207,8 +1243,9 @@ void AddDebugMenu(void) {
   DebugMenuAddVar("Coral|AO", "Samples", &AOSamples, nil, 1, 4, MAX_SAMPLES,
                   nil);
   // 0 off, 1 the raw contact term, 2 it after the blur, 3 the sky term, 4 the
-  // depth prepass itself (red and green carry the packed distance).
-  DebugMenuAddVar("Coral|AO", "Debug view", &AODebug, nil, 1, 0, 4, nil);
+  // depth prepass itself, 5 the AO pass's own numbers (taps that landed,
+  // distance, occlusion).
+  DebugMenuAddVar("Coral|AO", "Debug view", &AODebug, nil, 1, 0, 5, nil);
   DebugMenuAddCmd("Coral|AO", "Print this frame's cost",
                   []() { s_lastLog = 0; });
 }

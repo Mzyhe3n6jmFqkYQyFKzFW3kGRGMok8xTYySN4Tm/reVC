@@ -467,13 +467,11 @@ void CShadows::StoreShadowToBeRendered(
 void CShadows::StoreShadowForVehicle(CVehicle *pCar, VEH_SHD_TYPE type) {
   ASSERT(pCar != nil);
 
-  if (CoralShadow::ProbeEnabled()) {
-    CBaseModelInfo *vi = CModelInfo::GetModelInfo(pCar->GetModelIndex());
-    LOGD(LOGCAT_RENDERER, "shadows: store veh %s dist %.1f strength %d\n",
-         vi ? vi->GetModelName() : "?",
-         (pCar->GetPosition() - TheCamera.GetPosition()).Magnitude2D(),
-         (int32)CTimeCycle::GetShadowStrength());
-  }
+  // Whether this vehicle ends up with a blob is handed to the probe at the end
+  // of the call. The probe counts it and writes one line a second: the old
+  // per-vehicle LOGD here was a frame spent in fprintf, and it made a stalled
+  // bridge look like a crash.
+  bool stored = false;
 
   if (CTimeCycle::GetShadowStrength() != 0) {
     CVector CarPos = pCar->GetPosition();
@@ -500,6 +498,9 @@ void CShadows::StoreShadowForVehicle(CVehicle *pCar, VEH_SHD_TYPE type) {
 
     if (fDistToCamSqr < SQR(fDrawDistance)) {
       float fDistToCam = Sqrt(fDistToCamSqr);
+
+      // A blob, drawn or static: what the probe calls "stored".
+      stored = true;
 
       // fDistToCam == 0             -> 4
       // fDistToCam == fDrawDistance -> 0
@@ -664,6 +665,15 @@ void CShadows::StoreShadowForVehicle(CVehicle *pCar, VEH_SHD_TYPE type) {
       }
     }
   }
+
+  // Only when the probe is on, and then only counting: the distance is the one
+  // number the log used to print per vehicle, so it is measured here rather
+  // than in the per-frame path.
+  if (CoralShadow::ProbeEnabled())
+    CoralShadow::NoteVehicleShadowStore(
+        pCar->GetModelIndex(),
+        Sqrt((pCar->GetPosition() - TheCamera.GetPosition()).MagnitudeSqr2D()),
+        (int32)CTimeCycle::GetShadowStrength(), stored);
 }
 
 void CShadows::StoreCarLightShadow(CVehicle *pCar, int32 nID,

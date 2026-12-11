@@ -770,6 +770,8 @@ bool LoadINISettings() {
     ReadIniIfExists("Coral", "GlossMult", &Coral::GlossMult);
     ReadIniIfExists("Coral", "NormalMaps", &Coral::NormalMaps);
     ReadIniIfExists("Coral", "NormalStrength", &Coral::NormalStrength);
+    ReadIniIfExists("Coral", "MaterialMaps", &Coral::MaterialMaps);
+    ReadIniIfExists("Coral", "MaterialAO", &Coral::MaterialAO);
 
     // The one selector for the whole family. A word reads as a word and a
     // number - which is what the frontend select saves - reads as the enum it
@@ -1019,6 +1021,8 @@ void SaveINISettings() {
   StoreIni("Coral", "GlossMult", Coral::GlossMult);
   StoreIni("Coral", "NormalMaps", Coral::NormalMaps);
   StoreIni("Coral", "NormalStrength", Coral::NormalStrength);
+  StoreIni("Coral", "MaterialMaps", Coral::MaterialMaps);
+  StoreIni("Coral", "MaterialAO", Coral::MaterialAO);
 
   // The selector is one setting for the whole family, so it is written as the
   // word it selects rather than as the index of a list that a fourth pipeline
@@ -1713,6 +1717,12 @@ void DebugMenuPopulate(void) {
     DebugMenuAddVarBool8("Coral", "Normal maps", &Coral::NormalMaps, nil);
     DebugMenuAddVar("Coral", "Normal strength", &Coral::NormalStrength, nil,
                     0.05f, 0, 4.0f);
+    // The rest of the standard set: one switch for the packed maps and the
+    // emissive map, and the dial that takes the occlusion channel out of the
+    // ambient without touching anything else.
+    DebugMenuAddVarBool8("Coral", "Material maps", &Coral::MaterialMaps, nil);
+    DebugMenuAddVar("Coral", "Material AO", &Coral::MaterialAO, nil, 0.05f, 0,
+                    1.0f);
     // Editing a table and pressing this is the tuning loop: no restart, no
     // level load, the next frame draws with the file's values.
     DebugMenuAddCmd("Coral", "Reload material tables", ReloadMaterialTables);

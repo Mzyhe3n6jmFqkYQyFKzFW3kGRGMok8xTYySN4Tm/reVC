@@ -29,6 +29,23 @@ struct CustomMatExt {
   rw::Texture *normalTex;
   float normalStrength;
   bool haveNormal;
+  /*
+   * The standard set's four scalar maps as one RGBA texture - R occlusion, G
+   * roughness, B metalness, A height - and which of those channels the table
+   * actually named. A channel the table did not name keeps the scalar above, so
+   * a material with one map behaves the way it did before the map existed.
+   * `mapTex` is borrowed from CoralMaterials' cache like `normalTex` is.
+   */
+  rw::Texture *mapTex;
+  bool hasMapAO;
+  bool hasMapRough;
+  bool hasMapMetal;
+  // The map's own material occlusion dial, already folded with Coral::MaterialAO
+  // so the backend uploads one number: 0 forces the channel away, 1 as authored.
+  float mapAOStrength;
+  // The emissive map: its own texture, because it is a colour and not one of the
+  // four scalar channels above. Nil when the table names none.
+  rw::Texture *emissiveTex;
   // Repeats per albedo tile, from the table's `tiling` / `uvScale`. With
   // `worldProjection` they are repeats per metre instead, over the surface's
   // dominant plane, and the mesh's uv is not used for the map at all.

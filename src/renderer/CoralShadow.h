@@ -1,16 +1,22 @@
 #ifndef __GTA_CORALSHADOW_H__
 #define __GTA_CORALSHADOW_H__
 
-// Coral sun shadow map: one depth raster of a square area around the camera,
-// rendered from the sun the engine already reports, plus the matrix and
-// uniforms a lit Coral shader needs to sample it.
+// Coral sun shadow maps: one depth raster of a wide area around the camera,
+// rendered from the sun the engine already reports, plus a second, smaller one
+// over the casters that move, and the matrix and uniforms a lit Coral shader
+// needs to sample both.
 //
-// The raster holds light-space depth, not colour. RenderWare has no depth
+// The rasters hold light-space depth, not colour. RenderWare has no depth
 // raster a shader can read on both backends, so the depth pass writes depth
 // into the red and green channels of an 8888 camera texture: 65536 steps over
 // depthRange.y metres. coralShadow.inc decodes that, applies the slope-scaled
 // bias and does the rotated 12-tap ring; CoralShadow::SelfTest checks the same
 // maths without a device.
+//
+// The far map holds the world that stands still and is only rebuilt when the
+// light or the camera's texel changes; the near map holds vehicles over 40 m and
+// is cleared and drawn every frame, because what it holds moves. A receiver
+// takes the darker of the two answers.
 //
 // While the switch is off nothing is allocated, nothing is drawn and no render
 // state is read or written, so a build that never turns it on behaves exactly
@@ -37,9 +43,18 @@ struct Constants {
   // whose texture is still bound from an older frame can tell.
   float texelSize[4];
   // x: the depth that reads 0 (the light camera's eye, so 0), y: how many
-  // metres of light-axis depth a stored depth of 1 covers
+  // metres of light-axis depth a stored depth of 1 covers, z: the width of the
+  // map in metres, which the shader needs for its normal offset
   float depthRange[4];
   float bias[4]; // x: constant metres, y: slope-scaled metres
+
+  // The near map's copies of the same five records. It has its own rows because
+  // it covers a different box, and its own bias because a texel of it is
+  // smaller. The direction and the sun's colour are shared.
+  float nearWorldToShadow[16];
+  float nearTexelSize[4];
+  float nearDepthRange[4];
+  float nearBias[4];
 };
 
 // Reads [Coral] Shadow, ShadowResolution and ShadowDistance once. Everything
@@ -79,8 +94,10 @@ void ReleaseAfterShading(void);
 // The struct above, valid between BindForShading() and the next BeginFrame().
 void *ShaderConstants(void);
 
-// The map as a texture, for a pipeline that binds its own sampler.
+// The map as a texture, for a pipeline that binds its own sampler. The far map
+// first; NearDepthTexture() is the one that holds the moving casters.
 RwTexture *DepthTexture(void);
+RwTexture *NearDepthTexture(void);
 
 // True when this frame's map was rendered and can be sampled.
 bool Ready(void);
@@ -91,9 +108,23 @@ bool Ready(void);
 void SetEnabled(bool on);
 void SetProbe(bool on);
 
+// The near map's own switch, on by default: a runtime toggle so one run can take
+// the same frame with the moving casters' map on and off, which is how the fps
+// cost of drawing it every frame is measured without a second build.
+void SetNearEnabled(bool on);
+bool NearEnabled(void);
+
 // True when [Debug] ShadowProbe is on: cheap diagnostics elsewhere ask before
 // they log.
 bool ProbeEnabled(void);
+
+// One vehicle the engine asked for a blob shadow, from
+// CShadows::StoreShadowForVehicle. Counted, never logged: a line per vehicle
+// per frame is a frame spent in fprintf, and the answer - how many were asked
+// for, how many were stored, which are nearest - is one line a second. A no-op
+// unless ProbeEnabled().
+void NoteVehicleShadowStore(int32 modelIndex, float dist, int32 strength,
+                            bool stored);
 
 // How many models the name-and-flatness test has hidden, and how many only
 // looked like a shadow. The shipped map is 76 and 0; anything else is a mod.
@@ -108,10 +139,12 @@ void ClassifyAll(void);
 // decide the size of the map. Called from re3.cpp with the other pages.
 void AddDebugMenu(void);
 
-// Writes [Coral] Shadow / ShadowDistance / ShadowResolution and [Debug]
-// ShadowProbe back to the settings file. This module reads those keys straight
-// from the file, so without this the save drops them and the next run comes up
-// with the defaults.
+// Writes [Coral] Shadow / ShadowDistance / ShadowResolution back to the
+// settings file. This module reads those three straight from the file, so
+// without this the save drops them and the next run comes up with the defaults.
+// [Debug] ShadowProbe is not written: it is the run's own debug switch, set by
+// hand in the file, and a save that echoed the runtime value back would
+// overwrite the next run's setting with this one's.
 void SaveSettings(void);
 
 /*
@@ -140,14 +173,32 @@ bool SelfTest(void);
 
 /*
  * The factor a receiver at pos with normal `normal` gets from this frame's
- * map, decoded and compared exactly as the shader does: the same step along the
- * normal, the same bias and the same rotated 12-tap ring. For the test bridge, so
- * a shadowed spot can be found by arithmetic instead of by guessing coordinates.
- * Answers false when no map was rendered for the frame; stored and own are metres
- * along the light axis, for the message.
+ * maps, decoded and compared exactly as the shader does: the same step along the
+ * normal, the same bias and the same rotated 12-tap ring, on both maps, with the
+ * darker answer kept. For the test bridge, so a shadowed spot can be found by
+ * arithmetic instead of by guessing coordinates. Answers false when no map was
+ * rendered for the frame; stored and own are metres along the light axis of the
+ * far map, for the message.
  */
 bool FactorAt(const CVector &pos, const CVector &normal, float *factor,
               float *stored, float *own);
+
+/*
+ * Factors along a straight line, sampled exactly as FactorAt samples one point,
+ * with both maps read once. For the test bridge's edge profile: where a shadow's
+ * edge is, how wide its transition is and whether open ground stays lit are all
+ * numbers along a line, not something a screenshot can be asked.
+ */
+bool LineFactors(const CVector &from, const CVector &to, int32 count,
+                 float *out);
+
+/*
+ * The near map's own answer at a point, and the depth it stored there in metres:
+ * the two halves of FactorAt, separable, so "the car's shadow is missing" can be
+ * told apart from "the far map's answer is hiding it".
+ */
+bool NearFactorAt(const CVector &pos, const CVector &normal, float *factor,
+                  float *stored);
 
 } // namespace CoralShadow
 

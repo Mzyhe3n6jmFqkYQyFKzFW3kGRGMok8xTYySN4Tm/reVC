@@ -3,6 +3,7 @@
 
 #ifdef RW_D3D9
 #include "Clock.h"
+#include "CoralMaterials.h"
 #include "FileMgr.h"
 #include "Lights.h"
 #include "Renderer.h"
@@ -626,7 +627,12 @@ void AtomicFirstPass(RpAtomic *atomic, int pass) {
         d3d::setTexture(1, rw::MatFX::get(m)->getDualTexture());
       else
         d3d::setTexture(1, nil);
-      if (m->texture)
+      // A table's `albedo` is bound here in place of the material's own
+      // texture: the TXD keeps its pixels, the draw uses the file's.
+      rw::Texture *albedo = CoralMaterials::Albedo(m);
+      if (albedo)
+        d3d::setTexture(0, albedo);
+      else if (m->texture)
         d3d::setTexture(0, m->texture);
       else
         d3d::setTexture(0, gpWhiteTexture);
@@ -709,7 +715,10 @@ void RenderBlendPass(int pass) {
           d3d::setTexture(1, rw::MatFX::get(m)->getDualTexture());
         else
           d3d::setTexture(1, nil);
-        if (m->texture)
+        rw::Texture *albedo = CoralMaterials::Albedo(m);
+        if (albedo)
+          d3d::setTexture(0, albedo);
+        else if (m->texture)
           d3d::setTexture(0, m->texture);
         else
           d3d::setTexture(0, gpWhiteTexture);

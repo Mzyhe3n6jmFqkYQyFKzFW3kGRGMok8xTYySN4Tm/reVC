@@ -55,9 +55,25 @@ extern float GlossMult;
 extern bool NormalMaps;
 extern float NormalStrength;
 
+/*
+ * The standard set, from the same tables: albedo, occlusion, roughness,
+ * metalness, height and emissive. The four scalar maps arrive as one packed
+ * RGBA texture (R occlusion, G roughness, B metalness, A height), which is what
+ * keeps the set at one sampler; `MaterialMaps` is the master switch, and off is
+ * the pipeline exactly as it was before these files: scalars only.
+ *
+ * `MaterialAO` is the dial the acceptance test needs: it scales how much of the
+ * occlusion channel reaches the ambient, 1 as authored and 0 as if the map were
+ * not there, so the same frame with AO forced to 1 is one number away.
+ */
+extern bool MaterialMaps;
+extern float MaterialAO;
+
 // Diagnostic: shade one term of the model instead of the whole thing. 0 off,
 // 1 albedo, 2 normal, 3 sky irradiance, 4 specular, 5 prelit colour, 6 fog
-// factor. Only useful for a screenshot.
+// factor, 9..12 the world's terms, 13 the environment light, 14 the sky
+// visibility, 15 the occlusion the ambient is multiplied by (CoralAO's term and
+// the material's own channel combined). Only useful for a screenshot.
 extern int32 DebugView;
 
 // Diagnostic for the light-ownership test: forces the engine's ambient and
@@ -203,6 +219,30 @@ bool GetMaterialSpecular(rw::Material *mat, float *specular);
  */
 rw::Texture *GetNormalTex(rw::Material *mat, float *strength, float *uvScale,
                           bool *worldProjection);
+
+/*
+ * The standard set's maps for one material, resolved from its table: one packed
+ * RGBA texture (R occlusion, G roughness, B metalness, A height) plus the
+ * emissive map that is not part of it. False when the table names none, which
+ * is when the scalar metalness/roughness/emission are the whole answer.
+ *
+ * The uv, the tiling and the projection are the normal map's: a PBR set is one
+ * set of maps, so they are sampled where the normal map is sampled.
+ */
+struct MaterialMapSet {
+  rw::Texture *packed;   // R ao, G roughness, B metalness, A height
+  rw::Texture *emissive; // the emission's colour, replacing the scalar
+  bool ao;               // the packed texture carries the occlusion channel
+  bool roughness;        // ... the roughness channel
+  bool metalness;        // ... the metalness channel
+  float aoStrength;      // 0..1, Coral::MaterialAO folded in
+  // Where the maps are sampled: the same tiling and projection the normal map
+  // uses, so a table's `tiling` / `projection` reaches a surface that has a
+  // standard set and no normal map.
+  float uvScale[2];
+  bool worldProjection;
+};
+bool GetMaterialMaps(rw::Material *mat, MaterialMapSet *maps);
 
 /*
  * The emission of an emissive material: a linear colour and the strength it is

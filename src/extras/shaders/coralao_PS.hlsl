@@ -26,9 +26,9 @@
 //   fxc /T ps_3_0 /E AO         /Fo obj/coralao_AO_PS.cso         coralao_PS.hlsl
 //   fxc /T ps_3_0 /E Blur       /Fo obj/coralao_Blur_PS.cso       coralao_PS.hlsl
 //   fxc /T ps_3_0 /E Composite  /Fo obj/coralao_Composite_PS.cso  coralao_PS.hlsl
-// then wrap each .cso in a byte array the way makeinc_hlsl.sh does it. The .inc
-// files sit next to this file because obj/ is ignored by git while the module
-// includes the array.
+// then wrap each .cso in a byte array the way makeinc_hlsl.sh does it; or let
+// `python make_incs.py --hlsl` do all of it, which is what the build expects.
+// The arrays land in obj/ and the module includes them from there.
 
 // s0: the buffer this pass reads - the depth prepass in AO, the raw AO in Blur,
 //     the blurred AO in Composite.
@@ -55,6 +55,11 @@ float4 aoTexel : register(c2);
 float4 kernel[32] : register(c4);
 
 #define DEPTH_STEPS 65535.0
+
+// x: 1 while the pass is being looked at rather than used, which writes what it
+// computed about the pixel instead of the occlusion - the only way to tell "the
+// hemisphere is blocked" from "the reconstruction is wrong" in a picture.
+float4 aoDebug : register(c3);
 
 float4 Sample(float2 uv)
 {
@@ -168,6 +173,11 @@ float4 AO(float2 uv : TEXCOORD0) : COLOR0
 		if(sp.z <= 0.05)
 			continue;
 		float2 suv = ProjectToUV(sp);
+		// A tap that falls off the frame is not evidence of occlusion: the depth
+		// buffer says nothing about it. Counting it as open sky is what keeps the
+		// bottom of a frame - where half the hemisphere is off screen - from
+		// reading as a solid block of contact. The divisor below is the whole
+		// kernel for the same reason.
 		if(suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0)
 			continue;
 
@@ -182,9 +192,11 @@ float4 AO(float2 uv : TEXCOORD0) : COLOR0
 			occlusion += range;
 	}
 
-	float ao = 1.0;
-	if(taken > 0.0)
-		ao = 1.0 - occlusion / taken;
+	float ao = 1.0 - occlusion / count;
+	if(aoDebug.x > 0.5)
+		// Red: the share of the kernel that landed on the frame at all. Green:
+		// the pixel's distance over forty metres. Blue: the occlusion itself.
+		return float4(taken/count, saturate(distance/40.0), ao, 1.0);
 	return float4(ao, ao, ao, 1.0);
 }
 

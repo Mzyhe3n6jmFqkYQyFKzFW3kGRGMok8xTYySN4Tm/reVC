@@ -58,6 +58,13 @@ struct ShadedLocations {
   GLint shadowTexel;
   GLint shadowDepthRange;
   GLint shadowBias;
+  GLint nearMap;
+  GLint nearRow[3];
+  GLint nearTexel;
+  GLint nearDepthRange;
+  GLint nearBias;
+  GLint materialMaps;
+  GLint materialMisc;
 };
 static ShadedLocations shaded;
 
@@ -130,6 +137,12 @@ static void uploadFrame(void) {
   glUniform4fv(shaded.shadowTexel, 1, sc->texelSize);
   glUniform4fv(shaded.shadowDepthRange, 1, sc->depthRange);
   glUniform4fv(shaded.shadowBias, 1, sc->bias);
+  // The near map's records: its own rows, texel size, depth range and bias. The
+  // direction and the sun's colour above are shared, because it is one sun.
+  glUniform4fv(shaded.nearRow[0], 3, sc->nearWorldToShadow);
+  glUniform4fv(shaded.nearTexel, 1, sc->nearTexelSize);
+  glUniform4fv(shaded.nearDepthRange, 1, sc->nearDepthRange);
+  glUniform4fv(shaded.nearBias, 1, sc->nearBias);
 
   float misc[4];
   misc[0] = 1.0f;                 // LDR exposure: the HDR resolve owns it
@@ -200,23 +213,48 @@ void SetMaterialConstants(rw::Material *material, int flags) {
   bool worldProjection = false;
   rw::Texture *normal =
       GetNormalTex(material, &normalParams[1], uvScale, &worldProjection);
+
+  // The standard set: one packed RGBA texture for occlusion, roughness,
+  // metalness and height, and the emissive map on its own unit. Both are
+  // sampled with the normal map's uv, so a material with a set and no normal
+  // map takes the tiling and the projection from here.
+  MaterialMapSet maps;
+  GetMaterialMaps(material, &maps);
   normalParams[2] = uvScale[0];
   normalParams[3] = uvScale[1];
   if (normal != nil) {
     normalParams[0] = 1.0f;
   } else {
     normalParams[1] = 0.0f;
-    normalParams[2] = normalParams[3] = 1.0f;
+    if (maps.packed != nil) {
+      normalParams[2] = maps.uvScale[0];
+      normalParams[3] = maps.uvScale[1];
+      worldProjection = maps.worldProjection;
+    } else
+      normalParams[2] = normalParams[3] = 1.0f;
   }
   glUniform4fv(shaded.normal, 1, normalParams);
+  // The map that decides whether a fragment's footprint is small enough to be
+  // filtered: the normal map when there is one, the packed set otherwise.
+  rw::Texture *gated = normal != nil ? normal : maps.packed;
   float normalSize[4] = {
-      normal != nil && normal->raster != nil ? (float)normal->raster->width
-                                             : 1.0f,
-      normal != nil && normal->raster != nil ? (float)normal->raster->height
-                                             : 1.0f,
+      gated != nil && gated->raster != nil ? (float)gated->raster->width : 1.0f,
+      gated != nil && gated->raster != nil ? (float)gated->raster->height : 1.0f,
       worldProjection ? 1.0f : 0.0f,
       0.0f};
   glUniform4fv(shaded.normalSize, 1, normalSize);
+
+  // Which channels of the packed texture this material filled; the rest keep
+  // the scalars in u_coralMat.
+  float mapFlags[4];
+  mapFlags[0] = maps.packed != nil ? 1.0f : 0.0f;
+  mapFlags[1] = maps.ao ? 1.0f : 0.0f;
+  mapFlags[2] = maps.roughness ? 1.0f : 0.0f;
+  mapFlags[3] = maps.metalness ? 1.0f : 0.0f;
+  glUniform4fv(shaded.materialMaps, 1, mapFlags);
+  float mapMisc[4] = {maps.emissive != nil ? 1.0f : 0.0f, maps.aoStrength, 0.0f,
+                      0.0f};
+  glUniform4fv(shaded.materialMisc, 1, mapMisc);
 
   // The emission contract, the same two records as the D3D9 side (c52/c53).
   float emissionParams[4] = {0.0f, 0.0f, 0.0f, 0.0f};
@@ -233,6 +271,13 @@ void SetMaterialConstants(rw::Material *material, int flags) {
 
   setTexture(2, gloss);
   setTexture(4, normal);
+  /*
+   * One unit for the four scalar maps, one for the emissive map. Units here are
+   * not D3D9's: 3 is the sun shadow, 4 the normal map, 5 the near shadow
+   * cascade, so the two this set adds are 6 and 7.
+   */
+  setTexture(6, maps.packed);
+  setTexture(7, maps.emissive);
 
   /*
    * Creating a texture binds it to whatever unit is active, and the unit active
@@ -244,6 +289,7 @@ void SetMaterialConstants(rw::Material *material, int flags) {
   if (CoralMaterials::LoadAttempts() != loaded) {
     loaded = CoralMaterials::LoadAttempts();
     setTexture(3, CoralShadow::DepthTexture());
+    setTexture(5, CoralShadow::NearDepthTexture());
   }
 }
 
@@ -273,6 +319,7 @@ bool BeginAtomic(rw::Atomic *atomic, int flags, bool skinned) {
   currentHeader = header;
   uploadFrame();
   setTexture(3, CoralShadow::DepthTexture());
+  setTexture(5, CoralShadow::NearDepthTexture());
   return true;
 }
 
@@ -282,6 +329,9 @@ void EndAtomic(void) {
   currentHeader = nil;
   setTexture(3, nil);
   setTexture(4, nil);
+  setTexture(6, nil);
+  setTexture(7, nil);
+  setTexture(5, nil);
   setTexture(2, nil);
 }
 
@@ -309,7 +359,8 @@ static void vehicleRenderCB(rw::Atomic *atomic,
 
     SetMaterialConstants(m, CORAL_DRAW_VEHICLE);
 
-    setTexture(0, m->texture);
+    rw::Texture *albedo = CoralMaterials::Albedo(m);
+    setTexture(0, albedo ? albedo : m->texture);
 
     rw::SetRenderState(VERTEXALPHA,
                        inst->vertexAlpha || m->color.alpha != 0xFF);
@@ -352,7 +403,8 @@ static void shadedRenderCB(rw::Atomic *atomic,
       setTexture(1, matfx->getDualTexture());
     else
       setTexture(1, nil);
-    setTexture(0, m->texture);
+    rw::Texture *albedo = CoralMaterials::Albedo(m);
+    setTexture(0, albedo ? albedo : m->texture);
 
     // No VERTEXALPHA here: the world passes drive blending themselves, and much
     // of Vice City prelit geometry carries alpha 0, so turning vertex alpha on
@@ -478,6 +530,8 @@ static void setupShader(void) {
   shaded.normalSize = pbrShader->location("u_coralNormalSize");
   shaded.emissiveParams = pbrShader->location("u_emissiveParams");
   shaded.emissiveColour = pbrShader->location("u_emissiveColor");
+  shaded.materialMaps = pbrShader->location("u_coralMaps");
+  shaded.materialMisc = pbrShader->location("u_coralMapsMisc");
   shaded.sunDir = pbrShader->location("u_sunDir");
   shaded.sunColor = pbrShader->location("u_sunColor");
   shaded.skyTop = pbrShader->location("u_skyTop");
@@ -504,6 +558,15 @@ static void setupShader(void) {
   // in BeginAtomic, not from a slot librw names.
   shaded.shadowMap = pbrShader->location("coralShadowMap");
   glUniform1i(shaded.shadowMap, 3);
+  // The near map sits on unit 5, the next free one after the normal map's 4.
+  shaded.nearMap = pbrShader->location("coralNearMap");
+  glUniform1i(shaded.nearMap, 5);
+  shaded.nearRow[0] = pbrShader->location("coralNearRow0");
+  shaded.nearRow[1] = pbrShader->location("coralNearRow1");
+  shaded.nearRow[2] = pbrShader->location("coralNearRow2");
+  shaded.nearTexel = pbrShader->location("coralNearTexel");
+  shaded.nearDepthRange = pbrShader->location("coralNearDepthRange");
+  shaded.nearBias = pbrShader->location("coralNearBias");
   // The normal map likewise: librw names tex0..tex3 as units 0..3, so a fifth
   // sampler is named here and put on unit 4.
   GLint normalMap = pbrShader->location("tex4");

@@ -23,9 +23,9 @@
 // Compile from this directory, one entry point at a time:
 //   fxc /T vs_3_0 /E Depth   /Fo obj/coralao_Depth_VS.cso    coralao_VS.hlsl
 //   fxc /T vs_3_0 /E DepthUV /Fo obj/coralao_DepthUV_VS.cso  coralao_VS.hlsl
-// then wrap each .cso in a byte array the way makeinc_hlsl.sh does it. The
-// .inc files sit next to this file because obj/ is ignored by git while the
-// module includes the array.
+// then wrap each .cso in a byte array the way makeinc_hlsl.sh does it; or let
+// `python make_incs.py --hlsl` do all of it, which is what the build expects.
+// The arrays land in obj/ and the module includes them from there.
 
 float4x4 combinedMat : register(c0);
 

@@ -2443,6 +2443,114 @@ static void PedCommand(const char *arg) {
   }
 }
 
+// shadow line x0 y0 z0 x1 y1 z1 [samples]
+//
+// A shadow edge as a number: factors along a straight line on the ground, the
+// metres where the factor crosses 0.5, the width of the transition, and a
+// five-level profile so the line can be read without the numbers. This is what
+// measures "does the edge crawl", "how wide is the penumbra at 5 m and at 30 m"
+// and "is there acne on open ground" the same way.
+static void ShadowLineCommand(const char *arg) {
+  float x0, y0, z0, x1, y1, z1;
+  int32 n = 64;
+  int got = sscanf(arg, "%f %f %f %f %f %f %d", &x0, &y0, &z0, &x1, &y1, &z1, &n);
+  if (got < 6) {
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: shadow line needs x0 y0 z0 x1 y1 z1 [n]\n");
+    return;
+  }
+  if (n < 2)
+    n = 2;
+  if (n > 256)
+    n = 256;
+
+  static float factors[256];
+  if (!CoralShadow::LineFactors(CVector(x0, y0, z0), CVector(x1, y1, z1), n,
+                                factors)) {
+    LOGD(LOGCAT_TESTBRIDGE, "shadow line: no map for this frame\n");
+    return;
+  }
+
+  float span = (CVector(x1, y1, z1) - CVector(x0, y0, z0)).Magnitude();
+  float step = span / (float)(n - 1);
+  float lo = 1.0f, hi = 1.0f;
+  for (int32 i = 0; i < n; i++) {
+    if (factors[i] < lo)
+      lo = factors[i];
+    if (factors[i] > hi)
+      hi = factors[i];
+  }
+
+  // The crossings of 0.5, interpolated between the two samples that straddle
+  // it: a grid of 10 cm gives the edge to a centimetre.
+  int32 crossings = 0;
+  float at[8];
+  for (int32 i = 1; i < n && crossings < 8; i++) {
+    float a = factors[i - 1], b = factors[i];
+    if ((a - 0.5f) * (b - 0.5f) < 0.0f) {
+      float t = (0.5f - a) / (b - a);
+      at[crossings++] = (float)(i - 1 + t) * step;
+    }
+  }
+
+  char profile[258];
+  static const char ramp[] = "##+:. "; // 1 lit .. 0 shadowed
+  for (int32 i = 0; i < n; i++) {
+    int32 level = (int32)(factors[i] * 4.99f); // 0..4, 4 is fully lit
+    if (level < 0)
+      level = 0;
+    if (level > 4)
+      level = 4;
+    profile[i] = ramp[4 - level];
+  }
+  profile[n] = '\0';
+
+  // Each run of samples whose factor is strictly between 0.05 and 0.95 is one
+  // transition, and its width in metres is the penumbra on that edge. "How wide
+  // is the edge at 5 m and at 30 m" is this number; the distance between the
+  // first and last 0.5 crossing is the width of the whole shadow instead, which
+  // is not the same question.
+  char soft[160] = "";
+  int softLen = 0;
+  float widest = 0.0f;
+  for (int32 i = 0; i < n;) {
+    if (factors[i] > 0.05f && factors[i] < 0.95f) {
+      int32 start = i;
+      float crossingAt = -1.0f;
+      while (i < n && factors[i] > 0.05f && factors[i] < 0.95f) {
+        if (crossingAt < 0.0f && i > 0 &&
+            (factors[i - 1] - 0.5f) * (factors[i] - 0.5f) < 0.0f)
+          crossingAt = ((float)(i - 1) +
+                        (0.5f - factors[i - 1]) / (factors[i] - factors[i - 1])) *
+                       step;
+        i++;
+      }
+      float width = (float)(i - start) * step;
+      float mid = crossingAt >= 0.0f
+                      ? crossingAt
+                      : ((float)start + (float)(i - start) * 0.5f) * step;
+      if (width > widest)
+        widest = width;
+      if (softLen < (int32)sizeof(soft) - 16)
+        softLen += snprintf(soft + softLen, sizeof(soft) - softLen, "%s%.2f@%.2f",
+                            softLen ? " " : "", width, mid);
+    } else {
+      i++;
+    }
+  }
+
+  char edge[128] = "";
+  int len = 0;
+  for (int32 i = 0; i < crossings && len < (int32)sizeof(edge) - 16; i++)
+    len += snprintf(edge + len, sizeof(edge) - len, "%s%.2f", i ? ", " : "", at[i]);
+
+  LOGD(LOGCAT_TESTBRIDGE,
+       "shadow line %.1f %.1f %.1f -> %.1f %.1f %.1f, %d samples over %.2f m "
+       "(step %.3f m) | min %.2f max %.2f | 0.5 at %s m | penumbra %s (widest "
+       "%.2f m) | %s\n",
+       x0, y0, z0, x1, y1, z1, n, span, step, lo, hi, crossings ? edge : "none",
+       softLen ? soft : "none", widest, profile);
+}
+
 static void RunCommand(char *line) {
   // trim
   while (*line == ' ' || *line == '\t')
@@ -2632,9 +2740,53 @@ static void RunCommand(char *line) {
       CoralShadow::SetEnabled(false);
       LOGD(LOGCAT_TESTBRIDGE, "testbridge: shadow off\n");
     } else if (strncmp(arg, "probe", 5) == 0) {
-      CoralShadow::SetProbe(strcmp(arg + 5, " 0") != 0);
+      // "shadow probe" on its own is a question. The test here used to be
+      // `strcmp(arg + 5, " 0") != 0`, so anything but the exact text " 0" -
+      // a bare query, a second space - switched the probe on, and the run then
+      // logged a line per vehicle per frame while the harness believed it had
+      // asked for nothing.
+      const char *state = arg + 5;
+      while (*state == ' ')
+        state++;
+      if (*state != '\0') {
+        bool on = strcmp(state, "1") == 0 || strcmp(state, "on") == 0 ||
+                  strcmp(state, "true") == 0;
+        bool off = strcmp(state, "0") == 0 || strcmp(state, "off") == 0 ||
+                   strcmp(state, "false") == 0;
+        if (on || off)
+          CoralShadow::SetProbe(on);
+        else
+          LOGD(LOGCAT_TESTBRIDGE, "testbridge: shadow probe needs 0|1\n");
+      }
       LOGD(LOGCAT_TESTBRIDGE, "testbridge: shadow probe %d\n",
            CoralShadow::ProbeEnabled() ? 1 : 0);
+    } else if (strncmp(arg, "nearfactor", 10) == 0) {
+      // The near map's answer alone, so a missing car shadow says whether the
+      // map is empty or the sample is off. Before the "near" switch below, which
+      // would otherwise take the same prefix.
+      float x, y, z;
+      if (sscanf(arg + 10, "%f %f %f", &x, &y, &z) == 3) {
+        CVector up(0.0f, 0.0f, 1.0f);
+        float factor = 1.0f, stored = -1.0f;
+        if (CoralShadow::NearFactorAt(CVector(x, y, z), up, &factor, &stored))
+          LOGD(LOGCAT_TESTBRIDGE,
+               "shadow nearfactor %.2f at %.1f %.1f %.1f (stored %.1f m)\n",
+               factor, x, y, z, stored);
+        else
+          LOGD(LOGCAT_TESTBRIDGE, "shadow nearfactor: no near map this frame\n");
+      }
+    } else if (strncmp(arg, "near", 4) == 0) {
+      // The near map, on by default: off is the same frame without the pass
+      // that draws the moving casters, so the fps difference is that pass.
+      const char *state = arg + 4;
+      while (*state == ' ')
+        state++;
+      CoralShadow::SetNearEnabled(strcmp(state, "off") != 0 &&
+                                   strcmp(state, "0") != 0);
+      LOGD(LOGCAT_TESTBRIDGE, "testbridge: shadow near %d\n",
+           CoralShadow::NearEnabled() ? 1 : 0);
+    } else if (strncmp(arg, "line", 4) == 0) {
+      ShadowLineCommand(arg + 4);
     } else if (strncmp(arg, "view", 4) == 0) {
       // The pipeline's debug channel, for the factor-as-picture check.
       Coral::DebugView = atoi(arg + 4);
@@ -2658,8 +2810,9 @@ static void RunCommand(char *line) {
       }
     } else {
       LOGD(LOGCAT_TESTBRIDGE,
-           "testbridge: shadow on|off | shadow probe 0|1 | shadow view <n> | "
-           "shadow factor <x> <y> <z>\n");
+           "testbridge: shadow on|off | shadow near on|off | shadow probe 0|1 | "
+           "shadow view <n> | shadow factor <x> <y> <z> | shadow line x0 y0 z0 "
+           "x1 y1 z1 [n]\n");
     }
   } else if (strncmp(line, "shadow factor ", 14) == 0) {
     // The factor a receiver at a world point gets from this frame's map, so a
@@ -2732,14 +2885,33 @@ static void RunCommand(char *line) {
     LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral normal strength %.2f\n",
          Coral::NormalStrength);
 #endif
+  } else if (strncmp(line, "coral materialmaps ", 19) == 0) {
+    // The standard set's master switch: the same seam, the same camera, the
+    // packed maps and the emissive map on or off.
+#ifdef EXTENDED_PIPELINES
+    Coral::MaterialMaps = strcmp(line + 19, "on") == 0;
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral material maps %s\n",
+         Coral::MaterialMaps ? "on" : "off");
+#endif
+  } else if (strncmp(line, "coral materialao ", 17) == 0) {
+    // How much of the occlusion channel reaches the ambient. 0 is "forced to
+    // 1", which is the pair the AO half of the acceptance test is: one number
+    // apart in the same run, so the two frames share everything else.
+#ifdef EXTENDED_PIPELINES
+    Coral::MaterialAO = (float)atof(line + 17);
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral material ao %.2f\n",
+         Coral::MaterialAO);
+#endif
   } else if (strcmp(line, "coral materials") == 0) {
     // The tuning loop's other half: re-read materials/*.toml and drop the
     // textures they named, so the next frame is the file's.
 #ifdef EXTENDED_PIPELINES
     int entries = CoralMaterials::Reload();
     LOGD(LOGCAT_TESTBRIDGE,
-         "testbridge: coral materials reloaded, %d entries, %d textures\n",
-         entries, CoralMaterials::TextureCount());
+         "testbridge: coral materials reloaded, %d entries, %d textures, "
+         "albedo %d, packed %d, emissive %d\n",
+         entries, CoralMaterials::TextureCount(), CoralMaterials::AlbedoCount(),
+         CoralMaterials::PackedCount(), CoralMaterials::EmissiveMapCount());
 #endif
   } else if (strncmp(line, "weather ", 8) == 0) {
     CWeather::ForceWeatherNow((int16)atoi(line + 8));

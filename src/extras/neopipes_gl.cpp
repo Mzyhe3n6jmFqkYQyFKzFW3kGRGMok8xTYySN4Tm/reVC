@@ -2,6 +2,7 @@
 
 #ifdef RW_OPENGL
 #include "Clock.h"
+#include "CoralMaterials.h"
 #include "FileMgr.h"
 #include "Lights.h"
 #include "Renderer.h"
@@ -645,7 +646,10 @@ void AtomicFirstPass(RpAtomic *atomic, int pass) {
         setTexture(1, rw::MatFX::get(m)->getDualTexture());
       else
         setTexture(1, nil);
-      setTexture(0, m->texture);
+      // The table's `albedo`, when it names one, in place of the material's own
+      // texture; the TXD is not touched.
+      rw::Texture *albedo = CoralMaterials::Albedo(m);
+      setTexture(0, albedo ? albedo : m->texture);
     } else {
       setMaterial(flags, m->color, m->surfaceProps);
       setTexture(0, m->texture);
@@ -721,7 +725,8 @@ void RenderBlendPass(int pass) {
           setTexture(1, rw::MatFX::get(m)->getDualTexture());
         else
           setTexture(1, nil);
-        setTexture(0, m->texture);
+        rw::Texture *albedo = CoralMaterials::Albedo(m);
+        setTexture(0, albedo ? albedo : m->texture);
       } else {
         setMaterial(color, m->surfaceProps); // always modulate here
         setTexture(0, m->texture);
