@@ -89,9 +89,19 @@ static RwTexture *ms_texture;
 
 // The near map: its own camera and raster, and the switch that lets one run
 // measure the same frame with it on and off.
+//
+// OFF by default, and it stays off until one thing is fixed: the map is filled
+// (2% of 512^2, depths 0.45..1.0, matching the cars' own heights) but a caster is
+// placed where a 150 m view window would put it, not where the 40 m matrix the
+// sampler uses looks. Sample the ground under a spawned admiral and the near map
+// still reads its clear depth, while the same point on the car's roof does too -
+// so the raster and the matrix disagree about the box, not about the compare.
+// Full evidence in the probe lines: "near map ... drawn 2.0%" and the 32x32
+// picture beside them. A pass that costs 1.1 ms of a Debug frame and delivers no
+// car shadow must not be on by default.
 static RwCamera *ms_nearCamera;
 static RwTexture *ms_nearTexture;
-static bool ms_nearEnabled = true;
+static bool ms_nearEnabled;
 static bool ms_nearRendered;
 static Light ms_nearLight;
 static int32 ms_nearVertices;
@@ -991,6 +1001,18 @@ static void PlaceCamera(RwCamera *camera, const Light &light) {
   RwFrame *frame = RwCameraGetFrame(camera);
   RwMatrix *matrix = RwFrameGetMatrix(frame);
 
+  // The view window first: the frame's sync callback (cameraSync in librw)
+  // builds the projection matrix from it, and that is what RwFrameUpdateObjects
+  // below triggers. Setting it after the sync leaves the camera one frame behind
+  // its own window - which is invisible at a standing camera and wrong for every
+  // camera that changes size, like the two maps of different widths here.
+  RwV2d window;
+  window.x = light.halfSize;
+  window.y = light.halfSize;
+  RwCameraSetViewWindow(camera, &window);
+  RwCameraSetNearClipPlane(camera, 0.05f);
+  RwCameraSetFarClipPlane(camera, light.depth);
+
   matrix->right.x = light.right.x;
   matrix->right.y = light.right.y;
   matrix->right.z = light.right.z;
@@ -1005,13 +1027,6 @@ static void PlaceCamera(RwCamera *camera, const Light &light) {
   matrix->pos.z = light.eye.z;
   RwMatrixUpdate(matrix);
   RwFrameUpdateObjects(frame);
-
-  RwV2d window;
-  window.x = light.halfSize;
-  window.y = light.halfSize;
-  RwCameraSetViewWindow(camera, &window);
-  RwCameraSetNearClipPlane(camera, 0.05f);
-  RwCameraSetFarClipPlane(camera, light.depth);
 }
 
 // What the depth pass changes, and what it puts back: the world's own draw

@@ -15,8 +15,10 @@
 //
 // The far map holds the world that stands still and is only rebuilt when the
 // light or the camera's texel changes; the near map holds vehicles over 40 m and
-// is cleared and drawn every frame, because what it holds moves. A receiver
-// takes the darker of the two answers.
+// would be cleared and drawn every frame, because what it holds moves. A receiver
+// takes the darker of the two answers. The near map is built and wired but OFF by
+// default: it is filled with the right depths and still does not put a car's
+// shadow under the car, so enabling it costs a pass and gains nothing yet.
 //
 // While the switch is off nothing is allocated, nothing is drawn and no render
 // state is read or written, so a build that never turns it on behaves exactly
@@ -108,9 +110,9 @@ bool Ready(void);
 void SetEnabled(bool on);
 void SetProbe(bool on);
 
-// The near map's own switch, on by default: a runtime toggle so one run can take
-// the same frame with the moving casters' map on and off, which is how the fps
-// cost of drawing it every frame is measured without a second build.
+// The near map's own switch: on when a session is measuring it, off by default
+// because it is not delivering a car's shadow yet (see the state declaration for
+// the measured reason). Turning it on is the frame's own A/B.
 void SetNearEnabled(bool on);
 bool NearEnabled(void);
 
