@@ -2889,6 +2889,93 @@ static void RunCommand(char *line) {
     LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral normal strength %.2f\n",
          Coral::NormalStrength);
 #endif
+  } else if (strncmp(line, "uvband ", 7) == 0) {
+    // Where the top of a model sits in its texture: a mask for an emissive head
+    // has to be drawn in the texture's own UV space, and a model with one
+    // material for the whole post gives no other way to find the lens.
+    // Arguments: x y z radius band - the world point, how far to look, and how
+    // many metres down from the model's top count as "head".
+#ifdef EXTENDED_PIPELINES
+    float x, y, z, r, band;
+    if (sscanf(line + 7, "%f %f %f %f %f", &x, &y, &z, &r, &band) == 5) {
+      CVector eye(x, y, z);
+      int32 x0 = CWorld::GetSectorIndexX(eye.x - r);
+      int32 x1 = CWorld::GetSectorIndexX(eye.x + r);
+      int32 y0 = CWorld::GetSectorIndexY(eye.y - r);
+      int32 y1 = CWorld::GetSectorIndexY(eye.y + r);
+      for (int32 sy = y0; sy <= y1; sy++) {
+        for (int32 sx = x0; sx <= x1; sx++) {
+          CSector *sector = CWorld::FindSector(sx, sy);
+          if (sector == nil)
+            continue;
+          for (int32 list = 0; list < NUMSECTORENTITYLISTS; list += 2) {
+            for (CPtrNode *node = sector->m_lists[list].first; node != nil;
+                 node = node->next) {
+              CEntity *e = (CEntity *)node->item;
+              if (e == nil || e->m_rwObject == nil)
+                continue;
+              CVector d = e->GetPosition() - eye;
+              if (d.MagnitudeSqr() > r * r)
+                continue;
+              CBaseModelInfo *mi = CModelInfo::GetModelInfo(e->GetModelIndex());
+              if (RwObjectGetType(e->m_rwObject) != rpATOMIC)
+                continue;
+              RpAtomic *atomic = e->GetAtomic();
+              rw::Geometry *g = atomic ? atomic->geometry : nil;
+              if (g == nil || g->numVertices == 0 || g->numTexCoordSets == 0 ||
+                  g->texCoords[0] == nil || g->morphTargets == nil)
+                continue;
+              const rw::Matrix *m = atomic->getFrame()->getLTM();
+              rw::V3d *verts = g->morphTargets[0].vertices;
+              float top = -1e30f, bottom = 1e30f;
+              for (int32 v = 0; v < g->numVertices; v++) {
+                rw::V3d w;
+                rw::V3d::transformPoints(&w, &verts[v], 1, m);
+                if (w.z > top)
+                  top = w.z;
+                if (w.z < bottom)
+                  bottom = w.z;
+              }
+              float umin = 1e30f, umax = -1e30f, vmin = 1e30f, vmax = -1e30f;
+              float bumin = 1e30f, bumax = -1e30f, bvmin = 1e30f, bvmax = -1e30f;
+              int32 taken = 0, below = 0;
+              for (int32 v = 0; v < g->numVertices; v++) {
+                rw::V3d w;
+                rw::V3d::transformPoints(&w, &verts[v], 1, m);
+                rw::TexCoords t = g->texCoords[0][v];
+                if (w.z < top - band) {
+                  // The pole: if these uvs sit inside the head's, no mask can
+                  // separate them and the model needs a second material.
+                  if (t.u < bumin) bumin = t.u;
+                  if (t.u > bumax) bumax = t.u;
+                  if (t.v < bvmin) bvmin = t.v;
+                  if (t.v > bvmax) bvmax = t.v;
+                  below++;
+                  continue;
+                }
+                if (t.u < umin) umin = t.u;
+                if (t.u > umax) umax = t.u;
+                if (t.v < vmin) vmin = t.v;
+                if (t.v > vmax) vmax = t.v;
+                taken++;
+              }
+              LOGD(LOGCAT_TESTBRIDGE,
+                   "uvband: %s -> %s world z %.1f..%.1f, head %.1f m: %d verts, u "
+                   "%.3f..%.3f v %.3f..%.3f | pole %d verts, u %.3f..%.3f v "
+                   "%.3f..%.3f\n",
+                   mi ? mi->GetModelName() : "?",
+                   g->matList.numMaterials > 0 && g->matList.materials[0] &&
+                           g->matList.materials[0]->texture
+                       ? g->matList.materials[0]->texture->name
+                       : "none",
+                   bottom, top, band, taken, umin, umax, vmin, vmax, below,
+                   bumin, bumax, bvmin, bvmax);
+            }
+          }
+        }
+      }
+    }
+#endif
   } else if (strncmp(line, "coral lightprobe ", 17) == 0) {
     // What the frame's light list has at a world point, and what it does to it.
     // The shader's own arithmetic, so a point that should be under a lamp can be
