@@ -213,6 +213,7 @@ public:
   void PrintMode(void);
 
   void Process_Debug(const CVector &, float, float, float);
+  void Process_FreeCamAim(void);
 #ifdef GTA_SCENE_EDIT
   void Process_Editor(const CVector &, float, float, float);
 #endif
@@ -543,6 +544,20 @@ public:
   static bool bFreeCam;
 #endif
 
+  // The free camera aimed from outside the game (the test bridge). The world
+  // viewer's camera, Ctrl+B, is a real camera of this one: it is processed by
+  // CCam::Process and rendered here like any other, so whatever follows the
+  // camera downstream (streaming, the render list's cull, the LOD distance)
+  // follows it too. While bFreeCamAim is set, CCam::Process_FreeCamAim takes
+  // the pose from the values below instead of from the pad, and nothing writes
+  // the camera matrix from outside.
+  static bool bFreeCamAim;
+  static CVector vecFreeCamAimPos;
+  static float fFreeCamAimBeta;  // radians, direction yaw (0 = +Y, clockwise)
+  static float fFreeCamAimAlpha; // radians, pitch up
+  static bool bFreeCamAimFov;
+  static float fFreeCamAimFovValue;
+
   // High level and misc
   CCamera(void);
   void Init(void);
@@ -551,6 +566,9 @@ public:
   void UpdateTargetEntity(void);
   void UpdateSoundDistances(void);
   void InitialiseCameraForDebugMode(void);
+  void AimFreeCam(const CVector &pos, float yawDeg, float pitchDeg, bool fovOn,
+                  float fov);
+  void ReleaseFreeCamAim(void) { bFreeCamAim = false; }
   void CamShake(float strength, float x, float y, float z);
   bool Get_Just_Switched_Status() { return m_bJust_Switched; }
   void AvoidTheGeometry(const CVector &Source, const CVector &TargetPos,

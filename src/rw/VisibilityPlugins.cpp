@@ -9,6 +9,7 @@
 #include "RwHelper.h"
 #include "VisibilityPlugins.h"
 #include "World.h"
+#include "coral.h"
 #include "custompipes.h"
 #include "main.h"
 #include "templates.h"

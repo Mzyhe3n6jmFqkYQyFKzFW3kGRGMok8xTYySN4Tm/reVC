@@ -31,6 +31,7 @@
 #include "Streaming.h"
 #include "Timer.h"
 #include "Treadable.h"
+#include "coral.h"
 #include "custompipes.h"
 
 // The far field, baked once from the map's own models.
@@ -1450,7 +1451,7 @@ static RpAtomic *InstallPart(const LodPartView &part, RwTexture *atlas,
   RwFrameUpdateObjects(frame);
   RpAtomicSetFrame(atomic, frame);
 #ifdef EXTENDED_PIPELINES
-  CustomPipes::AttachWorldPipe(atomic);
+  Coral::AttachWorldPipe(atomic);
   atomic->getPipeline()->instance(atomic);
 #endif
 

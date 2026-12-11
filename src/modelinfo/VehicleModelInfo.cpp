@@ -21,6 +21,7 @@
 #include "Bike.h"
 #include "ModelIndices.h"
 #include "ModelInfo.h"
+#include "coral.h"
 #include "custompipes.h"
 
 int8 CVehicleModelInfo::ms_compsToUse[2] = { -2, -2 };
@@ -1260,7 +1261,7 @@ CVehicleModelInfo::SetEnvironmentMap(void)
 	}
 
 #ifdef EXTENDED_PIPELINES
-	CustomPipes::AttachVehiclePipe(m_clump);
+	Coral::AttachVehiclePipe(m_clump);
 #endif
 }
 

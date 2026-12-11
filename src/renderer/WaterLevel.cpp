@@ -33,6 +33,7 @@
 #include "Occlusion.h"
 #include "Replay.h"
 #include "WaterLevel.h"
+#include "CoralWater.h"
 #include "SurfaceTable.h"
 #include "WaterCreatures.h"
 #include <unordered_map>
@@ -1552,7 +1553,7 @@ void CWaterLevel::RenderWater() {
       }
     }
   }
-  RenderAndEmptyRenderBuffer();
+  RenderAndEmptyRenderBuffer(true);
 
   {
     static uint32 lastCount;
@@ -1839,7 +1840,7 @@ void CWaterLevel::RenderTransparentWater(void) {
     }
   }
 
-  RenderAndEmptyRenderBuffer();
+  RenderAndEmptyRenderBuffer(true);
 
 #ifdef PC_WATER
   if (MaskCalculatedThisFrame &&
@@ -1910,7 +1911,7 @@ void CWaterLevel::RenderOneFlatSmallWaterPoly(float fX, float fY, float fZ,
                                               RwRGBA const &color) {
   if (TempBufferIndicesStored >= TEMPBUFFERINDEXSIZE - 6 ||
       TempBufferVerticesStored >= TEMPBUFFERVERTSIZE - 4)
-    RenderAndEmptyRenderBuffer();
+    RenderAndEmptyRenderBuffer(true);
 
   int32 vidx = TempBufferVerticesStored;
 
@@ -1956,7 +1957,7 @@ void CWaterLevel::RenderOneFlatLargeWaterPoly(float fX, float fY, float fZ,
                                               RwRGBA const &color) {
   if (TempBufferIndicesStored >= TEMPBUFFERINDEXSIZE - 6 ||
       TempBufferVerticesStored >= TEMPBUFFERVERTSIZE - 4)
-    RenderAndEmptyRenderBuffer();
+    RenderAndEmptyRenderBuffer(true);
 
   int32 vidx = TempBufferVerticesStored;
 
@@ -2002,7 +2003,7 @@ void CWaterLevel::RenderOneFlatHugeWaterPoly(float fX, float fY, float fZ,
                                              RwRGBA const &color) {
   if (TempBufferIndicesStored >= TEMPBUFFERINDEXSIZE - 6 ||
       TempBufferVerticesStored >= TEMPBUFFERVERTSIZE - 4)
-    RenderAndEmptyRenderBuffer();
+    RenderAndEmptyRenderBuffer(true);
 
   int32 vidx = TempBufferVerticesStored;
 
@@ -2054,7 +2055,7 @@ void CWaterLevel::RenderOneFlatExtraHugeWaterPoly(float fX, float fY, float fZ,
                                                   RwRGBA const &color) {
   if (TempBufferIndicesStored >= TEMPBUFFERINDEXSIZE - 6 ||
       TempBufferVerticesStored >= TEMPBUFFERVERTSIZE - 4)
-    RenderAndEmptyRenderBuffer();
+    RenderAndEmptyRenderBuffer(true);
 
   int32 vidx = TempBufferVerticesStored;
 
@@ -3198,7 +3199,7 @@ void CWaterLevel::RenderOneFlatSmallWaterPolyBlended(
     RwRGBA const &colorTrans, float fDrawDist) {
   if (TempBufferIndicesStored >= TEMPBUFFERINDEXSIZE - 6 ||
       TempBufferVerticesStored >= TEMPBUFFERVERTSIZE - 4)
-    RenderAndEmptyRenderBuffer();
+    RenderAndEmptyRenderBuffer(true);
 
   int32 vidx = TempBufferVerticesStored;
 
@@ -3305,15 +3306,23 @@ float CWaterLevel::CalcDistanceToWater(float fX, float fY) {
   return Clamp(Sqrt(fDistSqr) - 23.0f, 0.0f, fSectorMaxRenderDist);
 }
 
-void CWaterLevel::RenderAndEmptyRenderBuffer() {
+void CWaterLevel::RenderAndEmptyRenderBuffer(bool sea) {
   if (TempBufferVerticesStored) {
     LittleTest();
 
-    if (RwIm3DTransform(TempBufferRenderVertices, TempBufferVerticesStored, nil,
-                        rwIM3D_VERTEXUV)) {
-      RwIm3DRenderIndexedPrimitive(rwPRIMTYPETRILIST, TempBufferRenderIndexList,
-                                   TempBufferIndicesStored);
-      RwIm3DEnd();
+    // Coral shades the sea's own quads if it is on; the boat wakes and the
+    // seabed pass are not water pixels and always take the engine's path.
+    if (!sea || !CoralWater::DrawSurface(TempBufferRenderVertices,
+                                         TempBufferVerticesStored,
+                                         TempBufferRenderIndexList,
+                                         TempBufferIndicesStored)) {
+      if (RwIm3DTransform(TempBufferRenderVertices, TempBufferVerticesStored,
+                          nil, rwIM3D_VERTEXUV)) {
+        RwIm3DRenderIndexedPrimitive(rwPRIMTYPETRILIST,
+                                     TempBufferRenderIndexList,
+                                     TempBufferIndicesStored);
+        RwIm3DEnd();
+      }
     }
   }
 

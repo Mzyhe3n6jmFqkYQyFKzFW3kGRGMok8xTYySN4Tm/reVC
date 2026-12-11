@@ -35,6 +35,7 @@
 #include "Text.h"
 #include "TrueTypeFont.h"
 #include "crossplatform.h"
+#include "coral.h"
 #include "custompipes.h"
 #include "main.h"
 #include "platform.h"
@@ -1970,7 +1971,7 @@ CMenuScreenCustom aScreens[] = {
         MENUALIGN_LEFT,
         VIDEOMODE_SELECTOR MULTISAMPLING_SELECTOR DUALPASS_SELECTOR
             CUTSCENE_BORDERS_TOGGLE FREE_CAM_TOGGLE POSTFX_SELECTORS
-                // re3.cpp inserts here pipeline selectors if neo/neo.txd exists
+                // re3.cpp inserts here pipeline selectors if coral/coral.txd exists
                 // and EXTENDED_PIPELINES defined
                     MENUACTION_RESTOREDEF,
         "FET_DEF",
@@ -3060,7 +3061,7 @@ CMenuScreenCustom aScreens[] = {
         0,
         0,
         MENUALIGN_LEFT,
-                // re3.cpp inserts here pipeline selectors if neo/neo.txd exists
+                // re3.cpp inserts here pipeline selectors if coral/coral.txd exists
                 // and EXTENDED_PIPELINES defined
                     MENUACTION_CFO_DYNAMIC,
         "FET_DEF",

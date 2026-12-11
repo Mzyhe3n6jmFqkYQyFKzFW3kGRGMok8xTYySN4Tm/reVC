@@ -1,165 +1,198 @@
-#ifndef __GTA_CUSTOMPIPES_H__
-#define __GTA_CUSTOMPIPES_H__
+#ifndef __GTA_CORAL_H__
+#define __GTA_CORAL_H__
 
 #ifdef LIBRW
 #ifdef EXTENDED_PIPELINES
 
-namespace CustomPipes {
+// Coral: the shaded pipeline. Metallic/roughness shading for the world and the
+// vehicles, a directional sun shadow and an HDR frame, off by default.
+//
+// Coral is not Neo. Neo lives in custompipes.h with its own settings, its own
+// shaders and its own look, and the two are never attached at the same time:
+// [Graphics] VehiclePipeline selects MatFX, Neo or Coral, and the selected one
+// owns every atomic. Neo's Attach* functions dispatch here when Coral is the
+// selected pipeline, so the callers do not have to know there is a choice.
 
-extern rw::TexDictionary *neoTxd;
+class CEntity;
 
-struct CustomMatExt {
-  rw::Texture *glossTex;
-  bool haveGloss;
-};
-extern rw::int32 CustomMatOffset;
-inline CustomMatExt *GetCustomMatExt(rw::Material *mat) {
-  return PLUGINOFFSET(CustomMatExt, mat, CustomMatOffset);
-}
+namespace Coral {
 
-struct Color {
-  float r, g, b, a;
-  Color(void) {}
-  Color(float r, float g, float b, float a) : r(r), g(g), b(b), a(a) {}
-};
+extern bool Enabled;
+extern bool UsePbr;
 
-class InterpolatedValue {
-public:
-  virtual void Read(const char *s, int line, int field) = 0;
-};
+// How much of a material's specular value becomes metalness, and the roughness
+// floor per class. The game's material data has no metalness channel, so this
+// is where the guess lives; a per-material entry in coral/materials.dat
+// overrides both for one texture.
+extern float VehicleMetalness;
+extern float VehicleRoughness;
+extern float WorldMetalness;
+extern float WorldRoughness;
 
-class InterpolatedFloat : public InterpolatedValue {
-public:
-  float data[24][NUMWEATHERS];
-  float curInterpolator;
-  float curVal;
+// Multiplier on the sun (the engine's directional light).
+extern float SunIntensity;
 
-  InterpolatedFloat(float init);
-  void Read(const char *s, int line, int field);
-  float Get(void);
-};
+// How much of the hour's ambient survives outdoors; the rest is handed to the
+// sun, so a shadow costs most of the light instead of a few percent. 1.0 is
+// the old ambient-heavy frame, 0.0 makes the sun the only daylight.
+extern float AmbientShare;
 
-class InterpolatedColor : public InterpolatedValue {
-public:
-  Color data[24][NUMWEATHERS];
-  float curInterpolator;
-  Color curVal;
-
-  InterpolatedColor(const Color &init);
-  void Read(const char *s, int line, int field);
-  Color Get(void);
-};
-
-class InterpolatedLight : public InterpolatedColor {
-public:
-  InterpolatedLight(const Color &init) : InterpolatedColor(init) {}
-  void Read(const char *s, int line, int field);
-};
-
-// fp is a cursor into the caller's buffer: it is walked forward and the
-// position after the parsed table is returned
-char *ReadTweakValueTable(char *fp, InterpolatedValue &interp);
-
-void CustomPipeRegister(void);
-void CustomPipeRegisterGL(void);
-void CustomPipeInit(void);
-void CustomPipeShutdown(void);
-void SetTxdFindCallback(void);
-
-extern bool bRenderingEnvMap;
-extern int32 EnvMapSize;
-extern rw::Camera *EnvMapCam;
-extern rw::Texture *EnvMapTex;
-extern rw::Texture *EnvMaskTex;
-void EnvMapRender(void);
-
-enum { VEHICLEPIPE_MATFX, VEHICLEPIPE_NEO };
-extern int32 VehiclePipeSwitch;
-extern float VehicleShininess;
-extern float VehicleSpecularity;
-extern InterpolatedFloat Fresnel;
-extern InterpolatedFloat Power;
-extern InterpolatedLight DiffColor;
-extern InterpolatedLight SpecColor;
-extern rw::ObjPipeline *vehiclePipe;
-void CreateVehiclePipe(void);
-void DestroyVehiclePipe(void);
-void AttachVehiclePipe(rw::Atomic *atomic);
-void AttachVehiclePipe(rw::Clump *clump);
-
+// What the shaded model folds in instead of running as separate passes.
 extern bool LightmapEnable;
 extern float LightmapMult;
-extern InterpolatedFloat WorldLightmapBlend;
-extern rw::ObjPipeline *worldPipe;
-void CreateWorldPipe(void);
-void DestroyWorldPipe(void);
-void AttachWorldPipe(rw::Atomic *atomic);
-void AttachWorldPipe(rw::Clump *clump);
-
 extern bool GlossEnable;
 extern float GlossMult;
-extern rw::ObjPipeline *glossPipe;
-void CreateGlossPipe(void);
-void DestroyGlossPipe(void);
-void AttachGlossPipe(rw::Atomic *atomic);
-void AttachGlossPipe(rw::Clump *clump);
-rw::Texture *GetGlossTex(rw::Material *mat);
 
-extern bool RimlightEnable;
-extern float RimlightMult;
-extern InterpolatedColor RampStart;
-extern InterpolatedColor RampEnd;
-extern InterpolatedFloat Offset;
-extern InterpolatedFloat Scale;
-extern InterpolatedFloat Scaling;
-extern rw::ObjPipeline *rimPipe;
-extern rw::ObjPipeline *rimSkinPipe;
-void CreateRimLightPipes(void);
-void DestroyRimLightPipes(void);
+// Diagnostic: shade one term of the model instead of the whole thing. 0 off,
+// 1 albedo, 2 normal, 3 sky irradiance, 4 specular, 5 prelit colour, 6 fog
+// factor. Only useful for a screenshot.
+extern int32 DebugView;
+
+// Diagnostic for the light-ownership test: forces the engine's ambient and
+// directional colours to zero every frame, so a frame that changes proves the
+// engine is still driving the picture.
+extern int32 DebugZeroLights;
+
+/*
+ * The lights the frame is the sum of.
+ *
+ * Coral owns brightness: a surface is lit by the sun on its normal, the sky as
+ * an ambient term, and the light records in data/lights.toml plus the map's
+ * 2dfx lights. Nothing else contributes - no baked vertex colour as exposure,
+ * no engine ambient, no engine directional colour. A surface no light reaches
+ * is black, and that is the intended result.
+ *
+ * Everything the shaders need is here so a frame costs one upload.
+ */
+// How many lights reach the shader at once. Sixteen is what the pixel shader
+// constants allow; CoralLights::Select thins a busy frame by distance.
+#define CORAL_LIGHT_MAX 16
+
+struct FrameLighting {
+  float sunDir[4];     // xyz: unit vector towards the sun
+  float sunColor[4];   // rgb: sunlight, already linear
+  float sunCore[4];    // rgb: the disc's colour, w: its size (timecyc)
+  float sunCorona[4];  // rgb: the glow's colour (timecyc)
+  float skyTop[4];     // rgb: zenith radiance
+  float skyHorizon[4]; // rgb: horizon radiance
+  float ground[4];     // rgb: what the sky bounces off the ground
+  float ambient[4];    // rgb: the hour's ambient, nearly nothing indoors
+  float fog[4];        // rgb: the fog's colour, the horizon's own
+  // The camera the sky is drawn for: its axes and the view window, so the
+  // fragment stage can turn a screen position into a direction.
+  float camRight[4];
+  float camUp[4];
+  float camAt[4];
+  float viewWindow[4]; // x, y: the frustum's half extents at z=1
+  float skyParams[4];  // x daylight, y cloud cover, z time, w HDR target
+  // The frame's lights, four float4 per light: position and 1/range^2, colour
+  // and intensity, direction and cos(outer cone), type and the cone's slope.
+  float lights[CORAL_LIGHT_MAX][16];
+  int lightCount;
+  float params[4];     // x daylight, y HDR target on, z shadow on, w unused
+};
+extern FrameLighting Lighting;
+void UpdateLighting(void);
+
+/*
+ * The sky is Coral's when Coral owns the frame: the engine's clear gradient, its
+ * horizon pass and its cloud sprites are not drawn, and RenderSky paints the
+ * sky instead - a gradient from the hour's own colours, a sun disc and glow at
+ * the same direction the world is lit from, drifting clouds and a night sky,
+ * all through the same exposure as the ground. SkyOwned answers whether this
+ * frame's sky is Coral's; RenderSky draws it and answers false if it could not.
+ */
+bool SkyOwned(void);
+bool RenderSky(void);
+// The colours the caller should clear the frame with, as 8-bit display values.
+bool SkyColours(int16 *top, int16 *bottom);
+
+void Init(void);
+void Shutdown(void);
+void Register(void);
+
+/*
+ * Frame hooks, called from the top of the scene: PrepareFrame runs the sun
+ * shadow map's depth pass for this camera, binds what the lit passes sample
+ * and refreshes the frame's lighting; FinishFrame releases it. Both are
+ * no-ops while Coral is off.
+ */
+void PrepareFrame(void);
+void FinishFrame(void);
+
+/*
+ * One shaded draw, for the world batches that librw's pipelines do not own:
+ * the new renderer's building list keeps its own instance headers, so it asks
+ * Coral to set up the state for one atomic and then draws the meshes itself.
+ * Begin returns false when Coral is off and the caller must use the stock
+ * shader.
+ */
+enum {
+  CORAL_DRAW_WORLD = 1,
+  CORAL_DRAW_VEHICLE = 2,
+  CORAL_DRAW_PED = 4,
+  CORAL_DRAW_PROP = 8,
+};
+
+// Coverage: how many atomics of each class the frame drew, and how many of those
+// were drawn by Coral. Indexed by CORAL_CLASS_*, reported once a second so a
+// class that is silently on the stock path cannot be missed again.
+enum { CORAL_CLASS_WORLD, CORAL_CLASS_VEHICLE, CORAL_CLASS_PED, CORAL_CLASS_PROP,
+       CORAL_CLASS_SKY, NUM_CORAL_CLASSES };
+extern int NumDrawn[NUM_CORAL_CLASSES];
+extern int NumShaded[NUM_CORAL_CLASSES];
+void CountDrawnEntity(CEntity *e);
+bool BeginAtomic(rw::Atomic *atomic, int flags, bool skinned = false);
+void SetMaterialConstants(rw::Material *material, int flags);
+void EndAtomic(void);
+
+// True when the world pipe should be Coral's, which is when Coral is enabled
+// and it is the selected pipeline.
+bool WantsWorld(void);
+
+/*
+ * The material override table. coral/materials.dat holds one line per texture,
+ * "name metalness roughness", read once at startup; a material that is not
+ * named keeps its class default.
+ */
+bool GetMaterialSurface(rw::Material *mat, float *metal, float *rough);
+
+/*
+ * The gloss textures, from coral/coral.txd: a texture called "<name>_gloss"
+ * is the baked reflection of the material that uses <name>.
+ */
+extern rw::TexDictionary *coralTxd;
+rw::Texture *GetGlossTex(rw::Material *mat);
+bool HasLightmap(rw::Material *mat);
+
+/*
+ * The pipelines Coral builds. Created once at level load and attached by the
+ * selector in custompipes.cpp; destroyed with the level.
+ */
+void CreatePipes(void);
+void DestroyPipes(void);
+// The backend's shaders are registered before any of them is created, because
+// a GL uniform is located by the name the registry knows.
+void RegisterGL(void);
+extern rw::ObjPipeline *vehiclePipe;
+extern rw::ObjPipeline *worldPipe;
+extern rw::ObjPipeline *propPipe;
+// Peds: rigid peds take pedPipe, skinned ones pedSkinPipe. Both shade with the
+// object path; the skinned one also uploads the bone palette.
+extern rw::ObjPipeline *pedPipe;
+extern rw::ObjPipeline *pedSkinPipe;
+void AttachVehiclePipe(rw::Atomic *atomic);
+void AttachVehiclePipe(rw::Clump *clump);
+void AttachWorldPipe(rw::Atomic *atomic);
+void AttachWorldPipe(rw::Clump *clump);
+void AttachPropPipe(rw::Atomic *atomic);
+void AttachPropPipe(rw::Clump *clump);
 void AttachRimPipe(rw::Atomic *atomic);
 void AttachRimPipe(rw::Clump *clump);
 
-} // namespace CustomPipes
+} // namespace Coral
 
 #endif
-
-namespace WorldRender {
-extern int numBlendInsts[3];
-void AtomicFirstPass(RpAtomic *atomic, int pass);
-void AtomicFullyTransparent(RpAtomic *atomic, int pass, int fadeAlpha);
-void RenderBlendPass(int pass);
-
-// A world-space atomic drawn with the building path: the frame's ambient when
-// the geometry has Geometry::LIGHT, black otherwise, no directional light, and
-// the prelit vertex colour - the same maths AtomicFirstPass uses, which is why
-// a generated tile and the building it stands for shade alike at noon and at
-// midnight.
-//
-// Depth: a far-field chunk stands where the real world also stands, and both are
-// drawn. The chunk is pushed a little further away, so wherever the real surface
-// exists it wins the depth test and wherever it does not the chunk is what fills
-// the frame. That is what a depth push is for here: not to hide a stand-in, but
-// to lose every contest with real geometry by the smallest possible margin.
-enum {
-  WORLD_TILE_SOLID = 0, // depth write, alpha test off
-  WORLD_TILE_CUTOUT,    // depth write, alpha tested
-  WORLD_TILE_BLEND,     // no depth write, src alpha / inv src alpha
-  WORLD_TILE_ADD,       // no depth write, additive
-  WORLD_TILE_COVER,     // solid, and pushed much further: a stage-0 box slab
-  WORLD_TILE_FLAT,      // solid, pushed: a stand-in coplanar with the ground
-  WORLD_TILE_LOD,       // solid, pushed: one baked chunk of the far field
-};
-// Draws one installed far-field part. `classes` is a bit per material class of
-// the old chain; a baked chunk carries one material, so the caller passes all
-// bits set.
-void DrawTileAtomic(RpAtomic *atomic, int mode, int classes);
-
-// DIAGNOSTIC (temporary): the floor parts of a tile drawn flat pink with the
-// depth test off, so their screen footprint can be compared with a hole.
-#define WORLD_TILE_FLOOR 99
-
-} // namespace WorldRender
-
 #endif
 
-#endif // __GTA_CUSTOMPIPES_H__
+#endif // __GTA_CORAL_H__

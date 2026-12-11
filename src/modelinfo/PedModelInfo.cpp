@@ -8,6 +8,7 @@
 #include "RwHelper.h"
 #include "SurfaceTable.h"
 #include "VisibilityPlugins.h"
+#include "coral.h"
 #include "custompipes.h"
 
 void CPedModelInfo::DeleteRwObject(void) {
@@ -83,7 +84,7 @@ RwObjectNameIdAssocation CPedModelInfo::m_pPedIds[PED_NODE_MAX] = {
 
 void CPedModelInfo::SetClump(RpClump *clump) {
 #ifdef EXTENDED_PIPELINES
-  CustomPipes::AttachRimPipe(clump);
+  Coral::AttachRimPipe(clump);
 #endif
   CClumpModelInfo::SetClump(clump);
   SetFrameIds(m_pPedIds); // not needed in VC actually

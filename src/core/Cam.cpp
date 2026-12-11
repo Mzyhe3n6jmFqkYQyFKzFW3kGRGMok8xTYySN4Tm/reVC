@@ -44,6 +44,14 @@ bool CCamera::bFreeCam = false;
 int nPreviousMode = -1;
 #endif
 
+// The free camera aimed from outside the game; see Camera.h.
+bool CCamera::bFreeCamAim;
+CVector CCamera::vecFreeCamAimPos;
+float CCamera::fFreeCamAimBeta;
+float CCamera::fFreeCamAimAlpha;
+bool CCamera::bFreeCamAimFov;
+float CCamera::fFreeCamAimFovValue;
+
 void CCam::Init(void) {
   Mode = MODE_FOLLOWPED;
   Front = CVector(0.0f, 0.0f, -1.0f);
@@ -208,7 +216,12 @@ void CCam::Process(void) {
     break;
     //	case MODE_AIMING:
   case MODE_DEBUG:
-    Process_Debug(CameraTarget, TargetOrientation, SpeedVar, TargetSpeedVar);
+    // The bridge aims this camera itself: the pose is set from outside every
+    // frame, so the pad and the debug fly keys must not move it away.
+    if (CCamera::bFreeCamAim)
+      Process_FreeCamAim();
+    else
+      Process_Debug(CameraTarget, TargetOrientation, SpeedVar, TargetSpeedVar);
     break;
   case MODE_SNIPER:
   case MODE_CAMERA:
@@ -4327,6 +4340,20 @@ void CCam::Process_SpecialFixedForSyphon(const CVector &CameraTarget, float,
   Front = CrossProduct(Left, Up);
   Front.Normalise();
   FOV = DefaultFOV;
+}
+
+// The world viewer's camera (Ctrl+B) with the pose the test bridge asked for.
+// It is a camera of CCamera like any other: CCamera::Process copies Source,
+// Front, Up and FOV out of it and renders from it, so the streaming, the cull
+// and the LOD distance all follow this pose the way they follow the player's.
+void CCam::Process_FreeCamAim(void) {
+  RwCameraSetNearClipPlane(Scene.camera, DEFAULT_NEAR);
+  Source = CCamera::vecFreeCamAimPos;
+  Beta = CCamera::fFreeCamAimBeta;
+  Alpha = CCamera::fFreeCamAimAlpha;
+  Front = CVector(Cos(Alpha) * Sin(Beta), Cos(Alpha) * Cos(Beta), Sin(Alpha));
+  FOV = CCamera::bFreeCamAimFov ? CCamera::fFreeCamAimFovValue : DefaultFOV;
+  GetVectorsReadyForRW();
 }
 
 #ifdef IMPROVED_CAMERA

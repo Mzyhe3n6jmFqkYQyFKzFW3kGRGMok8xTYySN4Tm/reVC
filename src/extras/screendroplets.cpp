@@ -17,6 +17,7 @@
 #include "Weather.h"
 #include "World.h"
 #include "ZoneCull.h"
+#include "coral.h"
 #include "custompipes.h"
 #include "main.h"
 #include "postfx.h"

@@ -1,0 +1,628 @@
+// Coral's HDR half: draw the frame into a floating point target, then resolve
+// that target onto the backbuffer with an exposure, a tone curve and an
+// optional bloom. See CoralHDR.h for where the two calls belong in a frame.
+//
+// The D3D9 backend is the one this is written for; the GL3 build compiles the
+// module to the switches and nothing else, and logs that it has no resolve.
+
+#define WITHD3D
+#include "common.h"
+
+#include "CoralHDR.h"
+
+// [Coral] is read straight from the file, like the other settings a system
+// needs before the menu has loaded revc.toml.
+bool ReadSettingStringFromFile(const char *file, const char *cat,
+                               const char *key, char *out, int size);
+
+namespace CoralHDR {
+
+// HDR is the shipped default: the LDR path is the fallback for a device or a
+// mod that cannot afford the target, and [Coral] Hdr = 0 selects it.
+int8_t Hdr = 1;
+int8_t Adapt = 0;
+int32_t ToneMap = TONEMAP_ACES;
+float Exposure = 1.0f;
+float Bloom = 0.0f;
+
+static bool SameWord(const char *a, const char *b) {
+  while (*a != 0 && *b != 0) {
+    char ca = *a >= 'A' && *a <= 'Z' ? (char)(*a + 32) : *a;
+    char cb = *b >= 'A' && *b <= 'Z' ? (char)(*b + 32) : *b;
+    if (ca != cb)
+      return false;
+    a++;
+    b++;
+  }
+  return *a == 0 && *b == 0;
+}
+
+static float ReadNumber(const char *key, float fallback) {
+  char text[64];
+  if (!ReadSettingStringFromFile("revc.toml", "Coral", key, text, sizeof(text)))
+    return fallback;
+  if (SameWord(text, "true"))
+    return 1.0f;
+  if (SameWord(text, "false"))
+    return 0.0f;
+  return (float)atof(text);
+}
+
+static int32 ReadToneMap(void) {
+  char text[64];
+  if (!ReadSettingStringFromFile("revc.toml", "Coral", "ToneMap", text,
+                                 sizeof(text)))
+    return TONEMAP_ACES;
+  if (SameWord(text, "none") || SameWord(text, "off"))
+    return TONEMAP_NONE;
+  if (SameWord(text, "aces"))
+    return TONEMAP_ACES;
+  if (SameWord(text, "reinhard"))
+    return TONEMAP_REINHARD;
+  int32 value = atoi(text);
+  if (value < TONEMAP_NONE)
+    return TONEMAP_NONE;
+  return value > TONEMAP_REINHARD ? TONEMAP_REINHARD : value;
+}
+
+static void ReadSettings(void) {
+  // A key that cannot be read leaves the compiled default alone: the shipped`r`n  // frame is HDR, and the file only turns it off when it says so.`r`n  Hdr = ReadNumber("Hdr", Hdr ? 1.0f : 0.0f) != 0.0f ? 1 : 0;
+  Adapt = ReadNumber("Adapt", 0.0f) != 0.0f ? 1 : 0;
+  ToneMap = ReadToneMap();
+  Exposure = Min(Max(ReadNumber("Exposure", 1.0f), 0.05f), 8.0f);
+  Bloom = Min(Max(ReadNumber("Bloom", 0.0f), 0.0f), 1.0f);
+}
+
+} // namespace CoralHDR
+
+#ifdef RW_D3D9
+
+namespace CoralHDR {
+
+// The luminance the eye adaptation aims for, and how much of the way to it one
+// frame covers: a tenth is a handful of frames behind the scene, which is what
+// keeps a step from being visible.
+static const float ADAPT_KEY = 0.18f;
+static const float ADAPT_RATE = 0.1f;
+static const float ADAPT_MIN = 0.1f;
+static const float ADAPT_MAX = 8.0f;
+
+// Bloom runs on a quarter sized copy and starts at four fifths of white: the
+// game's scene is display referred, so only the brightest surfaces cross it.
+static const float BLOOM_THRESHOLD = 0.8f;
+static const float BLOOM_KNEE = 0.2f;
+
+static const int32 LUM_SIZE = 16;
+static const float REINHARD_WHITE = 2.0f;
+
+static rw::Raster *s_scene;
+static rw::Raster *s_bloom[2];
+static rw::Raster *s_lum;
+static IDirect3DSurface9 *s_lumCopy;
+static int32 s_bloomWidth, s_bloomHeight;
+
+static int32 s_width, s_height;
+static uint32 s_format;
+static const char *s_formatName;
+static bool s_failed;
+
+static void *s_brightShader;
+static void *s_blurShader;
+static void *s_averageShader;
+static void *s_toneShader;
+
+static rw::Raster *s_frame;
+static D3DVIEWPORT9 s_savedViewport;
+static bool s_inScene;
+static float s_adapted = 1.0f;
+
+static RwIm2DVertex s_quad[4];
+static RwImVertexIndex s_quadIndices[6] = {0, 1, 2, 0, 2, 3};
+
+// ---------------------------------------------------------------------------
+// Targets
+
+static uint32 PickFormat(const char **name) {
+  IDirect3DDevice9 *device = rw::d3d::d3ddevice;
+  if (device == nil)
+    return 0;
+
+  D3DDEVICE_CREATION_PARAMETERS creation;
+  if (FAILED(device->GetCreationParameters(&creation)))
+    return 0;
+
+  // The format the display runs at is what the device was picked for; the
+  // backbuffer is the closest thing to it the frame offers.
+  uint32 adapterFormat = D3DFMT_X8R8G8B8;
+  IDirect3DSurface9 *target = nil;
+  if (SUCCEEDED(device->GetRenderTarget(0, &target))) {
+    D3DSURFACE_DESC desc;
+    if (SUCCEEDED(target->GetDesc(&desc)))
+      adapterFormat = desc.Format;
+    target->Release();
+  }
+
+  IDirect3D9 *d3d = nil;
+  if (FAILED(device->GetDirect3D(&d3d)) || d3d == nil)
+    return 0;
+
+  // A render target that cannot be filtered cannot be sampled by the resolve,
+  // so both questions are asked, one usage at a time: the query usages are not
+  // meant to be combined with a real one.
+  static const uint32 usages[] = {D3DUSAGE_RENDERTARGET,
+                                  D3DUSAGE_QUERY_FILTER};
+  static const struct {
+    uint32 format;
+    const char *name;
+  } candidates[] = {
+      {D3DFMT_A16B16G16R16F, "A16B16G16R16F, 16 bit float"},
+      {D3DFMT_A32B32G32R32F, "A32B32G32R32F, 32 bit float"},
+      {D3DFMT_A2R10G10B10, "A2R10G10B10, 10 bit"},
+      {D3DFMT_A8R8G8B8, "A8R8G8B8, 8 bit"},
+  };
+
+  uint32 found = 0;
+  for (int32 i = 0; i < (int32)(sizeof(candidates) / sizeof(candidates[0]));
+       i++) {
+    bool usable = true;
+    for (int32 u = 0; u < (int32)(sizeof(usages) / sizeof(usages[0])); u++)
+      if (FAILED(d3d->CheckDeviceFormat(creation.AdapterOrdinal,
+                                        creation.DeviceType,
+                                        (D3DFORMAT)adapterFormat, usages[u],
+                                        D3DRTYPE_TEXTURE,
+                                        (D3DFORMAT)candidates[i].format)))
+        usable = false;
+    if (usable) {
+      found = candidates[i].format;
+      *name = candidates[i].name;
+      break;
+    }
+  }
+
+  d3d->Release();
+  return found;
+}
+
+// A target of a format librw's own raster formats do not have, made through
+// librw so it is counted and rebuilt with the rest on a device reset.
+static rw::Raster *CreateTarget(int32 width, int32 height, uint32 format,
+                                const char *what) {
+  rw::Raster *raster = rw::d3d::rasterCreateRenderTarget(width, height, format);
+  if (raster == nil)
+    LOGW(LOGCAT_RENDERER, "coral: the %s target of %dx%d was refused\n", what,
+         (int)width, (int)height);
+  return raster;
+}
+
+static void ReleaseTargets(void) {
+  if (s_bloom[0]) {
+    RwRasterDestroy(s_bloom[0]);
+    s_bloom[0] = nil;
+  }
+  if (s_bloom[1]) {
+    RwRasterDestroy(s_bloom[1]);
+    s_bloom[1] = nil;
+  }
+  if (s_lum) {
+    RwRasterDestroy(s_lum);
+    s_lum = nil;
+  }
+  if (s_lumCopy) {
+    s_lumCopy->Release();
+    s_lumCopy = nil;
+  }
+  if (s_scene) {
+    RwRasterDestroy(s_scene);
+    s_scene = nil;
+  }
+}
+
+static bool CreateTargets(int32 width, int32 height) {
+  s_scene = CreateTarget(width, height, s_format, "scene");
+  if (s_scene == nil)
+    return false;
+
+  s_bloomWidth = Max(width / 4, 1);
+  s_bloomHeight = Max(height / 4, 1);
+  s_bloom[0] = CreateTarget(s_bloomWidth, s_bloomHeight, s_format, "bloom");
+  s_bloom[1] = CreateTarget(s_bloomWidth, s_bloomHeight, s_format, "bloom");
+  if (s_bloom[0] == nil || s_bloom[1] == nil)
+    return false;
+
+  // The luminance target has to reach the CPU, and D3D9 will not lock a
+  // floating point surface, so this one is a plain 8 bit image.
+  s_lum = CreateTarget(LUM_SIZE, LUM_SIZE, D3DFMT_A8R8G8B8, "luminance");
+  if (s_lum == nil)
+    return false;
+  if (FAILED(rw::d3d::d3ddevice->CreateOffscreenPlainSurface(
+          LUM_SIZE, LUM_SIZE, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &s_lumCopy,
+          nil))) {
+    LOGW(LOGCAT_RENDERER, "coral: the luminance readback could not be made\n");
+    return false;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Passes
+
+static void *CreateShader(const unsigned char *code, const char *name) {
+  void *shader = rw::d3d::createPixelShader((void *)code);
+  if (shader == nil)
+    LOGW(LOGCAT_RENDERER, "coral: the device refused pixel shader %s\n", name);
+  return shader;
+}
+
+static bool CreateShaders(void) {
+  if (s_toneShader)
+    return true;
+
+#include "shaders/coralHDR_Bright_PS.inc"
+#include "shaders/coralHDR_Blur_PS.inc"
+#include "shaders/coralHDR_Average_PS.inc"
+#include "shaders/coralHDR_Tone_PS.inc"
+
+  s_brightShader = CreateShader(coralHDR_Bright_PS_cso, "bright");
+  s_blurShader = CreateShader(coralHDR_Blur_PS_cso, "blur");
+  s_averageShader = CreateShader(coralHDR_Average_PS_cso, "average");
+  s_toneShader = CreateShader(coralHDR_Tone_PS_cso, "tone");
+
+  // The second sampler is the bloom, which librw never touches, so its sampler
+  // states are set once here.
+  rw::d3d::setSamplerState(1, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+  rw::d3d::setSamplerState(1, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+  rw::d3d::setSamplerState(1, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+  rw::d3d::setSamplerState(1, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+  rw::d3d::setSamplerState(1, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+
+  return s_brightShader && s_blurShader && s_averageShader && s_toneShader;
+}
+
+static void BindTarget(rw::Raster *raster, int32 width, int32 height) {
+  rw::d3d::setRenderTarget(raster);
+
+  D3DVIEWPORT9 viewport;
+  viewport.X = 0;
+  viewport.Y = 0;
+  viewport.Width = width;
+  viewport.Height = height;
+  viewport.MinZ = 0.0f;
+  viewport.MaxZ = 1.0f;
+  rw::d3d::d3ddevice->SetViewport(&viewport);
+}
+
+static void SetShaderConstants(float param0, float param1, float param2,
+                               float param3, float stepX, float stepY) {
+  float params[4] = {param0, param1, param2, param3};
+  float step[4] = {stepX, stepY, 0.0f, 0.0f};
+  rw::d3d::d3ddevice->SetPixelShaderConstantF(10, params, 1);
+  rw::d3d::d3ddevice->SetPixelShaderConstantF(11, step, 1);
+}
+
+// The quad always covers the frame the camera is rendering, whatever the
+// target's pixel size is: librw builds the 2D transform from the camera's own
+// raster, and the viewport is what turns that into the smaller target.
+static void DrawQuad(void *pixelShader) {
+  float z = RwIm2DGetNearScreenZ();
+  static const float corner[4][2] = {{0.0f, 0.0f},
+                                     {0.0f, 1.0f},
+                                     {1.0f, 1.0f},
+                                     {1.0f, 0.0f}};
+  for (int32 i = 0; i < 4; i++) {
+    RwIm2DVertexSetScreenX(&s_quad[i], corner[i][0] * s_width);
+    RwIm2DVertexSetScreenY(&s_quad[i], corner[i][1] * s_height);
+    RwIm2DVertexSetScreenZ(&s_quad[i], z);
+    RwIm2DVertexSetCameraZ(&s_quad[i], 1.0f);
+    RwIm2DVertexSetRecipCameraZ(&s_quad[i], 1.0f);
+    RwIm2DVertexSetU(&s_quad[i], corner[i][0], 1.0f);
+    RwIm2DVertexSetV(&s_quad[i], corner[i][1], 1.0f);
+    RwIm2DVertexSetIntRGBA(&s_quad[i], 255, 255, 255, 255);
+  }
+
+  rw::d3d::im2dOverridePS = pixelShader;
+  RwIm2DRenderIndexedPrimitive(rwPRIMTYPETRILIST, s_quad, 4, s_quadIndices, 6);
+  rw::d3d::im2dOverridePS = nil;
+}
+
+static void BindSource(rw::Raster *raster) {
+  RwRenderStateSet(rwRENDERSTATETEXTURERASTER, raster);
+}
+
+static void BindBloom(rw::Raster *raster) {
+  rw::d3d::setRasterStage(1, raster);
+}
+
+static void QuadsState(void) {
+  RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void *)FALSE);
+  RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void *)FALSE);
+  RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)FALSE);
+  RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)FALSE);
+  RwRenderStateSet(rwRENDERSTATESRCBLEND, (void *)rwBLENDONE);
+  RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)rwBLENDZERO);
+  RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void *)rwFILTERLINEAR);
+  RwRenderStateSet(rwRENDERSTATETEXTUREADDRESS, (void *)rwTEXTUREADDRESSCLAMP);
+  RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)rwCULLMODECULLNONE);
+}
+
+// Back to the states the rest of the frame expects, the same set CPostFX
+// leaves behind after its overlay.
+static void RestoreQuadsState(void) {
+  RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void *)TRUE);
+  RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)TRUE);
+  RwRenderStateSet(rwRENDERSTATETEXTURERASTER, nil);
+  RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)FALSE);
+  RwRenderStateSet(rwRENDERSTATESRCBLEND, (void *)rwBLENDSRCALPHA);
+  RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)rwBLENDINVSRCALPHA);
+  RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)rwCULLMODECULLBACK);
+}
+
+// The average of the 16x16 luminance target, read back over the bus. Only the
+// adaptation asks for it, so this cost is behind Adapt.
+static bool ReadAverage(float *average) {
+  if (s_lum == nil || s_lumCopy == nil)
+    return false;
+
+  BindTarget(s_lum, LUM_SIZE, LUM_SIZE);
+  BindSource(s_scene);
+  SetShaderConstants(1.0f, 0.0f, 0.0f, 0.0f, 1.0f / (LUM_SIZE * 4),
+                     1.0f / (LUM_SIZE * 4));
+  DrawQuad(s_averageShader);
+
+  // The luminance target has to reach the CPU, and D3D9 will not lock a
+  // floating point surface, so this one is a plain 8 bit image whose level 0
+  // surface librw hands over for the copy.
+  IDirect3DSurface9 *target =
+      (IDirect3DSurface9 *)rw::d3d::rasterGetSurface(s_lum);
+  if (target == nil)
+    return false;
+  HRESULT result = rw::d3d::d3ddevice->GetRenderTargetData(target, s_lumCopy);
+  target->Release();
+  if (FAILED(result))
+    return false;
+
+  D3DLOCKED_RECT locked;
+  if (FAILED(s_lumCopy->LockRect(&locked, nil, D3DLOCK_READONLY)))
+    return false;
+
+  // A8R8G8B8, so the first byte of a pixel is one of the channels; the pass
+  // writes the same luminance into all three.
+  uint32 total = 0;
+  for (int32 y = 0; y < LUM_SIZE; y++) {
+    const uint8 *row = (const uint8 *)locked.pBits + y * locked.Pitch;
+    for (int32 x = 0; x < LUM_SIZE; x++)
+      total += row[x * 4];
+  }
+  s_lumCopy->UnlockRect();
+
+  *average = (float)total / (LUM_SIZE * LUM_SIZE) / 255.0f;
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Frame
+
+static bool EnsureReady(int32 width, int32 height) {
+  if (s_failed || width <= 0 || height <= 0)
+    return false;
+
+  if (s_scene && (s_width != width || s_height != height))
+    ReleaseTargets();
+  s_width = width;
+  s_height = height;
+  if (s_scene)
+    return true;
+
+  if (s_format == 0) {
+    // Called before the D3D device exists is not a failure, it is early.
+    if (rw::d3d::d3ddevice == nil)
+      return false;
+    s_format = PickFormat(&s_formatName);
+    if (s_format == 0) {
+      s_failed = true;
+      LOGW(LOGCAT_RENDERER,
+           "coral: this device has no filtered render target for the frame, "
+           "HDR stays off\n");
+      return false;
+    }
+    // What the resolve actually got, once, for the log.
+    LOGI(LOGCAT_RENDERER, "coral: HDR target %s\n", s_formatName);
+  }
+
+  if (!CreateShaders()) {
+    s_failed = true;
+    return false;
+  }
+  if (!CreateTargets(width, height)) {
+    ReleaseTargets();
+    s_failed = true;
+    return false;
+  }
+
+  s_adapted = 1.0f;
+  return true;
+}
+
+bool Init(int w, int h) {
+  // The file is read by re3.cpp, which owns revc.toml. Reading it here failed -
+  // the settings are not loaded at this call site - and turned the shipped
+  // default into 0, so the caller's value is the one that counts.
+  if (Hdr == 0)
+    return false;
+  return EnsureReady(w, h);
+}
+
+void Shutdown(void) {
+  ReleaseTargets();
+
+  if (s_brightShader) {
+    rw::d3d::destroyPixelShader(s_brightShader);
+    s_brightShader = nil;
+  }
+  if (s_blurShader) {
+    rw::d3d::destroyPixelShader(s_blurShader);
+    s_blurShader = nil;
+  }
+  if (s_averageShader) {
+    rw::d3d::destroyPixelShader(s_averageShader);
+    s_averageShader = nil;
+  }
+  if (s_toneShader) {
+    rw::d3d::destroyPixelShader(s_toneShader);
+    s_toneShader = nil;
+  }
+
+  s_inScene = false;
+  s_frame = nil;
+  s_failed = false;
+  s_format = 0;
+  s_formatName = nil;
+}
+
+void Resize(int w, int h) {
+  if (w <= 0 || h <= 0)
+    return;
+  if (w == s_width && h == s_height)
+    return;
+  s_width = w;
+  s_height = h;
+  ReleaseTargets();
+}
+
+void SetEnabled(bool on) {
+  Hdr = on ? 1 : 0;
+  if (!on && !s_inScene && s_scene)
+    ReleaseTargets();
+}
+
+bool Enabled(void) { return Hdr != 0 && !s_failed; }
+
+void BeginScene(RwCamera *cam) {
+  {
+    static int logged;
+    if (logged < 3) {
+      LOGD(LOGCAT_RENDERER, "coral hdr: begin Hdr=%d cam=%p inScene=%d\n",
+           (int)Hdr, (void *)cam, (int)s_inScene);
+      logged++;
+    }
+  }
+  if (cam == nil || s_inScene)
+    return;
+
+  if (Hdr == 0) {
+    // Off is off: the target does not stay in video memory while it is unused.
+    if (s_scene)
+      ReleaseTargets();
+    return;
+  }
+
+  rw::Raster *frame = RwCameraGetRaster(cam);
+  if (frame == nil || !EnsureReady(frame->width, frame->height))
+    return;
+
+  // The camera update bound the frame's own target; it is where the resolve
+  // has to put the picture back.
+  s_frame = frame;
+  rw::d3d::d3ddevice->GetViewport(&s_savedViewport);
+
+  BindTarget(s_scene, s_width, s_height);
+  // The frame's own clear went to the backbuffer before this call, so the
+  // target starts black; what the game draws over it (the sky, the menu
+  // background) covers it.
+  rw::d3d::d3ddevice->Clear(0, nil, D3DCLEAR_TARGET,
+                            D3DCOLOR_RGBA(0, 0, 0, 255), 0.0f, 0);
+
+  s_inScene = true;
+}
+
+void EndScene(void) {
+  if (!s_inScene)
+    return;
+  s_inScene = false;
+
+  QuadsState();
+
+  float exposure = Exposure;
+  if (Adapt) {
+    float average = 0.0f;
+    if (ReadAverage(&average)) {
+      float target = ADAPT_KEY / Max(average, 0.002f);
+      target = Min(Max(target, ADAPT_MIN), ADAPT_MAX);
+      s_adapted += (target - s_adapted) * ADAPT_RATE;
+    }
+    exposure *= s_adapted;
+  }
+
+  bool bloom = Bloom > 0.0f && s_bloom[0] && s_bloom[1];
+  if (bloom) {
+    // Downsample, threshold, then one blur axis per draw.
+    BindTarget(s_bloom[0], s_bloomWidth, s_bloomHeight);
+    BindSource(s_scene);
+    SetShaderConstants(BLOOM_THRESHOLD, BLOOM_KNEE, 0.0f, 0.0f,
+                       1.0f / s_bloomWidth, 1.0f / s_bloomHeight);
+    DrawQuad(s_brightShader);
+
+    BindTarget(s_bloom[1], s_bloomWidth, s_bloomHeight);
+    BindSource(s_bloom[0]);
+    SetShaderConstants(0.0f, 0.0f, 0.0f, 0.0f, 1.0f / s_bloomWidth, 0.0f);
+    DrawQuad(s_blurShader);
+
+    BindTarget(s_bloom[0], s_bloomWidth, s_bloomHeight);
+    BindSource(s_bloom[1]);
+    SetShaderConstants(0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f / s_bloomHeight);
+    DrawQuad(s_blurShader);
+  }
+
+  // The resolve itself: the whole frame, HUD and text included, onto the
+  // target the camera was using.
+  rw::d3d::setRenderTarget(s_frame);
+  s_frame = nil;
+  rw::d3d::d3ddevice->SetViewport(&s_savedViewport);
+
+  BindSource(s_scene);
+  BindBloom(bloom ? s_bloom[0] : nil);
+  SetShaderConstants(exposure, bloom ? Bloom : 0.0f, (float)ToneMap,
+                     REINHARD_WHITE, 1.0f / s_width, 1.0f / s_height);
+  DrawQuad(s_toneShader);
+
+  BindSource(nil);
+  BindBloom(nil);
+  RestoreQuadsState();
+}
+
+} // namespace CoralHDR
+
+#else // !RW_D3D9
+
+// The resolve is a D3D9 one. This build keeps the switches and the settings so
+// the menu and revc.toml still read the same, and says once why the frame does
+// not change.
+
+namespace CoralHDR {
+
+static bool s_said;
+
+bool Init(int w, int h) {
+  (void)w;
+  (void)h;
+  ReadSettings();
+  if (!s_said) {
+    s_said = true;
+    LOGW(LOGCAT_RENDERER, "coral: HDR needs the D3D9 backend, the frame is "
+                          "left alone on this one\n");
+  }
+  return false;
+}
+
+void Shutdown(void) {}
+void Resize(int w, int h) {
+  (void)w;
+  (void)h;
+}
+void SetEnabled(bool on) { Hdr = on ? 1 : 0; }
+bool Enabled(void) { return false; }
+void BeginScene(RwCamera *cam) { (void)cam; }
+void EndScene(void) {}
+
+} // namespace CoralHDR
+
+#endif // RW_D3D9

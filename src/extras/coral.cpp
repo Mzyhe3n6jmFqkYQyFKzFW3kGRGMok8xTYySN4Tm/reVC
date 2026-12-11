@@ -1,9 +1,17 @@
 #define WITHD3D
 #include "common.h"
+#include "crossplatform.h"
 
 #ifdef EXTENDED_PIPELINES
 
 #include "Clock.h"
+#include "Coronas.h"
+#include "CoralLights.h"
+#include "Entity.h"
+#include "Game.h"
+#include "Timer.h"
+#include "CoralShadow.h"
+#include "CoralHDR.h"
 #include "FileMgr.h"
 #include "Lights.h"
 #include "Renderer.h"
@@ -12,465 +20,649 @@
 #include "TxdStore.h"
 #include "Weather.h"
 #include "World.h"
+#include "coral.h"
 #include "custompipes.h"
 #include "main.h"
+
+bool ReadSettingFromFile(const char *file, const char *cat, const char *key,
+                         uint32 *out);
+bool ReadSettingStringFromFile(const char *file, const char *cat,
+                               const char *key, char *out, int size);
 
 #ifndef LIBRW
 #error "Need librw for EXTENDED_PIPELINES"
 #endif
 
-namespace CustomPipes {
+namespace Coral {
 
-rw::int32 CustomMatOffset;
+bool Enabled;
+bool UsePbr;
+float VehicleMetalness = 0.6f;
+float VehicleRoughness = 0.25f;
+float WorldMetalness = 0.0f;
+float WorldRoughness = 0.85f;
+float SunIntensity = 1.0f;
+float AmbientShare = 0.40f;
 
-void *CustomMatCtor(void *object, int32, int32) {
-  CustomMatExt *ext = GetCustomMatExt((rw::Material *)object);
-  ext->glossTex = nil;
-  ext->haveGloss = false;
-  return object;
-}
+bool LightmapEnable;
+float LightmapMult = 1.0f;
+bool GlossEnable;
+float GlossMult = 1.0f;
 
-void *CustomMatCopy(void *dst, void *src, int32, int32) {
-  CustomMatExt *srcext = GetCustomMatExt((rw::Material *)src);
-  CustomMatExt *dstext = GetCustomMatExt((rw::Material *)dst);
-  dstext->glossTex = srcext->glossTex;
-  dstext->haveGloss = srcext->haveGloss;
-  return dst;
-}
+int32 DebugView;
+int32 DebugZeroLights;
 
-rw::TexDictionary *neoTxd;
+FrameLighting Lighting;
 
-bool bRenderingEnvMap;
-int32 EnvMapSize = 128;
-rw::Camera *EnvMapCam;
-rw::Texture *EnvMapTex;
-rw::Texture *EnvMaskTex;
-static rw::RWDEVICE::Im2DVertex EnvScreenQuad[4];
-static int16 QuadIndices[6] = {0, 1, 2, 0, 2, 3};
+rw::TexDictionary *coralTxd;
 
-static rw::Camera *CreateEnvMapCam(rw::World *world) {
-  rw::Raster *fbuf =
-      rw::Raster::create(EnvMapSize, EnvMapSize, 0, rw::Raster::CAMERATEXTURE);
-  if (fbuf) {
-    rw::Raster *zbuf =
-        rw::Raster::create(EnvMapSize, EnvMapSize, 0, rw::Raster::ZBUFFER);
-    if (zbuf) {
-      rw::Frame *frame = rw::Frame::create();
-      if (frame) {
-        rw::Camera *cam = rw::Camera::create();
-        if (cam) {
-          cam->frameBuffer = fbuf;
-          cam->zBuffer = zbuf;
-          cam->setFrame(frame);
-          cam->setNearPlane(0.1f);
-          cam->setFarPlane(250.0f);
-          rw::V2d vw = {2.0f, 2.0f};
-          cam->setViewWindow(&vw);
-          world->addCamera(cam);
-          EnvMapTex = rw::Texture::create(fbuf);
-          EnvMapTex->setFilter(rw::Texture::LINEAR);
+/*
+ * The per-material override table.
+ *
+ * The game's material data has an ambient, a specular and a diffuse value and
+ * nothing that means "metal" or "rough", so the pipeline has to guess. The
+ * guess is a class default (VehicleMetalness and the rest) and this file is how
+ * a single texture says better: coral/materials.dat holds one line per texture,
+ * "name metalness roughness", read once at startup. There are no new textures
+ * involved and a material that is not named keeps the class default.
+ */
+struct MaterialSurface {
+  char name[32];
+  float metalness;
+  float roughness;
+};
+static const int NumMaterialSurfaces = 256;
+static MaterialSurface materialSurfaces[NumMaterialSurfaces];
+static int numMaterialSurfaces;
 
-          frame->matrix.right.x = -1.0f;
-          frame->matrix.up.y = -1.0f;
-          frame->matrix.update();
-          return cam;
-        }
-        frame->destroy();
+static void LoadMaterialSurfaces(void) {
+  numMaterialSurfaces = 0;
+  if (CFileMgr::LoadFile("coral/materials.dat", work_buff, sizeof(work_buff),
+                         "r") <= 0) {
+    // Not an error: without the file every material uses its class default.
+    return;
+  }
+  char *line = (char *)work_buff;
+  while (*line != '\0' && numMaterialSurfaces < NumMaterialSurfaces) {
+    char *end = line;
+    while (*end != '\0' && *end != '\n')
+      end++;
+    char saved = *end;
+    *end = '\0';
+    if (*line != '\0' && *line != '#') {
+      char name[32];
+      float metal, rough;
+      if (sscanf(line, "%31s %f %f", name, &metal, &rough) == 3) {
+        MaterialSurface &entry = materialSurfaces[numMaterialSurfaces++];
+        strncpy(entry.name, name, sizeof(entry.name) - 1);
+        entry.name[sizeof(entry.name) - 1] = '\0';
+        entry.metalness = metal;
+        entry.roughness = rough;
       }
-      zbuf->destroy();
     }
-    fbuf->destroy();
+    *end = saved;
+    if (saved == '\0')
+      break;
+    line = end + 1;
   }
-  return nil;
 }
 
-static void DestroyCam(rw::Camera *cam) {
-  if (cam == nil)
-    return;
-  if (cam->frameBuffer) {
-    cam->frameBuffer->destroy();
-    cam->frameBuffer = nil;
-  }
-  if (cam->zBuffer) {
-    cam->zBuffer->destroy();
-    cam->zBuffer = nil;
-  }
-  rw::Frame *f = cam->getFrame();
-  if (f) {
-    cam->setFrame(nil);
-    f->destroy();
-  }
-  cam->world->removeCamera(cam);
-  cam->destroy();
+bool GetMaterialSurface(rw::Material *mat, float *metal, float *rough) {
+  if (mat == nil || mat->texture == nil)
+    return false;
+  for (int i = 0; i < numMaterialSurfaces; i++)
+    if (strcmp(materialSurfaces[i].name, mat->texture->name) == 0) {
+      *metal = materialSurfaces[i].metalness;
+      *rough = materialSurfaces[i].roughness;
+      return true;
+    }
+  return false;
 }
 
-void RenderEnvMapScene(void) {
-  CRenderer::RenderRoads();
-  CRenderer::RenderEverythingBarRoads();
-  CRenderer::RenderFadingInEntities();
-}
-
-void EnvMapRender(void) {
-  if (VehiclePipeSwitch != VEHICLEPIPE_NEO)
-    return;
-
-  RwCameraEndUpdate(Scene.camera);
-
-  // Neo does this differently, but i'm not quite convinced it's much better
-  rw::V3d camPos = FindPlayerCoors();
-  EnvMapCam->getFrame()->matrix.pos = camPos;
-  EnvMapCam->getFrame()->transform(&EnvMapCam->getFrame()->matrix,
-                                   rw::COMBINEREPLACE);
-
-  rw::RGBA skycol;
-  skycol.red = CTimeCycle::GetSkyBottomRed();
-  skycol.green = CTimeCycle::GetSkyBottomGreen();
-  skycol.blue = CTimeCycle::GetSkyBottomBlue();
-  skycol.alpha = 255;
-  EnvMapCam->clear(&skycol, rwCAMERACLEARZ | rwCAMERACLEARIMAGE);
-  RwCameraBeginUpdate(EnvMapCam);
-  bRenderingEnvMap = true;
-  RenderEnvMapScene();
-  bRenderingEnvMap = false;
-
-  if (EnvMaskTex) {
-    rw::SetRenderState(rw::VERTEXALPHA, TRUE);
-    rw::SetRenderState(rw::SRCBLEND, rw::BLENDZERO);
-    rw::SetRenderState(rw::DESTBLEND, rw::BLENDSRCCOLOR);
-    rw::SetRenderStatePtr(rw::TEXTURERASTER, EnvMaskTex->raster);
-    rw::im2d::RenderIndexedPrimitive(rw::PRIMTYPETRILIST, EnvScreenQuad, 4,
-                                     QuadIndices, 6);
-    rw::SetRenderState(rw::SRCBLEND, rw::BLENDSRCALPHA);
-    rw::SetRenderState(rw::DESTBLEND, rw::BLENDINVSRCALPHA);
-  }
-  RwCameraEndUpdate(EnvMapCam);
-
-  RwCameraBeginUpdate(Scene.camera);
-
-  // debug env map
-  //	rw::SetRenderStatePtr(rw::TEXTURERASTER, EnvMapTex->raster);
-  //	rw::im2d::RenderIndexedPrimitive(rw::PRIMTYPETRILIST, EnvScreenQuad, 4,
-  //QuadIndices, 6);
-}
-
-static void EnvMapInit(void) {
-  if (neoTxd)
-    EnvMaskTex = neoTxd->find("CarReflectionMask");
-
-  EnvMapCam = CreateEnvMapCam(Scene.world);
-
-  int width = EnvMapCam->frameBuffer->width;
-  int height = EnvMapCam->frameBuffer->height;
-  float screenZ = RwIm2DGetNearScreenZ();
-  float recipZ = 1.0f / EnvMapCam->nearPlane;
-
-  EnvScreenQuad[0].setScreenX(0.0f);
-  EnvScreenQuad[0].setScreenY(0.0f);
-  EnvScreenQuad[0].setScreenZ(screenZ);
-  EnvScreenQuad[0].setCameraZ(EnvMapCam->nearPlane);
-  EnvScreenQuad[0].setRecipCameraZ(recipZ);
-  EnvScreenQuad[0].setColor(255, 255, 255, 255);
-  EnvScreenQuad[0].setU(0.0f, recipZ);
-  EnvScreenQuad[0].setV(0.0f, recipZ);
-
-  EnvScreenQuad[1].setScreenX(0.0f);
-  EnvScreenQuad[1].setScreenY(height);
-  EnvScreenQuad[1].setScreenZ(screenZ);
-  EnvScreenQuad[1].setCameraZ(EnvMapCam->nearPlane);
-  EnvScreenQuad[1].setRecipCameraZ(recipZ);
-  EnvScreenQuad[1].setColor(255, 255, 255, 255);
-  EnvScreenQuad[1].setU(0.0f, recipZ);
-  EnvScreenQuad[1].setV(1.0f, recipZ);
-
-  EnvScreenQuad[2].setScreenX(width);
-  EnvScreenQuad[2].setScreenY(height);
-  EnvScreenQuad[2].setScreenZ(screenZ);
-  EnvScreenQuad[2].setCameraZ(EnvMapCam->nearPlane);
-  EnvScreenQuad[2].setRecipCameraZ(recipZ);
-  EnvScreenQuad[2].setColor(255, 255, 255, 255);
-  EnvScreenQuad[2].setU(1.0f, recipZ);
-  EnvScreenQuad[2].setV(1.0f, recipZ);
-
-  EnvScreenQuad[3].setScreenX(width);
-  EnvScreenQuad[3].setScreenY(0.0f);
-  EnvScreenQuad[3].setScreenZ(screenZ);
-  EnvScreenQuad[3].setCameraZ(EnvMapCam->nearPlane);
-  EnvScreenQuad[3].setRecipCameraZ(recipZ);
-  EnvScreenQuad[3].setColor(255, 255, 255, 255);
-  EnvScreenQuad[3].setU(1.0f, recipZ);
-  EnvScreenQuad[3].setV(0.0f, recipZ);
-}
-
-static void EnvMapShutdown(void) {
-  EnvMapTex->raster = nil;
-  EnvMapTex->destroy();
-  EnvMapTex = nil;
-  DestroyCam(EnvMapCam);
-  EnvMapCam = nil;
+// The timecycle stores colours as bytes in display space; the shading is done
+// with radiance, so what comes out of here has been through the sRGB curve once
+// and is not clamped afterwards.
+static float LinearFromByte(float v) {
+  float c = v / 255.0f;
+  return c <= 0.04045f ? c / 12.92f : powf((c + 0.055f) / 1.055f, 2.4f);
 }
 
 /*
- * Tweak values
+ * Coverage.
+ *
+ * The frame counts what it drew and what of that Coral shaded, per class, and
+ * logs one line every four seconds. It is the only honest answer to "is this
+ * class lit": a class that is drawn but never shaded is on a stock path, and
+ * the counter says so instead of the picture quietly looking unchanged.
+ *
+ * The count is taken where the entity's atomics are handed to RenderWare, and
+ * "shaded" means the atomic's pipeline is one of Coral's - which is also what
+ * guarantees the draw goes through Coral::BeginAtomic. Counting any deeper
+ * (per batch, per mesh) counts the same atomic twice and makes the table lie.
  */
+int NumDrawn[NUM_CORAL_CLASSES];
+int NumShaded[NUM_CORAL_CLASSES];
 
-#define INTERP_SETUP                                                           \
-  int h1 = CClock::GetHours();                                                 \
-  int h2 = (h1 + 1) % 24;                                                      \
-  int w1 = CWeather::OldWeatherType;                                           \
-  int w2 = CWeather::NewWeatherType;                                           \
-  float timeInterp =                                                           \
-      (CClock::GetSeconds() / 60.0f + CClock::GetMinutes()) / 60.0f;           \
-  float c0 = (1.0f - timeInterp) * (1.0f - CWeather::InterpolationValue);      \
-  float c1 = timeInterp * (1.0f - CWeather::InterpolationValue);               \
-  float c2 = (1.0f - timeInterp) * CWeather::InterpolationValue;               \
-  float c3 = timeInterp * CWeather::InterpolationValue;
-#define INTERP(v)                                                              \
-  v[h1][w1] * c0 + v[h2][w1] * c1 + v[h1][w2] * c2 + v[h2][w2] * c3;
-#define INTERPF(v, f)                                                          \
-  v[h1][w1].f *c0 + v[h2][w1].f *c1 + v[h1][w2].f *c2 + v[h2][w2].f *c3;
-
-InterpolatedFloat::InterpolatedFloat(float init) {
-  curInterpolator = 61; // compared against second
-  for (int h = 0; h < 24; h++)
-    for (int w = 0; w < NUMWEATHERS; w++)
-      data[h][w] = init;
+static bool IsCoralPipeline(rw::Atomic *atomic) {
+  if (atomic == nil)
+    return false;
+  rw::ObjPipeline *pipe = (rw::ObjPipeline *)atomic->pipeline;
+  return pipe == vehiclePipe || pipe == worldPipe || pipe == propPipe ||
+         pipe == pedPipe || pipe == pedSkinPipe;
 }
 
-void InterpolatedFloat::Read(const char *s, int line, int field) {
-  sscanf(s, "%f", &data[line][field]);
-}
+void CountDrawnEntity(CEntity *e) {
+  if (e == nil)
+    return;
+  int c = CORAL_CLASS_PROP;
+  if (e->IsPed())
+    c = CORAL_CLASS_PED;
+  else if (e->IsVehicle())
+    c = CORAL_CLASS_VEHICLE;
+  else if (e->IsBuilding())
+    c = CORAL_CLASS_WORLD;
 
-float InterpolatedFloat::Get(void) {
-  if (curInterpolator != CClock::GetSeconds()) {
-    INTERP_SETUP
-    curVal = INTERP(data);
-    curInterpolator = CClock::GetSeconds();
+  if (e->m_rwObject == nil) {
+    NumDrawn[c]++;
+    return;
   }
-  return curVal;
-}
-
-InterpolatedColor::InterpolatedColor(const Color &init) {
-  curInterpolator = 61; // compared against second
-  for (int h = 0; h < 24; h++)
-    for (int w = 0; w < NUMWEATHERS; w++)
-      data[h][w] = init;
-}
-
-void InterpolatedColor::Read(const char *s, int line, int field) {
-  int r, g, b, a;
-  sscanf(s, "%i, %i, %i, %i", &r, &g, &b, &a);
-  data[line][field] = Color(r / 255.0f, g / 255.0f, b / 255.0f, a / 255.0f);
-}
-
-Color InterpolatedColor::Get(void) {
-  if (curInterpolator != CClock::GetSeconds()) {
-    INTERP_SETUP
-    curVal.r = INTERPF(data, r);
-    curVal.g = INTERPF(data, g);
-    curVal.b = INTERPF(data, b);
-    curVal.a = INTERPF(data, a);
-    curInterpolator = CClock::GetSeconds();
+  if (RwObjectGetType(e->m_rwObject) == rpATOMIC) {
+    rw::Atomic *atomic = (rw::Atomic *)e->m_rwObject;
+    NumDrawn[c]++;
+    if (IsCoralPipeline(atomic))
+      NumShaded[c]++;
+    return;
   }
-  return curVal;
-}
-
-void InterpolatedLight::Read(const char *s, int line, int field) {
-  int r, g, b, a;
-  sscanf(s, "%i, %i, %i, %i", &r, &g, &b, &a);
-  data[line][field] = Color(r / 255.0f, g / 255.0f, b / 255.0f, a / 100.0f);
-}
-
-char *ReadTweakValueTable(char *fp, InterpolatedValue &interp) {
-  char buf[24], *p;
-  int c;
-  int line, field;
-
-  line = 0;
-  c = *fp++;
-  while (c != '\0' && line < 24) {
-    field = 0;
-    if (c != '\0' && c != '#') {
-      while (c != '\0' && c != '\n' && field < NUMWEATHERS) {
-        p = buf;
-        while (c != '\0' && c == '\t')
-          c = *fp++;
-        *p++ = c;
-        while (c = *fp++, c != '\0' && c != '\t' && c != '\n')
-          *p++ = c;
-        *p++ = '\0';
-        interp.Read(buf, line, field);
-        field++;
-      }
-      line++;
-    }
-    while (c != '\0' && c != '\n')
-      c = *fp++;
-    c = *fp++;
+  FORLIST(lnk, ((RpClump *)e->m_rwObject)->atomics) {
+    rw::Atomic *atomic = rw::Atomic::fromClump(lnk);
+    NumDrawn[c]++;
+    if (IsCoralPipeline(atomic))
+      NumShaded[c]++;
   }
-  return fp - 1;
+}
+
+static uint8 DisplayByte(float linear) {
+  if (linear <= 0.0f)
+    return 0;
+  if (linear >= 1.0f)
+    return 255;
+  float s = linear <= 0.0031308f ? linear * 12.92f
+                                 : 1.055f * powf(linear, 1.0f / 2.4f) - 0.055f;
+  if (s <= 0.0f)
+    return 0;
+  if (s >= 1.0f)
+    return 255;
+  return (uint8)(s * 255.0f + 0.5f);
 }
 
 /*
- * Neo Vehicle pipe
+ * The frame's lights, computed from the game's clock and nothing the engine
+ * shaded with.
+ *
+ * The sun's place in the sky is the game's own: the clock and the weather build
+ * that vector and the shadows use it, so Coral follows the day instead of
+ * inventing one. Its brightness is Coral's, from its altitude. The sky is a
+ * gradient Coral derives from the same altitude, and the ambient is that sky's
+ * colour - an outdoor light, so an interior keeps almost none of it. The rest
+ * is data/lights.toml and the map's 2dfx lights.
+ *
+ * There is no bake here on purpose. Vice City's vertex colours are a daylight
+ * bake, and using them as exposure is what made a Coral frame look like the old
+ * renderer under a new shader. They survive only as a tint on the albedo.
  */
+void UpdateLighting(void) {
+  if (!Enabled)
+    return;
 
-int32 VehiclePipeSwitch = VEHICLEPIPE_MATFX;
-float VehicleShininess = 1.0f;
-float VehicleSpecularity = 1.0f;
-InterpolatedFloat Fresnel(0.4f);
-InterpolatedFloat Power(18.0f);
-InterpolatedLight DiffColor(Color(0.0f, 0.0f, 0.0f, 0.0f));
-InterpolatedLight SpecColor(Color(0.7f, 0.7f, 0.7f, 1.0f));
-rw::ObjPipeline *vehiclePipe;
+  /*
+   * The light-ownership test: whatever the engine thinks the frame is lit by,
+   * Coral must not care. Zeroing the colours here, at the top of the frame and
+   * before anything is drawn, is what makes the A/B honest.
+   */
+  if (DebugZeroLights) {
+    if (pAmbient)
+      pAmbient->color.red = pAmbient->color.green = pAmbient->color.blue = 0.0f;
+    if (pDirect)
+      pDirect->color.red = pDirect->color.green = pDirect->color.blue = 0.0f;
+  }
 
-void AttachVehiclePipe(rw::Atomic *atomic) { atomic->pipeline = vehiclePipe; }
+  CVector &sunPos = CTimeCycle::GetSunDirection();
+  Lighting.sunDir[0] = sunPos.x;
+  Lighting.sunDir[1] = sunPos.y;
+  Lighting.sunDir[2] = sunPos.z;
+  float len = sqrtf(Lighting.sunDir[0] * Lighting.sunDir[0] +
+                    Lighting.sunDir[1] * Lighting.sunDir[1] +
+                    Lighting.sunDir[2] * Lighting.sunDir[2]);
+  if (len > 1e-4f) {
+    Lighting.sunDir[0] /= len;
+    Lighting.sunDir[1] /= len;
+    Lighting.sunDir[2] /= len;
+  }
+  Lighting.sunDir[3] = 0.0f;
+  Lighting.sunColor[3] = 1.0f;
+
+  float up = Lighting.sunDir[2];
+  if (up < -1.0f)
+    up = -1.0f;
+  else if (up > 1.0f)
+    up = 1.0f;
+
+  // 0 with the sun under the horizon, 1 with it well above: the only "how much
+  // daylight" number left, and it decides the sun's strength and the sky's
+  // colour, not a bake.
+  float daylight = (up + 0.02f) / 0.22f;
+  if (daylight < 0.0f)
+    daylight = 0.0f;
+  else if (daylight > 1.0f)
+    daylight = 1.0f;
+  daylight = daylight * daylight * (3.0f - 2.0f * daylight);
+
+  /*
+   * The hour's palette, from timecyc.dat: the sun's core colour and size, the
+   * sky's top and bottom, the fog and the ambient. Coral does not invent a
+   * palette - the map's art direction is the data, and a timecyc mod still
+   * changes the look. What Coral owns is the drawing: the same numbers light
+   * the ground and paint the sky, so the two cannot disagree.
+   *
+   * The engine interpolates the table between hours itself, which is what keeps
+   * the sky continuous while the clock moves; this reads the interpolated
+   * values, not the raw entries.
+   */
+  {
+    float above = up / 0.30f;
+    if (above < 0.0f)
+      above = 0.0f;
+    else if (above > 1.0f)
+      above = 1.0f;
+    above = above * above * (3.0f - 2.0f * above);
+
+    // Dir is the light the world is lit by - the artists' choice, and white at
+    // noon. SunCore and SunCorona are the sun sprite's own colours, which is
+    // what the disc and its glow are drawn with.
+    // GetDirectional* is already 0..1 - the value the engine's own light uses -
+    // so it only needs the display curve undone.
+    float sun[3] = {powf(CTimeCycle::GetDirectionalRed(), 2.2f),
+                    powf(CTimeCycle::GetDirectionalGreen(), 2.2f),
+                    powf(CTimeCycle::GetDirectionalBlue(), 2.2f)};
+    float core[3] = {LinearFromByte(CTimeCycle::GetSunCoreRed()),
+                     LinearFromByte(CTimeCycle::GetSunCoreGreen()),
+                     LinearFromByte(CTimeCycle::GetSunCoreBlue())};
+    float corona[3] = {LinearFromByte(CTimeCycle::GetSunCoronaRed()),
+                       LinearFromByte(CTimeCycle::GetSunCoronaGreen()),
+                       LinearFromByte(CTimeCycle::GetSunCoronaBlue())};
+    float top[3] = {LinearFromByte(CTimeCycle::GetSkyTopRed()),
+                    LinearFromByte(CTimeCycle::GetSkyTopGreen()),
+                    LinearFromByte(CTimeCycle::GetSkyTopBlue())};
+    float bottom[3] = {LinearFromByte(CTimeCycle::GetSkyBottomRed()),
+                       LinearFromByte(CTimeCycle::GetSkyBottomGreen()),
+                       LinearFromByte(CTimeCycle::GetSkyBottomBlue())};
+    float fog[3] = {LinearFromByte(CTimeCycle::GetFogRed()),
+                    LinearFromByte(CTimeCycle::GetFogGreen()),
+                    LinearFromByte(CTimeCycle::GetFogBlue())};
+    float amb[3] = {CTimeCycle::GetAmbientRed(),
+                    CTimeCycle::GetAmbientGreen(),
+                    CTimeCycle::GetAmbientBlue()};
+    // The ambient is a light from the sky, so an interior keeps almost none of
+    // it: a room with no light record in data/lights.toml is black until one is
+    // added, which is the workflow this is built for.
+    float indoor = CGame::IsInInterior() ? 0.04f : 1.0f;
+
+    /*
+     * The daylight balance.
+     *
+     * Outdoors the sun has to carry the daylight and the sky only a minor part,
+     * or a shadow is invisible: removing the sun from a patch that draws most of
+     * its light from the ambient costs a few percent, not a shadow. The ambient
+     * that is taken away is handed to the sun - so a surface facing it stays as
+     * bright as it was, while a surface in shade falls by the share that moved -
+     * and only in proportion to daylight, so the night keeps the ambient it was
+     * tuned with. An interior gets neither: it is not under this sky.
+     */
+    float moved = (1.0f - AmbientShare) * daylight;
+    if (CGame::IsInInterior())
+      moved = 0.0f;
+
+    for (int i = 0; i < 3; i++) {
+      Lighting.sunColor[i] = sun[i] * above * SunIntensity + amb[i] * moved;
+      Lighting.sunCore[i] = core[i];
+      Lighting.sunCorona[i] = corona[i];
+      Lighting.skyTop[i] = top[i];
+      Lighting.skyHorizon[i] = bottom[i];
+      // The fog is the sky's own horizon: the fog accessors in this build return
+      // white at night, and a white fog turns the whole far field white. The sky
+      // bottom is the authored colour the horizon is drawn with, so the two meet.
+      Lighting.fog[i] = bottom[i];
+      // Ground bounce: whatever the sky sends down comes back up, dimmed.
+      Lighting.ground[i] = 0.35f * (top[i] + bottom[i]);
+      Lighting.ambient[i] = amb[i] * (1.0f - moved) * indoor;
+    }
+    Lighting.sunCore[3] = CTimeCycle::GetSunSize();
+    Lighting.sunCorona[3] = 1.0f;
+    Lighting.skyTop[3] = 1.0f;
+    Lighting.skyHorizon[3] = 1.0f;
+    Lighting.ground[3] = 1.0f;
+    Lighting.ambient[3] = 1.0f;
+    Lighting.fog[3] = 1.0f;
+    Lighting.skyParams[0] = daylight;
+    Lighting.skyParams[1] =
+        Clamp(0.22f + CWeather::CloudCoverage * 0.8f + CWeather::Rain * 0.5f,
+              0.2f, 0.95f);
+    Lighting.skyParams[2] = (float)(CTimer::GetTimeInMilliseconds() % 3600000) *
+                            0.001f;
+    Lighting.skyParams[3] = CoralHDR::Enabled() ? 1.0f : 0.0f;
+  }
+
+  // The camera the sky is drawn for: its axes and the view window, so a screen
+  // position turns into a direction in the sky shader.
+  {
+    rw::Camera *cam = rw::engine->currentCamera;
+    rw::Matrix *ltm = cam->getFrame()->getLTM();
+    Lighting.camRight[0] = ltm->right.x;
+    Lighting.camRight[1] = ltm->right.y;
+    Lighting.camRight[2] = ltm->right.z;
+    Lighting.camRight[3] = 0.0f;
+    Lighting.camUp[0] = ltm->up.x;
+    Lighting.camUp[1] = ltm->up.y;
+    Lighting.camUp[2] = ltm->up.z;
+    Lighting.camUp[3] = 0.0f;
+    Lighting.camAt[0] = ltm->at.x;
+    Lighting.camAt[1] = ltm->at.y;
+    Lighting.camAt[2] = ltm->at.z;
+    Lighting.camAt[3] = 0.0f;
+    Lighting.viewWindow[0] = cam->viewWindow.x;
+    Lighting.viewWindow[1] = cam->viewWindow.y;
+    Lighting.viewWindow[2] = CGame::IsInInterior() ? 1.0f : 0.0f;
+    Lighting.viewWindow[3] = 0.0f;
+  }
+
+  // The lights this frame is the sum of: the authored records and the map's
+  // 2dfx lights, the nearest to the eye.
+  {
+    rw::V3d eyePos = rw::engine->currentCamera->getFrame()->getLTM()->pos;
+    float eye[3] = {eyePos.x, eyePos.y, eyePos.z};
+    CoralLights::Select(eye, Lighting.lights, &Lighting.lightCount,
+                        CORAL_LIGHT_MAX);
+  }
+
+  Lighting.params[0] = daylight;
+  Lighting.params[1] = CoralHDR::Enabled() ? 1.0f : 0.0f;
+  Lighting.params[2] = CoralShadow::Ready() ? 1.0f : 0.0f;
+  Lighting.params[3] = 0.0f;
+
+  // The fog's colour is the horizon's: the same sky the world is lit by, so the
+  // far end of a street and the sky above it agree at every hour.
+  {
+    RwRGBA colour(DisplayByte(Lighting.fog[0]), DisplayByte(Lighting.fog[1]),
+                  DisplayByte(Lighting.fog[2]), 255);
+    RwRenderStateSet(rwRENDERSTATEFOGCOLOR, &colour);
+  }
+
+  {
+    static uint32 last;
+    uint32 now = CTimer::GetTimeInMilliseconds();
+    if (now - last > 2000) {
+      last = now;
+      float ambMean = (Lighting.ambient[0] + Lighting.ambient[1] +
+                       Lighting.ambient[2]) / 3.0f;
+      float sunMean = (Lighting.sunColor[0] + Lighting.sunColor[1] +
+                       Lighting.sunColor[2]) / 3.0f;
+      float sunShare = ambMean + sunMean > 1e-4f ? sunMean / (ambMean + sunMean)
+                                                 : 0.0f;
+      LOGD(LOGCAT_DEFAULT,
+           "coral balance: ambient %.3f sun %.3f sun share %.0f%% "
+           "(daylight %.2f, ambient share setting %.2f)\n",
+           ambMean, sunMean, sunShare * 100.0f, Lighting.params[0],
+           AmbientShare);
+      LOGD(LOGCAT_DEFAULT,
+           "coral light: sun %.2f %.2f %.2f dir %.1f %.1f %.1f pd %.2f %.2f %.2f "
+           "colour %.2f %.2f %.2f sky %.2f %.2f %.2f amb %.2f %.2f %.2f "
+           "lights %d\n",
+           Lighting.sunDir[0], Lighting.sunDir[1], Lighting.sunDir[2],
+           CTimeCycle::GetDirectionalRed(), CTimeCycle::GetDirectionalGreen(),
+           CTimeCycle::GetDirectionalBlue(),
+           pDirect ? pDirect->color.red : -1.0f,
+           pDirect ? pDirect->color.green : -1.0f,
+           pDirect ? pDirect->color.blue : -1.0f,
+           Lighting.sunColor[0], Lighting.sunColor[1], Lighting.sunColor[2],
+           Lighting.skyTop[0], Lighting.skyTop[1], Lighting.skyTop[2],
+           Lighting.ambient[0], Lighting.ambient[1], Lighting.ambient[2],
+           Lighting.lightCount);
+    }
+  }
+
+  {
+    static uint32 lastReport;
+    uint32 now = CTimer::GetTimeInMilliseconds();
+    if (now - lastReport > 4000) {
+      lastReport = now;
+      LOGD(LOGCAT_DEFAULT,
+           "coral coverage: world %d (%d shaded) vehicles %d (%d shaded) "
+           "peds %d (%d shaded) props %d (%d shaded) sky %d (%d shaded) | "
+           "lights %d daylight %.2f\n",
+           NumDrawn[CORAL_CLASS_WORLD], NumShaded[CORAL_CLASS_WORLD],
+           NumDrawn[CORAL_CLASS_VEHICLE], NumShaded[CORAL_CLASS_VEHICLE],
+           NumDrawn[CORAL_CLASS_PED], NumShaded[CORAL_CLASS_PED],
+           NumDrawn[CORAL_CLASS_PROP], NumShaded[CORAL_CLASS_PROP],
+           NumDrawn[CORAL_CLASS_SKY], NumShaded[CORAL_CLASS_SKY],
+           Lighting.lightCount, daylight);
+      for (int i = 0; i < NUM_CORAL_CLASSES; i++) {
+        NumDrawn[i] = 0;
+        NumShaded[i] = 0;
+      }
+    }
+  }
+}
+
+/*
+ * The sky and the fog are part of the light model, not a background: Coral's
+ * sky is derived from the sun's altitude, so it cannot be brighter than the
+ * street it lights. Called before the frame's clear; a false answer means Coral
+ * is not selected and the caller keeps the timecycle's colours.
+ */
+bool SkyOwned(void) { return WantsWorld(); }
+
+bool SkyColours(int16 *top, int16 *bottom) {
+  if (!WantsWorld())
+    return false;
+  UpdateLighting();
+  top[0] = DisplayByte(Lighting.skyTop[0]);
+  top[1] = DisplayByte(Lighting.skyTop[1]);
+  top[2] = DisplayByte(Lighting.skyTop[2]);
+  bottom[0] = DisplayByte(Lighting.skyHorizon[0]);
+  bottom[1] = DisplayByte(Lighting.skyHorizon[1]);
+  bottom[2] = DisplayByte(Lighting.skyHorizon[2]);
+  return true;
+}
+
+/*
+ * The frame hooks. The shadow map is CoralShadow's: it draws the depth pass for
+ * this camera, ends the scene camera for the length of it and begins it again,
+ * and publishes the matrix and the map that the lit passes sample.
+ */
+void PrepareFrame(void) {
+  if (!Enabled)
+    return;
+  if (DebugZeroLights) {
+    // The light-ownership test: whatever the engine thinks this frame is lit
+    // by, Coral must not care.
+    if (pAmbient)
+      pAmbient->color.red = pAmbient->color.green = pAmbient->color.blue = 0.0f;
+    if (pDirect)
+      pDirect->color.red = pDirect->color.green = pDirect->color.blue = 0.0f;
+  }
+  CoralShadow::RenderDepth();
+  CoralShadow::BindForShading();
+  UpdateLighting();
+}
+
+void FinishFrame(void) {
+  if (!Enabled)
+    return;
+  CoralShadow::ReleaseAfterShading();
+}
+
+bool WantsWorld(void) {
+  return Enabled && CustomPipes::VehiclePipeSwitch == CustomPipes::VEHICLEPIPE_CORAL;
+}
+
+rw::Texture *GetGlossTex(rw::Material *mat) {
+  if (coralTxd == nil || mat == nil || mat->texture == nil)
+    return nil;
+  char glossname[128];
+  strncpy(glossname, mat->texture->name, sizeof(glossname) - 8);
+  glossname[sizeof(glossname) - 8] = '\0';
+  strcat(glossname, "_gloss");
+  return coralTxd->find(glossname);
+}
+
+// A material takes part in the lightmap term when it carries a second texture
+// set and MatFX says that set is a lightmap.
+bool HasLightmap(rw::Material *mat) {
+  if (!LightmapEnable || mat == nil)
+    return false;
+  if (rw::MatFX::getEffects(mat) != rw::MatFX::DUAL)
+    return false;
+  rw::MatFX *matfx = rw::MatFX::get(mat);
+  return matfx != nil && matfx->getDualTexture() != nil;
+}
+
+/*
+ * Attaching. Every one of these is reached for three pipelines, so each asks
+ * WantsWorld - Coral enabled *and* selected - and does nothing otherwise. That
+ * is what keeps MatFX, Neo and Coral exclusive instead of two of them sharing
+ * the same atomic.
+ */
+void AttachVehiclePipe(rw::Atomic *atomic) {
+  if (WantsWorld())
+    atomic->pipeline = vehiclePipe;
+}
 
 void AttachVehiclePipe(rw::Clump *clump) {
+  if (!WantsWorld())
+    return;
   FORLIST(lnk, clump->atomics)
   AttachVehiclePipe(rw::Atomic::fromClump(lnk));
 }
 
-/*
- * Neo World pipe
- */
-
-bool LightmapEnable;
-float LightmapMult = 1.0f;
-InterpolatedFloat WorldLightmapBlend(1.0f);
-rw::ObjPipeline *worldPipe;
-
-void AttachWorldPipe(rw::Atomic *atomic) { atomic->pipeline = worldPipe; }
+void AttachWorldPipe(rw::Atomic *atomic) {
+  if (WantsWorld())
+    atomic->pipeline = worldPipe;
+}
 
 void AttachWorldPipe(rw::Clump *clump) {
+  if (!WantsWorld())
+    return;
   FORLIST(lnk, clump->atomics)
   AttachWorldPipe(rw::Atomic::fromClump(lnk));
 }
 
-/*
- * Neo Gloss pipe
- */
-
-bool GlossEnable;
-float GlossMult = 1.0f;
-rw::ObjPipeline *glossPipe;
-
-rw::Texture *GetGlossTex(rw::Material *mat) {
-  if (neoTxd == nil)
-    return nil;
-  CustomMatExt *ext = GetCustomMatExt(mat);
-  if (!ext->haveGloss) {
-    char glossname[128];
-    strcpy(glossname, mat->texture->name);
-    strcat(glossname, "_gloss");
-    ext->glossTex = neoTxd->find(glossname);
-    ext->haveGloss = true;
-  }
-  return ext->glossTex;
+// A prop is a simple model drawn on its own, not through the world batch: same
+// shading, its own class flag so the coverage line can count it.
+void AttachPropPipe(rw::Atomic *atomic) {
+  if (WantsWorld())
+    atomic->pipeline = propPipe;
 }
 
-void AttachGlossPipe(rw::Atomic *atomic) { atomic->pipeline = glossPipe; }
-
-void AttachGlossPipe(rw::Clump *clump) {
+void AttachPropPipe(rw::Clump *clump) {
+  if (!WantsWorld())
+    return;
   FORLIST(lnk, clump->atomics)
-  AttachWorldPipe(rw::Atomic::fromClump(lnk));
+  AttachPropPipe(rw::Atomic::fromClump(lnk));
 }
 
 /*
- * Neo Rim pipes
+ * Peds. Vice City's are clumps of atomics, some rigid and some skinned, and both
+ * have their own normals - which is what makes a ped light properly instead of
+ * keeping the stock bake. The skinned ones take the palette pipe, the rigid ones
+ * the ordinary object pipe.
  */
-
-bool RimlightEnable;
-float RimlightMult = 1.0f;
-InterpolatedColor RampStart(Color(0.0f, 0.0f, 0.0f, 1.0f));
-InterpolatedColor RampEnd(Color(1.0f, 1.0f, 1.0f, 1.0f));
-InterpolatedFloat Offset(0.5f);
-InterpolatedFloat Scale(1.5f);
-InterpolatedFloat Scaling(2.0f);
-rw::ObjPipeline *rimPipe;
-rw::ObjPipeline *rimSkinPipe;
-
 void AttachRimPipe(rw::Atomic *atomic) {
-  if (rw::Skin::get(atomic->geometry))
-    atomic->pipeline = rimSkinPipe;
-  else
-    atomic->pipeline = rimPipe;
+  if (!WantsWorld())
+    return;
+  if (atomic->geometry != nil &&
+      RpSkinGeometryGetSkin(atomic->geometry) != nil) {
+    // A skinned ped only takes Coral's palette pipe where the backend has one;
+    // otherwise it keeps the stock skin pipeline rather than a pipe whose
+    // instancing would not match its geometry.
+    if (pedSkinPipe != nil)
+      atomic->pipeline = pedSkinPipe;
+  } else
+    atomic->pipeline = pedPipe;
 }
 
 void AttachRimPipe(rw::Clump *clump) {
+  if (!WantsWorld())
+    return;
   FORLIST(lnk, clump->atomics)
   AttachRimPipe(rw::Atomic::fromClump(lnk));
 }
 
-/*
- * High level stuff
- */
-
-void CustomPipeInit(void) {
+void Init(void) {
   RwStream *stream =
-      RwStreamOpen(rwSTREAMFILENAME, rwSTREAMREAD, "neo/neo.txd");
-  if (stream == nil)
-    printf("Error: couldn't open 'neo/neo.txd'\n");
-  else {
+      RwStreamOpen(rwSTREAMFILENAME, rwSTREAMREAD, "coral/coral.txd");
+  if (stream == nil) {
+    // Gloss textures are optional: without the dictionary a material simply
+    // has no gloss map and the shaded model carries the reflection itself.
+    LOGD(LOGCAT_DEFAULT, "coral: no coral/coral.txd, gloss maps are off\n");
+  } else {
     if (RwStreamFindChunk(stream, rwID_TEXDICTIONARY, nil, nil))
-      neoTxd = RwTexDictionaryGtaStreamRead(stream);
+      coralTxd = RwTexDictionaryGtaStreamRead(stream);
     RwStreamClose(stream, nil);
   }
 
-  EnvMapInit();
-
-  CreateVehiclePipe();
-  CreateWorldPipe();
-  CreateGlossPipe();
-  CreateRimLightPipes();
+  LoadMaterialSurfaces();
+  CoralLights::Init();
+  CoralShadow::Init();
+  CreatePipes();
 }
 
-void CustomPipeShutdown(void) {
-  DestroyVehiclePipe();
-  DestroyWorldPipe();
-  DestroyGlossPipe();
-  DestroyRimLightPipes();
+void Shutdown(void) {
+  DestroyPipes();
 
-  EnvMapShutdown();
+  CoralShadow::Shutdown();
 
-  if (neoTxd) {
-    neoTxd->destroy();
-    neoTxd = nil;
+  if (coralTxd) {
+    coralTxd->destroy();
+    coralTxd = nil;
   }
 }
 
-void CustomPipeRegister(void) {
+void Register(void) {
+  /*
+   * The selector and the master switch have to be known before the first model
+   * attaches a pipeline, and the settings proper are only read when the frontend
+   * loads them - which is after the menu has streamed its own models. Reading
+   * the two keys that decide the pipeline here is what keeps an early model from
+   * keeping the stock pipeline for the rest of the session.
+   */
+  bool on = false;
+  uint32 value = 0;
+  if (ReadSettingFromFile("revc.toml", "Coral", "Enabled", &value))
+    on = value != 0;
+  Enabled = on;
+
+  char name[16];
+  if (ReadSettingStringFromFile("revc.toml", "Graphics", "VehiclePipeline",
+                                name, sizeof(name))) {
+    char *end = nil;
+    long number = strtol(name, &end, 0);
+    if (end != name && *end == '\0')
+      CustomPipes::VehiclePipeSwitch = (int32)number;
+    else if (cpstricmp(name, "neo") == 0)
+      CustomPipes::VehiclePipeSwitch = CustomPipes::VEHICLEPIPE_NEO;
+    else if (cpstricmp(name, "coral") == 0)
+      CustomPipes::VehiclePipeSwitch = CustomPipes::VEHICLEPIPE_CORAL;
+    else
+      CustomPipes::VehiclePipeSwitch = CustomPipes::VEHICLEPIPE_MATFX;
+  }
+  if (CustomPipes::VehiclePipeSwitch == CustomPipes::VEHICLEPIPE_CORAL && !on)
+    CustomPipes::VehiclePipeSwitch = CustomPipes::VEHICLEPIPE_MATFX;
+
 #ifdef RW_OPENGL
-  CustomPipeRegisterGL();
+  RegisterGL();
 #endif
-
-  CustomMatOffset = rw::Material::registerPlugin(
-      sizeof(CustomMatExt), MAKECHUNKID(rwVENDORID_ROCKSTAR, 0x80),
-      CustomMatCtor, nil, CustomMatCopy);
 }
 
-// Load textures from generic as fallback
-
-rw::TexDictionary *genericTxd;
-rw::Texture *(*defaultFindCB)(const char *name);
-
-static rw::Texture *customFindCB(const char *name) {
-  rw::Texture *res = defaultFindCB(name);
-  if (res == nil)
-    res = genericTxd->find(name);
-  return res;
-}
-
-void SetTxdFindCallback(void) {
-  int slot = CTxdStore::FindTxdSlot("generic");
-  CTxdStore::AddRef(slot);
-  // TODO: function for this
-  genericTxd = CTxdStore::GetSlot(slot)->texDict;
-  assert(genericTxd);
-  if (defaultFindCB == nil)
-    defaultFindCB = rw::Texture::findCB;
-  rw::Texture::findCB = customFindCB;
-}
-
-} // namespace CustomPipes
+} // namespace Coral
 
 #endif

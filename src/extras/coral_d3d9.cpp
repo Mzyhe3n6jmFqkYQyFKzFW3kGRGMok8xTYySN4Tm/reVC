@@ -3,14 +3,17 @@
 
 #ifdef RW_D3D9
 #include "Clock.h"
+#include "CoralShadow.h"
 #include "FileMgr.h"
 #include "Lights.h"
 #include "Renderer.h"
 #include "RwHelper.h"
+#include "Timer.h"
 #include "Timecycle.h"
 #include "TxdStore.h"
 #include "Weather.h"
 #include "World.h"
+#include "coral.h"
 #include "custompipes.h"
 #include "main.h"
 
@@ -22,815 +25,667 @@
 
 extern RwTexture *gpWhiteTexture; // from vehicle model info
 
-namespace CustomPipes {
+namespace Coral {
+
+rw::ObjPipeline *vehiclePipe;
+rw::ObjPipeline *worldPipe;
+rw::ObjPipeline *propPipe;
+rw::ObjPipeline *pedPipe;
+rw::ObjPipeline *pedSkinPipe;
 
 enum {
-  // rim pipe
-  VSLOC_boneMatrices = rw::d3d::VSLOC_afterLights,
-  VSLOC_viewVec = VSLOC_boneMatrices + 64 * 3,
-  VSLOC_rampStart,
-  VSLOC_rampEnd,
-  VSLOC_rimData,
-
-  // gloss pipe
-  VSLOC_eye = rw::d3d::VSLOC_afterLights,
-
-  VSLOC_reflProps,
-  VSLOC_specLights
+  // The shaded pipe's pixel shader constants, in the order coralPbr_PS.hlsl
+  // declares them. The vertex side is librw's (matrices) and CoralShadow's own
+  // include keeps c24..c30 and sampler s7.
+  PSLOC_coralMat = 40,
+  PSLOC_coralFlags,   // 41
+  PSLOC_coralMisc,    // 42
+  PSLOC_sunDir,       // 43
+  PSLOC_sunColor,     // 44
+  PSLOC_skyTop,       // 45
+  PSLOC_skyHorizon,   // 46
+  PSLOC_ground,       // 47
+  PSLOC_matColour,    // 48
+  PSLOC_eye,          // 49
+  PSLOC_ambient,      // 50: the sky's ambient, nearly nothing indoors
+  // The frame's lights: sixteen of them, four registers each (position and
+  // 1/range^2, colour and intensity, direction and cos(outer), type and the
+  // cone's slope), then the count and the gain.
+  PSLOC_lights = 60,  // 60..123
+  PSLOC_lightParams = 124,
 };
 
-/*
- * Neo Vehicle pipe
- */
+static void *pbr_VS;
+static void *pbrWorld_VS;
+static void *pbrWorldTEX1_VS;
+static void *pbrNoCol_VS;
+static void *pbrNoColTEX1_VS;
+static void *pbrSkin_VS;
+static void *pbr_PS;
 
-static void *neoVehicle_VS;
-static void *neoVehicle_PS;
+// The sky pass: its own pair of shaders, a full-screen triangle in clip space
+// and the declaration it is read with. Coral draws the sky itself, so none of
+// the engine's sky calls reach the backbuffer when Coral owns the frame.
+static void *sky_VS;
+static void *sky_PS;
+static void *skyDecl;
+static void *skyVB;
 
-void uploadSpecLights(void) {
-  struct VsLight {
-    rw::RGBAf color;
-    float pos[4]; // unused
-    rw::V3d dir;
-    float power;
-  } specLights[1 + NUMEXTRADIRECTIONALS];
-  memset(specLights, 0, sizeof(specLights));
-  for (int i = 0; i < 1 + NUMEXTRADIRECTIONALS; i++)
-    specLights[i].power = 1.0f;
-  float power = Power.Get();
-  Color speccol = SpecColor.Get();
-  specLights[0].color.red = speccol.r;
-  specLights[0].color.green = speccol.g;
-  specLights[0].color.blue = speccol.b;
-  specLights[0].dir = pDirect->getFrame()->getLTM()->at;
-  specLights[0].power = power;
-  for (int i = 0; i < NUMEXTRADIRECTIONALS; i++) {
-    if (pExtraDirectionals[i]->getFlags() & rw::Light::LIGHTATOMICS) {
-      specLights[1 + i].color = pExtraDirectionals[i]->color;
-      specLights[1 + i].dir = pExtraDirectionals[i]->getFrame()->getLTM()->at;
-      specLights[1 + i].power = power * 2.0f;
-    }
-  }
-  rw::d3d::d3ddevice->SetVertexShaderConstantF(
-      VSLOC_specLights, (float *)&specLights, 3 * (1 + NUMEXTRADIRECTIONALS));
+// A skinned atomic (a ped) carries the skin plugin on its geometry and takes the
+// palette vertex shader; a rigid one takes the ordinary object path.
+static bool IsSkinned(rw::Atomic *atomic) {
+  return atomic != nil && atomic->geometry != nil &&
+         RpSkinGeometryGetSkin(atomic->geometry) != nil;
 }
 
-void vehicleRenderCB(rw::Atomic *atomic, rw::d3d9::InstanceDataHeader *header) {
+static bool HasNormals(rw::Atomic *atomic) {
+  return atomic != nil && atomic->geometry != nil &&
+         (atomic->geometry->flags & rw::Geometry::NORMALS) != 0;
+}
+
+// Everything Coral draws has a position and at least one texture coordinate
+// set; a vertex colour and a second set are what the variants exist for.
+static bool CanShade(rw::Atomic *atomic) {
+  return atomic != nil && atomic->geometry != nil;
+}
+
+static void uploadFrame() {
+  using namespace rw;
+  using namespace rw::d3d;
+
+  V3d eyePos = rw::engine->currentCamera->getFrame()->getLTM()->pos;
+  d3ddevice->SetPixelShaderConstantF(PSLOC_eye, (float *)&eyePos, 1);
+
+  d3ddevice->SetPixelShaderConstantF(PSLOC_sunDir, Lighting.sunDir, 1);
+  d3ddevice->SetPixelShaderConstantF(PSLOC_sunColor, Lighting.sunColor, 1);
+  d3ddevice->SetPixelShaderConstantF(PSLOC_skyTop, Lighting.skyTop, 1);
+  d3ddevice->SetPixelShaderConstantF(PSLOC_skyHorizon, Lighting.skyHorizon, 1);
+  d3ddevice->SetPixelShaderConstantF(PSLOC_ground, Lighting.ground, 1);
+  d3ddevice->SetPixelShaderConstantF(PSLOC_ambient, Lighting.ambient, 1);
+
+  // The frame's lights. They are the whole of the brightness that is not the
+  // sun or the sky: authored records and the map's 2dfx lights.
+  int lightRegs = Lighting.lightCount * 4;
+  if (lightRegs > 0)
+    d3ddevice->SetPixelShaderConstantF(PSLOC_lights, &Lighting.lights[0][0],
+                                       lightRegs);
+  float lightParams[4];
+  lightParams[0] = (float)Lighting.lightCount;
+  lightParams[1] = 1.0f; // gain: a light is a light, no global fudge
+  lightParams[2] = 0.0f;
+  lightParams[3] = 0.0f;
+  d3ddevice->SetPixelShaderConstantF(PSLOC_lightParams, lightParams, 1);
+
+  // The sun shadow map, as CoralShadow published it for this frame: its include
+  // reads the rows from c24, and the map from s7.
+  CoralShadow::Constants *sc =
+      (CoralShadow::Constants *)CoralShadow::ShaderConstants();
+  d3ddevice->SetPixelShaderConstantF(24, sc->worldToShadow, 3);
+  // A cast shadow blocks the sun; it is not a faded blob. The timecyc's shadow
+  // alpha - the strength the engine gives its own fake shadows - is not applied
+  // to it, or the factor could never fall below 1-strength and a shadow would
+  // read as a smudge. The factor goes to 0 where the map says the sun is blocked.
+  {
+    float shadowDir[4] = {sc->lightDirection[0], sc->lightDirection[1],
+                          sc->lightDirection[2], 1.0f};
+    d3ddevice->SetPixelShaderConstantF(27, shadowDir, 1);
+  }
+  d3ddevice->SetPixelShaderConstantF(28, sc->texelSize, 1);
+  d3ddevice->SetPixelShaderConstantF(29, sc->depthRange, 1);
+  d3ddevice->SetPixelShaderConstantF(30, sc->bias, 1);
+}
+
+/*
+ * One material's metalness and roughness, the same rule the GL side uses: a
+ * material that asks for no specular is fully rough and not a metal, one that
+ * asks for a lot approaches the class defaults, and coral/materials.dat can
+ * name a texture and settle it by hand.
+ */
+static void materialSurface(rw::Material *material, int flags, float *metal,
+                            float *rough) {
+  float classMetal =
+      (flags & CORAL_DRAW_VEHICLE) ? VehicleMetalness : WorldMetalness;
+  float classRough =
+      (flags & CORAL_DRAW_VEHICLE) ? VehicleRoughness : WorldRoughness;
+  float s = material->surfaceProps.specular;
+  s = s < 0.0f ? 0.0f : (s > 1.0f ? 1.0f : s);
+  *metal = classMetal * s;
+  *rough = 1.0f - s * (1.0f - classRough);
+
+  float overMetal, overRough;
+  if (GetMaterialSurface(material, &overMetal, &overRough)) {
+    *metal = overMetal;
+    *rough = overRough;
+  }
+  if (*rough < 0.03f)
+    *rough = 0.03f;
+}
+
+void SetMaterialConstants(rw::Material *material, int flags) {
   using namespace rw;
   using namespace rw::d3d;
   using namespace rw::d3d9;
 
-  // TODO: make this less of a kludge
-  if (VehiclePipeSwitch == VEHICLEPIPE_MATFX) {
-    matFXGlobals.pipelines[rw::platform]->render(atomic);
-    return;
-  }
+  // matCol and surfProps at c12/c13 are what the vertex shader builds the lit
+  // colour from, so they have to be this material's and not the last draw's.
+  setMaterial(material->color, material->surfaceProps);
 
-  int vsBits;
-  rw::uint32 flags = atomic->geometry->flags;
+  float metal, rough;
+  materialSurface(material, flags, &metal, &rough);
+
+  float mat[4];
+  mat[0] = metal;
+  mat[1] = rough;
+  mat[2] = LightmapEnable ? LightmapMult : 0.0f;
+  mat[3] = GlossEnable ? GlossMult : 0.0f;
+  d3ddevice->SetPixelShaderConstantF(PSLOC_coralMat, mat, 1);
+
+  rw::Texture *gloss = GlossEnable ? GetGlossTex(material) : nil;
+  float flags4[4];
+  flags4[0] = (flags & CORAL_DRAW_VEHICLE) ? 1.0f : 0.0f;
+  flags4[1] = gloss != nil ? 1.0f : 0.0f;
+  flags4[2] = material->surfaceProps.ambient;
+  flags4[3] = LightmapEnable && HasLightmap(material) ? 1.0f : 0.0f;
+  d3ddevice->SetPixelShaderConstantF(PSLOC_coralFlags, flags4, 1);
+
+  float colour[4];
+  colour[0] = material->color.red / 255.0f;
+  colour[1] = material->color.green / 255.0f;
+  colour[2] = material->color.blue / 255.0f;
+  colour[3] = material->color.alpha / 255.0f;
+  d3ddevice->SetPixelShaderConstantF(PSLOC_matColour, colour, 1);
+
+  d3d::setTexture(2, gloss);
+}
+
+// The lightmap is a second texture coordinate set, so a material that has one
+// needs the vertex shader that reads it.
+static void useLightmapShader(rw::Atomic *atomic) {
+  using namespace rw;
+  if (atomic->geometry->numTexCoordSets < 2)
+    return;
+  bool prelit = (atomic->geometry->flags & Geometry::PRELIT) != 0;
+  if (prelit && pbrWorldTEX1_VS)
+    rw::d3d::setVertexShader(pbrWorldTEX1_VS);
+  else if (!prelit && pbrNoColTEX1_VS)
+    rw::d3d::setVertexShader(pbrNoColTEX1_VS);
+}
+
+bool BeginAtomic(rw::Atomic *atomic, int flags, bool skinned) {
+  using namespace rw;
+  using namespace rw::d3d;
+  using namespace rw::d3d9;
+
+  if (!WantsWorld() && flags == CORAL_DRAW_WORLD)
+    return false;
+  if (!Enabled || pbr_PS == nil || !CanShade(atomic))
+    return false;
+
+  rw::d3d9::InstanceDataHeader *header =
+      (rw::d3d9::InstanceDataHeader *)atomic->geometry->instData;
+  if (header == nil || header->platform != PLATFORM_D3D9)
+    return false;
+
   setStreamSource(0, header->vertexStream[0].vertexBuffer, 0,
                   header->vertexStream[0].stride);
   setIndices(header->indexBuffer);
   setVertexDeclaration(header->vertexDeclaration);
 
-  vsBits = lightingCB_Shader(atomic);
-  uploadSpecLights();
   uploadMatrices(atomic->getFrame()->getLTM());
 
-  setVertexShader(neoVehicle_VS);
+  // The world path's colour term is built the way the engine builds it, so the
+  // ambient it multiplies in has to be this frame's: the stock building path
+  // sets it right here, and Coral would otherwise read whatever the last pass
+  // left behind.
+  if (flags == CORAL_DRAW_WORLD && pAmbient)
+    setAmbient(pAmbient->color);
+  // Opaque: the world passes leave vertex alpha on for their blend batches, and
+  // much of Vice City prelit geometry carries alpha 0, so inheriting it here
+  // would blend the world away into whatever is behind it.
+  if (flags == CORAL_DRAW_WORLD)
+    SetRenderState(VERTEXALPHA, FALSE);
 
-  V3d eyePos = rw::engine->currentCamera->getFrame()->getLTM()->pos;
-  d3ddevice->SetVertexShaderConstantF(VSLOC_eye, (float *)&eyePos, 1);
+  bool normals = HasNormals(atomic);
+  bool prelit = (atomic->geometry->flags & rw::Geometry::PRELIT) != 0;
+  bool tex1 = atomic->geometry->numTexCoordSets >= 2;
+  if (skinned && pbrSkin_VS && normals) {
+    // A ped: its own normals, skinned by the palette the caller just uploaded.
+    setVertexShader(pbrSkin_VS);
+  } else if (normals && prelit)
+    setVertexShader(pbr_VS);
+  else if (prelit)
+    setVertexShader(tex1 && pbrWorldTEX1_VS ? pbrWorldTEX1_VS : pbrWorld_VS);
+  else
+    setVertexShader(tex1 && pbrNoColTEX1_VS ? pbrNoColTEX1_VS : pbrNoCol_VS);
+  setPixelShader(pbr_PS);
+  uploadFrame();
 
-  float reflProps[4];
-  reflProps[0] = Fresnel.Get();
-  reflProps[1] = SpecColor.Get().a;
+  float misc[4];
+  misc[0] = 1.0f;                 // LDR exposure: the HDR resolve owns it
+  misc[1] = Lighting.params[1];   // the frame is going to an HDR target
+  misc[2] = Lighting.params[0]; // how much of the bake is still daylight
+  misc[3] = (float)DebugView;
+  d3ddevice->SetPixelShaderConstantF(PSLOC_coralMisc, misc, 1);
 
-  d3d::setTexture(1, EnvMapTex);
+  // The debug channel, reported once a second: the value the uniform actually
+  // carries and the pass it was uploaded for. A view that does not change on
+  // screen has to be told apart from one that never arrived.
+  {
+    static uint32 lastDbg;
+    uint32 now = CTimer::GetTimeInMilliseconds();
+    if (now - lastDbg > 1000) {
+      lastDbg = now;
+      CoralShadow::Constants *sc =
+          (CoralShadow::Constants *)CoralShadow::ShaderConstants();
+      LOGD(LOGCAT_DEFAULT,
+           "coral debug: coralMisc.w %.1f (DebugView %d) pass %d | "
+           "shadow map flag %.1f strength %.2f depthTex %s\n",
+           misc[3], (int32)DebugView, flags, sc->texelSize[3],
+           sc->lightDirection[3],
+           CoralShadow::DepthTexture() ? "bound" : "nil");
+    }
+  }
 
-  SetRenderState(SRCBLEND, BLENDONE);
+  rw::d3d::setTexture(7, CoralShadow::DepthTexture());
+  return true;
+}
+
+void EndAtomic(void) {
+  using namespace rw::d3d;
+  rw::d3d::setTexture(7, nil);
+  rw::d3d::setTexture(2, nil);
+}
+
+static void vehicleRenderCB(rw::Atomic *atomic,
+                            rw::d3d9::InstanceDataHeader *header) {
+  using namespace rw;
+  using namespace rw::d3d;
+  using namespace rw::d3d9;
+
+  if (!Enabled ||
+      CustomPipes::VehiclePipeSwitch != CustomPipes::VEHICLEPIPE_CORAL) {
+    matFXGlobals.pipelines[rw::platform]->render(atomic);
+    return;
+  }
+
+  if (!BeginAtomic(atomic, CORAL_DRAW_VEHICLE))
+    return;
 
   InstanceData *inst = header->inst;
   for (rw::uint32 i = 0; i < header->numMeshes; i++) {
     Material *m = inst->material;
 
-    SetRenderState(VERTEXALPHA, inst->vertexAlpha || m->color.alpha != 255);
-
-    reflProps[2] = m->surfaceProps.specular * VehicleShininess;
-    reflProps[3] = m->surfaceProps.specular == 0.0f ? 0.0f : VehicleSpecularity;
-    d3ddevice->SetVertexShaderConstantF(VSLOC_reflProps, reflProps, 1);
-
-    setMaterial(flags, m->color, m->surfaceProps);
+    SetMaterialConstants(m, CORAL_DRAW_VEHICLE);
 
     if (m->texture)
       d3d::setTexture(0, m->texture);
     else
       d3d::setTexture(0, gpWhiteTexture);
-    setPixelShader(neoVehicle_PS);
 
     drawInst(header, inst);
     inst++;
   }
 
-  d3d::setTexture(1, nil);
-
-  SetRenderState(SRCBLEND, BLENDSRCALPHA);
+  EndAtomic();
 }
 
-void CreateVehiclePipe(void) {
-  if (CFileMgr::LoadFile("neo/carTweakingTable.dat", work_buff,
-                         sizeof(work_buff), "r") <= 0)
-    printf("Error: couldn't open 'neo/carTweakingTable.dat'\n");
-  else {
-    char *fp = (char *)work_buff;
-    fp = ReadTweakValueTable(fp, Fresnel);
-    fp = ReadTweakValueTable(fp, Power);
-    fp = ReadTweakValueTable(fp, DiffColor);
-    fp = ReadTweakValueTable(fp, SpecColor);
+/*
+ * The world, a prop and a ped are the same draw with different bookkeeping, so
+ * one function does the shading and the flag says which class the coverage line
+ * counts it as.
+ */
+static void shadedRenderCB(rw::Atomic *atomic,
+                           rw::d3d9::InstanceDataHeader *header, int flags) {
+  using namespace rw;
+  using namespace rw::d3d;
+  using namespace rw::d3d9;
+
+  if (!WantsWorld() || !CanShade(atomic)) {
+    defaultRenderCB_Shader(atomic, header);
+    return;
   }
 
-#include "shaders/obj/neoVehicle_VS.inc"
-  neoVehicle_VS = rw::d3d::createVertexShader(neoVehicle_VS_cso);
-  assert(neoVehicle_VS);
+  // Diagnostic: what the world batch actually hands the shader, once per
+  // atomic for the first few, so a black world can be told apart from a black
+  // texture.
+  if (flags == CORAL_DRAW_WORLD) {
+    static int logged;
+    if (logged < 6) {
+      Material *m = header->numMeshes ? header->inst[0].material : nil;
+      Geometry *g = atomic->geometry;
+      RGBA *c = g->colors;
+      LOGD(LOGCAT_DEFAULT,
+           "coral world %d: tex %s meshes %u uv %d normals %d prelit %d "
+           "colour %u,%u,%u,%u mat %u,%u,%u,%u ambient %.2f %.2f %.2f\n",
+           logged, m && m->texture ? m->texture->name : "(none)",
+           header->numMeshes, g->numTexCoordSets,
+           !!(g->flags & Geometry::NORMALS), !!(g->flags & Geometry::PRELIT),
+           c ? c[0].red : 0, c ? c[0].green : 0, c ? c[0].blue : 0,
+           c ? c[0].alpha : 0, m ? m->color.red : 0, m ? m->color.green : 0,
+           m ? m->color.blue : 0, m ? m->color.alpha : 0, Lighting.ambient[0],
+           Lighting.ambient[1], Lighting.ambient[2]);
+      logged++;
+    }
+  }
 
-#include "shaders/obj/neoVehicle_PS.inc"
-  neoVehicle_PS = rw::d3d::createPixelShader(neoVehicle_PS_cso);
-  assert(neoVehicle_PS);
+  if (!BeginAtomic(atomic, flags))
+    return;
+
+  InstanceData *inst = header->inst;
+  for (rw::uint32 i = 0; i < header->numMeshes; i++) {
+    Material *m = inst->material;
+
+    SetMaterialConstants(m, flags);
+
+    MatFX *matfx = HasLightmap(m) ? MatFX::get(m) : nil;
+    if (matfx) {
+      useLightmapShader(atomic);
+      d3d::setTexture(1, matfx->getDualTexture());
+    } else {
+      bool normals = HasNormals(atomic);
+      bool prelit = (atomic->geometry->flags & Geometry::PRELIT) != 0;
+      if (normals && prelit)
+        setVertexShader(pbr_VS);
+      else if (prelit)
+        setVertexShader(pbrWorld_VS);
+      else
+        setVertexShader(pbrNoCol_VS);
+      d3d::setTexture(1, nil);
+    }
+
+    if (m->texture)
+      d3d::setTexture(0, m->texture);
+    else
+      d3d::setTexture(0, gpWhiteTexture);
+
+    drawInst(header, inst);
+    inst++;
+  }
+  d3d::setTexture(1, nil);
+  EndAtomic();
+}
+
+static void worldRenderCB(rw::Atomic *atomic,
+                          rw::d3d9::InstanceDataHeader *header) {
+  shadedRenderCB(atomic, header, Coral::CORAL_DRAW_WORLD);
+}
+
+static void propRenderCB(rw::Atomic *atomic,
+                         rw::d3d9::InstanceDataHeader *header) {
+  shadedRenderCB(atomic, header, Coral::CORAL_DRAW_PROP);
+}
+
+/*
+ * Peds: a clump of atomics, rigid in Vice City and skinned when the model says
+ * so. Both take the object path with their own normals; the skinned one needs
+ * its bone palette uploaded before the draw, which is the only difference.
+ */
+static void pedRenderCB(rw::Atomic *atomic,
+                        rw::d3d9::InstanceDataHeader *header) {
+  using namespace rw;
+  using namespace rw::d3d;
+  using namespace rw::d3d9;
+
+  bool skinned = IsSkinned(atomic);
+  if (!WantsWorld()) {
+    if (skinned)
+      rw::skinGlobals.pipelines[rw::platform]->render(atomic);
+    else
+      defaultRenderCB_Shader(atomic, header);
+    return;
+  }
+
+  if (!BeginAtomic(atomic, CORAL_DRAW_PED, skinned))
+    return;
+  if (skinned)
+    rw::d3d9::uploadSkinMatrices(atomic);
+
+  InstanceData *inst = header->inst;
+  for (rw::uint32 i = 0; i < header->numMeshes; i++) {
+    Material *m = inst->material;
+    SetMaterialConstants(m, CORAL_DRAW_PED);
+    if (m->texture)
+      d3d::setTexture(0, m->texture);
+    else
+      d3d::setTexture(0, gpWhiteTexture);
+    drawInst(header, inst);
+    inst++;
+  }
+  EndAtomic();
+}
+
+/*
+ * The sky.
+ *
+ * Drawn once per frame, at the start of the scene, over the cleared camera: a
+ * full-screen triangle whose fragment stage turns the screen position into a
+ * direction with the camera's own axes, then paints the gradient, the sun, the
+ * clouds and the stars from the hour's timecycle values. Depth test and write
+ * are off, so it is behind everything and costs one draw call.
+ */
+bool RenderSky(void) {
+  using namespace rw;
+  using namespace rw::d3d;
+  using namespace rw::d3d9;
+
+  if (!Enabled || sky_VS == nil || sky_PS == nil || skyVB == nil)
+    return false;
+
+  SetRenderState(ZTESTENABLE, FALSE);
+  SetRenderState(ZWRITEENABLE, FALSE);
+  SetRenderState(CULLMODE, CULLNONE);
+  SetRenderState(FOGENABLE, FALSE);
+  // librw has no blend-enable state: ONE/ZERO is the same as blending off.
+  SetRenderState(SRCBLEND, BLENDONE);
+  SetRenderState(DESTBLEND, BLENDZERO);
+  SetRenderState(VERTEXALPHA, FALSE);
+  SetRenderState(STENCILENABLE, FALSE);
+
+  setVertexShader(sky_VS);
+  setPixelShader(sky_PS);
+  setVertexDeclaration(skyDecl);
+  setStreamSource(0, skyVB, 0, 16);
+  setIndices(nil);
+
+  d3ddevice->SetPixelShaderConstantF(0, Lighting.sunDir, 1);
+  d3ddevice->SetPixelShaderConstantF(1, Lighting.sunCore, 1);
+  d3ddevice->SetPixelShaderConstantF(2, Lighting.skyTop, 1);
+  d3ddevice->SetPixelShaderConstantF(3, Lighting.skyHorizon, 1);
+  d3ddevice->SetPixelShaderConstantF(4, Lighting.fog, 1);
+  d3ddevice->SetPixelShaderConstantF(5, Lighting.camRight, 1);
+  d3ddevice->SetPixelShaderConstantF(6, Lighting.camUp, 1);
+  d3ddevice->SetPixelShaderConstantF(7, Lighting.camAt, 1);
+  d3ddevice->SetPixelShaderConstantF(8, Lighting.viewWindow, 1);
+  d3ddevice->SetPixelShaderConstantF(9, Lighting.skyParams, 1);
+  float misc[4] = {1.0f, Lighting.skyParams[3], 0.0f, 0.0f};
+  d3ddevice->SetPixelShaderConstantF(10, misc, 1);
+  d3ddevice->SetPixelShaderConstantF(11, Lighting.sunCorona, 1);
+
+  d3ddevice->DrawPrimitive(D3DPT_TRIANGLELIST, 0, 1);
+
+  // Back to what the world passes expect to find.
+  SetRenderState(ZTESTENABLE, TRUE);
+  SetRenderState(ZWRITEENABLE, TRUE);
+  SetRenderState(CULLMODE, CULLBACK);
+  SetRenderState(FOGENABLE, TRUE);
+
+  NumDrawn[CORAL_CLASS_SKY]++;
+  NumShaded[CORAL_CLASS_SKY]++;
+  return true;
+}
+
+static bool CreateSky(void) {
+  using namespace rw;
+  using namespace rw::d3d;
+  using namespace rw::d3d9;
+
+  static const float verts[3][4] = {
+      {-1.0f, -1.0f, 0.0f, 1.0f},
+      {3.0f, -1.0f, 0.0f, 1.0f},
+      {-1.0f, 3.0f, 0.0f, 1.0f}};
+
+  VertexElement dcl[2];
+  dcl[0].stream = 0;
+  dcl[0].offset = 0;
+  dcl[0].type = D3DDECLTYPE_FLOAT4;
+  dcl[0].method = D3DDECLMETHOD_DEFAULT;
+  dcl[0].usage = D3DDECLUSAGE_POSITION;
+  dcl[0].usageIndex = 0;
+  dcl[1] = D3DDECL_END();
+
+  skyDecl = createVertexDeclaration(dcl);
+  skyVB = createVertexBuffer(sizeof(verts), 0, false);
+  if (skyDecl == nil || skyVB == nil)
+    return false;
+  uint8 *locked = lockVertices(skyVB, 0, sizeof(verts), 0);
+  if (locked == nil)
+    return false;
+  memcpy(locked, verts, sizeof(verts));
+  unlockVertices(skyVB);
+
+  return sky_VS != nil && sky_PS != nil;
+}
+
+void CreatePipes(void) {
+  using namespace rw;
+
+#include "shaders/obj/coralPbr_VS.inc"
+  pbr_VS = rw::d3d::createVertexShader(coralPbr_VS_cso);
+
+#include "shaders/obj/coralPbrWorld_VS.inc"
+  pbrWorld_VS = rw::d3d::createVertexShader(coralPbrWorld_VS_cso);
+
+#include "shaders/obj/coralPbrWorldTEX1_VS.inc"
+  pbrWorldTEX1_VS = rw::d3d::createVertexShader(coralPbrWorldTEX1_VS_cso);
+
+#include "shaders/obj/coralPbrNoCol_VS.inc"
+  pbrNoCol_VS = rw::d3d::createVertexShader(coralPbrNoCol_VS_cso);
+
+#include "shaders/obj/coralPbrNoColTEX1_VS.inc"
+  pbrNoColTEX1_VS = rw::d3d::createVertexShader(coralPbrNoColTEX1_VS_cso);
+
+#include "shaders/obj/coralPbrSkin_VS.inc"
+  pbrSkin_VS = rw::d3d::createVertexShader(coralPbrSkin_VS_cso);
+
+#include "shaders/obj/coralPbr_PS.inc"
+  pbr_PS = rw::d3d::createPixelShader(coralPbr_PS_cso);
+
+#include "shaders/obj/coralSky_VS.inc"
+  sky_VS = rw::d3d::createVertexShader(coralSky_VS_cso);
+
+#include "shaders/obj/coralSky_PS.inc"
+  sky_PS = rw::d3d::createPixelShader(coralSky_PS_cso);
+
+  if (pbr_VS == nil || pbrWorld_VS == nil || pbrWorldTEX1_VS == nil ||
+      pbrNoCol_VS == nil || pbrNoColTEX1_VS == nil ||
+      pbrSkin_VS == nil || pbr_PS == nil) {
+    // Shader model 3 is what this needs; without it there is no Coral to draw
+    // with, and the frame keeps running on the stock pipelines.
+    printf("Error: Coral's shaded shaders did not build, Coral stays off\n");
+    Enabled = false;
+  }
 
   rw::d3d9::ObjPipeline *pipe = rw::d3d9::ObjPipeline::create();
   pipe->instanceCB = rw::d3d9::defaultInstanceCB;
   pipe->uninstanceCB = rw::d3d9::defaultUninstanceCB;
   pipe->renderCB = vehicleRenderCB;
   vehiclePipe = pipe;
-}
 
-void DestroyVehiclePipe(void) {
-  rw::d3d::destroyVertexShader(neoVehicle_VS);
-  neoVehicle_VS = nil;
-
-  rw::d3d::destroyPixelShader(neoVehicle_PS);
-  neoVehicle_PS = nil;
-
-  ((rw::d3d9::ObjPipeline *)vehiclePipe)->destroy();
-  vehiclePipe = nil;
-}
-
-/*
- * Neo World pipe
- */
-
-static void *neoWorld_VS;
-static void *neoWorldVC_PS;
-
-static void worldRenderCB(rw::Atomic *atomic,
-                          rw::d3d9::InstanceDataHeader *header) {
-  using namespace rw;
-  using namespace rw::d3d;
-  using namespace rw::d3d9;
-
-  if (!LightmapEnable) {
-    defaultRenderCB_Shader(atomic, header);
-    return;
-  }
-
-  int vsBits;
-  setStreamSource(0, header->vertexStream[0].vertexBuffer, 0,
-                  header->vertexStream[0].stride);
-  setIndices(header->indexBuffer);
-  setVertexDeclaration(header->vertexDeclaration);
-
-  vsBits = lightingCB_Shader(atomic);
-  uploadMatrices(atomic->getFrame()->getLTM());
-
-  float lightfactor[4];
-
-  InstanceData *inst = header->inst;
-  for (rw::uint32 i = 0; i < header->numMeshes; i++) {
-    Material *m = inst->material;
-
-    if (MatFX::getEffects(m) == MatFX::DUAL) {
-      setVertexShader(neoWorld_VS);
-
-      MatFX *matfx = MatFX::get(m);
-      Texture *dualtex = matfx->getDualTexture();
-      if (dualtex == nil)
-        goto notex;
-      d3d::setTexture(1, dualtex);
-      lightfactor[0] = lightfactor[1] = lightfactor[2] =
-          WorldLightmapBlend.Get() * LightmapMult;
-    } else {
-    notex:
-      setVertexShader(default_amb_VS);
-
-      d3d::setTexture(1, nil);
-      lightfactor[0] = lightfactor[1] = lightfactor[2] = 0.0f;
-    }
-    lightfactor[3] = m->color.alpha / 255.0f;
-    d3d::setTexture(0, m->texture);
-    d3ddevice->SetPixelShaderConstantF(1, lightfactor, 1);
-
-    SetRenderState(VERTEXALPHA, inst->vertexAlpha || m->color.alpha != 255);
-
-    RGBA color = {255, 255, 255, m->color.alpha};
-    setMaterial(color, m->surfaceProps);
-
-    if (m->texture)
-      d3d::setTexture(0, m->texture);
-    else
-      d3d::setTexture(0, gpWhiteTexture);
-    setPixelShader(neoWorldVC_PS);
-
-    drawInst(header, inst);
-    inst++;
-  }
-  d3d::setTexture(1, nil);
-}
-
-void CreateWorldPipe(void) {
-  if (CFileMgr::LoadFile("neo/worldTweakingTable.dat", work_buff,
-                         sizeof(work_buff), "r") <= 0)
-    printf("Error: couldn't open 'neo/worldTweakingTable.dat'\n");
-  else
-    ReadTweakValueTable((char *)work_buff, WorldLightmapBlend);
-
-#include "shaders/obj/default_UV2_VS.inc"
-  neoWorld_VS = rw::d3d::createVertexShader(default_UV2_VS_cso);
-  assert(neoWorld_VS);
-
-#include "shaders/obj/neoWorldVC_PS.inc"
-  neoWorldVC_PS = rw::d3d::createPixelShader(neoWorldVC_PS_cso);
-  assert(neoWorldVC_PS);
-
-  rw::d3d9::ObjPipeline *pipe = rw::d3d9::ObjPipeline::create();
+  pipe = rw::d3d9::ObjPipeline::create();
   pipe->instanceCB = rw::d3d9::defaultInstanceCB;
   pipe->uninstanceCB = rw::d3d9::defaultUninstanceCB;
   pipe->renderCB = worldRenderCB;
   worldPipe = pipe;
-}
 
-void DestroyWorldPipe(void) {
-  rw::d3d::destroyVertexShader(neoWorld_VS);
-  neoWorld_VS = nil;
-  rw::d3d::destroyPixelShader(neoWorldVC_PS);
-  neoWorldVC_PS = nil;
-
-  ((rw::d3d9::ObjPipeline *)worldPipe)->destroy();
-  worldPipe = nil;
-}
-
-/*
- * Neo Gloss pipe
- */
-
-static void *neoGloss_VS;
-static void *neoGloss_PS;
-
-static void glossRenderCB(rw::Atomic *atomic,
-                          rw::d3d9::InstanceDataHeader *header) {
-  worldRenderCB(atomic, header);
-
-  using namespace rw;
-  using namespace rw::d3d;
-  using namespace rw::d3d9;
-
-  if (!GlossEnable)
-    return;
-
-  setVertexShader(neoGloss_VS);
-  setPixelShader(neoGloss_PS);
-
-  V3d eyePos = rw::engine->currentCamera->getFrame()->getLTM()->pos;
-  d3ddevice->SetVertexShaderConstantF(VSLOC_eye, (float *)&eyePos, 1);
-  d3ddevice->SetPixelShaderConstantF(1, (float *)&GlossMult, 1);
-
-  SetRenderState(VERTEXALPHA, TRUE);
-  SetRenderState(SRCBLEND, BLENDONE);
-  SetRenderState(DESTBLEND, BLENDONE);
-  SetRenderState(ZWRITEENABLE, FALSE);
-  SetRenderState(ALPHATESTFUNC, ALPHAALWAYS);
-
-  InstanceData *inst = header->inst;
-  for (rw::uint32 i = 0; i < header->numMeshes; i++) {
-    Material *m = inst->material;
-
-    if (m->texture) {
-      Texture *tex = GetGlossTex(m);
-      if (tex) {
-        d3d::setTexture(0, tex);
-        drawInst(header, inst);
-      }
-    }
-    inst++;
-  }
-
-  SetRenderState(ZWRITEENABLE, TRUE);
-  SetRenderState(ALPHATESTFUNC, ALPHAGREATEREQUAL);
-  SetRenderState(SRCBLEND, BLENDSRCALPHA);
-  SetRenderState(DESTBLEND, BLENDINVSRCALPHA);
-}
-
-void CreateGlossPipe(void) {
-#include "shaders/obj/neoGloss_VS.inc"
-  neoGloss_VS = rw::d3d::createVertexShader(neoGloss_VS_cso);
-  assert(neoGloss_VS);
-
-#include "shaders/obj/neoGloss_PS.inc"
-  neoGloss_PS = rw::d3d::createPixelShader(neoGloss_PS_cso);
-  assert(neoGloss_PS);
-
-  rw::d3d9::ObjPipeline *pipe = rw::d3d9::ObjPipeline::create();
+  // Props ride the same shading with their own class flag, so the coverage line
+  // can tell a street bench from a building.
+  pipe = rw::d3d9::ObjPipeline::create();
   pipe->instanceCB = rw::d3d9::defaultInstanceCB;
   pipe->uninstanceCB = rw::d3d9::defaultUninstanceCB;
-  pipe->renderCB = glossRenderCB;
-  glossPipe = pipe;
-}
+  pipe->renderCB = propRenderCB;
+  propPipe = pipe;
 
-void DestroyGlossPipe(void) {
-  rw::d3d::destroyVertexShader(neoGloss_VS);
-  neoGloss_VS = nil;
-
-  rw::d3d::destroyPixelShader(neoGloss_PS);
-  neoGloss_PS = nil;
-
-  ((rw::d3d9::ObjPipeline *)glossPipe)->destroy();
-  glossPipe = nil;
-}
-
-/*
- * Neo Rim pipes
- */
-
-static void *neoRim_VS;
-static void *neoRimSkin_VS;
-
-static void uploadRimData(bool enable) {
-  using namespace rw;
-  using namespace rw::d3d;
-
-  V3d viewVec = rw::engine->currentCamera->getFrame()->getLTM()->at;
-  d3ddevice->SetVertexShaderConstantF(VSLOC_viewVec, (float *)&viewVec, 1);
-  float rimData[4];
-  rimData[0] = Offset.Get();
-  rimData[1] = Scale.Get();
-  if (enable)
-    rimData[2] = Scaling.Get() * RimlightMult;
-  else
-    rimData[2] = 0.0f;
-  rimData[3] = 0.0f;
-  d3ddevice->SetVertexShaderConstantF(VSLOC_rimData, rimData, 1);
-  Color col = RampStart.Get();
-  d3ddevice->SetVertexShaderConstantF(VSLOC_rampStart, (float *)&col, 1);
-  col = RampEnd.Get();
-  d3ddevice->SetVertexShaderConstantF(VSLOC_rampEnd, (float *)&col, 1);
-}
-
-static void rimRenderCB(rw::Atomic *atomic,
-                        rw::d3d9::InstanceDataHeader *header) {
-  using namespace rw;
-  using namespace rw::d3d;
-  using namespace rw::d3d9;
-
-  if (!RimlightEnable) {
-    defaultRenderCB_Shader(atomic, header);
-    return;
-  }
-
-  int vsBits;
-  rw::uint32 flags = atomic->geometry->flags;
-  setStreamSource(0, header->vertexStream[0].vertexBuffer, 0,
-                  header->vertexStream[0].stride);
-  setIndices(header->indexBuffer);
-  setVertexDeclaration(header->vertexDeclaration);
-
-  vsBits = lightingCB_Shader(atomic);
-  uploadMatrices(atomic->getFrame()->getLTM());
-
-  setVertexShader(neoRim_VS);
-
-  uploadRimData(atomic->geometry->flags & Geometry::LIGHT);
-
-  InstanceData *inst = header->inst;
-  for (rw::uint32 i = 0; i < header->numMeshes; i++) {
-    Material *m = inst->material;
-
-    SetRenderState(VERTEXALPHA, inst->vertexAlpha || m->color.alpha != 255);
-
-    setMaterial(flags, m->color, m->surfaceProps);
-
-    if (m->texture) {
-      d3d::setTexture(0, m->texture);
-      setPixelShader(default_tex_PS);
-    } else
-      setPixelShader(default_PS);
-
-    drawInst(header, inst);
-    inst++;
-  }
-}
-
-static void rimSkinRenderCB(rw::Atomic *atomic,
-                            rw::d3d9::InstanceDataHeader *header) {
-  using namespace rw;
-  using namespace rw::d3d;
-  using namespace rw::d3d9;
-
-  if (!RimlightEnable) {
-    skinRenderCB(atomic, header);
-    return;
-  }
-
-  int vsBits;
-  rw::uint32 flags = atomic->geometry->flags;
-  setStreamSource(
-      0, (IDirect3DVertexBuffer9 *)header->vertexStream[0].vertexBuffer, 0,
-      header->vertexStream[0].stride);
-  setIndices((IDirect3DIndexBuffer9 *)header->indexBuffer);
-  setVertexDeclaration(
-      (IDirect3DVertexDeclaration9 *)header->vertexDeclaration);
-
-  vsBits = lightingCB_Shader(atomic);
-  uploadMatrices(atomic->getFrame()->getLTM());
-
-  uploadSkinMatrices(atomic);
-
-  setVertexShader(neoRimSkin_VS);
-
-  uploadRimData(atomic->geometry->flags & Geometry::LIGHT);
-
-  InstanceData *inst = header->inst;
-  for (rw::uint32 i = 0; i < header->numMeshes; i++) {
-    Material *m = inst->material;
-
-    SetRenderState(VERTEXALPHA, inst->vertexAlpha || m->color.alpha != 255);
-
-    setMaterial(flags, m->color, m->surfaceProps);
-
-    if (inst->material->texture) {
-      d3d::setTexture(0, m->texture);
-      setPixelShader(default_tex_PS);
-    } else
-      setPixelShader(default_PS);
-
-    drawInst(header, inst);
-    inst++;
-  }
-}
-
-void CreateRimLightPipes(void) {
-  if (CFileMgr::LoadFile("neo/rimTweakingTable.dat", work_buff,
-                         sizeof(work_buff), "r") <= 0)
-    printf("Error: couldn't open 'neo/rimTweakingTable.dat'\n");
-  else {
-    char *fp = (char *)work_buff;
-    fp = ReadTweakValueTable(fp, RampStart);
-    fp = ReadTweakValueTable(fp, RampEnd);
-    fp = ReadTweakValueTable(fp, Offset);
-    fp = ReadTweakValueTable(fp, Scale);
-    fp = ReadTweakValueTable(fp, Scaling);
-  }
-
-#include "shaders/obj/neoRim_VS.inc"
-  neoRim_VS = rw::d3d::createVertexShader(neoRim_VS_cso);
-  assert(neoRim_VS);
-
-#include "shaders/obj/neoRimSkin_VS.inc"
-  neoRimSkin_VS = rw::d3d::createVertexShader(neoRimSkin_VS_cso);
-  assert(neoRimSkin_VS);
-
-  rw::d3d9::ObjPipeline *pipe = rw::d3d9::ObjPipeline::create();
+  // Peds, rigid and skinned. The skinned one reuses librw's skin instancing, so
+  // the vertex declaration and the bone palette are the ones the skin plugin
+  // already knows how to build and upload.
+  pipe = rw::d3d9::ObjPipeline::create();
   pipe->instanceCB = rw::d3d9::defaultInstanceCB;
   pipe->uninstanceCB = rw::d3d9::defaultUninstanceCB;
-  pipe->renderCB = rimRenderCB;
-  rimPipe = pipe;
+  pipe->renderCB = pedRenderCB;
+  pedPipe = pipe;
 
   pipe = rw::d3d9::ObjPipeline::create();
   pipe->instanceCB = rw::d3d9::skinInstanceCB;
   pipe->uninstanceCB = nil;
-  pipe->renderCB = rimSkinRenderCB;
-  rimSkinPipe = pipe;
+  pipe->renderCB = pedRenderCB;
+  pipe->pluginID = rw::ID_SKIN;
+  pipe->pluginData = 1;
+  pedSkinPipe = pipe;
+
+  if (!CreateSky())
+    printf("Error: Coral's sky did not build, the sky stays the engine's\n");
 }
 
-void DestroyRimLightPipes(void) {
-  rw::d3d::destroyVertexShader(neoRim_VS);
-  neoRim_VS = nil;
+void DestroyPipes(void) {
+  if (pbr_VS)
+    rw::d3d::destroyVertexShader(pbr_VS);
+  pbr_VS = nil;
+  if (pbrWorld_VS)
+    rw::d3d::destroyVertexShader(pbrWorld_VS);
+  pbrWorld_VS = nil;
+  if (pbrWorldTEX1_VS)
+    rw::d3d::destroyVertexShader(pbrWorldTEX1_VS);
+  pbrWorldTEX1_VS = nil;
+  if (pbrNoCol_VS)
+    rw::d3d::destroyVertexShader(pbrNoCol_VS);
+  pbrNoCol_VS = nil;
+  if (pbrNoColTEX1_VS)
+    rw::d3d::destroyVertexShader(pbrNoColTEX1_VS);
+  pbrNoColTEX1_VS = nil;
+  if (sky_VS)
+    rw::d3d::destroyVertexShader(sky_VS);
+  sky_VS = nil;
+  if (sky_PS)
+    rw::d3d::destroyPixelShader(sky_PS);
+  sky_PS = nil;
+  if (skyDecl)
+    rw::d3d9::destroyVertexDeclaration(skyDecl);
+  skyDecl = nil;
+  if (skyVB)
+    rw::d3d::destroyVertexBuffer(skyVB);
+  skyVB = nil;
+  if (pbrSkin_VS)
+    rw::d3d::destroyVertexShader(pbrSkin_VS);
+  pbrSkin_VS = nil;
+  if (pbr_PS)
+    rw::d3d::destroyPixelShader(pbr_PS);
+  pbr_PS = nil;
 
-  rw::d3d::destroyVertexShader(neoRimSkin_VS);
-  neoRimSkin_VS = nil;
-
-  ((rw::d3d9::ObjPipeline *)rimPipe)->destroy();
-  rimPipe = nil;
-
-  ((rw::d3d9::ObjPipeline *)rimSkinPipe)->destroy();
-  rimSkinPipe = nil;
+  if (vehiclePipe) {
+    ((rw::d3d9::ObjPipeline *)vehiclePipe)->destroy();
+    vehiclePipe = nil;
+  }
+  if (worldPipe) {
+    ((rw::d3d9::ObjPipeline *)worldPipe)->destroy();
+    worldPipe = nil;
+  }
+  if (propPipe) {
+    ((rw::d3d9::ObjPipeline *)propPipe)->destroy();
+    propPipe = nil;
+  }
+  if (pedPipe) {
+    ((rw::d3d9::ObjPipeline *)pedPipe)->destroy();
+    pedPipe = nil;
+  }
+  if (pedSkinPipe) {
+    ((rw::d3d9::ObjPipeline *)pedSkinPipe)->destroy();
+    pedSkinPipe = nil;
+  }
 }
 
-} // namespace CustomPipes
+void RegisterGL(void) {}
+
+} // namespace Coral
 
 #endif
-
-#ifdef NEW_RENDERER
-#ifndef LIBRW
-#error "Need librw for NEW_PIPELINES"
-#endif
-
-namespace WorldRender {
-
-struct BuildingInst {
-  rw::RawMatrix combinedMat;
-  rw::d3d9::InstanceDataHeader *instHeader;
-  uint8 fadeAlpha;
-  bool lighting;
-};
-BuildingInst blendInsts[3][2000];
-int numBlendInsts[3];
-
-static RwRGBAReal black;
-
-static void SetMatrix(BuildingInst *building, rw::Matrix *worldMat) {
-  using namespace rw;
-  RawMatrix world, worldview;
-  Camera *cam = engine->currentCamera;
-  convMatrix(&world, worldMat);
-  RawMatrix::mult(&worldview, &world, &cam->devView);
-  RawMatrix::mult(&building->combinedMat, &worldview, &cam->devProj);
-}
-
-static bool IsTextureTransparent(RwTexture *tex) {
-  if (tex == nil || tex->raster == nil)
-    return false;
-  return PLUGINOFFSET(rw::d3d::D3dRaster, tex->raster,
-                      rw::d3d::nativeRasterOffset)
-      ->hasAlpha;
-}
-
-// Render all opaque meshes and put atomics that needs blending
-// into the deferred list.
-void AtomicFirstPass(RpAtomic *atomic, int pass) {
-  using namespace rw;
-  using namespace rw::d3d;
-  using namespace rw::d3d9;
-
-  BuildingInst *building = &blendInsts[pass][numBlendInsts[pass]];
-
-  atomic->getPipeline()->instance(atomic);
-  building->instHeader = (d3d9::InstanceDataHeader *)atomic->geometry->instData;
-  assert(building->instHeader != nil);
-  assert(building->instHeader->platform == PLATFORM_D3D9);
-  building->fadeAlpha = 255;
-  building->lighting = !!(atomic->geometry->flags & rw::Geometry::LIGHT);
-  rw::uint32 flags = atomic->geometry->flags;
-
-  bool setupDone = false;
-  bool defer = false;
-  SetMatrix(building, atomic->getFrame()->getLTM());
-
-  InstanceData *inst = building->instHeader->inst;
-  for (rw::uint32 i = 0; i < building->instHeader->numMeshes; i++, inst++) {
-    Material *m = inst->material;
-
-    if (inst->vertexAlpha || m->color.alpha != 255 ||
-        IsTextureTransparent(m->texture)) {
-      defer = true;
-      continue;
-    }
-
-    // alright we're rendering this atomic
-    if (!setupDone) {
-      setStreamSource(0, building->instHeader->vertexStream[0].vertexBuffer, 0,
-                      building->instHeader->vertexStream[0].stride);
-      setIndices(building->instHeader->indexBuffer);
-      setVertexDeclaration(building->instHeader->vertexDeclaration);
-      setVertexShader(default_amb_VS);
-      d3ddevice->SetVertexShaderConstantF(VSLOC_combined,
-                                          (float *)&building->combinedMat, 4);
-      if (building->lighting)
-        setAmbient(pAmbient->color);
-      else
-        setAmbient(black);
-      setupDone = true;
-    }
-
-    setMaterial(flags, m->color, m->surfaceProps);
-
-    if (m->texture) {
-      d3d::setTexture(0, m->texture);
-      setPixelShader(default_tex_PS);
-    } else
-      setPixelShader(default_PS);
-
-    drawInst(building->instHeader, inst);
-  }
-  if (defer)
-    numBlendInsts[pass]++;
-}
-
-void AtomicFullyTransparent(RpAtomic *atomic, int pass, int fadeAlpha) {
-  using namespace rw;
-  using namespace rw::d3d;
-  using namespace rw::d3d9;
-
-  BuildingInst *building = &blendInsts[pass][numBlendInsts[pass]];
-
-  atomic->getPipeline()->instance(atomic);
-  building->instHeader = (d3d9::InstanceDataHeader *)atomic->geometry->instData;
-  assert(building->instHeader != nil);
-  assert(building->instHeader->platform == PLATFORM_D3D9);
-  building->fadeAlpha = fadeAlpha;
-  building->lighting = !!(atomic->geometry->flags & rw::Geometry::LIGHT);
-  SetMatrix(building, atomic->getFrame()->getLTM());
-  numBlendInsts[pass]++;
-}
-
-void RenderBlendPass(int pass) {
-  using namespace rw;
-  using namespace rw::d3d;
-  using namespace rw::d3d9;
-
-  setVertexShader(default_amb_VS);
-
-  int i;
-  for (i = 0; i < numBlendInsts[pass]; i++) {
-    BuildingInst *building = &blendInsts[pass][i];
-
-    setStreamSource(0, building->instHeader->vertexStream[0].vertexBuffer, 0,
-                    building->instHeader->vertexStream[0].stride);
-    setIndices(building->instHeader->indexBuffer);
-    setVertexDeclaration(building->instHeader->vertexDeclaration);
-    d3ddevice->SetVertexShaderConstantF(VSLOC_combined,
-                                        (float *)&building->combinedMat, 4);
-    if (building->lighting)
-      setAmbient(pAmbient->color);
-    else
-      setAmbient(black);
-
-    InstanceData *inst = building->instHeader->inst;
-    for (rw::uint32 j = 0; j < building->instHeader->numMeshes; j++, inst++) {
-      Material *m = inst->material;
-      if (!inst->vertexAlpha && m->color.alpha == 255 &&
-          !IsTextureTransparent(m->texture) && building->fadeAlpha == 255)
-        continue; // already done this one
-
-      rw::RGBA color = m->color;
-      color.alpha = (color.alpha * building->fadeAlpha) / 255;
-      setMaterial(color, m->surfaceProps); // always modulate here
-
-      if (m->texture) {
-        d3d::setTexture(0, m->texture);
-        setPixelShader(default_tex_PS);
-      } else
-        setPixelShader(default_PS);
-
-      drawInst(building->instHeader, inst);
-    }
-  }
-}
-
-// How far a generated tile is pushed away from the camera, in depth-buffer
-// units. The device applies this at rasterisation (D3DRS_DEPTHBIAS), so it is
-// independent of the vertex shader and it is what a real surface has to beat on
-// a tie. A relative bias in the projection matrix was tried first and is not
-// reliable: at 500 m and beyond the 24-bit depth buffer's resolution is coarser
-// than the fraction of NDC it produced.
-//
-// The ordinary tile gets none: it is built a little smaller than the model it
-// stands for ([Lod] Inset), so it is already behind the real surface and the
-// bias is only a second, invisible nudge on top of it. What still needs one is
-// a surface that is coplanar with something real whatever the shrink - a road
-// or a ground plane inside a flat tile - and the stage-0 box, which is an
-// axis-aligned slab around a building and cuts through roofs by construction.
-// The blended and additive batches do not write depth at all.
-#define TILE_BIAS_UNITS 24.0f
-#define TILE_BIAS_UNITS_COVER 160.0f
-
-// D3D9's depth bias states take a float scaled by the depth range (unbiased
-// depth 0..1 in 24 bits), and the slope-scaled one is added per unit of depth
-// slope so a surface seen at a glancing angle is pushed as far as one seen face
-// on.
-static void SetTileDepthBias(float units, float slopeUnits) {
-  DWORD bits;
-  float f = units / 16777216.0f;
-  memcpy(&bits, &f, 4);
-  rw::d3d::d3ddevice->SetRenderState(D3DRS_DEPTHBIAS, bits);
-  f = slopeUnits / 16777216.0f;
-  memcpy(&bits, &f, 4);
-  rw::d3d::d3ddevice->SetRenderState(D3DRS_SLOPESCALEDEPTHBIAS, bits);
-  rw::d3d::flushCache();
-}
-
-// The material class of one drawn mesh: the floor and the sea are separate
-// materials of their own (LOD_CLASS_FLOOR / LOD_CLASS_SEA), everything else is
-// the tile's buildings.
-static int ClassOfMesh(RpAtomic *atomic, RpMaterial *material) {
-  if (material == nil || atomic == nil || atomic->geometry == nil)
-    return 0;
-  rw::MaterialList *list = &atomic->geometry->matList;
-  for (int i = 0; i < (int)list->numMaterials; i++)
-    if (list->materials[i] == material)
-      return i < 3 ? i : 0;
-  return 0;
-}
-
-void DrawTileAtomic(RpAtomic *atomic, int mode, int classes) {
-  using namespace rw;
-  using namespace rw::d3d;
-  using namespace rw::d3d9;
-
-  if (atomic == nil || atomic->geometry == nil)
-    return;
-  atomic->getPipeline()->instance(atomic);
-  rw::d3d9::InstanceDataHeader *header =
-      (rw::d3d9::InstanceDataHeader *)atomic->geometry->instData;
-  if (header == nil || header->platform != PLATFORM_D3D9)
-    return;
-
-  // The geometry is already in world space (its frame is the identity), so the
-  // combined matrix is view times projection.
-  RawMatrix world, worldview, combined;
-  convMatrix(&world, atomic->getFrame()->getLTM());
-  Camera *cam = engine->currentCamera;
-  RawMatrix::mult(&worldview, &world, &cam->devView);
-  RawMatrix::mult(&combined, &worldview, &cam->devProj);
-
-  setStreamSource(0, header->vertexStream[0].vertexBuffer, 0,
-                  header->vertexStream[0].stride);
-  setIndices(header->indexBuffer);
-  setVertexDeclaration(header->vertexDeclaration);
-  setVertexShader(default_amb_VS);
-  d3ddevice->SetVertexShaderConstantF(VSLOC_combined, (float *)&combined, 4);
-
-  // The building path's lighting: ambient only, and black for a surface that
-  // does not ask for it, so an unlit tile is prelit exactly like its source.
-  if (atomic->geometry->flags & Geometry::LIGHT)
-    setAmbient(pAmbient->color);
-  else
-    setAmbient(black);
-
-  if (mode == WORLD_TILE_FLOOR) {
-    // Flat pink, no depth, no texture: where the floor is on screen, exactly.
-    SetRenderState(ALPHATESTFUNC, ALPHAALWAYS);
-    SetRenderState(SRCBLEND, BLENDONE);
-    SetRenderState(DESTBLEND, BLENDZERO);
-    for (rw::uint32 i = 0; i < header->numMeshes; i++) {
-      InstanceData *inst2 = header->inst + i;
-      if ((classes & (1 << ClassOfMesh(atomic, inst2->material))) == 0)
-        continue;
-      d3d::setTexture(0, nil);
-      setPixelShader(default_PS);
-      RGBA pink = {255, 0, 200, 255};
-      setMaterial(atomic->geometry->flags, pink, inst2->material->surfaceProps);
-      drawInst(header, inst2);
-    }
-    SetRenderState(ZTESTENABLE, TRUE);
-    SetRenderState(ZWRITEENABLE, TRUE);
-    return;
-  }
-
-  bool cutout = mode == WORLD_TILE_CUTOUT;
-  bool cover = mode == WORLD_TILE_COVER;
-  bool flat = mode == WORLD_TILE_FLAT || mode == WORLD_TILE_LOD;
-  float units = cover ? TILE_BIAS_UNITS_COVER : (flat ? TILE_BIAS_UNITS : 0.0f);
-  if (mode == WORLD_TILE_BLEND || mode == WORLD_TILE_ADD)
-    units = 0.0f; // they do not write depth
-  SetTileDepthBias(units, units * 0.5f);
-
-  if (cutout) {
-    SetRenderState(ALPHATESTFUNC, ALPHAGREATEREQUAL);
-    // Half, which is Vice City's convention for a cut-out: a texel is either a
-    // leaf or a hole, and the atlas has been filtered, so the edge needs a
-    // threshold rather than "anything not exactly zero".
-    SetRenderState(ALPHATESTREF, 128);
-  } else {
-    SetRenderState(ALPHATESTFUNC, ALPHAALWAYS);
-  }
-  if (mode == WORLD_TILE_BLEND) {
-    SetRenderState(SRCBLEND, BLENDSRCALPHA);
-    SetRenderState(DESTBLEND, BLENDINVSRCALPHA);
-  } else if (mode == WORLD_TILE_ADD) {
-    SetRenderState(SRCBLEND, BLENDSRCALPHA);
-    SetRenderState(DESTBLEND, BLENDONE);
-  }
-
-  InstanceData *inst = header->inst;
-  for (rw::uint32 i = 0; i < header->numMeshes; i++, inst++) {
-    if ((classes & (1 << ClassOfMesh(atomic, inst->material))) == 0)
-      continue;
-    Material *m = inst->material;
-    setMaterial(atomic->geometry->flags, m->color, m->surfaceProps);
-    if (m->texture) {
-      d3d::setTexture(0, m->texture);
-      setPixelShader(default_tex_PS);
-    } else
-      setPixelShader(default_PS);
-    drawInst(header, inst);
-  }
-
-  // Leave the state the world passes expect to find.
-  SetTileDepthBias(0.0f, 0.0f);
-  SetRenderState(ALPHATESTFUNC, ALPHAGREATEREQUAL);
-  SetRenderState(ALPHATESTREF, 3);
-  SetRenderState(SRCBLEND, BLENDSRCALPHA);
-  SetRenderState(DESTBLEND, BLENDINVSRCALPHA);
-}
-} // namespace WorldRender
-#endif
-
 #endif

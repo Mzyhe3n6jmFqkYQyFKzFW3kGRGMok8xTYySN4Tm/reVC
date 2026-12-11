@@ -1,0 +1,95 @@
+#ifndef __GTA_CORALHDR_H__
+#define __GTA_CORALHDR_H__
+
+#include <stdint.h>
+
+// The camera is a typedef of rw::Camera in rwcore.h. Only the name is needed
+// here, and the tone curve test that builds this header without the engine has
+// no rwcore.h, so it is declared for that case alone.
+#ifndef RWCORE_H
+struct RwCamera;
+#endif
+
+// Coral's HDR half: the scene is drawn into a floating point target and that
+// target is resolved onto the backbuffer with an exposure, a tone curve and an
+// optional bloom, at the end of the frame - so the sprites, the text and the
+// HUD that are drawn after the world go through the same curve.
+//
+// Everything is off until [Coral] Hdr is on: with Hdr = 0 there is no target,
+// no shader and no pass, and the frame is the frame the game always drew.
+//
+// Where the two calls go in a frame:
+//
+//     DoRWStuffStartOfFrame_Horizon(...)     // clear + RsCameraBeginUpdate
+//     CoralHDR::BeginScene(Scene.camera);    // the game's clear has already
+//     ... world, effects, sprites, HUD ...   // gone to the backbuffer, so the
+//     CoralHDR::EndScene();                  // target starts black and the
+//     DoRWStuffEndOfFrame();                 // sky/background paints it
+//
+// BeginScene must come after the camera update (that is what binds the
+// backbuffer) and EndScene before RwCameraEndUpdate, or the resolve lands after
+// the frame was presented.
+//
+// Both calls are made every frame and the module decides: with Hdr = 0 they
+// return before touching a device, which is what keeps the frame identical and
+// what frees the target when Hdr is turned off mid-session. Enabled() is there
+// for a caller that would rather ask first; it does not gate EndScene.
+namespace CoralHDR {
+
+// The tone curves the resolve can apply. ToneMap names one of these.
+enum { TONEMAP_NONE = 0, TONEMAP_ACES, TONEMAP_REINHARD };
+
+// [Coral] in revc.toml. The debug menu binds to these, so a change there is
+// live for the session; the file is what the next start reads. Hdr is the only
+// one that changes the frame on its own, the rest only shape the resolve.
+extern int8_t Hdr;        // 0: leave the frame exactly as it is
+extern int8_t Adapt;      // eye adaptation, a few frames behind the scene
+extern int32_t ToneMap;   // TONEMAP_*, overbright input needs one to come back
+extern float Exposure;    // manual exposure, and the bias when Adapt is on
+extern float Bloom;       // strength, 0 turns the bloom passes off
+
+// Reads [Coral] and, if the frame is wanted, builds the target for this size.
+// Returns whether the resolve is running.
+bool Init(int w, int h);
+void Shutdown();
+
+// The frame size changed: the target is rebuilt on the next BeginScene.
+void Resize(int w, int h);
+
+// Runtime switch, the same one the menu and Init write.
+void SetEnabled(bool on);
+bool Enabled();
+
+void BeginScene(RwCamera *cam);
+void EndScene();
+
+// The curve the resolve shader applies to one channel, in the same expression,
+// so the maths can be checked without a device.
+namespace ToneCurve {
+// ACES filmic: Narkowicz's approximation of the ACES RRT+ODT.
+inline float Aces(float x) {
+  if (x <= 0.0f)
+    return 0.0f;
+  float v = (x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f);
+  return v < 1.0f ? v : 1.0f;
+}
+
+// Extended Reinhard, white is where the output reaches one.
+inline float Reinhard(float x, float white) {
+  if (x <= 0.0f)
+    return 0.0f;
+  float v = (x * (1.0f + x / (white * white))) / (1.0f + x);
+  return v < 1.0f ? v : 1.0f;
+}
+
+// The resolve divides each curve by its value at display white, so what the
+// game drew as white comes back white and only the range around it is shaped;
+// without that the HUD and the text, drawn at full brightness, would come back
+// grey. The test checks that the curve divided by this is one at one.
+inline float AcesWhite(void) { return Aces(1.0f); }
+inline float ReinhardWhite(float white) { return Reinhard(1.0f, white); }
+} // namespace ToneCurve
+
+} // namespace CoralHDR
+
+#endif // __GTA_CORALHDR_H__

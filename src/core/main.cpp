@@ -76,7 +76,12 @@
 #include "Occlusion.h"
 #include "Ropes.h"
 #include "postfx.h"
+#include "coral.h"
 #include "custompipes.h"
+#include "CoralAO.h"
+#include "CoralHDR.h"
+#include "CoralShadow.h"
+#include "CoralWater.h"
 #include "screendroplets.h"
 #include "debugmenu.h"
 
@@ -236,7 +241,10 @@ DoRWStuffStartOfFrame_Horizon(int16 TopRed, int16 TopGreen, int16 TopBlue, int16
 		return false;
 
 	TheCamera.m_viewMatrix.Update();
-	CClouds::RenderBackground(TopRed, TopGreen, TopBlue, BottomRed, BottomGreen, BottomBlue, Alpha);
+	// Coral paints the sky itself in the scene when it owns the frame, so the
+	// engine's cleared gradient is not drawn at all.
+	if(!Coral::SkyOwned())
+		CClouds::RenderBackground(TopRed, TopGreen, TopBlue, BottomRed, BottomGreen, BottomBlue, Alpha);
 
 	return true;
 }
@@ -430,6 +438,7 @@ PluginAttach(void)
 	RpAnisotPluginAttach();
 #endif
 #ifdef EXTENDED_PIPELINES
+	Coral::Register();
 	CustomPipes::CustomPipeRegister();
 #endif
 
@@ -934,6 +943,9 @@ MattRenderScene(void)
 	/// CRenderer::ClearForFrame();		// before ConstructRenderList
 	// CClock::CalcEnvMapTimeMultiplicator
 	RwRenderStateSet(rwRENDERSTATECULLMODE, (void*)rwCULLMODECULLNONE);
+	// Coral's water takes over the sea's own quads for the length of the pass,
+	// and answers false when it is off, in which case the engine draws them.
+	CoralWater::BeginFrame();
 	CWaterLevel::RenderWater();	// actually CMattRenderer::RenderWater
 	// CClock::ms_EnvMapTimeMultiplicator = 1.0f;
 	// cWorldStream::ClearDynamics
@@ -958,6 +970,7 @@ if(gbRenderFadingInUnderwaterEntities)
 	RwRenderStateSet(rwRENDERSTATECULLMODE, (void*)rwCULLMODECULLNONE);
 if(gbRenderWater)
 	CRenderer::RenderTransparentWater();
+	CoralWater::EndFrame();
 
 if(gbRenderEverythingBarRoads)
 	CRenderer::RenderEverythingBarRoads();
@@ -970,8 +983,18 @@ void
 RenderScene_new(void)
 {
 	PUSH_RENDERGROUP("RenderScene_new");
-	CClouds::Render();
-	DoRWRenderHorizon();
+#ifdef EXTENDED_PIPELINES
+	// Coral's shadow map is drawn for this camera before anything lit, and the
+	// shading of this frame reads it from here on.
+	Coral::PrepareFrame();
+#endif
+	Coral::RenderSky();
+	// When Coral owns the frame it just painted the whole sky: the engine's
+	// cloud sprites and horizon pass are not drawn at all.
+	if(!Coral::SkyOwned()){
+		CClouds::Render();
+		DoRWRenderHorizon();
+	}
 
 	// The generated far scenery goes first, for the same reason it does in the
 	// classic path: it is opaque, it is farther away than everything else, and a
@@ -983,9 +1006,11 @@ RenderScene_new(void)
 	DefinedState();
 	// CMattRenderer::ResetRenderStates
 	// moved CRenderer::RenderBoats to before transparent water
+#ifdef EXTENDED_PIPELINES
+	Coral::FinishFrame();
+#endif
 	POP_RENDERGROUP();
 }
-
 // TODO
 bool FredIsInFirstPersonCam(void) { return false; }
 void
@@ -1059,8 +1084,16 @@ RenderScene(void)
 	}
 #endif
 	PUSH_RENDERGROUP("RenderScene");
-	CClouds::Render();
-	DoRWRenderHorizon();
+#ifdef EXTENDED_PIPELINES
+	Coral::PrepareFrame();
+#endif
+	Coral::RenderSky();
+	// When Coral owns the frame it just painted the whole sky: the engine's
+	// cloud sprites and horizon pass are not drawn at all.
+	if(!Coral::SkyOwned()){
+		CClouds::Render();
+		DoRWRenderHorizon();
+	}
 	// The generated far scenery goes first: it is opaque, it is farther away
 	// than everything else, and drawing it before the world bodies means a real
 	// building always wins the depth test over the coarser stand-in that covers
@@ -1071,15 +1104,20 @@ RenderScene(void)
 	CCoronas::RenderReflections();
 	CRenderer::RenderEverythingBarRoads();
 	RwRenderStateSet(rwRENDERSTATECULLMODE, (void*)rwCULLMODECULLNONE);
+	CoralWater::BeginFrame();
 	CWaterLevel::RenderWater();
 	CRenderer::RenderBoats();
 	CRenderer::RenderFadingInUnderwaterEntities();
 	RwRenderStateSet(rwRENDERSTATECULLMODE, (void*)rwCULLMODECULLNONE);
 	CWaterLevel::RenderTransparentWater();
+	CoralWater::EndFrame();
 	CRenderer::RenderFadingInEntities();
 	RwRenderStateSet(rwRENDERSTATECULLMODE, (void*)rwCULLMODECULLNONE);
 	CWeather::RenderRainStreaks();
 	CCoronas::RenderSunReflection();
+#ifdef EXTENDED_PIPELINES
+	Coral::FinishFrame();
+#endif
 	POP_RENDERGROUP();
 }
 
@@ -1337,6 +1375,17 @@ Idle(void *arg)
 			if(!DoRWStuffStartOfFrame_Horizon(255, 255, 255, 255, 255, 255, 255))
 				goto popret;
 		}else{
+#ifdef EXTENDED_PIPELINES
+			int16 coralSkyTop[3], coralSkyBottom[3];
+			if(Coral::SkyColours(coralSkyTop, coralSkyBottom)){
+				// The sky is Coral's: the clear colour and the background
+				// gradient come from the same sun the world is lit by, so a
+				// 22:00 sky is as dark as a 22:00 wall.
+				if(!DoRWStuffStartOfFrame_Horizon(coralSkyTop[0], coralSkyTop[1], coralSkyTop[2],
+							coralSkyBottom[0], coralSkyBottom[1], coralSkyBottom[2], 255))
+					goto popret;
+			}else
+#endif
 			if(!DoRWStuffStartOfFrame_Horizon(CTimeCycle::GetSkyTopRed(), CTimeCycle::GetSkyTopGreen(), CTimeCycle::GetSkyTopBlue(),
 						CTimeCycle::GetSkyBottomRed(), CTimeCycle::GetSkyBottomGreen(), CTimeCycle::GetSkyBottomBlue(),
 						255))
@@ -1350,11 +1399,28 @@ Idle(void *arg)
 		RwCameraSetFogDistance(Scene.camera, CTimeCycle::GetFogStart() * CDraw::GetFarClipScale());
 #endif
 
+#ifdef EXTENDED_PIPELINES
+		// The camera is up, so the scene can go to Coral's floating point target
+		// instead of the backbuffer; EndScene resolves it onto the backbuffer
+		// after the sprites and the HUD, and before the frame is presented.
+		//
+		// AO's depth prepass runs first and hands the camera's own raster back:
+		// it must be this side of BeginScene, or the prepass would draw into the
+		// HDR target instead of the frame.
+		CoralAO::BeginDepthPass();
+		CoralAO::EndDepthPass();
+		CoralHDR::BeginScene(Scene.camera);
+#endif
+
 		tbStartTimer(0, "RenderScene");
 		RenderScene();
 		tbEndTimer("RenderScene");
 
 #ifdef EXTENDED_PIPELINES
+		// The occlusion multiplies the scene, so it goes after it and before the
+		// HDR resolve and the HUD: the text and the radar are drawn afterwards
+		// and are never darkened.
+		CoralAO::Resolve();
 		CustomPipes::EnvMapRender();
 #endif
 
@@ -1372,7 +1438,10 @@ Idle(void *arg)
 #endif
 
 		tbStartTimer(0, "RenderMotionBlur");
-		TheCamera.RenderMotionBlur();
+		// A Coral debug view is a measurement, not a picture: the colour filter
+		// would tint the greyscale factor and hide the contrast it is for.
+		if(!(Coral::WantsWorld() && Coral::DebugView >= 4))
+			TheCamera.RenderMotionBlur();
 		tbEndTimer("RenderMotionBlur");
 
 		tbStartTimer(0, "Render2dStuff");
@@ -1405,6 +1474,10 @@ Idle(void *arg)
 	// CCredits::Render(); // They added it to function above and also forgot it here
 #ifdef XBOX_MESSAGE_SCREEN
 	FrontEndMenuManager.DrawOverlays();
+#endif
+
+#ifdef EXTENDED_PIPELINES
+	CoralHDR::EndScene();
 #endif
 
 	DoRWStuffEndOfFrame();

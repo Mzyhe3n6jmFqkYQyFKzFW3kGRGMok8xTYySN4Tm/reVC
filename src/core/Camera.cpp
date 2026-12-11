@@ -181,6 +181,7 @@ void CCamera::Init(void) {
   m_WideScreenOn = false;
   m_bWantsToSwitchWidescreenOff = false;
   WorldViewerBeingUsed = false;
+  bFreeCamAim = false;
   PlayerExhaustion = 1.0f;
   DebugCamMode = CCam::MODE_NONE;
   m_PedOrientForBehindOrInFront = 0.0f;
@@ -615,7 +616,18 @@ void CCamera::Process(void) {
     GetMatrix().GetPosition() = Source;
 
     CDraw::SetFOV(Cams[2].FOV);
-    m_vecGameCamPos = Cams[ActiveCam].Source;
+    // Sound and the effects placed around the camera read this one. For the
+    // viewer that is where the viewer stands; Ctrl+B by hand keeps the old
+    // value, the bridge's aim has to be honest about where it is looking from.
+    m_vecGameCamPos = bFreeCamAim ? Cams[2].Source : Cams[ActiveCam].Source;
+
+    // The inverse matrix and the frustum normals above were worked out from
+    // the player's camera, before the viewer's pose replaced it, and entity
+    // visibility culls with those (CEntity::GetIsOnScreen ->
+    // CCamera::IsSphereVisible -> GetCameraMatrix). Derive them again from the
+    // camera that actually draws, or the viewer flies into a world that is
+    // still being culled for the camera it left behind.
+    CalculateDerivedValues();
 
     *RwMatrixGetPos(RwFrameGetMatrix(frame)) = GetPosition();
     *RwMatrixGetAt(RwFrameGetMatrix(frame)) = GetForward();
@@ -2079,6 +2091,23 @@ void CCamera::InitialiseCameraForDebugMode(void) {
     Cams[2].Source = FindPlayerPed()->GetPosition();
   Cams[2].Alpha = 0.0f;
   Cams[2].Beta = 0.0f;
+  Cams[2].Mode = CCam::MODE_DEBUG;
+}
+
+// Aim the world viewer's camera from outside the game. It is the same camera
+// Ctrl+B enters, with the same processing: the pose below is read by
+// CCam::Process_FreeCamAim every tick, and CCamera::Process renders from it, so
+// everything that follows the camera - streaming, culling, the LOD distance -
+// follows this view and not the player's.
+void CCamera::AimFreeCam(const CVector &pos, float yawDeg, float pitchDeg,
+                         bool fovOn, float fov) {
+  vecFreeCamAimPos = pos;
+  fFreeCamAimBeta = DEGTORAD(yawDeg);
+  fFreeCamAimAlpha = DEGTORAD(Clamp(pitchDeg, -89.5f, 89.5f));
+  bFreeCamAimFov = fovOn;
+  fFreeCamAimFovValue = fov;
+  bFreeCamAim = true;
+  WorldViewerBeingUsed = true;
   Cams[2].Mode = CCam::MODE_DEBUG;
 }
 

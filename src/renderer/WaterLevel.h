@@ -215,7 +215,9 @@ public:
                                                  RwRGBA const &colorTrans,
                                                  float fDrawDist);
   static float CalcDistanceToWater(float fX, float fY);
-  static void RenderAndEmptyRenderBuffer();
+  // sea: these quads are the sea surface, not a boat wake or the seabed, so a
+  // pipeline that shades the sea may take them.
+  static void RenderAndEmptyRenderBuffer(bool sea = false);
 
   static bool GetGroundLevel(CVector const &vecPosn, float *pfOutLevel,
                              ColData *pData, float fDistance);

@@ -1,5 +1,7 @@
 #include "common.h"
 
+#include <algorithm>
+
 #include "Bridge.h"
 #include "Camera.h"
 #include "Clock.h"
@@ -43,12 +45,16 @@ FlareDef HeadLightsFlareDef[] = {
 
 RwTexture *gpCoronaTexture[9] = {nil, nil, nil, nil, nil, nil, nil, nil, nil};
 
+bool gbBatchedCoronas = true;
+
 float CCoronas::LightsMult = 1.0f;
 float CCoronas::SunScreenX;
 float CCoronas::SunScreenY;
 int CCoronas::MoonSize;
 bool CCoronas::SunBlockedByClouds;
 int CCoronas::bChangeBrightnessImmediately;
+int CCoronas::SpritesLastFrame;
+int CCoronas::DrawsLastFrame;
 
 CRegisteredCorona CCoronas::aCoronas[NUMCORONAS];
 
@@ -201,6 +207,14 @@ void CCoronas::RegisterCorona(uint32 id, uint8 red, uint8 green, uint8 blue,
                  drawStreak, someAngle, useNearDist, nearDist);
 }
 
+int CCoronas::GetActiveCoronas(CRegisteredCorona **out, int max) {
+  int n = 0;
+  for (int i = 0; i < NUMCORONAS && n < max; i++)
+    if (aCoronas[i].registeredThisFrame)
+      out[n++] = &aCoronas[i];
+  return n;
+}
+
 void CCoronas::UpdateCoronaCoors(uint32 id, const CVector &coors,
                                  float drawDist, float someAngle) {
   int i;
@@ -225,6 +239,278 @@ void CCoronas::UpdateCoronaCoors(uint32 id, const CVector &coors,
 
 static RwIm2DVertex vertexbufferX[2];
 
+// One queued billboard of the batched pass: the six vertices it will be drawn
+// with, the texture it needs and the depth test its entry asked for.
+struct CoronaQuad {
+  RwIm2DVertex verts[6];
+  RwTexture *texture;
+  float depth;
+  uint8 depthTest;
+};
+
+// The 56 slots with their flares never produce more than a few hundred quads, so
+// a frame does not fill this; a run that does flushes at a quad boundary. Both
+// librw backends take 10000 vertices in one Im2D primitive, and a full batch
+// here is 3072, well under that.
+enum { CORONA_BATCH_QUADS = 512 };
+static CoronaQuad coronaQuads[CORONA_BATCH_QUADS];
+static uint16 coronaQuadOrder[CORONA_BATCH_QUADS];
+static RwIm2DVertex coronaBatchVerts[CORONA_BATCH_QUADS * 6];
+static int coronaQuadCount;
+static int coronaSprites;
+static int coronaBatches;
+
+static void FlushCoronaBatch(void);
+
+// The screen Z of a billboard at camera depth z. CSprite computes the same
+// value for every sprite it draws; the pass needs it once per quad and cannot
+// reach the static it lives in.
+static float CoronaScreenZ(float z) {
+  return CSprite::GetNearScreenZ() +
+         (z - CDraw::GetNearClipZ()) *
+             (CSprite::GetFarScreenZ() - CSprite::GetNearScreenZ()) *
+             CDraw::GetFarClipZ() /
+             ((CDraw::GetFarClipZ() - CDraw::GetNearClipZ()) * z);
+}
+
+// Reserve the next quad and hand its vertices back. Flushing here keeps the
+// batch bounded without changing what is drawn: the flush splits the quads
+// into more primitives, it never drops one.
+static RwIm2DVertex *NextCoronaQuad(RwTexture *texture, int depthTest,
+                                    float depth) {
+  CoronaQuad *q;
+
+  if (coronaQuadCount == CORONA_BATCH_QUADS)
+    FlushCoronaBatch();
+
+  q = &coronaQuads[coronaQuadCount++];
+  q->texture = texture;
+  q->depth = depth;
+  q->depthTest = depthTest != 0;
+  coronaSprites++;
+  return q->verts;
+}
+
+static void CoronaQuadVertex(RwIm2DVertex *v, float x, float y, float z,
+                             float screenz, float recipz, float u, float vv,
+                             uint8 r, uint8 g, uint8 b, uint8 a) {
+  RwIm2DVertexSetScreenX(v, x);
+  RwIm2DVertexSetScreenY(v, y);
+  RwIm2DVertexSetScreenZ(v, screenz);
+  RwIm2DVertexSetCameraZ(v, z);
+  RwIm2DVertexSetRecipCameraZ(v, recipz);
+  RwIm2DVertexSetIntRGBA(v, r, g, b, a);
+  RwIm2DVertexSetU(v, u, recipz);
+  RwIm2DVertexSetV(v, vv, recipz);
+}
+
+// The quad CSprite::RenderOneXLUSprite draws: axis aligned, clipped to the
+// screen by moving the texture coordinates instead of culling.
+static void QueueCoronaQuadFlat(RwTexture *texture, float x, float y, float z,
+                                float w, float h, uint8 r, uint8 g, uint8 b,
+                                int16 intens, float recipz, uint8 a,
+                                int depthTest) {
+  float xs[4], ys[4], us[4], vs[4];
+  float screenz;
+  static const int indices[6] = {0, 1, 2, 0, 2, 3};
+  RwIm2DVertex *v;
+  int i;
+
+  xs[0] = x - w;
+  us[0] = 0.0f;
+  xs[1] = x - w;
+  us[1] = 0.0f;
+  xs[2] = x + w;
+  us[2] = 1.0f;
+  xs[3] = x + w;
+  us[3] = 1.0f;
+
+  ys[0] = y - h;
+  vs[0] = 0.0f;
+  ys[1] = y + h;
+  vs[1] = 1.0f;
+  ys[2] = y + h;
+  vs[2] = 1.0f;
+  ys[3] = y - h;
+  vs[3] = 0.0f;
+
+  for (i = 0; i < 4; i++) {
+    if (xs[i] < 0.0f) {
+      us[i] = -xs[i] / (2.0f * w);
+      xs[i] = 0.0f;
+    }
+    if (xs[i] > SCREEN_WIDTH) {
+      us[i] = 1.0f - (xs[i] - SCREEN_WIDTH) / (2.0f * w);
+      xs[i] = SCREEN_WIDTH;
+    }
+    if (ys[i] < 0.0f) {
+      vs[i] = -ys[i] / (2.0f * h);
+      ys[i] = 0.0f;
+    }
+    if (ys[i] > SCREEN_HEIGHT) {
+      vs[i] = 1.0f - (ys[i] - SCREEN_HEIGHT) / (2.0f * h);
+      ys[i] = SCREEN_HEIGHT;
+    }
+  }
+
+  screenz = CoronaScreenZ(z);
+  v = NextCoronaQuad(texture, depthTest, z);
+  for (i = 0; i < 6; i++)
+    CoronaQuadVertex(&v[i], xs[indices[i]], ys[indices[i]], z, screenz, recipz,
+                     us[indices[i]], vs[indices[i]], r * intens >> 8,
+                     g * intens >> 8, b * intens >> 8, a);
+}
+
+// The quad CSprite::RenderOneXLUSprite_Rotate_Aspect draws: rolled, faded out
+// close to the camera, culled when all four corners are off screen and never
+// clipped.
+static void QueueCoronaQuadRolled(RwTexture *texture, float x, float y, float z,
+                                  float w, float h, uint8 r, uint8 g, uint8 b,
+                                  int16 intens, float recipz, float roll,
+                                  uint8 a, int depthTest) {
+  float c, s;
+  float xs[4], ys[4], us[4], vs[4];
+  float screenz;
+  static const int indices[6] = {0, 1, 2, 0, 2, 3};
+  RwIm2DVertex *v;
+  int i;
+
+  c = Cos(roll);
+  s = Sin(roll);
+
+  // Fade out when too near, the same ramp the sprite function applies.
+  if (z < 2.3f) {
+    if (z < 1.3f)
+      return;
+    int f = (z - 1.3f) / (2.3f - 1.3f) * 255;
+    r = f * r >> 8;
+    g = f * g >> 8;
+    b = f * b >> 8;
+    intens = f * intens >> 8;
+  }
+
+  xs[0] = x + w * (-c - s);
+  us[0] = 0.0f;
+  xs[1] = x + w * (-c + s);
+  us[1] = 0.0f;
+  xs[2] = x + w * (+c + s);
+  us[2] = 1.0f;
+  xs[3] = x + w * (+c - s);
+  us[3] = 1.0f;
+
+  ys[0] = y + h * (-c + s);
+  vs[0] = 0.0f;
+  ys[1] = y + h * (+c + s);
+  vs[1] = 1.0f;
+  ys[2] = y + h * (+c - s);
+  vs[2] = 1.0f;
+  ys[3] = y + h * (-c - s);
+  vs[3] = 0.0f;
+
+  if (xs[0] < 0.0f && xs[1] < 0.0f && xs[2] < 0.0f && xs[3] < 0.0f)
+    return;
+  if (ys[0] < 0.0f && ys[1] < 0.0f && ys[2] < 0.0f && ys[3] < 0.0f)
+    return;
+  if (xs[0] > SCREEN_WIDTH && xs[1] > SCREEN_WIDTH && xs[2] > SCREEN_WIDTH &&
+      xs[3] > SCREEN_WIDTH)
+    return;
+  if (ys[0] > SCREEN_HEIGHT && ys[1] > SCREEN_HEIGHT && ys[2] > SCREEN_HEIGHT &&
+      ys[3] > SCREEN_HEIGHT)
+    return;
+
+  screenz = CoronaScreenZ(z);
+  v = NextCoronaQuad(texture, depthTest, z);
+  for (i = 0; i < 6; i++)
+    CoronaQuadVertex(&v[i], xs[indices[i]], ys[indices[i]], z, screenz, recipz,
+                     us[indices[i]], vs[indices[i]], r * intens >> 8,
+                     g * intens >> 8, b * intens >> 8, a);
+}
+
+// Group the frame's quads and draw one primitive per group. The order is the
+// depth test, then the texture, then camera depth far to near; the depth key is
+// invisible under the additive blend and is the order a blended effect needs.
+static void FlushCoronaBatch(void) {
+  int i, out, n;
+
+  n = coronaQuadCount;
+  if (n == 0)
+    return;
+
+  for (i = 0; i < n; i++)
+    coronaQuadOrder[i] = i;
+  std::sort(coronaQuadOrder, coronaQuadOrder + n,
+            [](uint16 a, uint16 b) {
+              const CoronaQuad &qa = coronaQuads[a];
+              const CoronaQuad &qb = coronaQuads[b];
+              if (qa.depthTest != qb.depthTest)
+                return qa.depthTest < qb.depthTest;
+              if (qa.texture != qb.texture)
+                return (uintptr)qa.texture < (uintptr)qb.texture;
+              return qa.depth > qb.depth;
+            });
+
+  out = 0;
+  i = 0;
+  while (i < n) {
+    RwTexture *texture = coronaQuads[coronaQuadOrder[i]].texture;
+    uint8 depthTest = coronaQuads[coronaQuadOrder[i]].depthTest;
+    int first = out;
+
+    while (i < n && coronaQuads[coronaQuadOrder[i]].texture == texture &&
+           coronaQuads[coronaQuadOrder[i]].depthTest == depthTest) {
+      memcpy(&coronaBatchVerts[out], coronaQuads[coronaQuadOrder[i]].verts,
+             sizeof(RwIm2DVertex) * 6);
+      out += 6;
+      i++;
+    }
+
+    RwRenderStateSet(rwRENDERSTATEZTESTENABLE,
+                     depthTest ? (void *)TRUE : (void *)FALSE);
+    RwRenderStateSet(rwRENDERSTATETEXTURERASTER,
+                     RwTextureGetRaster(texture));
+    RwIm2DRenderPrimitive(rwPRIMTYPETRILIST, &coronaBatchVerts[first],
+                          out - first);
+    coronaBatches++;
+  }
+
+  coronaQuadCount = 0;
+}
+
+// One billboard of the sprite pass, through the batch or straight to the
+// device. The corona sprite itself is the rolled case; the streak texture and
+// the flares are flat quads.
+static void DrawCoronaSprite(RwTexture *texture, float x, float y, float z,
+                             float w, float h, uint8 r, uint8 g, uint8 b,
+                             int16 intens, float recipz, uint8 a, int depthTest) {
+  if (gbBatchedCoronas) {
+    QueueCoronaQuadRolled(texture, x, y, z, w, h, r, g, b, intens, recipz,
+                          20.0f * recipz, a, depthTest);
+    return;
+  }
+
+  coronaSprites++;
+  coronaBatches++;
+  RwRenderStateSet(rwRENDERSTATETEXTURERASTER, RwTextureGetRaster(texture));
+  CSprite::RenderOneXLUSprite_Rotate_Aspect(x, y, z, w, h, r, g, b, intens,
+                                            recipz, 20.0f * recipz, a);
+}
+
+static void DrawCoronaSpriteFlat(RwTexture *texture, float x, float y, float z,
+                                 float w, float h, uint8 r, uint8 g, uint8 b,
+                                 int16 intens, float recipz, uint8 a,
+                                 int depthTest) {
+  if (gbBatchedCoronas) {
+    QueueCoronaQuadFlat(texture, x, y, z, w, h, r, g, b, intens, recipz, a,
+                        depthTest);
+    return;
+  }
+
+  coronaSprites++;
+  coronaBatches++;
+  RwRenderStateSet(rwRENDERSTATETEXTURERASTER, RwTextureGetRaster(texture));
+  CSprite::RenderOneXLUSprite(x, y, z, w, h, r, g, b, intens, recipz, a);
+}
+
 void CCoronas::Render(void) {
   int i, j;
   int screenw, screenh;
@@ -233,6 +519,15 @@ void CCoronas::Render(void) {
 
   screenw = RwRasterGetWidth(RwCameraGetRaster(Scene.camera));
   screenh = RwRasterGetHeight(RwCameraGetRaster(Scene.camera));
+
+  if (gbBatchedCoronas) {
+    // The sprite maths is written in terms of the camera's near and far screen
+    // Z, and the pass used to borrow whatever the last effect left behind.
+    CSprite::InitSpriteBuffer();
+    coronaQuadCount = 0;
+  }
+  coronaSprites = 0;
+  coronaBatches = 0;
 
   RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)FALSE);
   RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)TRUE);
@@ -301,11 +596,11 @@ void CCoronas::Render(void) {
                 ? 1.0f
                 : 1.0f - (spriteCoors.z - fadeDistance) / fadeDistance;
         int totalFade = aCoronas[i].fadeAlpha * distanceFade;
+        int depthTest = aCoronas[i].LOScheck == LOSCHECK_OFF;
 
-        if (aCoronas[i].LOScheck)
-          RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void *)FALSE);
-        else
-          RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void *)TRUE);
+        if (!gbBatchedCoronas)
+          RwRenderStateSet(rwRENDERSTATEZTESTENABLE,
+                           depthTest ? (void *)TRUE : (void *)FALSE);
 
         // render corona itself
         if (aCoronas[i].texture) {
@@ -313,8 +608,6 @@ void CCoronas::Render(void) {
               CWeather::Foggyness * Min(spriteCoors.z, 40.0f) / 40.0f + 1.0f;
           if (CCoronas::aCoronas[i].id == SUN_CORE)
             spriteCoors.z = 0.95f * RwCameraGetFarClipPlane(Scene.camera);
-          RwRenderStateSet(rwRENDERSTATETEXTURERASTER,
-                           RwTextureGetRaster(aCoronas[i].texture));
           spriteCoors.z -= aCoronas[i].nearDist;
 
           if (aCoronas[i].texture == gpCoronaTexture[8]) {
@@ -324,22 +617,23 @@ void CCoronas::Render(void) {
             float hscale = 0.35f - (wscale - 0.5f) * 0.06f;
             hscale = Max(hscale, 0.15f);
 
-            CSprite::RenderOneXLUSprite(
-                spriteCoors.x, spriteCoors.y, spriteCoors.z,
-                spritew * aCoronas[i].size * wscale,
+            DrawCoronaSpriteFlat(
+                aCoronas[i].texture, spriteCoors.x, spriteCoors.y,
+                spriteCoors.z, spritew * aCoronas[i].size * wscale,
                 spriteh * aCoronas[i].size * fogscale * hscale,
                 CCoronas::aCoronas[i].red / fogscale,
                 CCoronas::aCoronas[i].green / fogscale,
-                CCoronas::aCoronas[i].blue / fogscale, totalFade, recipz, 255);
+                CCoronas::aCoronas[i].blue / fogscale, totalFade, recipz, 255,
+                depthTest);
           } else {
-            CSprite::RenderOneXLUSprite_Rotate_Aspect(
-                spriteCoors.x, spriteCoors.y, spriteCoors.z,
-                spritew * aCoronas[i].size * fogscale,
+            DrawCoronaSprite(
+                aCoronas[i].texture, spriteCoors.x, spriteCoors.y,
+                spriteCoors.z, spritew * aCoronas[i].size * fogscale,
                 spriteh * aCoronas[i].size * fogscale,
                 CCoronas::aCoronas[i].red / fogscale,
                 CCoronas::aCoronas[i].green / fogscale,
-                CCoronas::aCoronas[i].blue / fogscale, totalFade, recipz,
-                20.0f * recipz, 255);
+                CCoronas::aCoronas[i].blue / fogscale, totalFade, recipz, 255,
+                depthTest);
           }
         }
 
@@ -359,10 +653,8 @@ void CCoronas::Render(void) {
           }
 
           for (; flare->texture; flare++) {
-            RwRenderStateSet(
-                rwRENDERSTATETEXTURERASTER,
-                RwTextureGetRaster(gpCoronaTexture[flare->texture + 4]));
-            CSprite::RenderOneXLUSprite(
+            DrawCoronaSpriteFlat(
+                gpCoronaTexture[flare->texture + 4],
                 (spriteCoors.x - (screenw / 2)) * flare->position +
                     (screenw / 2),
                 (spriteCoors.y - (screenh / 2)) * flare->position +
@@ -371,12 +663,32 @@ void CCoronas::Render(void) {
                 4.0f * flare->size, (flare->red * aCoronas[i].red) >> 8,
                 (flare->green * aCoronas[i].green) >> 8,
                 (flare->blue * aCoronas[i].blue) >> 8,
-                (totalFade * flare->alpha) >> 8, recipz, 255);
+                (totalFade * flare->alpha) >> 8, recipz, 255, depthTest);
           }
         }
       }
     }
   }
+
+  if (gbBatchedCoronas)
+    FlushCoronaBatch();
+
+  SpritesLastFrame = coronaSprites;
+  DrawsLastFrame = coronaBatches;
+
+#ifndef MASTER
+  // One line every couple of seconds: what the sprite pass wanted and what it
+  // cost. With batching the draws are the texture groups, without it every
+  // sprite is its own primitive.
+  {
+    static uint32 lastReport;
+    if (CTimer::GetTimeInMilliseconds() > lastReport + 2000) {
+      lastReport = CTimer::GetTimeInMilliseconds();
+      debug("coronas: %d sprites in %d draws (%s)\n", coronaSprites,
+            coronaBatches, gbBatchedCoronas ? "batched" : "per sprite");
+    }
+  }
+#endif
 
   RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)FALSE);
   RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void *)FALSE);

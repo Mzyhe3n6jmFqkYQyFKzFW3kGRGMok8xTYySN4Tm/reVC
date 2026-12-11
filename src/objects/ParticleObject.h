@@ -110,7 +110,7 @@ public:
   static bool Add(CParticleObject *particleobject);
   static void Remove(CParticleObject *particleobject);
 
-  static CAudioHydrant *Get(int n); // for neo screen droplets
+  static CAudioHydrant *Get(int n); // for the neo screen droplets
 };
 
 #endif // __GTA_PARTICLEOBJECT_H__

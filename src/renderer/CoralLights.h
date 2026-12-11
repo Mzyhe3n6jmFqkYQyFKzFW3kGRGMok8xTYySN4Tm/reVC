@@ -1,0 +1,57 @@
+#ifndef __GTA_CORALLIGHTS_H__
+#define __GTA_CORALLIGHTS_H__
+
+#ifdef EXTENDED_PIPELINES
+
+/*
+ * Coral's lights.
+ *
+ * With Coral on, a surface is as bright as the lights that reach it and nothing
+ * else, so this is the whole light model: the sun (Coral::UpdateLighting), the
+ * sky as ambient, and the records here. A room with no record in
+ * data/lights.toml is black, which is the intended behaviour rather than a bug.
+ *
+ * Two sources feed it:
+ *   - the map's 2dfx lights, which the engine already registers as coronas and
+ *     which are read back through CCoronas::GetActiveCoronas;
+ *   - data/lights.toml, one [[light]] table per hand-placed light, so a level
+ *     author can put a lamp in a room without touching the map.
+ */
+namespace CoralLights {
+
+enum { TYPE_POINT, TYPE_SPOT, TYPE_DIRECTIONAL };
+
+// How many lights reach the shader at once. Sixteen is what the pixel shader
+// constants allow; a frame with more is thinned by distance.
+enum { MAX_LIGHTS = 16 };
+
+struct Record {
+  float pos[3];
+  float colour[3]; // linear, 0..1
+  float range;     // metres, point and spot
+  float intensity; // multiplier, 1 is "as authored"
+  float dir[3];    // the direction the light travels, spot and directional
+  float inner;     // spot cone, degrees from the axis, full strength inside
+  float outer;     // spot cone, degrees from the axis, zero outside
+  int type;
+};
+
+// Reads data/lights.toml once. A missing file is not an error: the map's 2dfx
+// lights still work and a room stays dark until a record is added.
+void Init(void);
+
+// The lights that reach this frame: everything authored in the file within
+// reach of the eye, then the nearest of the map's 2dfx lights while a slot is
+// left. Fills `out` with four float4 per light (position and 1/range^2, colour
+// and intensity, direction and cos(outer), type and the inner/outer slope) and
+// writes the count.
+void Select(const float eye[3], float (*out)[16], int *count, int max);
+
+// How many authored records were read, for the log line.
+int AuthoredCount(void);
+
+} // namespace CoralLights
+
+#endif // EXTENDED_PIPELINES
+
+#endif // __GTA_CORALLIGHTS_H__

@@ -3,6 +3,10 @@
 #include "Automobile.h"
 #include "Bike.h"
 #include "Camera.h"
+#include "CoralShadow.h"
+#ifdef EXTENDED_PIPELINES
+#include "coral.h"
+#endif
 #include "CutsceneMgr.h"
 #include "ModelIndices.h"
 #include "Ped.h"
@@ -26,6 +30,11 @@
 #include "SpecialFX.h"
 #include "TimeStep.h"
 #include "debugmenu.h"
+
+// The fake-shadow audit counters live here because the store sites and the draw
+// sites are both in this file; Renderer.cpp adds the map-quad skips through
+// NoteHiddenQuad().
+static int32 ms_drawStored, ms_drawStatic, ms_extraStored, ms_hiddenQuads;
 
 #ifdef DEBUGMENU
 // SETTWEAKPATH("Shadows");
@@ -153,7 +162,8 @@ void CShadows::Init(void) {
   }
 
 #ifndef MASTER
-  DebugMenuAddVarBool8("Debug", "Count polys in shadow", &gbCountPolysInShadow, nil);
+  DebugMenuAddVarBool8("Debug", "Count polys in shadow", &gbCountPolysInShadow,
+                       nil);
 #endif
 }
 
@@ -457,6 +467,14 @@ void CShadows::StoreShadowToBeRendered(
 void CShadows::StoreShadowForVehicle(CVehicle *pCar, VEH_SHD_TYPE type) {
   ASSERT(pCar != nil);
 
+  if (CoralShadow::ProbeEnabled()) {
+    CBaseModelInfo *vi = CModelInfo::GetModelInfo(pCar->GetModelIndex());
+    LOGD(LOGCAT_RENDERER, "shadows: store veh %s dist %.1f strength %d\n",
+         vi ? vi->GetModelName() : "?",
+         (pCar->GetPosition() - TheCamera.GetPosition()).Magnitude2D(),
+         (int32)CTimeCycle::GetShadowStrength());
+  }
+
   if (CTimeCycle::GetShadowStrength() != 0) {
     CVector CarPos = pCar->GetPosition();
     float fDistToCamSqr = (CarPos - TheCamera.GetPosition()).MagnitudeSqr2D();
@@ -612,6 +630,7 @@ void CShadows::StoreShadowForVehicle(CVehicle *pCar, VEH_SHD_TYPE type) {
       if (pCar->m_vecMoveSpeed.Magnitude() * CTimeStep::ms_fTimeStep > 0.1f ||
           bDrawOnBuildings) {
         if (pCar->GetUp().z > 0.0f) {
+          ms_extraStored++;
           StoreShadowToBeRendered(
               SHADOWTYPE_DARK, tex, &CarPos, frontx * (fVehicleHeight / 2),
               fronty * (fVehicleHeight / 2), sidex * (fVehicleWidth / 2),
@@ -980,7 +999,67 @@ void CShadows::SetRenderModeForShadowType(uint8 ShadowType) {
   }
 }
 
+// True when Coral is drawing this frame: the shaded pipeline is selected and
+// on. Its model is "no light, no brightness" - every surface lit by the light
+// list - so the engine's baked shadow polygons are baked light and contradict
+// it. They are therefore off whenever Coral draws, whether or not the sun map
+// is on, and
+// `[Coral] Shadow` means one thing only: the dynamic sun map.
+static bool CoralDrawsTheFrame(void) {
+#ifdef EXTENDED_PIPELINES
+  return Coral::WantsWorld();
+#else
+  return CoralShadow::Enabled();
+#endif
+}
+
+// The fake-shadow audit, once a second: how many times the *drawing* of each
+// kind of fake shadow ran in the last second, and how many map quads were
+// skipped. With Coral drawing the frame the A rows must all read 0; the ones
+// that stay are the light decals (class B), which only go when Coral's own
+// lights cover the same lamp.
+static uint32 ms_auditLast;
+
+void NoteHiddenQuad(void) { ms_hiddenQuads++; }
+
+static void FakeShadowAudit(void) {
+  uint32 now = CTimer::GetTimeInMilliseconds();
+  if (now - ms_auditLast < 1000)
+    return;
+  ms_auditLast = now;
+  // The model classification needs collision models that are streamed in, so
+  // the one eager pass runs on the first audit tick, in a loaded game, rather
+  // than at Init where no collision model exists yet. The lazy path still
+  // catches models that stream in later.
+  static bool classified;
+  if (!classified) {
+    classified = true;
+    CoralShadow::ClassifyAll();
+  }
+  int32 hiddenQuads, pendingQuads, rejectedQuads;
+  CoralShadow::QuadModelCounts(&hiddenQuads, &pendingQuads, &rejectedQuads);
+  LOGD(LOGCAT_RENDERER,
+       "fake shadows: stored %d | A drawn stored %d static %d quads %d | B "
+       "stored light %d | coral %d shadow %d | quads hidden %d pending %d "
+       "rejected %d\n",
+       (int32)CShadows::ShadowsStoredToBeRendered, ms_drawStored, ms_drawStatic,
+       ms_hiddenQuads, ms_extraStored, CoralDrawsTheFrame() ? 1 : 0,
+       CoralShadow::Enabled() ? 1 : 0, hiddenQuads, pendingQuads,
+       rejectedQuads);
+  ms_drawStored = ms_drawStatic = ms_extraStored = ms_hiddenQuads = 0;
+}
+
 void CShadows::RenderStoredShadows(void) {
+  FakeShadowAudit();
+
+  // Class A: an opaque darkening quad. Coral's frame is lit by the light list,
+  // so any of these would be a second, wrong shadow; they are off whenever
+  // Coral draws, whatever [Coral] Shadow says.
+  if (CoralDrawsTheFrame())
+    return;
+
+  ms_drawStored += ShadowsStoredToBeRendered;
+
   PUSH_RENDERGROUP("CShadows::RenderStoredShadows");
 
   RenderBuffer::ClearRenderBuffer();
@@ -1125,6 +1204,13 @@ void CShadows::RenderStoredShadows(void) {
 }
 
 void CShadows::RenderStaticShadows(void) {
+  // Class A, same as the stored blobs above: a darkening polygon. Off while
+  // Coral draws.
+  if (CoralDrawsTheFrame())
+    return;
+
+  ms_drawStatic += 1;
+
   PUSH_RENDERGROUP("CShadows::RenderStaticShadows");
 
   RenderBuffer::ClearRenderBuffer();
@@ -2199,6 +2285,12 @@ void CShadows::CalcPedShadowValues(CVector vecLightDir, float *pfFrontX,
 }
 
 void CShadows::RenderExtraPlayerShadows(void) {
+  // Class B: the point-light pools under the player's car (headlights, street
+  // lamps) - light, not a fake sun shadow. This function only *stores* them;
+  // the stored list is painted by RenderStoredShadows, which is gated, so none
+  // of it reaches the screen while Coral draws. ms_extraStored counts the
+  // stores.
+
 #ifdef FIX_BUGS
   if (CReplay::IsPlayingBack())
     return;
@@ -2266,6 +2358,7 @@ void CShadows::RenderExtraPlayerShadows(void) {
                     pCar->GetRight().y * (fVehicleWidth / 3), nColorStrength, 0,
                     0, 0, 4.5f, false, 1.0f, nil, false);
               } else {
+                ms_extraStored++;
                 StoreShadowToBeRendered(
                     SHADOWTYPE_DARK, gpShadowCarTex, &shadowPos,
                     pCar->GetForward().x * (fVehicleHeight / 2),

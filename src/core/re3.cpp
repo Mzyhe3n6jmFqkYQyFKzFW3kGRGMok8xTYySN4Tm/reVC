@@ -18,6 +18,9 @@
 #include "CarCtrl.h"
 #include "Clock.h"
 #include "Clouds.h"
+#include "Coronas.h"
+#include "CoralShadow.h"
+#include "testbridge.h"
 #include "ColStore.h"
 #include "ControllerConfig.h"
 #include "Credits.h"
@@ -55,10 +58,14 @@
 #include "World.h"
 #include "ZoneCull.h"
 #include "Zones.h"
+#include "coral.h"
 #include "custompipes.h"
 #include "debugmenu.h"
 #include "main.h"
 #include "postfx.h"
+#include "CoralAO.h"
+#include "CoralHDR.h"
+#include "CoralWater.h"
 
 #include "crossplatform.h"
 
@@ -102,9 +109,10 @@ void CustomFrontendOptionsPopulate(void) {
   // them here only if they're dependent to extra files
 
   int fd;
-  // These work only if we have neo folder, so they're dynamically added
+  // These work only if the pipeline's folder is there, so they're dynamically
+  // added: Neo reads neo/, Coral reads coral/.
 #ifdef EXTENDED_PIPELINES
-  const char *vehPipelineNames[] = {"FED_MFX", "FED_NEO"};
+  const char *vehPipelineNames[] = {"FED_MFX", "FED_NEO", "FED_CRL"};
   const char *off_on[] = {"FEM_OFF", "FEM_ON"};
 #if defined ANDROID
   CFileMgr::ChangeDir("\\");
@@ -113,21 +121,10 @@ void CustomFrontendOptionsPopulate(void) {
   if (fd) {
 #ifdef GRAPHICS_MENU_OPTIONS
     FrontendOptionSetCursor(MENUPAGE_GRAPHICS_SETTINGS, -3, false);
-    FrontendOptionAddSelect("FED_VPL", 0, 0, MENUALIGN_LEFT, vehPipelineNames,
-                            ARRAY_SIZE(vehPipelineNames),
-                            (int8 *)&CustomPipes::VehiclePipeSwitch, false, nil,
-                            "Graphics", "VehiclePipeline");
-    FrontendOptionAddSelect("FED_PRM", 0, 0, MENUALIGN_LEFT, off_on, 2,
-                            (int8 *)&CustomPipes::RimlightEnable, false, nil,
-                            "Graphics", "NeoRimLight");
-    FrontendOptionAddSelect("FED_WLM", 0, 0, MENUALIGN_LEFT, off_on, 2,
-                            (int8 *)&CustomPipes::LightmapEnable, false, nil,
-                            "Graphics", "NeoLightMaps");
-    FrontendOptionAddSelect("FED_RGL", 0, 0, MENUALIGN_LEFT, off_on, 2,
-                            (int8 *)&CustomPipes::GlossEnable, false, nil,
-                            "Graphics", "NeoRoadGloss");
 #else
     FrontendOptionSetCursor(MENUPAGE_DISPLAY_SETTINGS, -3, false);
+#endif
+    // One selector for the whole family: MatFX, Neo or Coral.
     FrontendOptionAddSelect("FED_VPL", 0, 0, MENUALIGN_LEFT, vehPipelineNames,
                             ARRAY_SIZE(vehPipelineNames),
                             (int8 *)&CustomPipes::VehiclePipeSwitch, false, nil,
@@ -141,9 +138,21 @@ void CustomFrontendOptionsPopulate(void) {
     FrontendOptionAddSelect("FED_RGL", 0, 0, MENUALIGN_LEFT, off_on, 2,
                             (int8 *)&CustomPipes::GlossEnable, false, nil,
                             "Graphics", "NeoRoadGloss");
-#endif
     CFileMgr::CloseFile(fd);
   }
+  // Coral's own switches live under [Coral]; only the master switch and the
+  // three that the shaded pass folds in are worth a frontend row, and they are
+  // added whether or not coral/ exists, because the defaults work without it.
+#ifdef GRAPHICS_MENU_OPTIONS
+  FrontendOptionSetCursor(MENUPAGE_GRAPHICS_SETTINGS, -3, false);
+#else
+  FrontendOptionSetCursor(MENUPAGE_DISPLAY_SETTINGS, -3, false);
+#endif
+  FrontendOptionAddSelect("FED_CRL", 0, 0, MENUALIGN_LEFT, off_on, 2,
+                          (int8 *)&Coral::Enabled, false, nil, "Coral",
+                          "Enabled");
+  FrontendOptionAddSelect("FED_PBR", 0, 0, MENUALIGN_LEFT, off_on, 2,
+                          (int8 *)&Coral::UsePbr, false, nil, "Coral", "Pbr");
 #endif
   // The languages are not added here: the language page is built from the
   // lang/*.toml files, so a file that is there is offered and one that is not
@@ -715,20 +724,86 @@ bool LoadINISettings() {
   }
 
 #ifdef EXTENDED_COLOURFILTER
-  ReadIniIfExists("CustomPipesValues", "PostFXIntensity", &CPostFX::Intensity);
+  ReadIniIfExists("PostFX", "Intensity", &CPostFX::Intensity);
 #endif
 #ifdef EXTENDED_PIPELINES
-  ReadIniIfExists("CustomPipesValues", "NeoVehicleShininess",
-                  &CustomPipes::VehicleShininess);
-  ReadIniIfExists("CustomPipesValues", "NeoVehicleSpecularity",
-                  &CustomPipes::VehicleSpecularity);
-  ReadIniIfExists("CustomPipesValues", "RimlightMult",
-                  &CustomPipes::RimlightMult);
-  ReadIniIfExists("CustomPipesValues", "LightmapMult",
-                  &CustomPipes::LightmapMult);
-  ReadIniIfExists("CustomPipesValues", "GlossMult", &CustomPipes::GlossMult);
+  {
+    // Neo: the pipeline that was here before Coral, with its own settings and
+    // its own look. Both are read every start; the selector below decides which
+    // one attaches to the world.
+    ReadIniIfExists("CustomPipesValues", "NeoVehicleShininess",
+                    &CustomPipes::VehicleShininess);
+    ReadIniIfExists("CustomPipesValues", "NeoVehicleSpecularity",
+                    &CustomPipes::VehicleSpecularity);
+    ReadIniIfExists("CustomPipesValues", "RimlightMult",
+                    &CustomPipes::RimlightMult);
+    ReadIniIfExists("CustomPipesValues", "LightmapMult",
+                    &CustomPipes::LightmapMult);
+    ReadIniIfExists("CustomPipesValues", "GlossMult", &CustomPipes::GlossMult);
+    ReadIniIfExists("Graphics", "NeoRimLight", &CustomPipes::RimlightEnable);
+    ReadIniIfExists("Graphics", "NeoLightMaps", &CustomPipes::LightmapEnable);
+    ReadIniIfExists("Graphics", "NeoRoadGloss", &CustomPipes::GlossEnable);
+
+    // Coral: the shaded pipeline, its options and the material guesses that
+    // stand in for the metalness and roughness the game's materials do not
+    // have. Off unless the file says otherwise.
+    ReadIniIfExists("Coral", "Enabled", &Coral::Enabled);
+    ReadIniIfExists("Coral", "Pbr", &Coral::UsePbr);
+    ReadIniIfExists("Coral", "VehicleMetalness", &Coral::VehicleMetalness);
+    ReadIniIfExists("Coral", "VehicleRoughness", &Coral::VehicleRoughness);
+    ReadIniIfExists("Coral", "WorldMetalness", &Coral::WorldMetalness);
+    ReadIniIfExists("Coral", "WorldRoughness", &Coral::WorldRoughness);
+    ReadIniIfExists("Coral", "SunIntensity", &Coral::SunIntensity);
+  ReadIniIfExists("Coral", "AmbientShare", &Coral::AmbientShare);
+  ReadIniIfExists("Coral", "Hdr", &CoralHDR::Hdr);
+  ReadIniIfExists("Coral", "Exposure", &CoralHDR::Exposure);
+  ReadIniIfExists("Coral", "ToneMap", &CoralHDR::ToneMap);
+  ReadIniIfExists("Coral", "Bloom", &CoralHDR::Bloom);
+  ReadIniIfExists("Coral", "Adapt", &CoralHDR::Adapt);
+    ReadIniIfExists("Coral", "DebugView", &Coral::DebugView);
+  ReadIniIfExists("Coral", "DebugZeroLights", &Coral::DebugZeroLights);
+    ReadIniIfExists("Coral", "LightMaps", &Coral::LightmapEnable);
+    ReadIniIfExists("Coral", "LightmapMult", &Coral::LightmapMult);
+    ReadIniIfExists("Coral", "RoadGloss", &Coral::GlossEnable);
+    ReadIniIfExists("Coral", "GlossMult", &Coral::GlossMult);
+
+    // The one selector for the whole family. A word reads as a word and a
+    // number - which is what the frontend select saves - reads as the enum it
+    // always was, because the value arrives as text either way.
+    char pipelineName[16];
+    int32 pipeline = CustomPipes::VEHICLEPIPE_MATFX;
+    if (ReadIniIfExists("Graphics", "VehiclePipeline", pipelineName,
+                        sizeof(pipelineName))) {
+      char *end = nil;
+      long number = strtol(pipelineName, &end, 0);
+      if (end != pipelineName && *end == '\0')
+        pipeline = (int32)number; // a saved select: 0, 1 or 2
+      else if (cpstricmp(pipelineName, "neo") == 0)
+        pipeline = CustomPipes::VEHICLEPIPE_NEO;
+      else if (cpstricmp(pipelineName, "coral") == 0)
+        pipeline = CustomPipes::VEHICLEPIPE_CORAL;
+      else
+        pipeline = CustomPipes::VEHICLEPIPE_MATFX;
+      if (pipeline < CustomPipes::VEHICLEPIPE_MATFX ||
+          pipeline > CustomPipes::VEHICLEPIPE_CORAL)
+        pipeline = CustomPipes::VEHICLEPIPE_MATFX;
+    } else if (ReadIniIfExists("Graphics", "VehiclePipeline", &pipeline)) {
+      if (pipeline < CustomPipes::VEHICLEPIPE_MATFX ||
+          pipeline > CustomPipes::VEHICLEPIPE_CORAL)
+        pipeline = CustomPipes::VEHICLEPIPE_MATFX;
+    }
+    // Coral off cannot be selected; the pipeline and the switch are one thing.
+    if (pipeline == CustomPipes::VEHICLEPIPE_CORAL && !Coral::Enabled)
+      pipeline = CustomPipes::VEHICLEPIPE_MATFX;
+    CustomPipes::VehiclePipeSwitch = pipeline;
+
+    static const char *pipelineNames[] = {"MatFX", "Neo", "Coral"};
+    LOGI(LOGCAT_DEFAULT, "graphics: pipeline %s\n",
+         pipelineNames[CustomPipes::VehiclePipeSwitch]);
+  }
 #endif
   ReadIniIfExists("Rendering", "BackfaceCulling", &gBackfaceCulling);
+  ReadIniIfExists("Rendering", "CoronaBatch", &gbBatchedCoronas);
 #ifdef NEW_RENDERER
   ReadIniIfExists("Rendering", "NewRenderer", &gbNewRenderer);
 #endif
@@ -831,6 +906,11 @@ bool LoadINISettings() {
       DEFAULT_MAX_NUMBER_OF_PEDS_INTERIOR * CIniFile::PedNumberMultiplier;
   CCarCtrl::MaxNumberOfCarsInUse =
       DEFAULT_MAX_NUMBER_OF_CARS * CIniFile::CarNumberMultiplier;
+
+  // The sea as a shader: [Coral] Water and its three amounts. Off is the
+  // default and leaves the engine's own water path in place.
+  CoralWater::LoadSettings();
+  CoralAO::LoadSettings();
 #endif
 
   return true;
@@ -900,7 +980,7 @@ void SaveINISettings() {
   StoreIni("Radar", "RouteColour", CGps::RouteColour());
 
 #ifdef EXTENDED_COLOURFILTER
-  StoreIni("CustomPipesValues", "PostFXIntensity", CPostFX::Intensity);
+  StoreIni("PostFX", "Intensity", CPostFX::Intensity);
 #endif
 #ifdef EXTENDED_PIPELINES
   StoreIni("CustomPipesValues", "NeoVehicleShininess",
@@ -910,8 +990,56 @@ void SaveINISettings() {
   StoreIni("CustomPipesValues", "RimlightMult", CustomPipes::RimlightMult);
   StoreIni("CustomPipesValues", "LightmapMult", CustomPipes::LightmapMult);
   StoreIni("CustomPipesValues", "GlossMult", CustomPipes::GlossMult);
+  StoreIni("Graphics", "NeoRimLight", CustomPipes::RimlightEnable);
+  StoreIni("Graphics", "NeoLightMaps", CustomPipes::LightmapEnable);
+  StoreIni("Graphics", "NeoRoadGloss", CustomPipes::GlossEnable);
+
+  StoreIni("Coral", "Enabled", Coral::Enabled);
+  StoreIni("Coral", "Pbr", Coral::UsePbr);
+  StoreIni("Coral", "VehicleMetalness", Coral::VehicleMetalness);
+  StoreIni("Coral", "VehicleRoughness", Coral::VehicleRoughness);
+  StoreIni("Coral", "WorldMetalness", Coral::WorldMetalness);
+  StoreIni("Coral", "WorldRoughness", Coral::WorldRoughness);
+  StoreIni("Coral", "SunIntensity", Coral::SunIntensity);
+  StoreIni("Coral", "AmbientShare", Coral::AmbientShare);
+  // The HDR keys are read but not written back: a settings save can run before
+  // the module has read them, and writing the not-yet-read default would turn
+  // HDR off in the file on every start. The file is the source; the menu edits
+  // the session.
+  StoreIni("Coral", "DebugView", Coral::DebugView);
+  StoreIni("Coral", "DebugZeroLights", Coral::DebugZeroLights);
+  StoreIni("Coral", "LightMaps", Coral::LightmapEnable);
+  StoreIni("Coral", "LightmapMult", Coral::LightmapMult);
+  StoreIni("Coral", "RoadGloss", Coral::GlossEnable);
+  StoreIni("Coral", "GlossMult", Coral::GlossMult);
+
+  // The selector is one setting for the whole family, so it is written as the
+  // word it selects rather than as the index of a list that a fourth pipeline
+  // would renumber.
+  {
+    static const char *pipelineNames[] = {"matfx", "neo", "coral"};
+    int32 pipeline = CustomPipes::VehiclePipeSwitch;
+    if (pipeline < CustomPipes::VEHICLEPIPE_MATFX ||
+        pipeline > CustomPipes::VEHICLEPIPE_CORAL)
+      pipeline = CustomPipes::VEHICLEPIPE_MATFX;
+    StoreIni("Graphics", "VehiclePipeline", (char *)pipelineNames[pipeline],
+             16);
+  }
+  // Keys Coral used while it was being built and no longer reads: the selector
+  // moved to [Graphics] with the rest of the pipeline family, and the rim and
+  // the per-vehicle shininess belong to Neo, which has its own section. Leaving
+  // them would make the file claim a state the game is not in.
+  if (toml::node *coral = cfg.get("Coral");
+      coral != nil && coral->is_table()) {
+    coral->as_table()->erase("VehiclePipeline");
+    coral->as_table()->erase("VehicleShininess");
+    coral->as_table()->erase("VehicleSpecularity");
+    coral->as_table()->erase("RimLight");
+    coral->as_table()->erase("RimlightMult");
+  }
 #endif
   StoreIni("Rendering", "BackfaceCulling", gBackfaceCulling);
+  StoreIni("Rendering", "CoronaBatch", gbBatchedCoronas);
 #ifdef NEW_RENDERER
   StoreIni("Rendering", "NewRenderer", gbNewRenderer);
 #endif
@@ -930,6 +1058,15 @@ void SaveINISettings() {
   StoreIni("Lod", "Threads", (int32)LodGen::Threads);
   StoreIni("Interp", "Bones", (int32)Interp::Bones);
   StoreIni("Interp", "Cull", Interp::Cull);
+  // [Coral] Water and the three amounts under it; the module owns the keys.
+  CoralWater::SaveSettings();
+  // [Debug] TestBridge is read straight from the file by the bridge, so it has
+  // to be written back or the next run cannot be driven.
+  TestBridgeSaveSettings();
+  // Same for the shadow's own keys: it reads them itself, so it must restore
+  // them or every run after the first would lose the switch.
+  CoralShadow::SaveSettings();
+  CoralAO::SaveSettings();
   // The bone blending moved to [Interp] Bones. Leaving the old key behind would
   // write one setting twice, and a stale value there would be read again by an
   // older build.
@@ -1436,6 +1573,7 @@ void DebugMenuPopulate(void) {
     DebugMenuAddVarBool8("Render", "Fix Sprites", &CDraw::ms_bFixSprites, nil);
 #endif
     DebugMenuAddVarBool8("Render", "Backface Culling", &gBackfaceCulling, nil);
+    DebugMenuAddVarBool8("Render", "Batched Coronas", &gbBatchedCoronas, nil);
     DebugMenuAddVarBool8("Render", "PS2 Alpha test Emu", &gPS2alphaTest, nil);
     DebugMenuAddVarBool8("Render", "VSynch", &FrontEndMenuManager.m_PrefsVsync,
                          nil);
@@ -1504,11 +1642,13 @@ void DebugMenuPopulate(void) {
                           &rw::MatFX::envMapUseMatColor, nil);
 #endif
 #ifdef EXTENDED_PIPELINES
-    static const char *vehpipenames[] = {"MatFX", "Neo"};
+    // Neo's rows, where they always were: the selector and the switches of the
+    // pipeline that was here first.
+    static const char *vehpipenames[] = {"MatFX", "Neo", "Coral"};
     e = DebugMenuAddVar("Render", "Vehicle Pipeline",
                         &CustomPipes::VehiclePipeSwitch, nil, 1,
                         CustomPipes::VEHICLEPIPE_MATFX,
-                        CustomPipes::VEHICLEPIPE_NEO, vehpipenames);
+                        CustomPipes::VEHICLEPIPE_CORAL, vehpipenames);
     DebugMenuEntrySetWrap(e, true);
     DebugMenuAddVar("Render", "Neo Vehicle Shininess",
                     &CustomPipes::VehicleShininess, nil, 0.1f, 0, 1.0f);
@@ -1526,6 +1666,34 @@ void DebugMenuPopulate(void) {
                          &CustomPipes::GlossEnable, nil);
     DebugMenuAddVar("Render", "Mult", &CustomPipes::GlossMult, nil, 0.1f, 0,
                     1.0f);
+
+    // The Coral page: every switch the shaded pipeline has, so a look can be
+    // dialled in without restarting. The shadow, HDR and water rows are added by
+    // their own subsystems on this page.
+    DebugMenuAddVarBool8("Coral", "Enabled", &Coral::Enabled, nil);
+    DebugMenuAddVarBool8("Coral", "PBR", &Coral::UsePbr, nil);
+    DebugMenuAddVar("Coral", "Vehicle Metalness", &Coral::VehicleMetalness, nil,
+                    0.05f, 0, 1.0f);
+    DebugMenuAddVar("Coral", "Vehicle Roughness", &Coral::VehicleRoughness, nil,
+                    0.05f, 0.03f, 1.0f);
+    DebugMenuAddVar("Coral", "World Metalness", &Coral::WorldMetalness, nil,
+                    0.05f, 0, 1.0f);
+    DebugMenuAddVar("Coral", "World Roughness", &Coral::WorldRoughness, nil,
+                    0.05f, 0.03f, 1.0f);
+    DebugMenuAddVar("Coral", "Sun Intensity", &Coral::SunIntensity, nil, 0.1f, 0,
+                    8.0f);
+    DebugMenuAddVarBool8("Coral", "World Lightmaps", &Coral::LightmapEnable,
+                         nil);
+    DebugMenuAddVar("Coral", "Lightmap mult", &Coral::LightmapMult, nil, 0.1f,
+                    0, 1.0f);
+    DebugMenuAddVarBool8("Coral", "Road Gloss", &Coral::GlossEnable, nil);
+    DebugMenuAddVar("Coral", "Gloss mult", &Coral::GlossMult, nil, 0.1f, 0,
+                    1.0f);
+    static const char *viewnames[] = {"shaded", "albedo", "normal", "sky",
+                                      "specular", "prelit", "fog"};
+    e = DebugMenuAddVar("Coral", "Debug view", &Coral::DebugView, nil, 1, 0, 6,
+                        viewnames);
+    DebugMenuEntrySetWrap(e, true);
 #endif
     DebugMenuAddVarBool8("Debug Render", "Show Ped Paths", &gbShowPedPaths,
                          nil);
@@ -1631,7 +1799,40 @@ void DebugMenuPopulate(void) {
     DebugMenuAddCmd("Cam", "Normal", []() { DebugCamMode = 0; });
     DebugMenuAddCmd("Cam", "Reset Statics", ResetCamStatics);
 
+    // Coral sun shadow map: its own page, its own file. The switch is
+    // [Coral] Shadow in revc.toml, with ShadowResolution and ShadowDistance.
+    CoralShadow::AddDebugMenu();
+
     CTweakVars::AddDBG("Debug");
+    // The sea as a shader, in its own Water section on the Coral page.
+    DebugMenuAddVarBool8("Coral|Water", "Shader sea",
+                         &CoralWater::WaterEnabled, nil);
+    DebugMenuAddVar("Coral|Water", "Waves", &CoralWater::WaterWaves, nil, 0.1f,
+                    0.0f, 2.0f);
+    DebugMenuAddVar("Coral|Water", "Reflection",
+                    &CoralWater::WaterReflection, nil, 0.05f, 0.0f, 1.0f);
+    DebugMenuAddVar("Coral|Water", "Foam", &CoralWater::WaterFoam, nil, 0.1f,
+                    0.0f, 2.0f);
+
+
+    // Coral's HDR half: the same switches as [Coral] in revc.toml, driving
+    // src/renderer/CoralHDR.cpp. The page is separate from the Render rows
+    // above so the two halves of Coral stay apart.
+    {
+      static const char *coralToneMaps[] = {"None", "ACES", "Reinhard"};
+      DebugMenuAddVarBool8("Coral", "Hdr", &CoralHDR::Hdr, nil);
+      DebugMenuAddVar("Coral", "Exposure", &CoralHDR::Exposure, nil, 0.05f,
+                      0.05f, 8.0f);
+      DebugMenuEntry *toneMap =
+          DebugMenuAddVar("Coral", "Tone map", &CoralHDR::ToneMap, nil, 1,
+                          CoralHDR::TONEMAP_NONE, CoralHDR::TONEMAP_REINHARD,
+                          coralToneMaps);
+      DebugMenuEntrySetWrap(toneMap, true);
+      DebugMenuAddVar("Coral", "Bloom", &CoralHDR::Bloom, nil, 0.05f, 0.0f,
+                      1.0f);
+      DebugMenuAddVarBool8("Coral", "Eye adaptation", &CoralHDR::Adapt, nil);
+    }
+
   }
 }
 #endif

@@ -6,6 +6,7 @@
 #include "Camera.h"
 #include "Clock.h"
 #include "Collision.h"
+#include "CoralShadow.h"
 #include "Frontend.h"
 #include "Heli.h"
 #include "Lights.h"
@@ -23,6 +24,7 @@
 #include "Vehicle.h"
 #include "VisibilityPlugins.h"
 #include "World.h"
+#include "coral.h"
 #include "custompipes.h"
 #include "main.h"
 
@@ -77,8 +79,15 @@ float CRenderer::ms_lodDistScale = 1.2f;
  * a millisecond figure, and the profiling must not become the cost it measures.
  */
 namespace RenderProfile {
-enum { STAGE_DETAIL = 0, STAGE_PROXY0 = 1, STAGE_PROXY1 = 2, STAGE_PROXY2 = 3,
-       STAGE_PROXY3 = 4, STAGE_OTHER = 5, STAGE_COUNT = 6 };
+enum {
+  STAGE_DETAIL = 0,
+  STAGE_PROXY0 = 1,
+  STAGE_PROXY1 = 2,
+  STAGE_PROXY2 = 3,
+  STAGE_PROXY3 = 4,
+  STAGE_OTHER = 5,
+  STAGE_COUNT = 6
+};
 
 #define PROFILE_SAMPLE 8
 
@@ -249,11 +258,39 @@ void CRenderer::RenderOneRoad(CEntity *e) {
   }
 }
 
+extern void NoteHiddenQuad(void); // fake-shadow audit, in Shadows.cpp
+
+// The map's baked shadow quads are baked light, and Coral's model is "no light,
+// no brightness": they are off whenever Coral draws, whatever [Coral] Shadow
+// says. With MatFX or Neo the engine keeps them.
+static inline bool HidesBakedShadow(CEntity *e) {
+#ifdef EXTENDED_PIPELINES
+  if (!Coral::WantsWorld())
+    return false;
+#else
+  if (!CoralShadow::Enabled())
+    return false;
+#endif
+  RpAtomic *atomic = e->m_rwObject != nil &&
+                            RwObjectGetType(e->m_rwObject) == rpATOMIC
+                        ? (RpAtomic *)e->m_rwObject
+                        : nil;
+  if (!CoralShadow::HidesAtomic(atomic, e->GetModelIndex()))
+    return false;
+  NoteHiddenQuad();
+  return true;
+}
+
 void CRenderer::RenderOneNonRoad(CEntity *e) {
   CPed *ped;
   CVehicle *veh;
   int i;
   bool resetLights;
+
+  // A fake shadow quad in the map data is not a thing to draw while Coral is
+  // the one lighting the frame.
+  if (HidesBakedShadow(e))
+    return;
 
 #ifndef MASTER
   if (gbShowCollisionPolys || gbShowCollisionPolysReflections ||
@@ -512,6 +549,11 @@ static void SetStencilState(int state) {
 
 void CRenderer::RenderOneBuilding(CEntity *ent, float camdist) {
   if (ent->m_rwObject == nil)
+    return;
+
+  // The map's own fake shadows (76 models named "<something>shad<digit>", most
+  // of them under a tree) are ordinary buildings as far as the renderer knows.
+  if (HidesBakedShadow(ent))
     return;
 
   ent->bImBeingRendered =
@@ -1041,12 +1083,12 @@ int32 CRenderer::SetupBigBuildingVisibility(CEntity *ent) {
   if (LodGen::Wanted() && LodGen::Eligible(mi) && dist >= LOD_DISTANCE)
     return VIS_INVISIBLE;
 
-  // An authored stand-in takes the ordinary path below, exactly as in the retail
-  // engine: its near distance is the draw distance of the model it stands in for
-  // (see CSimpleModelInfo::SetAuthoredStandIn), so the test right below keeps it
-  // off screen while the real model is drawn, and its own IDE draw distance is
-  // what lets it cover the far map once that model stops. There is no rule of
-  // its own that would let it appear at any distance.
+  // An authored stand-in takes the ordinary path below, exactly as in the
+  // retail engine: its near distance is the draw distance of the model it
+  // stands in for (see CSimpleModelInfo::SetAuthoredStandIn), so the test right
+  // below keeps it off screen while the real model is drawn, and its own IDE
+  // draw distance is what lets it cover the far map once that model stops.
+  // There is no rule of its own that would let it appear at any distance.
 
   // Find out whether to draw below near distance.
   // This is only the case if there is a non-LOD which is either not

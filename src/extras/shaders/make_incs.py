@@ -32,6 +32,7 @@ HLSL_PROFILE = {
 }
 HLSL_PROFILE_PREFIX = {
     "coralPbr": ("vs_3_0", "ps_3_0"),
+    "coralSky": ("vs_3_0", "ps_3_0"),
 }
 
 # Sources the game compiles itself at runtime (their .inc is the text, not byte

@@ -1,5 +1,9 @@
 #include "common.h"
 
+#ifdef EXTENDED_PIPELINES
+#include "coral.h"
+#endif
+
 #include "Bones.h"
 #include "Camera.h"
 #include "Coronas.h"
@@ -381,6 +385,11 @@ void CEntity::PreRender(void) {
 }
 
 void CEntity::Render(void) {
+#ifdef EXTENDED_PIPELINES
+  // Coverage: every entitys atomics are handed to RenderWare through here, so
+  // this is the only place that knows what the frame actually drew per class.
+  Coral::CountDrawnEntity(this);
+#endif
 #if defined ANDROID
   g_iLastRenderedObject = this->m_modelIndex;
 #endif

@@ -6,6 +6,7 @@
 #include "ModelInfo.h"
 #include "Renderer.h"
 #include "LodGen.h"
+#include "coral.h"
 #include "custompipes.h"
 
 void CSimpleModelInfo::DeleteRwObject(void) {
@@ -82,10 +83,9 @@ void CSimpleModelInfo::SetAtomic(int n, RpAtomic *atomic) {
     debug("%s has %d polys\n", m_name, RpGeometryGetNumTriangles(geo));
 
 #ifdef EXTENDED_PIPELINES
-  if (m_wetRoadReflection)
-    CustomPipes::AttachGlossPipe(atomic);
-  else
-    CustomPipes::AttachWorldPipe(atomic);
+  // Coral shades the wet-road gloss inside its own pass, so a reflective model
+  // and a plain one take the same pipeline and differ only by their material.
+  Coral::AttachPropPipe(atomic);
 #endif
 }
 

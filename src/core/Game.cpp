@@ -93,7 +93,10 @@
 #include "World.h"
 #include "ZoneCull.h"
 #include "Zones.h"
+#include "coral.h"
 #include "custompipes.h"
+#include "CoralAO.h"
+#include "CoralHDR.h"
 #include "debugmenu.h"
 #include "frontendoption.h"
 #include "main.h"
@@ -251,6 +254,13 @@ bool CGame::InitialiseRenderWare(void) {
 
 #ifdef EXTENDED_PIPELINES
   CustomPipes::CustomPipeInit(); // need Scene.world for this
+  Coral::Init();
+  // The HDR target is sized to the frame it will resolve; the camera exists by
+  // now, and Hdr = 0 builds nothing at all.
+  CoralHDR::Init(SCREEN_WIDTH, SCREEN_HEIGHT);
+  // AO builds its targets on the first frame with [Coral] AO = 1; with 0 it
+  // allocates nothing at all.
+  CoralAO::Init();
 #endif
 #ifdef SCREEN_DROPLETS
   ScreenDroplets::InitDraw();
@@ -264,7 +274,10 @@ void CGame::ShutdownRenderWare(void) {
   ScreenDroplets::Shutdown();
 #endif
 #ifdef EXTENDED_PIPELINES
+  Coral::Shutdown();
   CustomPipes::CustomPipeShutdown();
+  CoralAO::Shutdown();
+  CoralHDR::Shutdown();
 #endif
 
   DestroySplashScreen();

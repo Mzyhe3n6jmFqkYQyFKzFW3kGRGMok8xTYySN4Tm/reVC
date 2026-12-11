@@ -3,6 +3,12 @@
 
 extern RwTexture *gpCoronaTexture[9];
 
+// The batched 2D effects pass ([Rendering] CoronaBatch in revc.toml). On by
+// default: the sprites are collected into one primitive per texture instead of
+// one primitive per sprite. Off draws them one at a time, the way the pass did
+// before, so the two can be compared on the same frame.
+extern bool gbBatchedCoronas;
+
 struct CRegisteredCorona {
   CVector coors;
   uint32 id;
@@ -78,6 +84,12 @@ public:
   static int MoonSize;
   static bool SunBlockedByClouds;
   static int bChangeBrightnessImmediately;
+  // What the last frame of the sprite pass asked for and what it cost: the
+  // billboards it wanted, and the primitives it took to draw them. The two are
+  // equal without batching and the counter line is how a run proves which path
+  // drew the frame.
+  static int SpritesLastFrame;
+  static int DrawsLastFrame;
 
   static void Init(void);
   static void Shutdown(void);
@@ -94,6 +106,10 @@ public:
                              uint8 reflection, uint8 LOScheck, uint8 drawStreak,
                              float someAngle, bool useNearDist = false,
                              float nearDist = 1.5f);
+  // The coronas registered for the frame just drawn, so a pipeline can use the
+  // same 2dfx light data the sprites come from. Fills up to `max` and answers
+  // how many were written.
+  static int GetActiveCoronas(CRegisteredCorona **out, int max);
   static void UpdateCoronaCoors(uint32 id, const CVector &coors, float drawDist,
                                 float someAngle);
   static void Render(void);
