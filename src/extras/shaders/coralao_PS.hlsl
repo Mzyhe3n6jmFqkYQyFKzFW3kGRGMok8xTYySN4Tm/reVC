@@ -56,11 +56,6 @@ float4 kernel[32] : register(c4);
 
 #define DEPTH_STEPS 65535.0
 
-// x: 1 while the pass is being looked at rather than used, which writes what it
-// computed about the pixel instead of the occlusion - the only way to tell "the
-// hemisphere is blocked" from "the reconstruction is wrong" in a picture.
-float4 aoDebug : register(c3);
-
 float4 Sample(float2 uv)
 {
 	return tex2Dlod(src, float4(uv, 0.0, 0.0));
@@ -145,7 +140,16 @@ float4 AO(float2 uv : TEXCOORD0) : COLOR0
 	if(len < 1e-6)
 		return float4(1.0, 1.0, 1.0, 1.0);
 	N /= len;
-	if(N.z > 0.0)
+	/*
+	 * A derivative normal has no side, so it is turned towards the eye - the same
+	 * test the shading side uses. Testing the normal's view-space z instead looks
+	 * right and is not: a ground plane seen from above has almost no z in its
+	 * normal, so the sign that came out was the winding's, and a normal pointing
+	 * into the ground puts the entire hemisphere inside the surface. Every tap
+	 * then reads as occluded, which is a black near field and nothing else.
+	 */
+	float3 toEye = normalize(-P);
+	if(dot(N, toEye) < 0.0)
 		N = -N;
 
 	// A random tangent plane per pixel, four by four texels of noise repeated
@@ -160,6 +164,14 @@ float4 AO(float2 uv : TEXCOORD0) : COLOR0
 	float radius = aoParams.x;
 	float bias = aoParams.y;
 	float count = max(aoParams.z, 1.0);
+	/*
+	 * A hemisphere wider than the pixel's own distance reaches past the frame and
+	 * into geometry that is not in front of it. At the bottom of a frame, where
+	 * the ground is a metre away and the horizon is not in view, that made every
+	 * tap read as occluded and the whole near field went to black. Clamping the
+	 * radius by the distance keeps the near field behaving like the far field.
+	 */
+	radius = min(radius, distance*0.5);
 	float occlusion = 0.0;
 	float taken = 0.0;
 
@@ -193,10 +205,6 @@ float4 AO(float2 uv : TEXCOORD0) : COLOR0
 	}
 
 	float ao = 1.0 - occlusion / count;
-	if(aoDebug.x > 0.5)
-		// Red: the share of the kernel that landed on the frame at all. Green:
-		// the pixel's distance over forty metres. Blue: the occlusion itself.
-		return float4(taken/count, saturate(distance/40.0), ao, 1.0);
 	return float4(ao, ao, ao, 1.0);
 }
 

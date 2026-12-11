@@ -39,11 +39,11 @@ void StoreIni(const char *cat, const char *key, float val);
 namespace CoralAO {
 
 int8_t AO;
-float AOStrength = 0.7f;
+float AOStrength = 0.55f;
 float AORadius = 1.5f;
 float AODistance = 55.0f;
-float AOSkyRadius = 9.0f;
-float AOSkyStrength = 1.0f;
+float AOSkyRadius = 6.0f;
+float AOSkyStrength = 0.6f;
 int32_t AOSamples = 12;
 int8_t AODebug;
 
@@ -115,11 +115,11 @@ void LoadSettings(void) {
   ms_settingsRead = true;
 
   AO = ReadNumber("AO", 0.0f) != 0.0f ? 1 : 0;
-  AOStrength = Clamp(ReadNumber("AOStrength", 0.7f), 0.0f, 1.0f);
+  AOStrength = Clamp(ReadNumber("AOStrength", 0.55f), 0.0f, 1.0f);
   AORadius = Clamp(ReadNumber("AORadius", 1.5f), 0.25f, 6.0f);
   AODistance = Clamp(ReadNumber("AODistance", 55.0f), 10.0f, 200.0f);
-  AOSkyRadius = Clamp(ReadNumber("AOSkyRadius", 9.0f), 1.0f, 40.0f);
-  AOSkyStrength = Clamp(ReadNumber("AOSkyStrength", 1.0f), 0.0f, 1.0f);
+  AOSkyRadius = Clamp(ReadNumber("AOSkyRadius", 6.0f), 1.0f, 40.0f);
+  AOSkyStrength = Clamp(ReadNumber("AOSkyStrength", 0.6f), 0.0f, 1.0f);
   int32 samples = (int32)ReadNumber("AOSamples", 12.0f);
   AOSamples = Clamp(samples, 4, MAX_SAMPLES);
   AODebug = ReadNumber("AODebug", 0.0f) != 0.0f ? 1 : 0;
@@ -746,9 +746,9 @@ static void OcclusionConstants(float tanX, float tanY, float radius,
                      (float)s_halfWidth / 4.0f};
   float texel[4] = {1.0f / (float)s_halfWidth, 1.0f / (float)s_halfHeight,
                     (float)s_halfWidth, (float)s_halfHeight};
-  // Debug view 5 wants the pass's own numbers in the buffer instead of the
-  // occlusion; 1, 2, 3 and 4 only change what the composite shows.
-  float debug[4] = {AODebug == 5 ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f};
+  // c3 is free in the AO pass; it is uploaded as zero so that a value left in it
+  // by an older build can never reach a shader that reads it.
+  float debug[4] = {0.0f, 0.0f, 0.0f, 0.0f};
   rw::d3d::d3ddevice->SetPixelShaderConstantF(0, projection, 1);
   rw::d3d::d3ddevice->SetPixelShaderConstantF(1, params, 1);
   rw::d3d::d3ddevice->SetPixelShaderConstantF(2, texel, 1);
@@ -776,7 +776,15 @@ static void BlurConstants(float tanX, float tanY, float metres) {
 static void HemispherePass(rw::Raster *target, float tanX, float tanY,
                            float radius, int32 samples) {
   BindTarget(target);
-  RwRenderStateSet(rwRENDERSTATETEXTURERASTER, s_depth);
+  // Bind through nil. librw caches the raster per stage and skips the call when
+  // it believes the stage already holds it - but D3D9 *unbinds* a texture from
+  // every sampler the moment that texture becomes a render target, and the cache
+  // does not know. The depth buffer is the render target for most of this frame,
+  // so without this an AO pass can sample an empty stage: D3D9 answers white,
+  // the whole buffer reads as background, and the effect silently vanishes.
+  rw::d3d::setRasterStage(0, nil);
+  rw::d3d::setRasterStage(1, nil);
+  rw::d3d::setRasterStage(0, s_depth);
   RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void *)rwFILTERNEAREST);
   rw::d3d::setRasterStage(1, s_noise->raster);
   rw::d3d::d3ddevice->SetSamplerState(1, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
@@ -793,7 +801,11 @@ static void HemispherePass(rw::Raster *target, float tanX, float tanY,
 static void BlurPass(rw::Raster *target, rw::Raster *source, float tanX,
                      float tanY, float metres) {
   BindTarget(target);
-  RwRenderStateSet(rwRENDERSTATETEXTURERASTER, source);
+  // nil first, for the reason in HemispherePass: the cache can be wrong about
+  // what a stage holds after the texture was used as a render target.
+  rw::d3d::setRasterStage(0, nil);
+  rw::d3d::setRasterStage(1, nil);
+  rw::d3d::setRasterStage(0, source);
   RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void *)rwFILTERLINEAR);
   rw::d3d::setRasterStage(1, s_depth);
   rw::d3d::d3ddevice->SetSamplerState(1, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
@@ -1172,19 +1184,23 @@ void Resolve(void) {
   RwRenderStateSet(rwRENDERSTATETEXTUREADDRESSU, (void *)rwTEXTUREADDRESSCLAMP);
   RwRenderStateSet(rwRENDERSTATETEXTUREADDRESSV, (void *)rwTEXTUREADDRESSCLAMP);
 
+  // nil first: the composite samples a texture that was a render target earlier
+  // in this frame, and librw's per-stage cache can believe the stage already
+  // holds it when D3D9 has unbound it. A skipped bind samples white.
+  rw::d3d::setRasterStage(0, nil);
   if (AODebug) {
     // The raw buffers, opaque, one per value: 1 the contact term before the
-    // blur, 2 it after, 3 the sky term. Three buffers that a frame multiplies in
-    // look the same on screen when something is wrong, and telling them apart by
-    // reading the source is how a wrong one survives.
+    // blur, 2 it after, 3 the sky term, 4 the depth prepass, 5 the AO pass's own
+    // numbers. Buffers that a frame multiplies in look the same on screen when
+    // something is wrong, and telling them apart by reading the source is how a
+    // wrong one survives.
     RwRenderStateSet(rwRENDERSTATESRCBLEND, (void *)rwBLENDONE);
     RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)rwBLENDZERO);
-    RwRenderStateSet(rwRENDERSTATETEXTURERASTER,
-                     AODebug == 1 || AODebug == 5
-                         ? s_ao
-                         : (AODebug == 2 ? s_blur
-                                         : (AODebug == 3 ? s_skyBlur
-                                                         : s_depth)));
+    rw::d3d::setRasterStage(0, AODebug == 1
+                                   ? s_ao
+                                   : (AODebug == 2
+                                          ? s_blur
+                                          : (AODebug == 3 ? s_skyBlur : s_depth)));
   } else {
     // dst * src: the frame is darkened by the factor, and nothing else about
     // it is touched, so no colour has to be read back first. The factor comes
@@ -1194,7 +1210,7 @@ void Resolve(void) {
     // no occlusion in it.
     RwRenderStateSet(rwRENDERSTATESRCBLEND, (void *)rwBLENDZERO);
     RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)rwBLENDSRCCOLOR);
-    RwRenderStateSet(rwRENDERSTATETEXTURERASTER, s_blur);
+    rw::d3d::setRasterStage(0, s_blur);
   }
   {
     float projection[4] = {AOStrength, AODebug ? 1.0f : 0.0f, 0.0f, 0.0f};
@@ -1243,9 +1259,8 @@ void AddDebugMenu(void) {
   DebugMenuAddVar("Coral|AO", "Samples", &AOSamples, nil, 1, 4, MAX_SAMPLES,
                   nil);
   // 0 off, 1 the raw contact term, 2 it after the blur, 3 the sky term, 4 the
-  // depth prepass itself, 5 the AO pass's own numbers (taps that landed,
-  // distance, occlusion).
-  DebugMenuAddVar("Coral|AO", "Debug view", &AODebug, nil, 1, 0, 5, nil);
+  // depth prepass itself.
+  DebugMenuAddVar("Coral|AO", "Debug view", &AODebug, nil, 1, 0, 4, nil);
   DebugMenuAddCmd("Coral|AO", "Print this frame's cost",
                   []() { s_lastLog = 0; });
 }
