@@ -16,9 +16,16 @@
 // The far map holds the world that stands still and is only rebuilt when the
 // light or the camera's texel changes; the near map holds vehicles over 40 m and
 // would be cleared and drawn every frame, because what it holds moves. A receiver
-// takes the darker of the two answers. The near map is built and wired but OFF by
-// default: it is filled with the right depths and still does not put a car's
-// shadow under the car, so enabling it costs a pass and gains nothing yet.
+// takes the darker of the two answers.
+//
+// The near map is built and wired but OFF by default: not because of its matrix -
+// that is measured now, and the probe's "agree" line reads a caster's own depth
+// back at half a metre - but because while the pass draws, the frame loses the
+// world. The camera, target, depth surface and viewport are right at the draw and
+// the world is still submitted, yet only the sky and the HUD reach the screen;
+// skipping the pass, or keeping its batch out of the device, gives the frame
+// back. That is the pass's own defect, and until it is fixed the switch stays
+// off. See the state declaration in CoralShadow.cpp.
 //
 // While the switch is off nothing is allocated, nothing is drawn and no render
 // state is read or written, so a build that never turns it on behaves exactly

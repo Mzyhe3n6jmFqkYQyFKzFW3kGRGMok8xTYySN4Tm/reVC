@@ -2777,8 +2777,11 @@ static void RunCommand(char *line) {
           LOGD(LOGCAT_TESTBRIDGE, "shadow nearfactor: no near map this frame\n");
       }
     } else if (strncmp(arg, "near", 4) == 0) {
-      // The near map, on by default: off is the same frame without the pass
-      // that draws the moving casters, so the fps difference is that pass.
+      // The near map, off unless a run asks for it: on and off are the same frame
+      // with and without the pass that draws the moving casters, so the fps
+      // difference is that pass. Turning it *off* while the game runs still kills
+      // the process (see the state declaration in CoralShadow.cpp); ask for it on
+      // at the start of a run.
       const char *state = arg + 4;
       while (*state == ' ')
         state++;

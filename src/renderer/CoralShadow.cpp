@@ -75,6 +75,7 @@ struct Light {
   float halfSize;
   float depth;    // metres along `at`, from the eye
   float eyeAlong; // dot(eye, at), the zero of the depth
+  float uSign;    // which way the raster's u axis runs, per backend
   float vSign;    // which way the raster's v axis runs, per backend
   float matrix[16];
 };
@@ -90,15 +91,27 @@ static RwTexture *ms_texture;
 // The near map: its own camera and raster, and the switch that lets one run
 // measure the same frame with it on and off.
 //
-// OFF by default, and it stays off until one thing is fixed: the map is filled
-// (2% of 512^2, depths 0.45..1.0, matching the cars' own heights) but a caster is
-// placed where a 150 m view window would put it, not where the 40 m matrix the
-// sampler uses looks. Sample the ground under a spawned admiral and the near map
-// still reads its clear depth, while the same point on the car's roof does too -
-// so the raster and the matrix disagree about the box, not about the compare.
-// Full evidence in the probe lines: "near map ... drawn 2.0%" and the 32x32
-// picture beside them. A pass that costs 1.1 ms of a Debug frame and delivers no
-// car shadow must not be on by default.
+// OFF by default, for two reasons, both measured rather than guessed.
+//
+// The orientation used to be one: the map was drawn (2% of 512^2, depths
+// 0.45..1.0, matching the cars' heights) but every caster landed where the
+// matrix did not look, because the texture coordinate a light camera actually
+// writes is mirrored on both axes on D3D9 and on one on GL3. BuildLight now
+// carries the two signs, and the probe's "agree" line measures them: a caster's
+// own depth comes back at 0.5 m with the signs in place and reads the clear
+// value with either one reversed. The far map had the same error, which is why
+// its shadows sat away from their casters instead of under them.
+//
+// The one that keeps the switch off now is the pass itself: while it draws, the
+// frame loses the world. The camera, the render target, the depth surface and
+// the viewport are all correct at the moment of the first world draw (the probe
+// says so) and the world is still submitted (the profile's draw count does not
+// change), yet nothing of it reaches the screen - the frame is the sky and the
+// HUD. Skipping the pass, or keeping its batch without handing it to the device,
+// gives the frame back; drawing it into the far map's camera instead of its own
+// does not. So it is the second im3d pass of the frame that breaks the world,
+// not the near raster and not the matrix; a pass that costs a millisecond and
+// draws no scene must not be on by default.
 static RwCamera *ms_nearCamera;
 static RwTexture *ms_nearTexture;
 static bool ms_nearEnabled;
@@ -313,27 +326,36 @@ static bool BuildLight(const CVector &centre, const CVector &toSun,
   light.eye = snapped - light.at * (depth * 0.5f);
   light.eyeAlong = DotProduct(light.eye, light.at);
 
-  // Which way the raster's v axis runs, measured rather than assumed: with the
-  // probe on, a point on the street compares its own depth against the stored
-  // one and the matching variant says whether v has to be flipped. On D3D9 in
-  // this engine it does - row 0 is the world's up - and GL3 renders the other
-  // way round, which is the same reason the engine's GLSL flips v when it
-  // samples a camera texture. Either way the sign lives here, once, so no
-  // shader has to know which backend built the texture.
+  // Which way the raster's u and v axes run, measured rather than assumed. The
+  // camera is placed from right/up/at like any RenderWare camera, but librw's
+  // D3D9 and GL3 beginUpdate build the view matrix with x negated (it is how the
+  // engine's own left-handed frames are read), and the two backends put texture
+  // v on opposite ends of the framebuffer. So the texture coordinate a world
+  // position lands on is NOT the one right/up alone give:
+  //
+  //   D3D9  u = 0.5 - alongRight/span, v = 0.5 - alongUp/span   (both mirrored)
+  //   GL3   u = 0.5 - alongRight/span, v = 0.5 + alongUp/span   (v the other way)
+  //
+  // Those four numbers are not derived from taste: the probe's "agree" line
+  // encodes the pass's own vertices, reads the raster back at the coordinate the
+  // matrix gives them, and prints all four sign combinations in metres. A
+  // caster is at 0 (its own surface) only in the combination above - with the
+  // signs the wrong way round it reads the clear value, metres away.
+  light.uSign = -1.0f; // the same on both backends: librw mirrors x in the view
 #ifdef RW_GL3
-  light.vSign = -1.0f;
-#else
   light.vSign = 1.0f;
+#else
+  light.vSign = -1.0f;
 #endif
 
   float invSpan = 1.0f / (2.0f * halfSize);
   float invDepth = 1.0f / depth;
   float *m = light.matrix;
 
-  m[0] = light.right.x * invSpan;
-  m[1] = light.right.y * invSpan;
-  m[2] = light.right.z * invSpan;
-  m[3] = 0.5f - DotProduct(light.eye, light.right) * invSpan;
+  m[0] = light.right.x * light.uSign * invSpan;
+  m[1] = light.right.y * light.uSign * invSpan;
+  m[2] = light.right.z * light.uSign * invSpan;
+  m[3] = 0.5f - light.uSign * DotProduct(light.eye, light.right) * invSpan;
 
   m[4] = light.up.x * light.vSign * invSpan;
   m[5] = light.up.y * light.vSign * invSpan;
@@ -361,11 +383,13 @@ static void Project(const Light &light, const CVector &p, float *u, float *v,
 }
 
 // The way back: a texture coordinate plus the depth along the light axis is a
-// world position again, which is what makes the matrix checkable.
+// world position again, which is what makes the matrix checkable. The two signs
+// are the raster's, so a coordinate read off the map comes back to the world
+// point it was written from.
 static CVector Unproject(const Light &light, float u, float v, float d) {
-  float alongRight =
-      (u - 0.5f) * 2.0f * light.halfSize + DotProduct(light.eye, light.right);
-  float alongUp = (v - 0.5f) * 2.0f * light.halfSize / light.vSign +
+  float alongRight = light.uSign * (u - 0.5f) * 2.0f * light.halfSize +
+                     DotProduct(light.eye, light.right);
+  float alongUp = light.vSign * (v - 0.5f) * 2.0f * light.halfSize +
                   DotProduct(light.eye, light.up);
   float alongAt = d * light.depth + light.eyeAlong;
   return light.right * alongRight + light.up * alongUp + light.at * alongAt;
@@ -584,15 +608,22 @@ static void PushVertex(const RwV3d &p) {
   ms_batchCount++;
 
   // A spread of vertices through the pass, for the agreement line: the depth
-  // this vertex was encoded with, and where the matrix says it belongs. Every
-  // 211th vertex keeps the marks from all landing in the first caster's first
-  // triangle, which for the far map can be a building at the edge of the box.
+  // this vertex was encoded with, and where the matrix says it belongs. Only
+  // vertices that land inside the box are kept - a big building is gathered from
+  // its origin and most of its vertices can be outside the map, and a coordinate
+  // outside the map says nothing about the orientation. The stride keeps the
+  // marks from all landing in the first caster's first triangle.
   int32 slot = ms_markSlot;
   if (slot >= 0 && ms_markCount[slot] < MARK_COUNT &&
-      (ms_markSeen[slot]++ % 211) == 0) {
-    ms_marks[slot][ms_markCount[slot]].world = CVector(p.x, p.y, p.z);
-    ms_marks[slot][ms_markCount[slot]].q = q;
-    ms_markCount[slot]++;
+      (ms_markSeen[slot]++ % 37) == 0) {
+    CVector world(p.x, p.y, p.z);
+    float u, v, d;
+    Project(*ms_passLight, world, &u, &v, &d);
+    if (u >= 0.0f && u < 1.0f && v >= 0.0f && v < 1.0f) {
+      ms_marks[slot][ms_markCount[slot]].world = world;
+      ms_marks[slot][ms_markCount[slot]].q = q;
+      ms_markCount[slot]++;
+    }
   }
 }
 
@@ -1860,6 +1891,28 @@ void RenderDepth(RwCamera *cam) {
 
   RwCameraBeginUpdate(cam);
   RestoreState(state);
+
+  // Which projection the frame's draws will use. The scene camera's devProj is
+  // rebuilt by its own beginUpdate; if it still carries the shadow camera's
+  // numbers, the handover did not take and every lit draw is the sun's view.
+  if (ms_probe) {
+    static uint32 lastHandover;
+    uint32 now = CTimer::GetTimeInMilliseconds();
+    if (now - lastHandover > 1000) {
+      lastHandover = now;
+      LOGD(LOGCAT_RENDERER,
+           "coral shadow handover: scene proj %.5f %.5f view %.1f %.1f %.1f | "
+           "near proj %.5f %.5f view %.1f %.1f %.1f | same camera %d\n",
+           cam->devProj.right.x, cam->devProj.at.z,
+           cam->devView.pos.x, cam->devView.pos.y, cam->devView.pos.z,
+           ms_nearCamera ? ms_nearCamera->devProj.right.x : -1.0f,
+           ms_nearCamera ? ms_nearCamera->devProj.at.z : -1.0f,
+           ms_nearCamera ? ms_nearCamera->devView.pos.x : 0.0f,
+           ms_nearCamera ? ms_nearCamera->devView.pos.y : 0.0f,
+           ms_nearCamera ? ms_nearCamera->devView.pos.z : 0.0f,
+           rw::engine->currentCamera == (rw::Camera *)cam ? 1 : 0);
+    }
+  }
 
   ms_rendered = cached || drawnFar;
 
