@@ -42,7 +42,7 @@ float VehicleRoughness = 0.25f;
 float WorldMetalness = 0.0f;
 float WorldRoughness = 0.85f;
 float SunIntensity = 1.0f;
-float AmbientShare = 0.40f;
+float AmbientShare = 0.30f;
 
 bool LightmapEnable;
 float LightmapMult = 1.0f;
@@ -408,11 +408,19 @@ void UpdateLighting(void) {
                        Lighting.sunColor[2]) / 3.0f;
       float sunShare = ambMean + sunMean > 1e-4f ? sunMean / (ambMean + sunMean)
                                                  : 0.0f;
+      // The share a surface actually receives: the sun only delivers sun*NoL,
+      // so on an up-facing face at a low sun the ambient is a much bigger part
+      // of the picture than the two uniform magnitudes suggest.
+      float up = Lighting.sunDir[2] < 0.0f ? 0.0f : Lighting.sunDir[2];
+      float sunOnGround = sunMean * up;
+      float groundShare = sunOnGround + ambMean > 1e-4f
+                              ? sunOnGround / (sunOnGround + ambMean)
+                              : 0.0f;
       LOGD(LOGCAT_DEFAULT,
            "coral balance: ambient %.3f sun %.3f sun share %.0f%% "
-           "(daylight %.2f, ambient share setting %.2f)\n",
-           ambMean, sunMean, sunShare * 100.0f, Lighting.params[0],
-           AmbientShare);
+           "(on the ground %.0f%%) (daylight %.2f, ambient share setting %.2f)\n",
+           ambMean, sunMean, sunShare * 100.0f, groundShare * 100.0f,
+           Lighting.params[0], AmbientShare);
       LOGD(LOGCAT_DEFAULT,
            "coral light: sun %.2f %.2f %.2f dir %.1f %.1f %.1f pd %.2f %.2f %.2f "
            "colour %.2f %.2f %.2f sky %.2f %.2f %.2f amb %.2f %.2f %.2f "

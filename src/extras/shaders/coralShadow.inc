@@ -56,7 +56,10 @@ float CoralShadowDepth(vec2 uv) {
 float CoralShadowFactor(vec3 worldPos, vec3 normal) {
   if (coralShadowTexel.w < 0.5)
     return 1.0; // no map for this frame
-  vec3 sc = CoralShadowCoord(worldPos);
+  // One and a half texels along the normal: the grazing-angle acne cure that
+  // costs nothing and does not widen the penumbra like extra depth bias does.
+  float texelWorld = coralShadowTexel.x * coralShadowDepthRange.z;
+  vec3 sc = CoralShadowCoord(worldPos + normal * (texelWorld * 1.5));
   if (any(lessThan(sc, vec3(0.0))) || any(greaterThan(sc, vec3(1.0))))
     return 1.0;
 
@@ -109,7 +112,10 @@ float CoralShadowDepth(float2 uv) {
 float CoralShadowFactor(float3 worldPos, float3 normal) {
   if (coralShadowTexel.w < 0.5)
     return 1.0; // no map for this frame
-  float3 sc = CoralShadowCoord(worldPos);
+  // One and a half texels along the normal: the grazing-angle acne cure that
+  // costs nothing and does not widen the penumbra like extra depth bias does.
+  float texelWorld = coralShadowTexel.x * coralShadowDepthRange.z;
+  float3 sc = CoralShadowCoord(worldPos + normal * (texelWorld * 1.5));
   if (any(sc < 0.0) || any(sc > 1.0))
     return 1.0;
 

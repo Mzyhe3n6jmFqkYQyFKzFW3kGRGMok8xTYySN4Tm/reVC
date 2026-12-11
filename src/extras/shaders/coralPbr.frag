@@ -229,7 +229,6 @@ main(void)
 		float rough = clamp(roughness, 0.03, 1.0);
 		float a = rough*rough;
 		vec3 f0 = mix(vec3(0.04), albedo, metalness);
-		vec3 irr = SkyIrradiance(N);
 
 		vec3 H = normalize(V + L);
 		float NoH = clamp(dot(N, H), 0.0, 1.0);
@@ -239,10 +238,12 @@ main(void)
 		float vis = VisibilitySmith(NoV, max(NoL, 1e-4), rough);
 		vec3 kD = (1.0 - Fs)*(1.0 - metalness);
 
+		// The same daylight balance as the world: the sun carries the light and
+		// the sky is the minor term, so a cast shadow costs a car or a ped the
+		// same fraction it costs the road they stand on.
 		vec3 sun = u_sunColor.rgb;
-		color = kD*albedo/PI*sun*NoL*shadow;
+		color = kD*albedo*(u_ambient.rgb + sun*NoL*shadow);
 		color += D*vis*Fs*sun*NoL*shadow/(4.0*NoV);
-		color += kD*albedo*irr;
 		color += CoralLights(N, v_world, albedo)*(kD*PI);
 
 		vec3 R = reflect(-V, N);

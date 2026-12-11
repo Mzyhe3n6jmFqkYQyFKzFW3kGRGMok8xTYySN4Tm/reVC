@@ -109,6 +109,28 @@ def hlsl(hlslc, name, engine, fxc, external=None):
     print("  %-28s %-8s %6d bytes  (%s)" % (name + ".inc", profile_of(name), len(data), used))
 
 
+# Sources with several entry points instead of one `main`, one .inc per entry
+# point. The AO pass is five pixels and two vertex entries in one file, which is
+# what made `--hlsl` stop at it: a file like that has no `main` to compile, and
+# skipping it silently is how a stale .inc gets committed. The names here are the
+# ones the C++ includes, so this table is the contract.
+MULTI = {
+    "coralao_PS": [("Depth", "ps_3_0"), ("DepthClip", "ps_3_0"), ("AO", "ps_3_0"),
+                   ("Blur", "ps_3_0"), ("Composite", "ps_3_0")],
+    "coralao_VS": [("Depth", "vs_3_0"), ("DepthUV", "vs_3_0")],
+}
+
+
+def hlsl_entry(hlslc, name, entry, profile, engine, fxc):
+    src = os.path.join(HERE, name + ".hlsl")
+    base = name.rsplit("_", 1)[0]                 # coralao
+    kind = name.rsplit("_", 1)[1]                 # PS / VS
+    out = os.path.join(OBJ, "%s_%s_%s.inc" % (base, entry, kind))
+    data, used = hlslc.compile_shader(src, profile, entry, (), (), engine, fxc)
+    hlslc.write_inc(data, out)
+    print("  %-28s %-8s %6d bytes  (%s)" % (os.path.basename(out), profile, len(data), used))
+
+
 def main():
     argv = sys.argv[1:]
     engine = "auto"

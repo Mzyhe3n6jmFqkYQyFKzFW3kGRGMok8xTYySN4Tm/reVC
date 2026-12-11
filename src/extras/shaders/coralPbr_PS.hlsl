@@ -209,12 +209,23 @@ float4 main(PS_in input) : COLOR
 			albedo *= lerp(float3(1.0, 1.0, 1.0),
 			               tex2D(tex1, input.TexCoord1.xy).rgb,
 			               lightMapMul);
-		float3 lit = albedo*(ambient.rgb + sunColor.rgb*(NoL*shadow));
-		lit += CoralLights(N, input.WorldPos, albedo);
+		float3 termAmb = albedo*ambient.rgb;
+		float3 termSun = albedo*sunColor.rgb*(NoL*shadow);
+		float3 termPts = CoralLights(N, input.WorldPos, albedo);
+		float3 lit = termAmb + termSun + termPts;
 		if(hasGloss > 0.5){
 			float3 gloss = tex2D(tex2, input.TexCoord0.xy).rgb;
 			float fres = 0.04 + 0.96*pow(1.0 - NoV, 5.0);
 			lit += gloss*glossMul*fres*(ambient.rgb + sunColor.rgb*NoL);
+		}
+		// The terms as numbers, before exposure and before the fog: 9 ambient,
+		// 10 sun, 11 point lights, 12 the total. Written linear (not sRGB) so a
+		// crop mean over 255 is the term itself.
+		if(debugView > 8.5 && debugView < 12.5){
+			float3 term = debugView < 9.5 ? termAmb
+			              : debugView < 10.5 ? termSun
+			              : debugView < 11.5 ? termPts : lit;
+			return float4(min(term, float3(1.0, 1.0, 1.0)), 1.0);
 		}
 		if(hdrTarget > 0.5)
 			color = lit*ldrExposure;
@@ -233,7 +244,6 @@ float4 main(PS_in input) : COLOR
 		float rough = clamp(roughness, 0.03, 1.0);
 		float a = rough*rough;
 		float3 f0 = lerp(float3(0.04, 0.04, 0.04), albedo, metalness);
-		float3 irr = SkyIrradiance(N);
 
 		float3 H = normalize(V + L);
 		float NoH = saturate(dot(N, H));
@@ -243,10 +253,14 @@ float4 main(PS_in input) : COLOR
 		float vis = VisibilitySmith(NoV, max(NoL, 1e-4), rough);
 		float3 kD = (1.0 - Fs)*(1.0 - metalness);
 
+		// The same daylight balance as the world: the sun carries the light and
+		// the sky is the minor term, so a cast shadow costs a car or a ped the
+		// same fraction it costs the road they stand on. The environment term is
+		// the hour's ambient (already rebalanced), not the unoccluded sky
+		// hemisphere - that is what made an object in a shadow stay lit.
 		float3 sun = sunColor.rgb;
-		color = kD*albedo/PI*sun*NoL*shadow;
+		color = kD*albedo*(ambient.rgb + sun*NoL*shadow);
 		color += D*vis*Fs*sun*NoL*shadow/(4.0*NoV);
-		color += kD*albedo*irr;
 		color += CoralLights(N, input.WorldPos, albedo)*(kD*PI);
 
 		float3 R = reflect(-V, N);

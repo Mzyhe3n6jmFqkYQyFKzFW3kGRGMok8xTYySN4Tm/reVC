@@ -9,6 +9,8 @@
 #include "Game.h"
 #include "Lights.h"
 #include "main.h"
+#include "Ped.h"
+#include "PlayerPed.h"
 #include "Shadows.h"
 #include "Timer.h"
 #include "Timecycle.h"
@@ -83,6 +85,11 @@ static float ms_sunStrength; // 0..1, the alpha the engine gives its own shadows
 
 // The light of the pass, rebuilt every RenderDepth.
 static Light ms_light;
+static CVector ms_cachedCell; // the cell the cached map was built for
+static bool ms_haveCell;
+static int32 ms_framesInCell;   // frames since the cell changed
+static int32 ms_cachedAtomics;  // casters the cached map was built from
+static int32 ms_cachedVertices; // vertices the cached map was built from
 
 // The batch the pass draws through and the scratch the transform needs. Static
 // because the pass is single threaded and runs once a frame.
@@ -140,10 +147,10 @@ static void ReadSettings(void) {
 
   if (ms_probe)
     LOGD(LOGCAT_RENDERER,
-         "coral shadow: settings in %s shadow %d probe %d resolution %u "
+         "coral shadow: built %s %s in %s shadow %d probe %d resolution %u "
          "distance %u\n",
-         CFileMgr::GetRootDirName(), ms_enabled ? 1 : 0, ms_probe ? 1 : 0,
-         (uint32)ms_resolution, (uint32)ms_distance);
+         __DATE__, __TIME__, CFileMgr::GetRootDirName(), ms_enabled ? 1 : 0,
+         ms_probe ? 1 : 0, (uint32)ms_resolution, (uint32)ms_distance);
 }
 
 // A raster size the device will take: a power of two inside the range.
@@ -1152,10 +1159,15 @@ void RenderDepth(RwCamera *cam) {
   RwFrame *camFrame = RwCameraGetFrame(cam);
   if (camFrame == nil)
     return;
+  float halfSize = (float)ms_distance * 0.5f;
+
+  // The map is centred on the render camera again, with the texel snap inside
+  // BuildLight. The coarse 75 m lattice that replaced this made a map built
+  // during streaming stick for a whole cell and cost a visible shadow at a
+  // camera that had one; the crawl the lattice was meant to fix is at most one
+  // texel, and that is measured with the 8-yaw test rather than assumed.
   const RwV3d &position = RwFrameGetLTM(camFrame)->pos;
   CVector centre(position.x, position.y, position.z);
-
-  float halfSize = (float)ms_distance * 0.5f;
   float depth = (float)ms_distance * 2.0f + 100.0f;
   if (!BuildLight(centre, ms_sunDir, halfSize, depth, RasterSize(), ms_light)) {
     ms_rendered = false;
@@ -1171,7 +1183,14 @@ void RenderDepth(RwCamera *cam) {
   {
     float texel = 2.0f * ms_light.halfSize / (float)RasterSize();
     float sunHeight = ms_light.at.z < 0.0f ? -ms_light.at.z : 0.0f;
-    ms_constants.bias[1] = texel / Max(sunHeight, 0.15f);
+    // Never more than a couple of texels: an unbounded 1/sin at a low sun lifts a
+    // thin caster (a pole, a wall edge) out of the compare entirely. A metre of
+    // acne is worse than a metre of penumbra, but no shadow at all is worse than
+    // both, and the shader's normal offset is what absorbs grazing acne now.
+    ms_constants.bias[1] = Min(texel / Max(sunHeight, 0.15f), 2.0f * texel);
+    // The shader needs the world size of a texel for its normal offset: it has
+    // 1/resolution and the box width, so it can multiply them.
+    ms_constants.depthRange[2] = ms_light.halfSize * 2.0f;
   }
   ms_constants.depthRange[0] = 0.0f;
   ms_constants.depthRange[1] = ms_light.depth;
@@ -1187,18 +1206,47 @@ void RenderDepth(RwCamera *cam) {
   ms_constants.sunColour[3] = 1.0f;
 
   // The same light as last frame means the same picture: the sun direction is
-  // snapped and the centre is snapped to whole texels, so a standing camera
-  // sees an unchanged map. A 50 ms floor keeps the worst case at 20 rebuilds a
-  // second even when everything is moving.
+  // snapped and the centre sits on a coarse lattice. But a cell's map is built
+  // once, so a build that happened while the area was still streaming would
+  // stick as an empty map for the whole cell - that is exactly what the first
+  // lattice-anchored run showed (a uniformly white factor view, then perfect
+  // shadows in a cell whose build came after the world had arrived). So the
+  // cache is only trusted when the build it holds looked populated and the cell
+  // has had a second to settle.
+  static const int32 CACHE_SETTLE_FRAMES = 60;
+  static const int32 CACHE_MIN_ATOMICS = 20;
+
   uint32 now = CTimer::GetTimeInMilliseconds();
-  bool cached =
-      ms_cached && memcmp(&ms_light, &ms_cachedLight, sizeof(Light)) == 0;
-  if (!cached && ms_lastBuild != 0 && now - ms_lastBuild < 50)
+  // The settle window is the only thing that still looks at a coarse cell: it
+  // exists so a map built immediately after a teleport (world still streaming)
+  // is not trusted. It does not move the anchor.
+  float cell = halfSize;
+  float cellX = Floor(centre.x / cell + 0.5f) * cell;
+  float cellY = Floor(centre.y / cell + 0.5f) * cell;
+  bool cellChanged =
+      !ms_haveCell || cellX != ms_cachedCell.x || cellY != ms_cachedCell.y;
+  if (cellChanged) {
+    ms_haveCell = true;
+    ms_cachedCell.x = cellX;
+    ms_cachedCell.y = cellY;
+    ms_framesInCell = 0;
+  } else if (ms_framesInCell < CACHE_SETTLE_FRAMES) {
+    ms_framesInCell++;
+  }
+
+  bool settled = ms_framesInCell >= CACHE_SETTLE_FRAMES &&
+                 ms_cachedAtomics >= CACHE_MIN_ATOMICS;
+  bool cached = settled && ms_cached &&
+                memcmp(&ms_light, &ms_cachedLight, sizeof(Light)) == 0;
+  if (!cached && settled && ms_lastBuild != 0 && now - ms_lastBuild < 50)
     cached = true;
 
   if (now - ms_lastRate >= 1000) {
-    LOGD(LOGCAT_RENDERER, "coral shadow: cache hit %d / miss %d\n",
-         ms_cacheHits, ms_cacheMisses);
+    LOGD(LOGCAT_RENDERER,
+         "coral shadow: cache hit %d / miss %d (cell frames %d, casters %d, "
+         "vertices %d)\n",
+         ms_cacheHits, ms_cacheMisses, ms_framesInCell, ms_cachedAtomics,
+         ms_cachedVertices);
     ms_cacheHits = 0;
     ms_cacheMisses = 0;
     ms_lastRate = now;
@@ -1247,6 +1295,8 @@ void RenderDepth(RwCamera *cam) {
     ms_cachedLight = ms_light;
     ms_cached = true;
     ms_lastBuild = now;
+    ms_cachedAtomics = ms_passAtomics;
+    ms_cachedVertices = ms_passVertices;
   }
   RwCameraBeginUpdate(cam);
   RestoreState(state);
