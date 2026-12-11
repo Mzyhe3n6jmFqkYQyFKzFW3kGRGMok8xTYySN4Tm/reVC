@@ -161,7 +161,14 @@ def main():
             if entry.endswith("_VS.hlsl") or entry.endswith("_PS.hlsl"):
                 if entry[:-5] in RUNTIME:
                     continue
-                hlsl(hlslc, entry[:-5], engine, fxc, external)
+                name = entry[:-5]
+                if name in MULTI:
+                    # Several entry points in one source: one .inc per entry, and
+                    # the names are the ones the C++ includes.
+                    for point, profile in MULTI[name]:
+                        hlsl_entry(hlslc, name, point, profile, engine, fxc)
+                    continue
+                hlsl(hlslc, name, engine, fxc, external)
 
 
 if __name__ == "__main__":
