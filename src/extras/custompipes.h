@@ -135,12 +135,11 @@ void RenderBlendPass(int pass);
 // a generated tile and the building it stands for shade alike at noon and at
 // midnight.
 //
-// Depth: a stand-in is built a little smaller than the model it stands for (see
-// [Lod] Inset), which is what keeps it behind the real surface, so the ordinary
-// tile is drawn with no depth push at all. The two that still get one are the
-// surfaces that are coplanar with something real whatever the shrink - a road
-// or a ground plane - and the crude stage-0 box, which is an axis-aligned slab
-// around a building and cuts through its roof by construction.
+// Depth: a far-field chunk stands where the real world also stands, and both are
+// drawn. The chunk is pushed a little further away, so wherever the real surface
+// exists it wins the depth test and wherever it does not the chunk is what fills
+// the frame. That is what a depth push is for here: not to hide a stand-in, but
+// to lose every contest with real geometry by the smallest possible margin.
 enum {
   WORLD_TILE_SOLID = 0, // depth write, alpha test off
   WORLD_TILE_CUTOUT,    // depth write, alpha tested
@@ -148,10 +147,11 @@ enum {
   WORLD_TILE_ADD,       // no depth write, additive
   WORLD_TILE_COVER,     // solid, and pushed much further: a stage-0 box slab
   WORLD_TILE_FLAT,      // solid, pushed: a stand-in coplanar with the ground
+  WORLD_TILE_LOD,       // solid, pushed: one baked chunk of the far field
 };
-// Draws one installed tile part. `classes` is a bit per material class
-// (LOD_CLASS_BUILDINGS/LOD_CLASS_FLOOR/LOD_CLASS_SEA): a class that is not
-// asked for is skipped, which is what the debug menu's layer switches do.
+// Draws one installed far-field part. `classes` is a bit per material class of
+// the old chain; a baked chunk carries one material, so the caller passes all
+// bits set.
 void DrawTileAtomic(RpAtomic *atomic, int mode, int classes);
 
 // DIAGNOSTIC (temporary): the floor parts of a tile drawn flat pink with the

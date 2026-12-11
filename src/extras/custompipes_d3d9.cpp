@@ -786,7 +786,7 @@ void DrawTileAtomic(RpAtomic *atomic, int mode, int classes) {
 
   bool cutout = mode == WORLD_TILE_CUTOUT;
   bool cover = mode == WORLD_TILE_COVER;
-  bool flat = mode == WORLD_TILE_FLAT;
+  bool flat = mode == WORLD_TILE_FLAT || mode == WORLD_TILE_LOD;
   float units = cover ? TILE_BIAS_UNITS_COVER : (flat ? TILE_BIAS_UNITS : 0.0f);
   if (mode == WORLD_TILE_BLEND || mode == WORLD_TILE_ADD)
     units = 0.0f; // they do not write depth

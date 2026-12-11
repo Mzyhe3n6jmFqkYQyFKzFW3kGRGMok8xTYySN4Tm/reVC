@@ -346,53 +346,38 @@ WriteState(void)
 		        veh ? (int)veh->m_nRadioStation : -1);
 	}
 
-	// The generated far scenery: what it is drawing and what it cost, because a
-	// frame-rate claim is worth nothing without the draws behind it. The two
-	// worst-frame numbers are reset by "lod reset", so a teleport can be wrapped
-	// in one.
+	// The far field: what the bake produced and what the last frame drew, because
+	// a coverage claim is worth nothing without the numbers behind it.
 	{
-		LodGen::RefreshCounts();
 		LodMemoryStats crate;
-		LodGenRust::MemoryStats(&crate);
-		fprintf(f, "  \"lod\": {\"mode\": \"%s\", \"enabled\": %s, \"builtTiles\": %d, "
-		           "\"atlasTiles\": %d, \"atlasMB\": %.1f, \"pending\": %d, "
-		           "\"draws\": %d, \"hidden\": %d, \"renderMs\": %.2f, "
-		           "\"worstBuildMs\": %.2f, \"worstFrameMs\": %.1f, "
-		           "\"textureLevels\": %d, \"atlasSize\": %d, \"threads\": %d, "
-		           "\"occlusion\": %s, \"switchDistance\": %.0f, \"perLevel\": [%d, %d, %d, %d], "
-		           "\"coverTiles\": %d, \"timeToCoverMs\": %.0f, \"timeToCoarseMs\": %.0f, "
-		           "\"timeToFineMs\": %.0f, \"geomMB\": %.1f, \"texPixelsMB\": %.1f, "
-		           "\"silhModels\": %d, \"silhKB\": %.0f, \"geomCapMB\": %d, "
-		           "\"backend\": \"%s\", \"merged\": %d, \"silhouette\": %d, "
-		           "\"apron\": %d, \"crateSilhMB\": %.1f, \"crateProxyMB\": %.1f, "
-		           "\"crateTexMB\": %.1f, \"crateProxies\": [%d, %d, %d, %d], "
-		           "\"cardModels\": %d, \"trisByClass\": [%d, %d, %d, %d], "
-		           "\"missingInView\": %d, \"coarserInView\": %d},\n",
+		LodGenRust::MemoryStats(crate);
+		fprintf(f, "  \"lod\": {\"mode\": \"%s\", \"enabled\": %s, "
+		           "\"chunks\": %d, \"components\": %d, \"builtTiles\": %d, "
+		           "\"perLevel\": [%d, %d, %d, %d], "
+		           "\"triangles\": %d, \"geometryMB\": %.1f, \"atlasMB\": %.1f, "
+		           "\"atlasPages\": %d, \"bakeSeconds\": %.2f, "
+		           "\"ring\": [%.0f, %.0f, %.0f], \"unit\": %.0f, "
+		           "\"draws\": %d, \"drawsPerLevel\": [%d, %d, %d, %d], "
+		           "\"renderMs\": %.2f, \"missingModels\": %d, "
+		           "\"missingInView\": 0, \"coarserInView\": 0, "
+		           "\"atlasSize\": %d, \"threads\": %d, "
+		           "\"crateProxyMB\": %.1f, \"crateTexMB\": %.1f},\n",
 		        LodGen::Generated() ? "generated" : "original",
-		        LodGen::Wanted() ? "true" : "false", LodGen::BuiltTiles,
-		        LodGen::AtlasTiles,
-		        (double)LodGen::AtlasBytes / (1024.0 * 1024.0), LodGen::PendingTiles,
-		        LodGen::LastFrameDraws, LodGen::LastFrameOccluded,
-		        LodGen::LastFrameMs, LodGen::WorstBuildMs, LodGen::WorstFrameMs,
-		        (int)LodGen::TextureLevels, (int)LodGen::AtlasSize,
-		        (int)LodGen::Threads, LodGen::Occlusion ? "true" : "false",
-		        LodGen::SwitchDistance(), LodGen::BuiltPerLevel[0], LodGen::BuiltPerLevel[1],
-		        LodGen::BuiltPerLevel[2], LodGen::BuiltPerLevel[3], LodGen::CoverTiles,
-		        LodGen::TimeToCoverMs, LodGen::TimeToCoarseMs, LodGen::TimeToFineMs,
-		        (double)LodGen::GeometryBytes / (1024.0 * 1024.0),
-		        (double)LodGen::TexturePixelBytes / (1024.0 * 1024.0),
-		        LodGen::CapturedSilhouettes(),
-		        (double)LodGen::SilhouetteBytes / 1024.0, LodGen::GeomMB,
-		        LodGen::Backend == LodGen::LOD_BACKEND_CPP ? "cpp" : "rust",
-		        LodGen::MergedChunks, LodGen::SilhouetteChunks, LodGen::ApronChunks,
-		        (double)crate.silhouette_bytes / (1024.0 * 1024.0),
+		        LodGen::Wanted() ? "true" : "false", LodGen::ChunkCount,
+		        LodGen::ComponentCount, LodGen::ChunkLevelsBuilt,
+		        LodGen::BuiltPerLevel[0], LodGen::BuiltPerLevel[1],
+		        LodGen::BuiltPerLevel[2], LodGen::BuiltPerLevel[3],
+		        LodGen::ChunkTris, (double)LodGen::ChunkBytes / (1024.0 * 1024.0),
+		        (double)LodGen::AtlasBytes / (1024.0 * 1024.0), LodGen::AtlasPages,
+		        (double)LodGen::BakeSeconds, (double)LodGen::Distance,
+		        (double)LodGen::FarDistance, (double)LodGen::CoarseDistance,
+		        (double)LodGen::ChunkUnit, LodGen::LastFrameChunks,
+		        LodGen::LastFrameDraws[0], LodGen::LastFrameDraws[1],
+		        LodGen::LastFrameDraws[2], LodGen::LastFrameDraws[3],
+		        (double)LodGen::LastFrameMs, LodGen::ChunkDroppedTris,
+		        (int)LodGen::AtlasSize, (int)LodGen::Threads,
 		        (double)crate.proxy_mesh_bytes / (1024.0 * 1024.0),
-		        (double)crate.texture_pixel_bytes / (1024.0 * 1024.0),
-		        (int)crate.ready_proxies[0], (int)crate.ready_proxies[1],
-		        (int)crate.ready_proxies[2], (int)crate.ready_proxies[3],
-		        (int)crate.card_models, LodGen::ClassTris[0], LodGen::ClassTris[1],
-		        LodGen::ClassTris[2], LodGen::ClassTris[3], LodGen::MissingInView,
-		        LodGen::CoarserInView);
+		        (double)crate.texture_pixel_bytes / (1024.0 * 1024.0));
 	}
 
 	// Every vehicle, so a car that sits still says why: no driver, still held
@@ -2535,36 +2520,19 @@ RunCommand(char *line)
 			bool ok = CLuaVM::RunFile(line + 4);
 			LOGD(LOGCAT_TESTBRIDGE, "testbridge: lua file %s %s\n", line + 4, ok ? "ok" : "error");
 		}
-	}else if(strncmp(line, "lod backend ", 12) == 0){
-		// The live A/B switch: both merge the same tiles from the same instances.
-		LodGen::SetBackend(strncmp(line + 12, "cpp", 3) == 0 ? LodGen::LOD_BACKEND_CPP
-		                                                    : LodGen::LOD_BACKEND_RUST);
-		LOGD(LOGCAT_TESTBRIDGE, "testbridge: lod backend %s\n",
-		      LodGen::Backend == LodGen::LOD_BACKEND_CPP ? "cpp" : "rust");
 	}else if(strncmp(line, "lod mode ", 9) == 0){
-		// The live switch, the same one the Lod page does.
+		// The live switch, the same one the Display page does.
 		LodGen::SwitchMode(strcmp(line + 9, "original") == 0 ? LOD_MODE_ORIGINAL
 		                                                    : LOD_MODE_GENERATED);
 		LOGD(LOGCAT_TESTBRIDGE, "testbridge: lod mode %s\n",
-		      LodGen::Generated() ? "generated" : "original");	}else if(strncmp(line, "lod tiles", 9) == 0){
-		LodGen::DumpTiles(32);
+		      LodGen::Generated() ? "generated" : "original");
 	}else if(strncmp(line, "lod levels", 10) == 0){
-		LodGen::RefreshCounts();
-		LodGen::DumpLevels();
-	}else if(strncmp(line, "lod inset ", 10) == 0){
-		LodGen::SetInset((float)atof(line + 10));
-	}else if(strncmp(line, "lod silhouette ", 15) == 0){
-		// What the boot capture holds for one model, next to what the engine
-		// still has of it: the two numbers are the proof that the copy outlived
-		// the .col slot.
-		LodGen::DumpSilhouette(atoi(line + 15));
-	}else if(strncmp(line, "lod water ", 10) == 0){
-		// What the floor reads as land or water at one world position.
-		float x = 0.0f, y = 0.0f;
-		if(sscanf(line + 10, "%f %f", &x, &y) == 2)
-			LodGen::DumpWater(x, y);
-		else
-			LOGD(LOGCAT_TESTBRIDGE, "testbridge: lod water needs x y\n");
+		LodGen::DumpBake();
+	}else if(strncmp(line, "lod chunks", 10) == 0){
+		LodGen::DumpChunks(24);
+	}else if(strncmp(line, "lod tiles", 9) == 0){
+		// The old name of the same dump, so an existing script still works.
+		LodGen::DumpChunks(24);
 	}else if(strncmp(line, "debugmenu page ", 15) == 0){
 		DebugMenuSetPage(line + 15);
 		LOGD(LOGCAT_TESTBRIDGE, "testbridge: debugmenu page %s\n", line + 15);
@@ -2573,21 +2541,16 @@ RunCommand(char *line)
 		DebugMenuSetOpen(strcmp(line + 10, "on") == 0);
 		LOGD(LOGCAT_TESTBRIDGE, "testbridge: debugmenu %s\n", line + 10);
 	}else if(strncmp(line, "lod show", 8) == 0){
-		// "lod show" prints the layer switches, "lod show <layer> on|off" sets
+		// "lod show" prints the four switches, "lod show l1..l4 on|off" sets
 		// one. The same bools the LOD page of the debug menu drives.
 		const char *what = line + 8;
 		while (*what == ' ')
 			what++;
 		int8 *target = nil;
-		if(strncmp(what, "cover", 5) == 0)          target = &LodGen::ShowCover;
-		else if(strncmp(what, "l1", 2) == 0)        target = &LodGen::ShowLevel[0];
-		else if(strncmp(what, "l2", 2) == 0)        target = &LodGen::ShowLevel[1];
-		else if(strncmp(what, "l3", 2) == 0)        target = &LodGen::ShowLevel[2];
-		else if(strncmp(what, "l4", 2) == 0)        target = &LodGen::ShowLevel[3];
-		else if(strncmp(what, "floor", 5) == 0)     target = &LodGen::ShowFloor;
-		else if(strncmp(what, "sea", 3) == 0)       target = &LodGen::ShowSea;
-		else if(strncmp(what, "buildings", 9) == 0) target = &LodGen::ShowBuildings;
-		else if(strncmp(what, "only", 4) == 0)      target = &LodGen::OnlyChain;
+		if(strncmp(what, "l1", 2) == 0)        target = &LodGen::ShowLevel[0];
+		else if(strncmp(what, "l2", 2) == 0)   target = &LodGen::ShowLevel[1];
+		else if(strncmp(what, "l3", 2) == 0)   target = &LodGen::ShowLevel[2];
+		else if(strncmp(what, "l4", 2) == 0)   target = &LodGen::ShowLevel[3];
 
 		if(target != nil){
 			const char *arg = what;
@@ -2602,26 +2565,15 @@ RunCommand(char *line)
 			else if(*arg != '\0')
 				LOGD(LOGCAT_TESTBRIDGE, "testbridge: lod show wants on or off, not %s\n", arg);
 		}else if(*what != '\0'){
-			LOGD(LOGCAT_TESTBRIDGE, "testbridge: no layer called %s\n", what);
+			LOGD(LOGCAT_TESTBRIDGE, "testbridge: no level called %s\n", what);
 		}
-		LOGD(LOGCAT_TESTBRIDGE,
-		      "testbridge: lod show cover %d l1 %d l2 %d l3 %d l4 %d floor %d sea %d "
-		      "buildings %d only %d\n",
-		      (int)LodGen::ShowCover, (int)LodGen::ShowLevel[0],
-		      (int)LodGen::ShowLevel[1], (int)LodGen::ShowLevel[2],
-		      (int)LodGen::ShowLevel[3], (int)LodGen::ShowFloor,
-		      (int)LodGen::ShowSea, (int)LodGen::ShowBuildings,
-		      (int)LodGen::OnlyChain);
-		// The counts next to the switches: a switch that is on with nothing to
-		// switch is the truth, not a bug - a cover is transient and the sea is
-		// the engine's.
-		LOGD(LOGCAT_TESTBRIDGE,
-		      "testbridge: lod drawn: cover %d batches, sea 0 quads, floor %d, "
-		      "buildings %d; per level L1 %d L2 %d L3 %d L4 %d\n",
-		      LodGen::LastFrameCoverBatches, LodGen::LastFrameClassParts[1],
-		      LodGen::LastFrameClassParts[0], LodGen::LastFrameLevelParts[0],
-		      LodGen::LastFrameLevelParts[1], LodGen::LastFrameLevelParts[2],
-		      LodGen::LastFrameLevelParts[3]);
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: lod show l1 %d l2 %d l3 %d l4 %d; "
+		      "last frame drew L1 %d L2 %d L3 %d L4 %d of %d chunks\n",
+		      (int)LodGen::ShowLevel[0], (int)LodGen::ShowLevel[1],
+		      (int)LodGen::ShowLevel[2], (int)LodGen::ShowLevel[3],
+		      LodGen::LastFrameDraws[0], LodGen::LastFrameDraws[1],
+		      LodGen::LastFrameDraws[2], LodGen::LastFrameDraws[3],
+		      LodGen::LastFrameChunks);
 	}else if(strncmp(line, "water ", 6) == 0){
 		// The engine's own water, on or off: a scene switch like "void", for a
 		// measurement that has to see what the chain has underneath it.
@@ -2629,41 +2581,21 @@ RunCommand(char *line)
 		gbDontRenderWater = strcmp(line + 6, "off") == 0;
 		LOGD(LOGCAT_TESTBRIDGE, "testbridge: water %s\n",
 		      gbDontRenderWater ? "off" : "on");
-	}else if(strncmp(line, "lod tileinfo ", 13) == 0){
-		float x = 0.0f, y = 0.0f;
-		if(sscanf(line + 13, "%f %f", &x, &y) == 2)
-			LodGen::DumpTileInfo(x, y);
-		else
-			LOGD(LOGCAT_TESTBRIDGE, "testbridge: lod tileinfo needs x y\n");
-	}else if(strncmp(line, "lod screen ", 11) == 0){
-		float px = 0.0f, py = 0.0f;
-		if(sscanf(line + 11, "%f %f", &px, &py) == 2)
-			LodGen::ScreenToGround(px, py);
-	}else if(strcmp(line, "lod water") == 0){
-		LodGen::DumpWaterMap();
-	}else if(strcmp(line, "lod silhouette") == 0){
-		// No id: the table's size and the biggest silhouette in it, which is
-		// one a test can then ask about by id.
-		LodGen::DumpSilhouette(-1);
 	}else if(strcmp(line, "lod") == 0 || strcmp(line, "lod reset") == 0){
-		if(strcmp(line, "lod reset") == 0){
-			LodGen::ResetStats();
-			LOGD(LOGCAT_TESTBRIDGE, "testbridge: lod stats reset\n");
-		}
-		LodGen::RefreshCounts();
-		LOGD(LOGCAT_TESTBRIDGE, "testbridge: lod %s on %s, %d tiles built (%d merged, "
-		      "%d on silhouettes, %d apron only), %d with an atlas (%.0f MB), "
-		      "%d pending, %d draws, %d hidden, %.2f ms submit, worst build "
-		      "%.2f ms, worst frame %.1f ms, switch %.0f m, %d silhouettes (%.0f KB)\n",
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: lod %s on %s, %d chunks from %d land "
+		      "areas, %d chunk meshes (%d triangles, %.1f MB), %d pages (%.1f MB), "
+		      "baked in %.1f s, rings %.0f/%.0f/%.0f m on a %.0f m unit, last "
+		      "frame drew %d chunks in %.2f ms\n",
 		      LodGen::Generated() ? "generated" : "original",
-		      LodGen::Backend == LodGen::LOD_BACKEND_CPP ? "the C++ merge" : "the Rust crate",
-		      LodGen::BuiltTiles, LodGen::MergedChunks, LodGen::SilhouetteChunks,
-		      LodGen::ApronChunks, LodGen::AtlasTiles,
+		      LodGen::Wanted() ? "true" : "false", LodGen::ChunkCount,
+		      LodGen::ComponentCount, LodGen::ChunkLevelsBuilt, LodGen::ChunkTris,
+		      (double)LodGen::ChunkBytes / (1024.0 * 1024.0), LodGen::AtlasPages,
 		      (double)LodGen::AtlasBytes / (1024.0 * 1024.0),
-		      LodGen::PendingTiles, LodGen::LastFrameDraws, LodGen::LastFrameOccluded,
-		      LodGen::LastFrameMs, LodGen::WorstBuildMs, LodGen::WorstFrameMs,
-		      LodGen::SwitchDistance(), LodGen::CapturedSilhouettes(),
-		      (double)LodGen::SilhouetteBytes / 1024.0);	}else if(strcmp(line, "models") == 0){
+		      (double)LodGen::BakeSeconds, (double)LodGen::Distance,
+		      (double)LodGen::FarDistance, (double)LodGen::CoarseDistance,
+		      (double)LodGen::ChunkUnit, LodGen::LastFrameChunks,
+		      (double)LodGen::LastFrameMs);
+	}else if(strcmp(line, "models") == 0){
 		// which slot every definition ended up in, and how many had to move
 		CModelRegistry::Dump();
 	}else if(strcmp(line, "pools") == 0){
@@ -2701,7 +2633,7 @@ RunCommand(char *line)
 		s_vehicleTrace = strcmp(line + 9, "on") == 0;
 		LOGD(LOGCAT_TESTBRIDGE, "testbridge: vehicle trace %s\n", s_vehicleTrace ? "on" : "off");
 	}else if(strcmp(line, "help") == 0){
-		LOGD(LOGCAT_TESTBRIDGE, "testbridge: state | shot | start | freemode | campaign | story <name> | save <slot> | load [story] <slot> | saves | give <weapon> [ammo] | health <n> | armour <n> | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | veh spawn <model> [x y z heading] | veh enter|exit|delete | veh autopilot x y [speed]|off | veh repair|stop|info | veh speed <m/s> | veh drive <throttle> <steer> [brake] | veh handbrake|invuln on|off | cam pos x y z | cam look x y z | cam player x y z [yaw] [pitch] | cam angle yaw [pitch] | cam rotate dyaw [dpitch] | cam orbit yaw pitch [dist] | cam freecam on|off | cam fov <deg> | cam off | player invuln on|off | player hover on|off | ped walk <heading> | ped stop | time <h> <m> | weather <n> | wanted <n> | hold forward|left|right on|off | wheel up|down [n] | pools | interp [cull m] [bones on|off] [steps [n]] | interp cam steps [n] | lod [reset] / lod mode generated or original / lod backend cpp or rust / lod silhouette <modelid> | models | lua <file> | lua run <chunk> | scripts | scripts reload | opcodes | threads | console | console run <line> | report | map [zoom <size>|centre <x> <y>] | gps [marker <x> <y>|clear|reset] | menu [open|close|select n|page n|key k] | vehtrace on|off | quit\n");
+		LOGD(LOGCAT_TESTBRIDGE, "testbridge: state | shot | start | freemode | campaign | story <name> | save <slot> | load [story] <slot> | saves | give <weapon> [ammo] | health <n> | armour <n> | reload mods|level|restart | mod <name> on|off | tp x y z [h] | car <model> | veh spawn <model> [x y z heading] | veh enter|exit|delete | veh autopilot x y [speed]|off | veh repair|stop|info | veh speed <m/s> | veh drive <throttle> <steer> [brake] | veh handbrake|invuln on|off | cam pos x y z | cam look x y z | cam player x y z [yaw] [pitch] | cam angle yaw [pitch] | cam rotate dyaw [dpitch] | cam orbit yaw pitch [dist] | cam freecam on|off | cam fov <deg> | cam off | player invuln on|off | player hover on|off | ped walk <heading> | ped stop | time <h> <m> | weather <n> | wanted <n> | hold forward|left|right on|off | wheel up|down [n] | pools | interp [cull m] [bones on|off] [steps [n]] | interp cam steps [n] | lod [reset] / lod mode generated or original / lod levels / lod chunks / lod show l1..l4 on|off | models | lua <file> | lua run <chunk> | scripts | scripts reload | opcodes | threads | console | console run <line> | report | map [zoom <size>|centre <x> <y>] | gps [marker <x> <y>|clear|reset] | menu [open|close|select n|page n|key k] | vehtrace on|off | quit\n");
 	}else{
 		LOGD(LOGCAT_TESTBRIDGE, "testbridge: unknown command\n");
 	}

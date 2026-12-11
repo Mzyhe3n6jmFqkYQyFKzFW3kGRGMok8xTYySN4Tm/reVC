@@ -739,6 +739,16 @@ void DrawTileAtomic(RpAtomic *atomic, int mode, int classes) {
   setupVertexInput(header);
   setLights(&lights);
 
+  // No depth push exists in this backend, so the push a baked chunk needs is the
+  // polygon offset: the same "lose to the real surface by a hair" the D3D9 path
+  // gets from its depth bias.
+  if (mode == WORLD_TILE_LOD) {
+    glEnable(GL_POLYGON_OFFSET_FILL);
+    glPolygonOffset(1.0f, 24.0f);
+  } else {
+    glDisable(GL_POLYGON_OFFSET_FILL);
+  }
+
   if (mode == WORLD_TILE_BLEND) {
     SetRenderState(SRCBLEND, rw::BLENDSRCALPHA);
     SetRenderState(DESTBLEND, rw::BLENDINVSRCALPHA);
