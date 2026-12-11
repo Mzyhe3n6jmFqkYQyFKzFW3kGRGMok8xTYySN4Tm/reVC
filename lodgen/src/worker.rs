@@ -8,12 +8,13 @@ use crate::atlas::TextureEntry;
 use crate::cache::{compute_level_hash, compute_source_hash, read_cache_file, write_cache_file};
 use crate::cluster::cluster_model;
 use crate::merge::{
-    merge_tile, ResolvedItemSource, ResolvedTileItem, TileBuildOutput, TileMergeParams,
-    WaterMaskGrid,
+    merge_chunk, merge_tile, ChunkBuildOutput, ChunkMergeParams, ResolvedChunkItem,
+    ResolvedItemSource, ResolvedTileItem, TileBuildOutput, TileMergeParams, WaterMaskGrid,
 };
 use crate::silhouette::{silhouette_to_mesh, ColSilhouette};
 use crate::types::{
-    LodMemoryStats, LodTileInstance, LodVec3, MeshData, LOD_LEVELS,
+    LodChunkInstance, LodMemoryStats, LodTileInstance, LodVec3, MeshData, DEFAULT_LEVEL_DETAIL,
+    LOD_LEVELS,
 };
 
 #[derive(Clone, Debug)]
@@ -33,6 +34,32 @@ pub struct QueuedTileJob {
     pub camera: LodVec3,
     pub ambient: LodVec3,
     pub instances: Vec<LodTileInstance>,
+}
+
+#[derive(Clone, Debug)]
+pub struct QueuedChunkInstance {
+    pub instance: LodChunkInstance,
+    /// Inline source geometry for this instance, when the driver passed one.
+    /// `None` means the model's snapshot in the context is used.
+    pub mesh: Option<Arc<MeshData>>,
+}
+
+/// One chunk bake: a square region of the map at one level, built from model
+/// geometry only. Every mesh is owned by the time the job exists (an inline
+/// `*const LodMeshInput` is unpacked when the job is), so the job could be queued;
+/// the bake is exposed synchronously because it is a level-load sweep whose
+/// result never changes afterwards.
+#[derive(Clone, Debug)]
+pub struct QueuedChunkJob {
+    pub generation: u32,
+    pub level: i32,
+    pub textured: bool,
+    pub atlas_size: u32,
+    pub origin: LodVec3,
+    pub size: f32,
+    pub cell_size: f32,
+    pub inset: f32,
+    pub instances: Vec<QueuedChunkInstance>,
 }
 
 struct SharedStore {
@@ -276,6 +303,118 @@ impl LodContext {
 
     pub fn build_tile_sync(&self, job: &QueuedTileJob) -> TileBuildOutput {
         Self::execute_tile_job(&self.store, job)
+    }
+
+    /// Bakes one chunk of one level from the models' own geometry.
+    ///
+    /// Instances resolve to their clustered proxy in the context unless the job
+    /// carries the mesh itself, and nothing is invented: no floor, no apron, no
+    /// sea, no silhouette box. A model that has no geometry at all simply
+    /// contributes nothing. The two ways a mesh can arrive - inline in the
+    /// instance, or as the snapshot the context already holds - bake the same
+    /// output, which is what lets the driver choose either.
+    pub fn build_chunk_sync(&self, job: &QueuedChunkJob) -> ChunkBuildOutput {
+        let level_idx = (job.level.max(0) as usize).min(LOD_LEVELS - 1);
+        let detail = DEFAULT_LEVEL_DETAIL[level_idx];
+
+        // Inline meshes are clustered outside any lock: the bake is the caller's
+        // own geometry and the store has nothing to do with it. Instances that
+        // share one mesh (a district model placed over and over) share one
+        // cluster as well: the mesh is the same pointer, so the work is done once.
+        let mut inline: Vec<Option<Arc<MeshData>>> = Vec::with_capacity(job.instances.len());
+        let mut clustered_by_source: std::collections::BTreeMap<usize, Option<Arc<MeshData>>> =
+            std::collections::BTreeMap::new();
+        for item in &job.instances {
+            inline.push(match &item.mesh {
+                Some(src) => clustered_by_source
+                    .entry(std::sync::Arc::as_ptr(src) as usize)
+                    .or_insert_with(|| {
+                        let clustered = cluster_model(src, detail);
+                        if clustered.tri.is_empty() {
+                            None
+                        } else {
+                            Some(Arc::new(clustered))
+                        }
+                    })
+                    .clone(),
+                None => None,
+            });
+        }
+
+        let mut needed: Vec<u32> = Vec::new();
+        {
+            let guard = match self.store.read() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            for (idx, item) in job.instances.iter().enumerate() {
+                let id = item.instance.model_id;
+                if inline[idx].is_some()
+                    || guard.proxies[level_idx].contains_key(&id)
+                    || !guard.sources.contains_key(&id)
+                    || needed.contains(&id)
+                {
+                    continue;
+                }
+                needed.push(id);
+            }
+        }
+        for model_id in needed {
+            Self::proxy_for(&self.store, model_id, level_idx);
+        }
+
+        let mut items: Vec<ResolvedChunkItem> = Vec::with_capacity(job.instances.len());
+        let mut ordered_textures: Vec<Arc<TextureEntry>> = Vec::new();
+        let mut seen_textures: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
+        {
+            let guard = match self.store.read() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            for (idx, item) in job.instances.iter().enumerate() {
+                let mesh = match &inline[idx] {
+                    Some(mesh) => Arc::clone(mesh),
+                    // A chunk draw is a model's own geometry however it arrived:
+                    // the inline mesh and the registered snapshot have to bake the
+                    // same thing. Foliage that clustered down to crossed cards
+                    // keeps them here instead of being dropped, because a cutout
+                    // card is a legal chunk class and a missing tree is a hole in
+                    // the forest; the tile path's card rule is about a stand-in
+                    // being read at 600 m, which a whole-map bake does not do.
+                    None => match guard.proxies[level_idx].get(&item.instance.model_id) {
+                        Some(mesh) => Arc::clone(mesh),
+                        None => continue,
+                    },
+                };
+                if job.textured {
+                    for mat in &mesh.materials {
+                        if mat.texture_id != 0
+                            && seen_textures.insert(mat.texture_id)
+                            && let Some(tex) = guard.textures.get(&mat.texture_id)
+                        {
+                            ordered_textures.push(Arc::clone(tex));
+                        }
+                    }
+                }
+                items.push(ResolvedChunkItem {
+                    instance: item.instance,
+                    mesh,
+                });
+            }
+        }
+
+        merge_chunk(&ChunkMergeParams {
+            generation: job.generation,
+            level: job.level,
+            origin: job.origin,
+            size: job.size,
+            cell_size: job.cell_size,
+            inset: job.inset,
+            textured: job.textured,
+            atlas_size: job.atlas_size,
+            items: &items,
+            ordered_textures: &ordered_textures,
+        })
     }
 
     pub fn submit_tile_job(&self, job: QueuedTileJob) {

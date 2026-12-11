@@ -14,14 +14,15 @@ use std::slice;
 
 use crate::atlas::TextureEntry;
 use crate::cluster::cluster_model;
-use crate::merge::{TileBuildOutput, WaterMaskGrid};
+use crate::merge::{ChunkBuildOutput, TileBuildOutput, WaterMaskGrid};
 use crate::silhouette::{ColSilhouette, ColSphere};
 use crate::types::{
-    LodColSilhouetteDesc, LodMaterialDesc, LodMemoryStats, LodMeshInput, LodPartView, LodStatus,
-    LodTextureDesc, LodTileJobDesc, LodTileOutputView, LodWaterMaskDesc, MaterialEntry, MeshData,
-    LOD_ALPHA_CLASSES, LOD_LEVELS, LOD_LIT_CLASSES,
+    LodChunkInstance, LodChunkJobDesc, LodChunkOutputView, LodColSilhouetteDesc, LodMaterialDesc,
+    LodMemoryStats, LodMeshInput, LodPartView, LodStatus, LodTextureDesc, LodTileJobDesc,
+    LodTileOutputView, LodWaterMaskDesc, MaterialEntry, MeshData, LOD_ALPHA_CLASSES,
+    LOD_CHUNK_ALPHA_CLASSES, LOD_LEVELS, LOD_LIT_CLASSES,
 };
-use crate::worker::{LodContext, QueuedTileJob};
+use crate::worker::{LodContext, QueuedChunkInstance, QueuedChunkJob, QueuedTileJob};
 
 pub struct LodMeshOutputHandle {
     pub mesh: MeshData,
@@ -29,6 +30,10 @@ pub struct LodMeshOutputHandle {
 
 pub struct LodTileOutputHandle {
     pub output: Box<TileBuildOutput>,
+}
+
+pub struct LodChunkOutputHandle {
+    pub output: Box<ChunkBuildOutput>,
 }
 
 fn c_char_slice_to_string(bytes: &[c_char]) -> String {
@@ -188,6 +193,113 @@ unsafe fn unpack_tile_job(job: &LodTileJobDesc) -> QueuedTileJob {
         inset: job.inset,
         camera: job.camera,
         ambient: job.ambient,
+        instances,
+    }
+}
+
+fn fill_chunk_output_view(out: &ChunkBuildOutput) -> LodChunkOutputView {
+    let mut view = LodChunkOutputView {
+        generation: out.generation,
+        level: out.level,
+        origin: out.origin,
+        size: out.size,
+        total_vertices: out.total_vertices,
+        total_triangles: out.total_triangles,
+        used_mesh_count: out.used_mesh_count,
+        dropped_triangles: out.dropped_triangles,
+        stage: out.stage as u8,
+        pad: [0; 3],
+        atlas_base_size: 0,
+        atlas_mip_count: 0,
+        atlas_rgba_mips: std::ptr::null(),
+        atlas_bytes: out.atlas_bytes(),
+        vertex_bytes: out.vertex_bytes(),
+        parts: [[LodPartView::default(); LOD_LIT_CLASSES]; LOD_CHUNK_ALPHA_CLASSES],
+    };
+
+    if let Some(ref atlas) = out.atlas {
+        view.atlas_base_size = atlas.base_size;
+        view.atlas_mip_count = atlas.mip_count;
+        view.atlas_rgba_mips = atlas.rgba_mips.as_ptr();
+    }
+
+    for cls in 0..LOD_CHUNK_ALPHA_CLASSES {
+        for lit in 0..LOD_LIT_CLASSES {
+            let p = &out.parts[cls][lit];
+            if p.pos.is_empty() || p.tri.is_empty() {
+                continue;
+            }
+            view.parts[cls][lit] = LodPartView {
+                bmin: p.bmin,
+                bmax: p.bmax,
+                positions: p.pos.as_ptr(),
+                normals: if p.nrm.is_empty() {
+                    std::ptr::null()
+                } else {
+                    p.nrm.as_ptr()
+                },
+                colours_rgba: if p.col.is_empty() {
+                    std::ptr::null()
+                } else {
+                    p.col.as_ptr()
+                },
+                uvs: if p.uv.is_empty() {
+                    std::ptr::null()
+                } else {
+                    p.uv.as_ptr()
+                },
+                triangles: p.tri.as_ptr(),
+                num_vertices: p.pos.len() as u32,
+                num_triangles: p.tri.len() as u32,
+            };
+        }
+    }
+
+    view
+}
+
+/// Unpacks a chunk job, keeping one copy of an inline mesh that several
+/// instances share: a district model placed fifty times across a chunk is
+/// unpacked and clustered once, not fifty times.
+unsafe fn unpack_chunk_job(job: &LodChunkJobDesc) -> QueuedChunkJob {
+    let mut instances: Vec<QueuedChunkInstance> = Vec::new();
+    let mut shared: std::collections::BTreeMap<usize, Option<std::sync::Arc<MeshData>>> =
+        std::collections::BTreeMap::new();
+
+    if job.num_instances > 0 && !job.instances.is_null() {
+        let raw: &[LodChunkInstance] =
+            unsafe { slice::from_raw_parts(job.instances, job.num_instances as usize) };
+        instances.reserve(raw.len());
+        for item in raw {
+            let mesh = if item.mesh.is_null() {
+                None
+            } else {
+                let key = item.mesh as usize;
+                let entry = shared.entry(key).or_insert_with(|| {
+                    unsafe { unpack_mesh_input(&*item.mesh) }.map(std::sync::Arc::new)
+                });
+                entry.clone()
+            };
+            instances.push(QueuedChunkInstance {
+                instance: *item,
+                mesh,
+            });
+        }
+    }
+
+    QueuedChunkJob {
+        generation: job.generation,
+        level: job.level,
+        textured: job.textured != 0,
+        atlas_size: job.atlas_size.max(0) as u32,
+        origin: job.origin,
+        size: if job.size > 0.0 { job.size } else { 1000.0 },
+        cell_size: if job.cell_size > 0.0 {
+            job.cell_size
+        } else {
+            4.0
+        },
+        inset: job.inset,
         instances,
     }
 }
@@ -495,6 +607,47 @@ pub unsafe extern "C" fn lodgen_build_tile_sync(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lodgen_free_tile_output(handle: *mut LodTileOutputHandle) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if !handle.is_null() {
+            unsafe {
+                drop(Box::from_raw(handle));
+            }
+        }
+    }));
+}
+
+/// Bakes one chunk of one level from the models' own geometry, synchronously.
+///
+/// This is the level-load bake: no floor, no apron, no sea, no blended or
+/// additive output, one atlas page, and an output that does not depend on
+/// instance order.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lodgen_build_chunk_sync(
+    ctx: *mut LodContext,
+    job: *const LodChunkJobDesc,
+    out_handle: *mut *mut LodChunkOutputHandle,
+    out_view: *mut LodChunkOutputView,
+) -> LodStatus {
+    catch_unwind(AssertUnwindSafe(|| {
+        if ctx.is_null() || job.is_null() || out_handle.is_null() || out_view.is_null() {
+            return LodStatus::InvalidArg;
+        }
+        let ctx_ref = unsafe { &*ctx };
+        let qjob = unsafe { unpack_chunk_job(&*job) };
+        let res = Box::new(ctx_ref.build_chunk_sync(&qjob));
+        let view = fill_chunk_output_view(&res);
+        let handle = Box::new(LodChunkOutputHandle { output: res });
+        unsafe {
+            *out_view = view;
+            *out_handle = Box::into_raw(handle);
+        }
+        LodStatus::Ok
+    }))
+    .unwrap_or(LodStatus::Panic)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lodgen_free_chunk_output(handle: *mut LodChunkOutputHandle) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
         if !handle.is_null() {
             unsafe {

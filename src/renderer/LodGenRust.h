@@ -25,6 +25,7 @@ extern "C" {
 typedef struct LodContext LodContext;
 typedef struct LodMeshOutputHandle LodMeshOutputHandle;
 typedef struct LodTileOutputHandle LodTileOutputHandle;
+typedef struct LodChunkOutputHandle LodChunkOutputHandle;
 
 typedef enum LodStatus {
   LOD_STATUS_OK = 0,
@@ -59,6 +60,19 @@ typedef enum LodChunkStage {
   LOD_STAGE_SILHOUETTE = 2, // built from CColModel silhouettes (+/- partial DFF)
   LOD_STAGE_MERGED = 3,     // 100% of placed instances built from DFF meshes
 } LodChunkStage;
+
+// Alpha classes a chunk bake can emit. A chunk is opaque by contract: a blended
+// surface (glass, water) is drawn opaque with its own texture, because in the far
+// field a blended surface reads as a hole through the building; foliage keeps its
+// alpha test as cutout; additive geometry is light, not a surface, and is dropped
+// (counted in `dropped_triangles`) rather than drawn as a flat plate. There is no
+// blended or additive slot at all. Matches LOD_CHUNK_ALPHA_* in
+// lodgen/src/types.rs.
+typedef enum LodChunkAlphaClass {
+  LOD_CHUNK_ALPHA_OPAQUE = 0,
+  LOD_CHUNK_ALPHA_CUTOUT = 1,
+  LOD_CHUNK_ALPHA_CLASSES = 2,
+} LodChunkAlphaClass;
 
 typedef struct LodVec3 {
   float x;
@@ -241,6 +255,66 @@ typedef struct LodTileOutputView {
   LodPartView parts[LOD_ALPHA_CLASSES][LOD_LIT_CLASSES];
 } LodTileOutputView;
 
+// One placed model inside a chunk bake. `mesh` is the model's own source
+// geometry when the driver hands it over with the instance, or NULL to use the
+// snapshot the context already holds for `model_id`, clustered at this job's
+// level. An empty mesh is treated like a NULL one. A model with no geometry
+// contributes nothing: a collision box is not a LOD.
+typedef struct LodChunkInstance {
+  uint32_t model_id;
+  LodVec3 right;
+  LodVec3 forward;
+  LodVec3 up;
+  LodVec3 pos;
+  uint8_t clip;  // 1 to clip this model's triangles to the chunk square, for a
+                 // district model placed in several chunks
+  uint8_t pad[3];
+  const LodMeshInput *mesh; // NULL: use the model's snapshot in the context
+} LodChunkInstance;
+
+// Parameters for baking one chunk of one level: a square region of the map (not
+// a 250 m tile), merged at this level's cell size, with this level's atlas page.
+// There is no camera and no peel radius: the bake happens once at level load and
+// its result must not depend on where the player was standing.
+typedef struct LodChunkJobDesc {
+  uint32_t generation;
+  int32_t level;       // 0 = L1, 1 = L2, 2 = L3, 3 = L4
+  int32_t atlas_size;  // atlas page edge in texels (512, 256, 128, 64, or 0)
+  uint8_t textured;    // 1 if this level carries a baked chart atlas
+  uint8_t pad0[3];
+  LodVec3 origin;      // chunk minimum corner in world space
+  float size;          // chunk edge in metres (1000 and up, not 250)
+  float cell_size;     // this level's merge cell in metres
+  float inset;         // per-object shrink about object centre (e.g. 0.99f)
+  const LodChunkInstance *instances;
+  uint32_t num_instances;
+} LodChunkJobDesc;
+
+// Borrowed zero-copy view of a completed chunk bake. Only the opaque and cutout
+// alpha classes exist here: a chunk has no blended or additive output at all.
+typedef struct LodChunkOutputView {
+  uint32_t generation;
+  int32_t level;
+  LodVec3 origin;
+  float size;
+  uint32_t total_vertices;
+  uint32_t total_triangles;
+  uint32_t used_mesh_count;   // instances that contributed geometry
+  uint32_t dropped_triangles; // additive triangles the bake refused (light, not
+                              // surface); blended surfaces are drawn opaque
+  uint8_t stage;              // LodChunkStage (EMPTY or MERGED)
+  uint8_t pad[3];
+  // Mipmapped RGBA8888 page: mip 0 is atlas_base_size x atlas_base_size,
+  // followed contiguously by mip 1 (base_size/2), ..., down to 1x1.
+  uint32_t atlas_base_size;
+  uint32_t atlas_mip_count;
+  const uint8_t *atlas_rgba_mips;
+  size_t atlas_bytes;  // size of the whole mip pyramid
+  size_t vertex_bytes; // geometry of every emitted part
+  // Indexed as parts[chunk_alpha_class][lit_class].
+  LodPartView parts[LOD_CHUNK_ALPHA_CLASSES][LOD_LIT_CLASSES];
+} LodChunkOutputView;
+
 typedef struct LodMemoryStats {
   size_t silhouette_bytes;
   size_t texture_pixel_bytes;
@@ -284,6 +358,18 @@ LodStatus lodgen_build_tile_sync(LodContext *ctx, const LodTileJobDesc *job,
                                  LodTileOutputHandle **out_handle,
                                  LodTileOutputView *out_view);
 void lodgen_free_tile_output(LodTileOutputHandle *handle);
+
+// Level-load chunk bake: a whole region of the map at one level, built from the
+// models' own geometry only (no floor, no apron, no sea), opaque + foliage
+// cutout only, one atlas page with its mip pyramid. The job copies every mesh it
+// is handed, so the driver's arrays only have to live for the call, and the
+// output does not depend on instance order. It is synchronous because the bake is
+// a level-load sweep whose result never changes afterwards; call it off the main
+// thread if the load screen is not up.
+LodStatus lodgen_build_chunk_sync(LodContext *ctx, const LodChunkJobDesc *job,
+                                  LodChunkOutputHandle **out_handle,
+                                  LodChunkOutputView *out_view);
+void lodgen_free_chunk_output(LodChunkOutputHandle *handle);
 
 // Asynchronous worker-queue API (driven from C++ inside BuildMs frame budget)
 LodStatus lodgen_submit_tile_job(LodContext *ctx, const LodTileJobDesc *job);

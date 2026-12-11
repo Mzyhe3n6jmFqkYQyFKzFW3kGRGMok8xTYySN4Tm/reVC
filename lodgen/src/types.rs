@@ -12,7 +12,25 @@ pub const LOD_LIT_CLASSES: usize = 2;
 
 pub const LOD_LEVELS: usize = 4;
 pub const MAX_TILE_VERTICES: usize = 32768;
+/// Vertex ceiling for one part of a chunk bake. A chunk covers a whole region
+/// instead of 250 m, so it may legitimately carry more geometry than a tile; the
+/// only hard limit is the u16 index of `LodTri`, and the bake raises its merge
+/// cell while any single part is above this.
+pub const MAX_CHUNK_PART_VERTICES: usize = 60000;
 pub const NO_WATER: i8 = -128;
+
+/// Alpha classes a chunk bake can emit. A chunk is opaque by contract: buildings,
+/// ground and merged surfaces are opaque, foliage keeps its alpha test as cutout,
+/// and there is no blended or additive slot at all, so a semi-transparent sheet
+/// cannot reach the far field even by accident.
+pub const LOD_CHUNK_ALPHA_OPAQUE: usize = LOD_ALPHA_OPAQUE;
+pub const LOD_CHUNK_ALPHA_CUTOUT: usize = LOD_ALPHA_CUTOUT;
+pub const LOD_CHUNK_ALPHA_CLASSES: usize = 2;
+
+/// Cluster detail per level for geometry that arrives inline in a chunk job
+/// instead of through `lodgen_submit_model_snapshot`, whose per-model detail
+/// table this mirrors as the default.
+pub const DEFAULT_LEVEL_DETAIL: [f32; LOD_LEVELS] = [1.0, 0.6, 0.35, 0.2];
 
 /// The material index the synthetic grid geometry carries out of the merge: a
 /// floor quad is not a building, and the renderer has to be able to draw one
@@ -336,6 +354,117 @@ impl Default for LodTileOutputView {
             atlas_rgba_mips: std::ptr::null(),
             atlas_total_bytes: 0,
             parts: [[LodPartView::default(); LOD_LIT_CLASSES]; LOD_ALPHA_CLASSES],
+        }
+    }
+}
+
+/// One placed model inside a chunk bake. `mesh` is the model's own source
+/// geometry when the driver hands it over with the instance (the level-load bake
+/// has every model it needs resident), or NULL to use whatever geometry the
+/// context already holds for `model_id` - the snapshot registered through
+/// `lodgen_submit_model_snapshot`, clustered at this job's level. An empty mesh
+/// is treated like a NULL one.
+#[repr(C)]
+#[derive(Copy, Clone, Debug)]
+pub struct LodChunkInstance {
+    pub model_id: u32,
+    pub right: LodVec3,
+    pub forward: LodVec3,
+    pub up: LodVec3,
+    pub pos: LodVec3,
+    /// 1 to clip this model's triangles to the chunk's square, for a district
+    /// model that is placed in more than one chunk and must not be drawn twice
+    /// over the same ground.
+    pub clip: u8,
+    pub pad: [u8; 3],
+    pub mesh: *const LodMeshInput,
+}
+
+impl Default for LodChunkInstance {
+    fn default() -> Self {
+        Self {
+            model_id: 0,
+            right: LodVec3::new(1.0, 0.0, 0.0),
+            forward: LodVec3::new(0.0, 1.0, 0.0),
+            up: LodVec3::new(0.0, 0.0, 1.0),
+            pos: LodVec3::new(0.0, 0.0, 0.0),
+            clip: 0,
+            pad: [0; 3],
+            mesh: std::ptr::null(),
+        }
+    }
+}
+
+/// Parameters for baking one chunk of one level: a square region of the map (not
+/// a 250 m tile), merged at this level's cell size, with this level's atlas page.
+/// There is no camera and no peel radius: the bake happens once, at level load,
+/// and its result must not depend on where the player was standing.
+#[repr(C)]
+#[derive(Copy, Clone, Debug)]
+pub struct LodChunkJobDesc {
+    pub generation: u32,
+    pub level: i32,      // 0 = L1, 1 = L2, 2 = L3, 3 = L4
+    pub atlas_size: i32, // atlas page edge in texels (512, 256, 128, 64, or 0)
+    pub textured: u8,    // 1 if this level carries a baked chart atlas
+    pub pad0: [u8; 3],
+    pub origin: LodVec3, // chunk minimum corner in world space
+    pub size: f32,       // chunk edge in metres (1000 and up, not 250)
+    pub cell_size: f32,  // this level's merge cell in metres
+    pub inset: f32,      // per-object shrink about object centre (e.g. 0.99)
+    pub instances: *const LodChunkInstance,
+    pub num_instances: u32,
+}
+
+/// Borrowed zero-copy view of a completed chunk bake. Only the opaque and cutout
+/// alpha classes exist here: a chunk has no blended or additive output at all.
+#[repr(C)]
+#[derive(Copy, Clone, Debug)]
+pub struct LodChunkOutputView {
+    pub generation: u32,
+    pub level: i32,
+    pub origin: LodVec3,
+    pub size: f32,
+    pub total_vertices: u32,
+    pub total_triangles: u32,
+    /// Instances that contributed geometry to the bake: a model the context has
+    /// no geometry for contributes none, and a collision box is not a LOD.
+    pub used_mesh_count: u32,
+    /// Triangles the bake refused because they were additive. Additive geometry
+    /// is light, not a surface, so the far field's one merged model does not
+    /// carry it; blended surfaces are drawn opaque instead, never dropped.
+    pub dropped_triangles: u32,
+    pub stage: u8, // LodChunkStage (EMPTY or MERGED)
+    pub pad: [u8; 3],
+    // Mipmapped RGBA8888 page: mip 0 is atlas_base_size x atlas_base_size,
+    // followed contiguously by mip 1 (base/2), ..., down to 1x1.
+    pub atlas_base_size: u32,
+    pub atlas_mip_count: u32,
+    pub atlas_rgba_mips: *const u8,
+    pub atlas_bytes: usize,  // size of the whole mip pyramid
+    pub vertex_bytes: usize, // geometry of every emitted part
+    // Indexed as parts[chunk_alpha_class][lit_class].
+    pub parts: [[LodPartView; LOD_LIT_CLASSES]; LOD_CHUNK_ALPHA_CLASSES],
+}
+
+impl Default for LodChunkOutputView {
+    fn default() -> Self {
+        Self {
+            generation: 0,
+            level: 0,
+            origin: LodVec3::default(),
+            size: 0.0,
+            total_vertices: 0,
+            total_triangles: 0,
+            used_mesh_count: 0,
+            dropped_triangles: 0,
+            stage: LodChunkStage::Empty as u8,
+            pad: [0; 3],
+            atlas_base_size: 0,
+            atlas_mip_count: 0,
+            atlas_rgba_mips: std::ptr::null(),
+            atlas_bytes: 0,
+            vertex_bytes: 0,
+            parts: [[LodPartView::default(); LOD_LIT_CLASSES]; LOD_CHUNK_ALPHA_CLASSES],
         }
     }
 }

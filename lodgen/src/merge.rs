@@ -2,9 +2,10 @@ use std::sync::Arc;
 use crate::atlas::{build_atlas_with_mips, AtlasPlan, BuiltAtlas, TextureEntry};
 use crate::cluster::{ClusterAccum, PartBuild};
 use crate::types::{
-    clamp_byte, cluster_key, LodChunkStage, LodTileInstance, LodTri, LodVec3, MeshData,
-    LOD_ALPHA_CLASSES, LOD_ALPHA_OPAQUE, LOD_FLOOR_MAT, LOD_LIT_CLASSES, LOD_LIT_OFF,
-    MAX_TILE_VERTICES, NO_WATER,
+    clamp_byte, cluster_key, LodChunkInstance, LodChunkStage, LodTileInstance, LodTri, LodVec3,
+    MaterialEntry, MeshData, LOD_ALPHA_ADD, LOD_ALPHA_BLEND, LOD_ALPHA_CLASSES, LOD_ALPHA_CUTOUT,
+    LOD_ALPHA_OPAQUE, LOD_CHUNK_ALPHA_CLASSES, LOD_FLOOR_MAT, LOD_LIT_CLASSES, LOD_LIT_OFF,
+    MAX_CHUNK_PART_VERTICES, MAX_TILE_VERTICES, NO_WATER,
 };
 
 #[derive(Clone, Debug, Default)]
@@ -166,6 +167,34 @@ fn vertex_colour(
     dst
 }
 
+/// Which alpha class a merged triangle is allowed to land in.
+///
+/// The tile path keeps whatever the driver classified, because a tile is drawn
+/// in every band and blended glass is still glass at 600 m. A chunk is the far
+/// field's one merged model, and a blended surface there is a surface the depth
+/// buffer cannot resolve: it is drawn opaque instead, with its own texture, so a
+/// window reads as a window rather than as a hole through the building. Additive
+/// geometry is not a surface at all - it is light - so the chunk path leaves it
+/// in its own class and the bake drops it, counting what it refused.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum AlphaPolicy {
+    Keep,
+    OpaqueAndCutout,
+}
+
+#[inline]
+fn alpha_class_for(mat: &MaterialEntry, policy: AlphaPolicy) -> usize {
+    let declared = mat.alpha_class as usize;
+    match policy {
+        AlphaPolicy::Keep => declared.min(LOD_ALPHA_CLASSES - 1),
+        AlphaPolicy::OpaqueAndCutout => match declared {
+            LOD_ALPHA_CUTOUT => LOD_ALPHA_CUTOUT,
+            LOD_ALPHA_ADD => LOD_ALPHA_ADD,
+            _ => LOD_ALPHA_OPAQUE,
+        },
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn merge_surfaces_into_parts(
     parts: &mut [[PartBuild; LOD_LIT_CLASSES]; LOD_ALPHA_CLASSES],
@@ -179,6 +208,7 @@ fn merge_surfaces_into_parts(
     inset: f32,
     cam: LodVec3,
     textured: bool,
+    alpha: AlphaPolicy,
 ) {
     let nv = mesh.pos.len();
     let nt = mesh.tri.len();
@@ -301,7 +331,7 @@ fn merge_surfaces_into_parts(
             }
         }
 
-        let cls = (mat.alpha_class as usize).min(LOD_ALPHA_CLASSES - 1);
+        let cls = alpha_class_for(mat, alpha);
         let lit = if mat.lit != 0 { 1 } else { 0 };
         let part = &mut parts[cls][lit];
 
@@ -947,6 +977,7 @@ pub fn merge_tile(params: &TileMergeParams<'_>) -> TileBuildOutput {
                 params.inset,
                 params.camera,
                 is_textured,
+                AlphaPolicy::Keep,
             );
         }
 
@@ -979,6 +1010,248 @@ pub fn merge_tile(params: &TileMergeParams<'_>) -> TileBuildOutput {
         LodChunkStage::Apron
     } else if res.used_silhouette_count > 0 {
         LodChunkStage::Silhouette
+    } else {
+        LodChunkStage::Merged
+    };
+
+    if let Some(ref ap) = plan {
+        res.atlas = build_atlas_with_mips(ap);
+    }
+
+    res
+}
+
+// ---------------------------------------------------------------------------
+// Chunk bake
+//
+// A chunk is baked once at level load from the models' own geometry. Everything
+// the tile path does to keep the far field from showing a hole - the coast-
+// clipped land floor, its skirt walls, the whole-chunk apron, a sea quad - is
+// absent here on purpose: the ground a chunk shows is the map's own ground
+// models, and the sea is the engine's one water surface. Nothing synthetic is
+// emitted, so a chunk cannot paint a sheet of flat tone over the map.
+// ---------------------------------------------------------------------------
+
+/// One instance of a chunk bake with the geometry it will be built from.
+#[derive(Clone, Debug)]
+pub struct ResolvedChunkItem {
+    pub instance: LodChunkInstance,
+    pub mesh: Arc<MeshData>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ChunkBuildOutput {
+    pub generation: u32,
+    pub level: i32,
+    pub origin: LodVec3,
+    pub size: f32,
+    pub total_vertices: u32,
+    pub total_triangles: u32,
+    /// Instances that contributed geometry to the bake.
+    pub used_mesh_count: u32,
+    /// Additive triangles the bake refused. Additive geometry is light, not a
+    /// surface, so the far field's one merged model does not carry it.
+    pub dropped_triangles: u32,
+    pub stage: LodChunkStage,
+    pub atlas: Option<BuiltAtlas>,
+    pub parts: [[OutPart; LOD_LIT_CLASSES]; LOD_CHUNK_ALPHA_CLASSES],
+}
+
+impl ChunkBuildOutput {
+    /// Geometry bytes of every emitted part: what this chunk costs the driver in
+    /// vertex and index buffers.
+    pub fn vertex_bytes(&self) -> usize {
+        let mut bytes = 0usize;
+        for cls in 0..LOD_CHUNK_ALPHA_CLASSES {
+            for lit in 0..LOD_LIT_CLASSES {
+                let p = &self.parts[cls][lit];
+                bytes += p.pos.len() * std::mem::size_of::<LodVec3>()
+                    + p.nrm.len() * std::mem::size_of::<LodVec3>()
+                    + p.col.len()
+                    + p.uv.len() * std::mem::size_of::<f32>()
+                    + p.tri.len() * std::mem::size_of::<LodTri>();
+            }
+        }
+        bytes
+    }
+
+    /// Bytes of the whole atlas page, mip pyramid included.
+    pub fn atlas_bytes(&self) -> usize {
+        self.atlas.as_ref().map_or(0, |a| a.rgba_mips.len())
+    }
+}
+
+pub struct ChunkMergeParams<'a> {
+    pub generation: u32,
+    pub level: i32,
+    pub origin: LodVec3,
+    pub size: f32,
+    pub cell_size: f32,
+    pub inset: f32,
+    pub textured: bool,
+    pub atlas_size: u32,
+    pub items: &'a [ResolvedChunkItem],
+    pub ordered_textures: &'a [Arc<TextureEntry>],
+}
+
+impl LodChunkInstance {
+    /// The transform-only view the surface merger works on.
+    fn placement(&self) -> LodTileInstance {
+        LodTileInstance {
+            model_id: self.model_id,
+            right: self.right,
+            forward: self.forward,
+            up: self.up,
+            pos: self.pos,
+            clip: self.clip,
+            water: 0,
+            pad: [0; 2],
+        }
+    }
+}
+
+/// Instance order is normalised before anything is merged, so the vertex and
+/// triangle order of every part is a function of the set of instances, not of
+/// the order the caller happened to produce. Mesh sizes are the last tie-break,
+/// which keeps two instances at the same transform but with different geometry
+/// from depending on input order.
+fn chunk_instance_sort_key(item: &ResolvedChunkItem) -> (u32, u8, [u32; 12], usize, usize) {
+    let inst = &item.instance;
+    (
+        inst.model_id,
+        inst.clip,
+        [
+            inst.pos.x.to_bits(),
+            inst.pos.y.to_bits(),
+            inst.pos.z.to_bits(),
+            inst.right.x.to_bits(),
+            inst.right.y.to_bits(),
+            inst.right.z.to_bits(),
+            inst.forward.x.to_bits(),
+            inst.forward.y.to_bits(),
+            inst.forward.z.to_bits(),
+            inst.up.x.to_bits(),
+            inst.up.y.to_bits(),
+            inst.up.z.to_bits(),
+        ],
+        item.mesh.pos.len(),
+        item.mesh.tri.len(),
+    )
+}
+
+fn max_part_vertices(parts: &[[PartBuild; LOD_LIT_CLASSES]; LOD_ALPHA_CLASSES]) -> usize {
+    let mut max = 0usize;
+    for cls in 0..LOD_ALPHA_CLASSES {
+        for lit in 0..LOD_LIT_CLASSES {
+            max = max.max(parts[cls][lit].clusters.len());
+        }
+    }
+    max
+}
+
+pub fn merge_chunk(params: &ChunkMergeParams<'_>) -> ChunkBuildOutput {
+    let mut res = ChunkBuildOutput {
+        generation: params.generation,
+        level: params.level,
+        origin: params.origin,
+        size: params.size,
+        ..ChunkBuildOutput::default()
+    };
+
+    // Exactly one atlas page for the chunk at this level, planned from the
+    // chunk's own textures in ascending id order, so two bakes of the same
+    // building set lay the same charts out whichever instance came first.
+    let plan = if params.textured && params.atlas_size >= 64 {
+        let mut textures: Vec<Arc<TextureEntry>> = params.ordered_textures.to_vec();
+        textures.sort_by_key(|t| t.id);
+        let p = AtlasPlan::plan(params.atlas_size, &textures);
+        if p.chart > 0 {
+            Some(p)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let is_textured = plan.is_some();
+
+    let mut ordered_items: Vec<&ResolvedChunkItem> = params.items.iter().collect();
+    ordered_items.sort_by_key(|item| chunk_instance_sort_key(item));
+
+    for item in &ordered_items {
+        if !item.mesh.tri.is_empty() && !item.mesh.pos.is_empty() {
+            res.used_mesh_count += 1;
+        }
+    }
+
+    let mut parts: [[PartBuild; LOD_LIT_CLASSES]; LOD_ALPHA_CLASSES] = Default::default();
+    let mut cell = params.cell_size.max(0.1);
+
+    for attempt in 0..4 {
+        for cls in 0..LOD_ALPHA_CLASSES {
+            for lit in 0..LOD_LIT_CLASSES {
+                parts[cls][lit].clear();
+            }
+        }
+
+        for item in &ordered_items {
+            let mesh = item.mesh.as_ref();
+            if mesh.tri.is_empty() || mesh.pos.is_empty() {
+                continue;
+            }
+            // No camera and no peel radius: the bake is the same whichever
+            // direction the player faces. Clipping still has to happen here,
+            // because it is what keeps a district model that spans several
+            // chunks from being drawn more than once over the same ground.
+            merge_surfaces_into_parts(
+                &mut parts,
+                plan.as_ref(),
+                &item.instance.placement(),
+                mesh,
+                params.origin,
+                params.size,
+                cell,
+                0.0,
+                params.inset,
+                LodVec3::default(),
+                is_textured,
+                AlphaPolicy::OpaqueAndCutout,
+            );
+        }
+
+        if max_part_vertices(&parts) <= MAX_CHUNK_PART_VERTICES || attempt == 3 {
+            break;
+        }
+        cell *= 2.0;
+    }
+
+    // Only the opaque and foliage-cutout classes leave a chunk. Class 2 (blend)
+    // is empty by construction - `AlphaPolicy::OpaqueAndCutout` sends every
+    // blended surface to opaque, because a blended surface in the far field is a
+    // window that reads as a hole. Class 3 (additive) is light, not a surface,
+    // so it is counted and dropped instead of being drawn as a plate of flat
+    // colour over the map.
+    for cls in 0..LOD_ALPHA_CLASSES {
+        for lit in 0..LOD_LIT_CLASSES {
+            if cls < LOD_CHUNK_ALPHA_CLASSES {
+                let emitted = emit_part(&parts[cls][lit]);
+                res.total_vertices += emitted.pos.len() as u32;
+                res.total_triangles += emitted.tri.len() as u32;
+                res.parts[cls][lit] = emitted;
+            } else {
+                debug_assert!(
+                    cls != LOD_ALPHA_BLEND || parts[cls][lit].triangles.is_empty(),
+                    "a blended triangle survived the chunk's alpha policy"
+                );
+                res.dropped_triangles += parts[cls][lit].triangles.len() as u32;
+            }
+        }
+    }
+
+    // A chunk is built from model geometry or not at all: there is no apron
+    // stage and no silhouette stage, because a collision box is not a LOD.
+    res.stage = if res.total_triangles == 0 {
+        LodChunkStage::Empty
     } else {
         LodChunkStage::Merged
     };
