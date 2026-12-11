@@ -37,6 +37,13 @@
  *   # emissive = "emissive/washbrk_lamp_e.png" # or 1, the scalar
  *   # emissiveColor = [1.0, 0.82, 0.55] # linear; default is the albedo
  *   # emissiveStrength = 4.0           # before exposure; > 1 feeds bloom
+ *   # format   = "normal"              # VRAM: normal, colour, colour-bc1, colour-bc3
+ *
+ * `format` is an intent rather than a container: "normal" is DXT5 (x in A,
+ * y in G) on D3D9 and BC5 on GL3, and the shader reconstructs z either way. The
+ * compressed payload is produced once per file and format into
+ * materials/.cache/<file>-<format>-v1.dds, so an install that ships the cache
+ * never pays the encode. See gamefiles/materials/README.md for the numbers.
  *
  * The shading reads the values through CustomMatExt, which caches one
  * resolution per material until Generation() moves: that is what makes a
@@ -119,8 +126,36 @@ struct Entry {
   // ignores the mesh's uv entirely and tiles the map in metres across the
   // surface's dominant plane. `tiling` then means repeats per metre.
   bool worldProjection;
+  // What the map is stored as in VRAM, declared as an intent rather than a
+  // container because the two backends cannot store the same thing. See the
+  // TextureFormat enum; `format` in the file sets it for the maps the entry
+  // names.
+  int format;
   char source[64];        // the file it came from, for the log
 };
+
+/*
+ * The `format` intent of a table entry.
+ *
+ *   colour       RGBA8, what a map has always been. The default.
+ *   normal       a tangent space normal as two channels, z reconstructed in the
+ *                shader: DXT5 on D3D9 (x in A, y in G - D3D9 has no BC5) and
+ *                BC5/RGTC2 on GL3. A quarter of the memory of RGBA8.
+ *   colour-bc1   opaque colour, DXT1/BC1: a quarter, and no alpha.
+ *   colour-bc3   colour with alpha, DXT5/BC3: a quarter, alpha kept.
+ */
+enum TextureFormat {
+  TEXFMT_COLOUR = 0,
+  TEXFMT_NORMAL,
+  TEXFMT_COLOUR_BC1,
+  TEXFMT_COLOUR_BC3,
+  NUM_TEXFMTS,
+};
+
+// What a map file is stored as: the table's `format`, or TEXFMT_COLOUR when no
+// table names it. One file has one format - the first table that names it
+// decides, and a second table asking for another is reported once.
+TextureFormat FormatOf(const char *file);
 
 // Reads every materials/*.toml and returns the number of texture entries.
 // Silent when the directory is not there: that is the normal case.
@@ -142,7 +177,16 @@ const Entry *Find(const char *textureName);
 // generation and shared by every material that names the same file: a PNG is
 // decoded and uploaded on the first draw that needs it, never per frame. Nil
 // when the file is not there, which is logged once and then remembered.
+//
+// The format is the one the tables declared for that file (see FormatOf): a map
+// whose table asks for a compressed format is decoded, compressed and cached in
+// materials/.cache on first use, and uploaded as the compressed raster after
+// that.
 struct rw::Texture *Texture(const char *file);
+// How many bytes of VRAM the textures this generation made occupy, and how many
+// of them are compressed. For the log and for an honest memory number.
+int TextureBytes(void);
+int CompressedTextures(void);
 
 /*
  * The albedo a material's table substitutes for the texture's own pixels, or

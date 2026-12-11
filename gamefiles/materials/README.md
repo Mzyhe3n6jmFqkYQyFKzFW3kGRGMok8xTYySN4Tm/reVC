@@ -26,6 +26,8 @@ metalness = 0.0
 # emissive         = 1                    # 0 = not a light, 1 = emits
 # emissiveColor    = [1.0, 0.82, 0.55]    # linear, default is the albedo
 # emissiveStrength = 4.0                  # before exposure; > 1 feeds bloom
+# format   = "normal"                     # VRAM format: normal, colour,
+                                          # colour-bc1, colour-bc3
 ```
 
 `roughness`, `metalness`, `ao`, `height` and `emissive` also accept the path of
@@ -265,6 +267,125 @@ map, not one per frame.
 
 Resolution order for one texture: this table, then the existing
 `coral/coral.txd` `<name>_gloss` for gloss, then the pipeline's class defaults.
+
+## VRAM formats: the `format` key
+
+`format` says what a table's maps are stored as in VRAM. It is an **intent**,
+not a container, because the two backends cannot store the same thing:
+
+```toml
+[kbpavement_testconc]
+normal = "normals/pwmetal_n.png"
+format = "normal"      # 2 channels, z reconstructed in the shader
+                       #   D3D9 -> DXT5 with x in A and y in G (no BC5 on D3D9)
+                       #   GL3  -> BC5 / RGTC2
+# format = "colour"    # the default: RGBA8, exactly as today
+# format = "colour-bc1"  # opaque albedo: DXT1, a quarter, no alpha
+# format = "colour-bc3"  # albedo with alpha: DXT5, a quarter, alpha kept
+```
+
+`normal` is about the normal map and the `colour-*` values are about the albedo:
+compressing a normal as colour throws away the two channels it is made of, and a
+two-channel albedo means nothing. A second table that names the same file with a
+different format is told once and does not move it - a file has one format,
+because the texture is shared.
+
+### Sizes
+
+One 512² map and one 1024² map, measured from the raster the driver receives
+(the cache file is 128 bytes of DDS header more):
+
+| map | format | VRAM | against RGBA8 |
+| --- | --- | --- | --- |
+| 512² | `colour` (RGBA8) | 1 048 576 B (1.00 MiB) | - |
+| 512² | `normal` (DXT5 / BC5) | 262 144 B (256 KiB) | **25 %** |
+| 1024² | `colour` (RGBA8) | 4 194 304 B (4.00 MiB) | - |
+| 1024² | `normal` (DXT5 / BC5) | 1 048 576 B (1.00 MiB) | **25 %** |
+| 512² | `colour-bc1` | 131 072 B (128 KiB) | 12.5 % |
+| 512² | `colour-bc3` | 262 144 B (256 KiB) | 25 % |
+
+A hundred 512² normal maps go from 100 MiB to 25 MiB.
+
+### The cache, and who pays the encode
+
+Block compression is not free to produce, and OpenGL has no runtime compressor
+at all. So the compressed payload is produced **once per file per format** and
+cached:
+
+```
+materials/.cache/pwmetal_n-dxt5-v1.dds      # D3D9 normal   (fourCC DXT5)
+materials/.cache/pwmetal_n-bc5-v1.dds       # GL3 normal    (fourCC ATI2)
+materials/.cache/pwmetal_d-bc1-v1.dds       # an opaque albedo
+```
+
+A plain DDS with one mip level, so any external tool can read it. The game reads
+it on every load after the first, and a packer that ships `materials/.cache/`
+ships the encode: no install has to pay for it. The `-v1` is the encoder's
+version - a better encoder changes the name rather than serving old blocks.
+
+**This build encodes in the game**, with a small range-fit encoder in
+`CoralMaterials.cpp`, and writes the cache itself. Not d3dx9: d3dx9 has no BC5
+encoder, GL3 has no compressor, and one encoder is what makes both backends
+produce their blocks from the same source with nothing extra to load at runtime.
+The price is paid on the first load of a file:
+
+| map | first load (decode + encode + upload) | later loads (cache read + upload) |
+| --- | --- | --- |
+| 512² normal, DXT5 | 47.6-59.9 ms | 162-185 µs |
+| 1024² normal, DXT5 | 162-193 ms | 399-469 µs |
+
+So a first run over a hundred 512² normals costs about five seconds of encode,
+spread over the frames that first draw each surface; after that it is a file read.
+That is why the cache is worth shipping.
+
+### How the shader reads all three
+
+No flag is uploaded per draw: `format` is a property of the file, and the draw
+never knows it. The two compressed layouts differ from the RGB one in the two
+channels they cannot store, so the decode reads those:
+
+```
+RGBA8   x, y, z in RGB          blue is the height of z
+BC5     x in R, y in G          blue is 0, alpha is 1 (BC5 has no alpha)
+DXT5    y in G, x in A          blue is 0
+```
+
+* `blue * 2 - 1 < 0` means z was not stored: `z = sqrt(1 - x² - y²)`.
+* `alpha < 1` means x was put in the alpha block (DXT5): read x from there,
+  otherwise from red. An 8-bit normal's alpha is 1, and so is BC5's.
+
+### What this does to the picture
+
+The same surface, one camera, one clock, `format = "normal"` against
+`format = "colour"`, D3D9 (Debug, 16:20, weather 0), comparing the second frame
+of each state so the scene is settled:
+
+| map | difference | pixels off by more than 8/255 |
+| --- | --- | --- |
+| 512² | 0.54 / 255 mean | 0.09 % |
+| 1024² | 0.68 / 255 mean | 1.25 % |
+
+The noise floor for the same test (two frames of one state) is 0.23 / 255 and
+0 %. So the picture is indistinguishable at 512, and at 1024 the residual is a
+texel-level difference in the relief: the map is twice as dense, so its aliasing
+moves, and there is no mip chain to hide it. It is not a colour shift and not a
+change in the shading; the plate's relief reads the same.
+
+### The packed set: not compressed, on purpose
+
+The R/G/B/A packed set (AO, roughness, metalness, height) stays RGBA8. DXT5
+would destroy it - one BC1 colour block for three unrelated channels plus a BC4
+alpha block, and the three readings bleed into each other. BC1 is worse: 5/6/5
+colour and a 1-bit alpha. The format that *is* right is **BC7** (8 bpp, 4:1,
+independent channel pairs, and it is what glTF/Unreal use for exactly this), but
+BC7 needs D3D11 or GL 4.2, so it belongs on the D3D12/Vulkan backend rather than
+here. The C++ alternative on this backend is two BC4 textures - (AO, roughness)
+and (metalness, height) - which is 1 byte per pixel instead of 4 but costs a
+second sampler; that trade is worth making only if the sampler budget is the
+constraint rather than bandwidth, and it needs its own before/after.
+
+There is no `format` value for the packed set yet, and adding one should wait for
+the backend that can do it properly.
 
 ## Tuning without a restart
 

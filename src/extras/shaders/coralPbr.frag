@@ -267,7 +267,23 @@ main(void)
 		// dP/du and dP/dv: world distance per unit of uv, on each axis.
 		vec3 pu = (dp1*d2.y - dp2*d1.y) / det;
 		vec3 pv = (dp2*d1.x - dp1*d2.x) / det;
-		vec3 n = texture(tex4, nuv).xyz*2.0 - 1.0;
+		/*
+		 * A normal map can be stored three ways and the decode works for all of
+		 * them without a flag, because the table's `format` is a property of the
+		 * file and not of the draw:
+		 *   colour/RGBA8  x, y, z in RGB          (blue is the height of z)
+		 *   BC5 (GL3)     x in red, y in green    (blue is 0, alpha is 1)
+		 *   DXT5 (D3D9)   y in green, x in alpha  (blue is 0)
+		 * What separates them is the two channels the two channel forms zero
+		 * out: a negative blue means z was not stored, and an alpha below 1
+		 * means x was put in the alpha block instead of the colour one.
+		 */
+		vec4 texel = texture(tex4, nuv);
+		vec3 n = texel.rgb*2.0 - 1.0;
+		if(texel.a < 0.9995)
+			n.x = texel.a*2.0 - 1.0;
+		if(n.z < 0.0)
+			n.z = sqrt(max(0.0, 1.0 - dot(n.xy, n.xy)));
 		n.xy *= u_coralNormal.y * usedNormal;
 		// Dividing by the squared length is the whole trick: a uv axis stretched
 		// over twenty metres contributes twenty times less than an unstretched

@@ -14,6 +14,11 @@
 #include <vector>
 #include <algorithm>
 #include <chrono>
+#ifdef _WIN32
+#include <direct.h>
+#else
+#include <sys/stat.h>
+#endif
 
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic push
@@ -69,6 +74,26 @@ static rw::Texture *s_packed[MAX_ENTRIES];
 static bool s_packedTried[MAX_ENTRIES];
 static int s_packedCount;   // entries that name at least one of the four
 static int s_emissiveCount; // entries that name an emissive map
+
+/*
+ * What each map file is stored as. A file has one format: the first table that
+ * names it decides, because the texture is shared by every material that names
+ * the file and two materials cannot sample one texture two ways. `format` in a
+ * table is therefore an intent about the file, not about the material, and a
+ * second table asking for a different one is reported once and does not move it.
+ */
+struct FileFormat {
+  char file[96];
+  int format;
+};
+static FileFormat s_fileFormats[MAX_TEXTURES];
+static int s_numFileFormats;
+
+// What this generation's textures actually occupy, and how many of them are
+// block compressed. The number is the raster's, not the file's: it is what the
+// driver holds.
+static int s_textureBytes;
+static int s_compressedTextures;
 
 static std::string HostPath(const std::string &path) {
   char host[1024];
@@ -347,6 +372,27 @@ static void ReadEntry(toml::table *table, Entry *entry) {
   if (GetValueAny(table, "emissiveStrength", "emissivePower", &number))
     entry->emissiveStrength = ClampValue((float)number, 0.0f, 64.0f);
 
+  // What the maps are stored as in VRAM. The value is an intent, not a
+  // container: the two backends cannot store the same thing, so "normal" is
+  // DXT5 with x in A on D3D9 and BC5 on GL3, and the shader reconstructs z
+  // either way.
+  std::string format;
+  if (GetValue(table, "format", &format)) {
+    if (format == "colour" || format == "color")
+      entry->format = TEXFMT_COLOUR;
+    else if (format == "normal")
+      entry->format = TEXFMT_NORMAL;
+    else if (format == "colour-bc1" || format == "color-bc1")
+      entry->format = TEXFMT_COLOUR_BC1;
+    else if (format == "colour-bc3" || format == "color-bc3")
+      entry->format = TEXFMT_COLOUR_BC3;
+    else
+      LOGD(LOGCAT_DEFAULT,
+           "coral materials: %s: [%s] format = \"%s\" is not colour, normal, "
+           "colour-bc1 or colour-bc3, stored uncompressed\n",
+           entry->source, entry->name, format.c_str());
+  }
+
   // Tiling. One number repeats the map on both axes; a pair sets them apart,
   // which is what a surface whose uv is stretched along one axis needs. With
   // `projection = "world"` the map is tiled in metres instead, and the mesh's
@@ -475,6 +521,10 @@ static void DropTextures(void) {
     s_packedTried[i] = false;
   }
   s_loadAttempts = 0;
+  s_textureBytes = 0;
+  s_compressedTextures = 0;
+  // The formats are the tables' answers; a reload re-reads them.
+  s_numFileFormats = 0;
 }
 
 /*
@@ -580,10 +630,14 @@ static rw::Texture *LoadPng(const char *file, const char *name, bool keepAlpha) 
   tex->setAddressV(rw::Texture::WRAP);
 
   s_loadAttempts++;
+  s_textureBytes += width * height * wanted;
   LOGD(LOGCAT_DEFAULT, "coral materials: %s loaded, %dx%d%s\n", path.c_str(),
        width, height, wanted == 4 ? ", with alpha" : "");
   return tex;
 }
+
+// Defined below with the encoder and the cache; Texture() reaches it.
+static rw::Texture *LoadCompressed(const char *file, int format);
 
 rw::Texture *Texture(const char *file) {
   if (file == nil || file[0] == '\0')
@@ -598,9 +652,23 @@ rw::Texture *Texture(const char *file) {
   LoadedTexture *slot = &s_textures[s_numTextures++];
   CopyString(slot->file, sizeof(slot->file), file);
   slot->tried = true;
-  slot->tex = LoadPng(file, nil, false);
+  int format = FormatOf(file);
+  slot->tex = format == TEXFMT_COLOUR ? LoadPng(file, nil, false)
+                                      : LoadCompressed(file, format);
   return slot->tex;
 }
+
+TextureFormat FormatOf(const char *file) {
+  if (file == nil || file[0] == '\0')
+    return TEXFMT_COLOUR;
+  for (int i = 0; i < s_numFileFormats; i++)
+    if (strcmp(s_fileFormats[i].file, file) == 0)
+      return (TextureFormat)s_fileFormats[i].format;
+  return TEXFMT_COLOUR;
+}
+
+int TextureBytes(void) { return s_textureBytes; }
+int CompressedTextures(void) { return s_compressedTextures; }
 
 int LoadAttempts(void) { return s_loadAttempts; }
 
@@ -662,6 +730,464 @@ static bool DecodeGrey(const char *file, std::vector<uint8> *out, int *width,
   out->assign(pixels, pixels + (size_t)*width * *height);
   stbi_image_free(pixels);
   return true;
+}
+
+/*
+ * Compressed maps: what the `format` key asks for, and the cache.
+ *
+ * A map is decoded from its PNG, blocked and uploaded as BC1/BC3/BC5 (DXT1/3/5
+ * on D3D9), and the blocks are written to materials/.cache/<file>-<format>.dds
+ * so the encode happens once per file per format for the life of the install.
+ * The cache is a plain DDS with one mip level: an external tool can read it, and
+ * a packer that ships materials/.cache/ ships the encode, so no install pays it.
+ *
+ * Why one encoder here rather than d3dx9 on D3D9: the two backends want
+ * different blocks for the same table ("normal" is DXT5 on D3D9 and BC5 on GL3),
+ * d3dx9 has no BC5 encoder at all, and the GL3 path has no runtime compressor.
+ * A small range-fit encoder in this file gives both backends the same blocks
+ * from the same source, with no extra DLL to load and no divergence to explain.
+ */
+
+static const char *FormatTag(int format) {
+  switch (format) {
+  case TEXFMT_NORMAL:
+#ifdef RW_D3D9
+    return "dxt5";
+#else
+    return "bc5";
+#endif
+  case TEXFMT_COLOUR_BC1:
+    return "bc1";
+  case TEXFMT_COLOUR_BC3:
+    return "bc3";
+  default:
+    return "rgba8";
+  }
+}
+
+static const char *FormatName(int format) {
+  switch (format) {
+  case TEXFMT_NORMAL:
+    return "2-channel normal";
+  case TEXFMT_COLOUR_BC1:
+    return "BC1";
+  case TEXFMT_COLOUR_BC3:
+    return "BC3";
+  default:
+    return "RGBA8";
+  }
+}
+
+// The DDS/DXT fourCCs this file writes and reads (little endian in the file).
+enum {
+  FOURCC_DXT1 = 0x31545844, // 'DXT1'
+  FOURCC_DXT5 = 0x35545844, // 'DXT5'
+  FOURCC_BC5 = 0x32495441,  // 'ATI2', the name BC5 is usually stored under
+};
+
+static void MakeDir(const std::string &path) {
+#ifdef _WIN32
+  _mkdir(HostPath(path).c_str());
+#else
+  mkdir(HostPath(path).c_str(), 0755); // EEXIST once it is there
+#endif
+}
+
+// `textures/cobble_d.png` -> "textures_cobble_d" so one flat cache directory
+// still tells two same-named files in different subdirectories apart.
+static std::string CacheName(const char *file, int format) {
+  std::string name(file);
+  for (size_t i = 0; i < name.size(); i++)
+    if (name[i] == '/' || name[i] == '\\' || name[i] == ':')
+      name[i] = '_';
+  size_t dot = name.rfind('.');
+  if (dot != std::string::npos)
+    name.erase(dot);
+  // The encoder's own version, so an improved encoder does not keep serving
+  // blocks made by the old one.
+  return name + "-" + FormatTag(format) + "-v1.dds";
+}
+
+static void Put32(std::vector<uint8> *out, uint32 value) {
+  for (int i = 0; i < 4; i++)
+    out->push_back((uint8)(value >> (8 * i)));
+}
+
+// A DDS with a fourCC pixel format and one mip level: 128 bytes then the
+// blocks. Nothing else is expressible here on purpose - the cache stores exactly
+// what the sampler reads.
+static bool WriteDds(const std::string &path, int width, int height,
+                     uint32 fourCC, const std::vector<uint8> &blocks) {
+  std::vector<uint8> h;
+  h.reserve(128);
+  h.push_back('D');
+  h.push_back('D');
+  h.push_back('S');
+  h.push_back(' ');
+  Put32(&h, 124);                            // header size
+  Put32(&h, 0x1 | 0x2 | 0x4 | 0x1000 | 0x80000); // caps, h, w, pf, linear size
+  Put32(&h, (uint32)height);
+  Put32(&h, (uint32)width);
+  Put32(&h, (uint32)blocks.size());          // linear size
+  Put32(&h, 0);                              // depth
+  Put32(&h, 1);                              // mip count
+  for (int i = 0; i < 11; i++)
+    Put32(&h, 0);                            // reserved
+  Put32(&h, 32);                             // pixel format size
+  Put32(&h, 0x4);                            // DDPF_FOURCC
+  Put32(&h, fourCC);
+  for (int i = 0; i < 5; i++)
+    Put32(&h, 0);                            // bit masks
+  Put32(&h, 0x1000);                         // DDSCAPS_TEXTURE
+  for (int i = 0; i < 4; i++)
+    Put32(&h, 0);
+
+  std::string host = HostPath(path);
+  FILE *fp = fopen(host.c_str(), "wb");
+  if (fp == nil)
+    return false;
+  bool ok = fwrite(&h[0], 1, h.size(), fp) == h.size() &&
+            fwrite(&blocks[0], 1, blocks.size(), fp) == blocks.size();
+  fclose(fp);
+  return ok;
+}
+
+static uint32 Get32(const uint8 *p) {
+  return (uint32)p[0] | ((uint32)p[1] << 8) | ((uint32)p[2] << 16) |
+         ((uint32)p[3] << 24);
+}
+
+static bool ReadDds(const std::string &path, int *width, int *height,
+                    uint32 *fourCC, std::vector<uint8> *blocks) {
+  FILE *fp = fopen(HostPath(path).c_str(), "rb");
+  if (fp == nil)
+    return false;
+  uint8 h[128];
+  bool ok = fread(h, 1, sizeof(h), fp) == sizeof(h) && h[0] == 'D' &&
+            h[1] == 'D' && h[2] == 'S' && h[3] == ' ';
+  if (!ok) {
+    fclose(fp);
+    return false;
+  }
+  *height = (int)Get32(h + 12);
+  *width = (int)Get32(h + 16);
+  uint32 size = Get32(h + 20);
+  *fourCC = Get32(h + 84);
+  if (*width <= 0 || *height <= 0 || size > MAX_PNG_BYTES ||
+      (*fourCC != FOURCC_DXT1 && *fourCC != FOURCC_DXT5 &&
+       *fourCC != FOURCC_BC5)) {
+    fclose(fp);
+    return false;
+  }
+  blocks->resize(size);
+  ok = fread(&(*blocks)[0], 1, size, fp) == size;
+  fclose(fp);
+  return ok;
+}
+
+// ---- the encoder -----------------------------------------------------------
+//
+// Range fit: the extremes of the block become the endpoints and every texel
+// takes the palette entry nearest to it. That is the cheap end of BC encoding
+// and it is enough here because the two maps being compressed are a normal map
+// (whose two channels go into BC4 blocks, where range fit is close to the best
+// you can do in 8 bytes) and an albedo (where the error is a slight banding on
+// smooth gradients, measured below).
+
+static inline uint16 Pack565(int r, int g, int b) {
+  return (uint16)(((r * 31 + 127) / 255) << 11 | ((g * 63 + 127) / 255) << 5 |
+                  ((b * 31 + 127) / 255));
+}
+
+static inline void Unpack565(uint16 c, int *r, int *g, int *b) {
+  int r5 = (c >> 11) & 31, g6 = (c >> 5) & 63, b5 = c & 31;
+  *r = (r5 << 3) | (r5 >> 2);
+  *g = (g6 << 2) | (g6 >> 4);
+  *b = (b5 << 3) | (b5 >> 2);
+}
+
+// 8 bytes: two 8-bit endpoints and sixteen 3-bit indices. Written with the
+// larger endpoint first, which selects the eight-value palette (the six-value
+// one is the mode with the punch-through colours).
+static void EncodeBC4Block(const uint8 *values, uint8 *out) {
+  uint8 lo = 255, hi = 0;
+  for (int i = 0; i < 16; i++) {
+    if (values[i] < lo)
+      lo = values[i];
+    if (values[i] > hi)
+      hi = values[i];
+  }
+  out[0] = hi;
+  out[1] = lo;
+  if (hi == lo) {
+    memset(out + 2, 0, 6);
+    return;
+  }
+  int pal[8];
+  pal[0] = hi;
+  pal[1] = lo;
+  for (int i = 2; i < 8; i++)
+    pal[i] = ((8 - i) * hi + (i - 1) * lo + 3) / 7;
+  uint64 bits = 0;
+  for (int i = 0; i < 16; i++) {
+    int best = 0, bestDist = 1 << 30;
+    for (int j = 0; j < 8; j++) {
+      int d = values[i] - pal[j];
+      if (d < 0)
+        d = -d;
+      if (d < bestDist) {
+        bestDist = d;
+        best = j;
+      }
+    }
+    bits |= (uint64)best << (3 * i);
+  }
+  for (int i = 0; i < 6; i++)
+    out[2 + i] = (uint8)(bits >> (8 * i));
+}
+
+// 8 bytes: two RGB565 endpoints and sixteen 2-bit indices, four values between
+// them (c0 > c1, the opaque mode - `colour-bc1` is documented as opaque).
+static void EncodeBC1Block(const uint8 *rgba, uint8 *out) {
+  int rmin = 255, rmax = 0, gmin = 255, gmax = 0, bmin = 255, bmax = 0;
+  for (int i = 0; i < 16; i++) {
+    const uint8 *t = rgba + i * 4;
+    if (t[0] < rmin) rmin = t[0];
+    if (t[0] > rmax) rmax = t[0];
+    if (t[1] < gmin) gmin = t[1];
+    if (t[1] > gmax) gmax = t[1];
+    if (t[2] < bmin) bmin = t[2];
+    if (t[2] > bmax) bmax = t[2];
+  }
+  uint16 c0 = Pack565(rmax, gmax, bmax);
+  uint16 c1 = Pack565(rmin, gmin, bmin);
+  if (c0 <= c1) {
+    uint16 t = c0;
+    c0 = c1;
+    c1 = t;
+  }
+  out[0] = (uint8)(c0 & 0xFF);
+  out[1] = (uint8)(c0 >> 8);
+  out[2] = (uint8)(c1 & 0xFF);
+  out[3] = (uint8)(c1 >> 8);
+
+  int pr[4], pg[4], pb[4];
+  Unpack565(c0, &pr[0], &pg[0], &pb[0]);
+  Unpack565(c1, &pr[1], &pg[1], &pb[1]);
+  pr[2] = (2 * pr[0] + pr[1]) / 3;
+  pg[2] = (2 * pg[0] + pg[1]) / 3;
+  pb[2] = (2 * pb[0] + pb[1]) / 3;
+  pr[3] = (pr[0] + 2 * pr[1]) / 3;
+  pg[3] = (pg[0] + 2 * pg[1]) / 3;
+  pb[3] = (pb[0] + 2 * pb[1]) / 3;
+
+  uint32 bits = 0;
+  for (int i = 0; i < 16; i++) {
+    const uint8 *t = rgba + i * 4;
+    int best = 0, bestDist = 1 << 30;
+    for (int j = 0; j < 4; j++) {
+      int dr = t[0] - pr[j], dg = t[1] - pg[j], db = t[2] - pb[j];
+      int d = dr * dr + dg * dg + db * db;
+      if (d < bestDist) {
+        bestDist = d;
+        best = j;
+      }
+    }
+    bits |= (uint32)best << (2 * i);
+  }
+  out[4] = (uint8)(bits & 0xFF);
+  out[5] = (uint8)((bits >> 8) & 0xFF);
+  out[6] = (uint8)((bits >> 16) & 0xFF);
+  out[7] = (uint8)((bits >> 24) & 0xFF);
+}
+
+// One channel of a 4x4 block, gathered out of the RGBA image.
+static void GatherChannel(const uint8 *rgba, int width, int x, int y, int ch,
+                          uint8 *out) {
+  for (int j = 0; j < 4; j++)
+    for (int i = 0; i < 4; i++)
+      out[j * 4 + i] = rgba[((size_t)(y + j) * width + (x + i)) * 4 + ch];
+}
+
+/*
+ * The blocks for one image, in the shape the fourCC says.
+ *
+ * For a two-channel normal the source is first turned into (x, y, 0, x): the
+ * red and green channels carry the tangent space normal as they do in an RGBA8
+ * map, the blue is zero so the shader can tell that z is not stored, and alpha
+ * repeats x. DXT5 keeps x in that alpha block, which is a BC4 block and
+ * therefore as precise as the colour block is not; BC5 keeps x and y as two
+ * BC4 blocks and drops the rest.
+ */
+static void EncodeBlocks(const std::vector<uint8> &rgba, int width, int height,
+                         uint32 fourCC, std::vector<uint8> *out) {
+  out->clear();
+  int blocksX = width / 4, blocksY = height / 4;
+  out->reserve((size_t)blocksX * blocksY * 16);
+  uint8 texel[16 * 4];
+  uint8 channel[16];
+  uint8 block[16];
+  for (int by = 0; by < blocksY; by++) {
+    for (int bx = 0; bx < blocksX; bx++) {
+      int x = bx * 4, y = by * 4;
+      if (fourCC == FOURCC_BC5) {
+        // BC5: red block (x), then green block (y).
+        GatherChannel(&rgba[0], width, x, y, 0, channel);
+        EncodeBC4Block(channel, block);
+        out->insert(out->end(), block, block + 8);
+        GatherChannel(&rgba[0], width, x, y, 1, channel);
+        EncodeBC4Block(channel, block);
+        out->insert(out->end(), block, block + 8);
+        continue;
+      }
+      if (fourCC == FOURCC_DXT5) {
+        // BC3/DXT5: the alpha block first, then the colour block.
+        GatherChannel(&rgba[0], width, x, y, 3, channel);
+        EncodeBC4Block(channel, block);
+        out->insert(out->end(), block, block + 8);
+      }
+      for (int j = 0; j < 4; j++)
+        for (int i = 0; i < 4; i++)
+          memcpy(texel + (j * 4 + i) * 4,
+                 &rgba[((size_t)(y + j) * width + (x + i)) * 4], 4);
+      EncodeBC1Block(texel, block);
+      out->insert(out->end(), block, block + 8);
+    }
+  }
+}
+
+static bool DecodeRgba(const char *file, std::vector<uint8> *rgba, int *width,
+                       int *height) {
+  long length;
+  uint8 *data = ReadMapBytes(file, &length);
+  if (data == nil)
+    return false;
+  int channels;
+  uint8 *pixels =
+      stbi_load_from_memory(data, (int)length, width, height, &channels, 4);
+  free(data);
+  if (pixels == nil) {
+    LOGD(LOGCAT_DEFAULT, "coral materials: %s does not decode: %s\n",
+         TablePath(file).c_str(), stbi_failure_reason());
+    return false;
+  }
+  rgba->assign(pixels, pixels + (size_t)*width * *height * 4);
+  stbi_image_free(pixels);
+  return true;
+}
+
+// Turn a decoded normal map into the two channels the compressed path stores:
+// (x, y, 0, x).
+static void PrepareNormalChannels(std::vector<uint8> *rgba) {
+  for (size_t i = 0; i < rgba->size(); i += 4) {
+    uint8 x = (*rgba)[i];
+    (*rgba)[i + 2] = 0;
+    (*rgba)[i + 3] = x;
+  }
+}
+
+static rw::Texture *MakeCompressedTexture(const char *file, int width,
+                                          int height, uint32 fourCC,
+                                          const std::vector<uint8> &blocks) {
+  rw::Raster *raster = rw::Raster::create(
+      width, height, 16, rw::Raster::TEXTURE | rw::Raster::DONTALLOCATE);
+  if (raster == nil) {
+    LOGD(LOGCAT_DEFAULT, "coral materials: %s could not be allocated\n",
+         TablePath(file).c_str());
+    return nil;
+  }
+#ifdef RW_D3D9
+  int code = fourCC == FOURCC_DXT1 ? 1 : 5;
+  rw::d3d::allocateDXT(raster, code, 1, code == 5);
+  rw::d3d::setTexels(raster, (void *)&blocks[0], 0);
+#else
+  int code = fourCC == FOURCC_DXT1 ? 1 : fourCC == FOURCC_BC5 ? DXT_BC5 : 5;
+  // DXT1 is asked for with alpha: the one-bit-alpha variant decodes opaque
+  // blocks exactly like the plain one and is the variant every S3TC
+  // implementation carries, while the RGB-only internal format is not.
+  rw::gl3::allocateDXT(raster, code, 1, true);
+  uint8 *dst = raster->lock(0, rw::Raster::LOCKWRITE | rw::Raster::LOCKNOFETCH);
+  if (dst == nil) {
+    raster->destroy();
+    return nil;
+  }
+  memcpy(dst, &blocks[0], blocks.size());
+  raster->unlock(0);
+#endif
+
+  rw::Texture *tex = rw::Texture::create(raster);
+  if (tex == nil) {
+    raster->destroy();
+    return nil;
+  }
+  const char *base = strrchr(file, '/');
+  base = base != nil ? base + 1 : file;
+  strncpy(tex->name, base, sizeof(tex->name) - 1);
+  tex->name[sizeof(tex->name) - 1] = '\0';
+  tex->setFilter(rw::Texture::LINEAR);
+  tex->setAddressU(rw::Texture::WRAP);
+  tex->setAddressV(rw::Texture::WRAP);
+
+  s_loadAttempts++;
+  s_compressedTextures++;
+  s_textureBytes += (int)blocks.size();
+  return tex;
+}
+
+// The compressed form of one map: from the cache when it is there, otherwise
+// encoded now and written there for the next load (and for a shipped install to
+// carry).
+static rw::Texture *LoadCompressed(const char *file, int format) {
+  std::string cache = std::string(CORAL_MATERIALS_DIR) + "/.cache/" +
+                      CacheName(file, format);
+  int width = 0, height = 0;
+  uint32 fourCC = 0;
+  std::vector<uint8> blocks;
+  auto started = std::chrono::steady_clock::now();
+  bool cached = ReadDds(cache, &width, &height, &fourCC, &blocks);
+  if (!cached) {
+    std::vector<uint8> rgba;
+    if (!DecodeRgba(file, &rgba, &width, &height))
+      return LoadPng(file, nil, false);
+    if (width < 4 || height < 4 || (width & 3) || (height & 3)) {
+      LOGD(LOGCAT_DEFAULT,
+           "coral materials: %s is %dx%d, not a multiple of 4: a block "
+           "compressed texture needs one, so it stays RGBA8\n",
+           file, width, height);
+      return LoadPng(file, nil, false);
+    }
+    if (format == TEXFMT_NORMAL)
+      PrepareNormalChannels(&rgba);
+#ifdef RW_D3D9
+    fourCC = format == TEXFMT_COLOUR_BC1 ? FOURCC_DXT1 : FOURCC_DXT5;
+#else
+    fourCC = format == TEXFMT_NORMAL ? FOURCC_BC5
+           : format == TEXFMT_COLOUR_BC1 ? FOURCC_DXT1 : FOURCC_DXT5;
+#endif
+    EncodeBlocks(rgba, width, height, fourCC, &blocks);
+    MakeDir(std::string(CORAL_MATERIALS_DIR) + "/.cache");
+    if (!WriteDds(cache, width, height, fourCC, blocks))
+      LOGD(LOGCAT_DEFAULT,
+           "coral materials: could not write %s, the encode is not cached\n",
+           cache.c_str());
+  }
+  int32 micros = (int32)std::chrono::duration_cast<std::chrono::microseconds>(
+                     std::chrono::steady_clock::now() - started)
+                     .count();
+
+  rw::Texture *tex =
+      MakeCompressedTexture(file, width, height, fourCC, blocks);
+  if (tex == nil)
+    return LoadPng(file, nil, false);
+
+  int rgbaBytes = width * height * 4;
+  LOGD(LOGCAT_DEFAULT,
+       "coral materials: %s loaded, %dx%d %s, %d bytes of %d (%d%%), %s in "
+       "%d us\n",
+       TablePath(file).c_str(), width, height, FormatName(format),
+       (int)blocks.size(), rgbaBytes, rgbaBytes ? (int)blocks.size() * 100 /
+       rgbaBytes : 0, cached ? "cache hit" : "encoded", micros);
+  return tex;
 }
 
 /*
@@ -817,6 +1343,31 @@ rw::Texture *Albedo(const rw::Material *mat) {
 
 int AlbedoCount(void) { return s_numAlbedo; }
 
+/*
+ * Remember what one map file is stored as. The first table to name a file
+ * decides: the texture is shared, and a second table that asks for another
+ * format cannot move it, so it is told once and the first answer stands.
+ */
+static void RegisterFormat(const char *file, int format) {
+  if (file == nil || file[0] == '\0')
+    return;
+  for (int i = 0; i < s_numFileFormats; i++) {
+    if (strcmp(s_fileFormats[i].file, file) != 0)
+      continue;
+    if (s_fileFormats[i].format != format)
+      LOGD(LOGCAT_DEFAULT,
+           "coral materials: %s is %s for an earlier table, staying that way\n",
+           file, FormatName(s_fileFormats[i].format));
+    return;
+  }
+  if (s_numFileFormats >= MAX_TEXTURES)
+    return;
+  CopyString(s_fileFormats[s_numFileFormats].file,
+             sizeof(s_fileFormats[s_numFileFormats].file), file);
+  s_fileFormats[s_numFileFormats].format = format;
+  s_numFileFormats++;
+}
+
 int Scan(void) {
   s_numEntries = 0;
   s_numAlbedo = 0;
@@ -859,6 +1410,20 @@ int Scan(void) {
       s_albedoTried[s_numAlbedo] = false;
       s_numAlbedo++;
     }
+    // What the files are stored as. `normal` is about the normal map and the
+    // `colour-*` values are about the albedo: compressing a normal map as colour
+    // throws away the two channels it is made of, and a two channel albedo has
+    // no meaning, so each value only applies to the map it describes.
+    if (entry->hasNormal)
+      RegisterFormat(entry->normal,
+                     entry->format == TEXFMT_NORMAL ? TEXFMT_NORMAL
+                                                    : TEXFMT_COLOUR);
+    if (entry->hasAlbedo)
+      RegisterFormat(entry->albedo,
+                     entry->format == TEXFMT_COLOUR_BC1 ||
+                             entry->format == TEXFMT_COLOUR_BC3
+                         ? entry->format
+                         : TEXFMT_COLOUR);
   }
 
   if (files.empty()) {
@@ -904,8 +1469,10 @@ int Reload(void) {
                      std::chrono::steady_clock::now() - started)
                      .count();
   LOGD(LOGCAT_DEFAULT,
-       "coral materials: reloaded, generation %u in %d us (%.2f ms)\n",
-       s_generation, micros, micros / 1000.0f);
+       "coral materials: reloaded, generation %u in %d us (%.2f ms), %d KiB "
+       "in %d textures, %d of them compressed\n",
+       s_generation, micros, micros / 1000.0f, s_textureBytes / 1024,
+       s_numTextures, s_compressedTextures);
   return entries;
 }
 
