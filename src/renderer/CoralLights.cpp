@@ -1,3 +1,4 @@
+#define WITHD3D
 #include "common.h"
 #include "crossplatform.h"
 
@@ -14,6 +15,7 @@
 #include "PlayerInfo.h"
 #include "Timecycle.h"
 #include "Timer.h"
+#include "coral.h"
 #include "CoralLights.h"
 
 namespace CoralLights {
@@ -38,6 +40,12 @@ static Record authored[MAX_AUTHORED];
 static int numAuthored;
 
 int32 MaxLights = MAX_LIGHTS;
+
+// How bright the small emissive body drawn at a light record is: the multiplier
+// on the record's own colour before it reaches the frame. Above 1.0 on purpose -
+// in a night frame the emitter should be the one thing that reaches the HDR
+// target's highlights, so the bloom has something real to grow around.
+float EmitterStrength = 4.0f;
 
 static void Defaults(Record *r) {
   r->type = TYPE_POINT;
@@ -252,6 +260,7 @@ void AddEffectLight(const float pos[3], const float colour[3], float range,
 // What the frame's selection was, for Covers() and the probe.
 static Record sel[MAX_LIGHTS];
 static int selCount;
+static int ms_emittersDrawn;
 
 bool Covers(float x, float y, float z, float radius) {
   float p[3] = {x, y, z};
@@ -382,8 +391,9 @@ static void LogRecordSources(int effects, int coronas,
   }
   LOGD(LOGCAT_RENDERER,
        "coral lights: %d effect records, %d coronas (first alpha %d fade %d), "
-       "sprite brightness %.1f\n",
-       effects, coronas, alpha, fade, CTimeCycle::GetSpriteBrightness());
+       "sprite brightness %.1f, %d emitters drawn\n",
+       effects, coronas, alpha, fade, CTimeCycle::GetSpriteBrightness(),
+       ms_emittersDrawn);
 }
 
 void Select(const float eye[3], float (*out)[16], int *count, int max) {
@@ -518,6 +528,140 @@ void Select(const float eye[3], float (*out)[16], int *count, int max) {
   selCount = take;
   *count = take;
 }
+
+/*
+ * The emitter, as real geometry.
+ *
+ * A lamp with a record needs a *visible* emitter: the corona was the only thing
+ * that said "a light is here", and Coral replaced its light with one the frame can
+ * measure but nobody can see. The obvious fix - an emissive material on the lamp
+ * head - cannot be made: lamppost3 has one material for the whole post and the
+ * pole samples the entire texture, so no mask separates the two.
+ *
+ * So the emitter is a body at the record's own position: an octahedron, six
+ * vertices and eight triangles, drawn unlit at the record's colour times
+ * EmitterStrength. It is not a billboard - it is geometry at the light's place,
+ * so it has depth and a silhouette, it hides behind a wall the light is behind,
+ * and it exists exactly where a record exists: an authored light in a dark room
+ * gets a bulb for free, and a lamp with no record does not glow.
+ *
+ * Size: it keeps a roughly constant screen size, radius = 0.8 % of the distance,
+ * clamped to 5 cm .. 40 cm. Constant screen size is the choice worth naming: a
+ * fixed 10 cm body is one pixel at 40 m, and a body that grows without a clamp is
+ * a blob in the player's face. At the acceptance camera (a lamp 25 m away) that is
+ * a 20 cm globe, about fifteen pixels across before the bloom.
+ *
+ * Brightness above 1.0 comes from drawing the batch more than once with additive
+ * blending: Im3D carries vertex colours as bytes, so one draw cannot exceed white,
+ * and four passes of a quarter-strength colour add up to the strength exactly.
+ */
+#ifdef RW_D3D9
+void RenderEmitters(void) {
+  if (!Coral::WantsWorld() || EmitterStrength <= 0.0f || selCount == 0)
+    return;
+  if (rw::engine == nil || rw::engine->currentCamera == nil)
+    return;
+  rw::V3d eye = rw::engine->currentCamera->getFrame()->getLTM()->pos;
+
+  // Eight triangles per light, six distinct corners.
+  static const int32 FACES[24] = {4, 0, 2, 4, 2, 1, 4, 1, 3, 4, 3, 0,
+                                  5, 2, 0, 5, 1, 2, 5, 3, 1, 5, 0, 3};
+  static RwIm3DVertex verts[MAX_LIGHTS * 24];
+  static uint16 indices[MAX_LIGHTS * 24];
+  static bool indicesReady;
+  if (!indicesReady) {
+    for (int32 i = 0; i < MAX_LIGHTS * 24; i++)
+      indices[i] = (uint16)i;
+    indicesReady = true;
+  }
+
+  // The number of additive passes: the cheapest way to put a colour above 1.0
+  // through a stage that carries bytes. Eight passes with the default strength of
+  // six is a peak of six, which is the headroom the bloom needs to grow a visible
+  // halo rather than a hard-edged disc.
+  const int32 passes = 8;
+  int32 n = 0;
+  int32 lightsDrawn = 0;
+  for (int32 i = 0; i < selCount && lightsDrawn < MAX_LIGHTS; i++) {
+    const Record *r = &sel[i];
+    if (r->type != TYPE_POINT && r->type != TYPE_SPOT)
+      continue;
+    float dx = r->pos[0] - eye.x, dy = r->pos[1] - eye.y,
+          dz = r->pos[2] - eye.z;
+    float d = sqrtf(dx * dx + dy * dy + dz * dz);
+    if (d > 320.0f)
+      continue;
+    float radius = Clamp(d * 0.008f, 0.05f, 0.4f);
+    // What one pass contributes: the record's colour and intensity, scaled so
+    // `passes` of them land on EmitterStrength.
+    float gain = EmitterStrength * r->intensity / (float)passes;
+    uint8 cr = (uint8)Clamp(r->colour[0] * gain * 255.0f, 0.0f, 255.0f);
+    uint8 cg = (uint8)Clamp(r->colour[1] * gain * 255.0f, 0.0f, 255.0f);
+    uint8 cb = (uint8)Clamp(r->colour[2] * gain * 255.0f, 0.0f, 255.0f);
+    if (cr == 0 && cg == 0 && cb == 0)
+      continue;
+
+    rw::V3d corner[6] = {{r->pos[0], r->pos[1], r->pos[2] + radius},
+                         {r->pos[0] + radius, r->pos[1], r->pos[2]},
+                         {r->pos[0], r->pos[1] + radius, r->pos[2]},
+                         {r->pos[0] - radius, r->pos[1], r->pos[2]},
+                         {r->pos[0], r->pos[1] - radius, r->pos[2]},
+                         {r->pos[0], r->pos[1], r->pos[2] - radius}};
+    for (int32 f = 0; f < 24; f++) {
+      const rw::V3d &p = corner[FACES[f]];
+      RwIm3DVertexSetPos(&verts[n], p.x, p.y, p.z);
+      RwIm3DVertexSetRGBA(&verts[n], cr, cg, cb, 255);
+      n++;
+    }
+    lightsDrawn++;
+  }
+  if (n == 0)
+    return;
+
+  // The frame's state is put back: this runs inside the scene, and a lamp must
+  // not decide the blend state of everything drawn after it.
+  uint32 zTest, zWrite, fog, cull, src, dest, alpha;
+  RwRenderStateGet(rwRENDERSTATEZTESTENABLE, &zTest);
+  RwRenderStateGet(rwRENDERSTATEZWRITEENABLE, &zWrite);
+  RwRenderStateGet(rwRENDERSTATEFOGENABLE, &fog);
+  RwRenderStateGet(rwRENDERSTATECULLMODE, &cull);
+  RwRenderStateGet(rwRENDERSTATESRCBLEND, &src);
+  RwRenderStateGet(rwRENDERSTATEDESTBLEND, &dest);
+  RwRenderStateGet(rwRENDERSTATEVERTEXALPHAENABLE, &alpha);
+
+  // Depth test on so a lamp behind a wall does not shine through it, depth write
+  // off so the emitter does not occlude what is behind it.
+  RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void *)TRUE);
+  RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)FALSE);
+  RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void *)FALSE);
+  RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)rwCULLMODECULLNONE);
+  RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)FALSE);
+  RwRenderStateSet(rwRENDERSTATESRCBLEND, (void *)rwBLENDONE);
+  RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)rwBLENDONE);
+  if (rw::d3d::d3ddevice != nil)
+    rw::d3d::d3ddevice->SetRenderState(D3DRS_DITHERENABLE, FALSE);
+
+  for (int32 pass = 0; pass < passes; pass++)
+    if (RwIm3DTransform(verts, n, nil,
+                        rwIM3D_VERTEXXYZ | rwIM3D_VERTEXRGBA) != nil) {
+      RwIm3DRenderIndexedPrimitive(rwPRIMTYPETRILIST, indices, n);
+      RwIm3DEnd();
+    }
+  ms_emittersDrawn = lightsDrawn;
+
+  RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void *)(uintptr)zTest);
+  RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)(uintptr)zWrite);
+  RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void *)(uintptr)fog);
+  RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)(uintptr)cull);
+  RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)(uintptr)alpha);
+  RwRenderStateSet(rwRENDERSTATESRCBLEND, (void *)(uintptr)src);
+  RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)(uintptr)dest);
+}
+#else
+void RenderEmitters(void) {}
+#endif
+
+int EmittersDrawn(void) { return ms_emittersDrawn; }
 
 } // namespace CoralLights
 

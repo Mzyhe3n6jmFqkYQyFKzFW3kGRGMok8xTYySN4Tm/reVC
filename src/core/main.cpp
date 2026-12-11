@@ -80,6 +80,7 @@
 #include "neopipes.h"
 #include "CoralAO.h"
 #include "CoralHDR.h"
+#include "CoralLights.h"
 #include "CoralShadow.h"
 #include "CoralWater.h"
 #include "screendroplets.h"
@@ -1422,6 +1423,10 @@ Idle(void *arg)
 		// and are never darkened.
 		CoralAO::Resolve();
 		NeoPipes::EnvMapRender();
+		// The lamps' own emitters: after the scene, so the world's blend state is
+		// not what they run on, and before the HDR resolve, because the point of
+		// them is to reach the target's highlights.
+		CoralLights::RenderEmitters();
 #endif
 
 		RenderDebugShit();

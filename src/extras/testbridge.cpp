@@ -3112,6 +3112,14 @@ static void RunCommand(char *line) {
       LOGD(LOGCAT_TESTBRIDGE, "texturenear: %d materials within %.1f m\n", seen, r);
     }
 #endif
+  } else if (strncmp(line, "coral emitters ", 15) == 0) {
+    // The globes' brightness, live: the acceptance pair is 4 against 0 in one
+    // run, so the glow is the only difference between the two frames.
+#ifdef EXTENDED_PIPELINES
+    CoralLights::EmitterStrength = (float)atof(line + 15);
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral emitters %.2f\n",
+         CoralLights::EmitterStrength);
+#endif
   } else if (strncmp(line, "coral lights ", 13) == 0) {
     // The light budget, live: 16 and 8 are the cost curve, 0 is lamps off and is
     // the frame the acceptance compares against.

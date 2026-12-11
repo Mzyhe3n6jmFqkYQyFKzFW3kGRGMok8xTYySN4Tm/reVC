@@ -19,6 +19,7 @@
 #include "Clock.h"
 #include "Clouds.h"
 #include "Coronas.h"
+#include "CoralLights.h"
 #include "CoralShadow.h"
 #include "testbridge.h"
 #include "ColStore.h"
@@ -770,6 +771,9 @@ bool LoadINISettings() {
     ReadIniIfExists("Coral", "GlossMult", &Coral::GlossMult);
     ReadIniIfExists("Coral", "NormalMaps", &Coral::NormalMaps);
     ReadIniIfExists("Coral", "NormalStrength", &Coral::NormalStrength);
+    // The emitter's own brightness: the pair for the lamp glow is this at 4 and
+    // at 0, and nothing else in the frame changes between them.
+    ReadIniIfExists("Coral", "EmitterStrength", &CoralLights::EmitterStrength);
     ReadIniIfExists("Coral", "MaterialMaps", &Coral::MaterialMaps);
     ReadIniIfExists("Coral", "MaterialAO", &Coral::MaterialAO);
 
@@ -1021,6 +1025,7 @@ void SaveINISettings() {
   StoreIni("Coral", "GlossMult", Coral::GlossMult);
   StoreIni("Coral", "NormalMaps", Coral::NormalMaps);
   StoreIni("Coral", "NormalStrength", Coral::NormalStrength);
+  StoreIni("Coral", "EmitterStrength", CoralLights::EmitterStrength);
   StoreIni("Coral", "MaterialMaps", Coral::MaterialMaps);
   StoreIni("Coral", "MaterialAO", Coral::MaterialAO);
 
