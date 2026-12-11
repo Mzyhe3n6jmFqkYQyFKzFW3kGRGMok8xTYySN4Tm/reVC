@@ -2886,6 +2886,142 @@ static void RunCommand(char *line) {
     LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral normal strength %.2f\n",
          Coral::NormalStrength);
 #endif
+  } else if (strncmp(line, "coral lightprobe ", 17) == 0) {
+    // What the frame's light list has at a world point, and what it does to it.
+    // The shader's own arithmetic, so a point that should be under a lamp can be
+    // read instead of photographed.
+#ifdef EXTENDED_PIPELINES
+    float x, y, z;
+    if (sscanf(line + 17, "%f %f %f", &x, &y, &z) == 3) {
+      int count = 0;
+      const CoralLights::Record *recs = CoralLights::Selected(&count);
+      float p[3] = {x, y, z};
+      LOGD(LOGCAT_TESTBRIDGE, "lightprobe: %d records for this frame\n", count);
+      float best = 0.0f;
+      int nearest = -1;
+      for (int i = 0; i < count; i++) {
+        const CoralLights::Record *r = &recs[i];
+        float dx = r->pos[0] - x, dy = r->pos[1] - y, dz = r->pos[2] - z;
+        float d2 = dx * dx + dy * dy + dz * dz;
+        if (nearest < 0 || d2 < best) {
+          best = d2;
+          nearest = i;
+        }
+        float range = r->range > 0.01f ? r->range : 0.01f;
+        float t = 1.0f - d2 / (range * range);
+        t = t < 0.0f ? 0.0f : t;
+        float atten = t * t;
+        // The direction from the point to the light, against an up normal, which
+        // is the ground's case.
+        float d = d2 > 1e-6f ? sqrtf(d2) : 1e-6f;
+        float ndl = dz / d; // the light is above: its z minus the point's
+        ndl = ndl < 0.0f ? 0.0f : ndl;
+        LOGD(LOGCAT_TESTBRIDGE,
+             "  light %2d type %d at %.1f %.1f %.1f  rgb %.2f %.2f %.2f  range "
+             "%.1f intensity %.2f | dist %.1f  atten %.3f  ndl %.2f  term "
+             "%.3f %.3f %.3f\n",
+             i, r->type, r->pos[0], r->pos[1], r->pos[2], r->colour[0],
+             r->colour[1], r->colour[2], r->range, r->intensity, d, atten, ndl,
+             r->colour[0] * atten * ndl * r->intensity,
+             r->colour[1] * atten * ndl * r->intensity,
+             r->colour[2] * atten * ndl * r->intensity);
+      }
+      if (nearest >= 0)
+        LOGD(LOGCAT_TESTBRIDGE,
+             "lightprobe: nearest record %d at %.1f m, range %.1f m\n", nearest,
+             sqrtf(best), recs[nearest].range);
+    }
+#endif
+  } else if (strncmp(line, "texturenear ", 12) == 0) {
+    // Which textures the atomics around a world point use: the lamp head's
+    // material has to be named before it can be made emissive, and guessing it
+    // from a TXD dump is guesswork.
+#ifdef EXTENDED_PIPELINES
+    float x, y, z, r;
+    if (sscanf(line + 12, "%f %f %f %f", &x, &y, &z, &r) == 4) {
+      CVector eye(x, y, z);
+      int32 x0 = CWorld::GetSectorIndexX(eye.x - r);
+      int32 x1 = CWorld::GetSectorIndexX(eye.x + r);
+      int32 y0 = CWorld::GetSectorIndexY(eye.y - r);
+      int32 y1 = CWorld::GetSectorIndexY(eye.y + r);
+      int32 seen = 0;
+      // The big buildings keep their own lists; a lamp post that is a building
+      // model is there, not in a sector.
+      for (int32 level = 0; level < NUM_LEVELS && seen < 80; level++) {
+        for (CPtrNode *node = CWorld::GetBigBuildingList((eLevelName)level).first;
+             node != nil && seen < 80; node = node->next) {
+          CEntity *e = (CEntity *)node->item;
+          if (e == nil)
+            continue;
+          CVector d = e->GetPosition() - eye;
+          if (d.MagnitudeSqr() > r * r)
+            continue;
+          CBaseModelInfo *mi = CModelInfo::GetModelInfo(e->GetModelIndex());
+          const char *model = mi ? mi->GetModelName() : "?";
+          if (RwObjectGetType(e->m_rwObject) == rpCLUMP) {
+            RpClump *clump = e->GetClump();
+            if (clump != nil)
+              FORLIST(lnk, clump->atomics) {
+                rw::Atomic *a = rw::Atomic::fromClump(lnk);
+                if (a != nil && a->geometry != nil)
+                  for (rw::uint32 m = 0; m < a->geometry->matList.numMaterials; m++) {
+                    rw::Material *mat = a->geometry->matList.materials[m];
+                    LOGD(LOGCAT_TESTBRIDGE, "texturenear: %s -> %s\n", model,
+                         mat && mat->texture ? mat->texture->name : "none");
+                    seen++;
+                  }
+              }
+          }
+        }
+      }
+      for (int32 sy = y0; sy <= y1 && seen < 80; sy++) {
+        for (int32 sx = x0; sx <= x1 && seen < 80; sx++) {
+          CSector *sector = CWorld::FindSector(sx, sy);
+          if (sector == nil)
+            continue;
+          for (int32 list = 0; list < NUMSECTORENTITYLISTS; list += 2) {
+            for (CPtrNode *node = sector->m_lists[list].first; node != nil;
+                 node = node->next) {
+              CEntity *e = (CEntity *)node->item;
+              if (e == nil)
+                continue;
+              CVector d = e->GetPosition() - eye;
+              if (d.MagnitudeSqr() > r * r)
+                continue;
+              CBaseModelInfo *mi = CModelInfo::GetModelInfo(e->GetModelIndex());
+              const char *model = mi ? mi->GetModelName() : "?";
+              if (RwObjectGetType(e->m_rwObject) == rpCLUMP) {
+                RpClump *clump = e->GetClump();
+                if (clump != nil)
+                  FORLIST(lnk, clump->atomics) {
+                    rw::Atomic *a = rw::Atomic::fromClump(lnk);
+                    if (a != nil && a->geometry != nil) {
+                      for (rw::uint32 m = 0; m < a->geometry->matList.numMaterials; m++) {
+                        rw::Material *mat = a->geometry->matList.materials[m];
+                        LOGD(LOGCAT_TESTBRIDGE, "texturenear: %s -> %s\n", model,
+                             mat && mat->texture ? mat->texture->name : "none");
+                        seen++;
+                      }
+                    }
+                  }
+              } else if (RwObjectGetType(e->m_rwObject) == rpATOMIC) {
+                RpAtomic *a = e->GetAtomic();
+                if (a != nil && a->geometry != nil) {
+                  for (rw::uint32 m = 0; m < a->geometry->matList.numMaterials; m++) {
+                    rw::Material *mat = a->geometry->matList.materials[m];
+                    LOGD(LOGCAT_TESTBRIDGE, "texturenear: %s -> %s\n", model,
+                         mat && mat->texture ? mat->texture->name : "none");
+                    seen++;
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      LOGD(LOGCAT_TESTBRIDGE, "texturenear: %d materials within %.1f m\n", seen, r);
+    }
+#endif
   } else if (strncmp(line, "coral lights ", 13) == 0) {
     // The light budget, live: 16 and 8 are the cost curve, 0 is lamps off and is
     // the frame the acceptance compares against.

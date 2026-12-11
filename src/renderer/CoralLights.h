@@ -40,6 +40,19 @@ struct Record {
 // lights still work and a room stays dark until a record is added.
 void Init(void);
 
+/*
+ * One 2dfx light record, as the entity that carries it registers it.
+ *
+ * The effect is the only place the *range* lives: the corona it also registers
+ * carries the sprite's size and the draw distance, not the radius of the light,
+ * and a record built from the sprite lit five metres of nothing while the lamp
+ * stood eight metres up. This is called from the same branch that registers the
+ * corona, so the two describe the same lamp; Select consumes the list on the
+ * next frame, which for a street lamp is not a visible delay.
+ */
+void AddEffectLight(const float pos[3], const float colour[3], float range,
+                    float intensity);
+
 // The lights that reach this frame: everything authored in the file within
 // reach of the eye, then the nearest of the map's 2dfx lights while a slot is
 // left, then the lamps of the nearest cars. Fills `out` with four float4 per
@@ -57,6 +70,10 @@ void Select(const float eye[3], float (*out)[16], int *count, int max);
  * not fit.
  */
 bool Covers(float x, float y, float z, float radius);
+
+// The records this frame's selection kept, for the probe: position, colour, range
+// and intensity as the shader receives them.
+const Record *Selected(int *count);
 
 // How many of the sixteen slots this frame may use. 0 is "lamps off", which is
 // the A/B: the sun, the sky and the emissive surfaces are unchanged, so a frame

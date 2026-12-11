@@ -12,6 +12,8 @@
 #include "VehicleModelInfo.h"
 #include "DamageManager.h"
 #include "PlayerInfo.h"
+#include "Timecycle.h"
+#include "Timer.h"
 #include "CoralLights.h"
 
 namespace CoralLights {
@@ -216,18 +218,53 @@ static float DistSqr(const float a[3], const float b[3]) {
   return x * x + y * y + z * z;
 }
 
-// What the frame's selection was, for Covers(). Positions only: a caller wants
-// to know whether a lamp is lit by the list, not by how much.
-static float selPos[MAX_LIGHTS][3];
+/*
+ * The 2dfx records this frame's entities registered, waiting for the next Select.
+ *
+ * They are the authored lamp data - position, colour, radius - and they are gone
+ * from the engine's own model the moment the frame is over, so they are copied
+ * here as they are made. A ring of MAX_EFFECT_LIGHTS is enough for the street
+ * within a frame's streaming radius; a lamp that does not fit is one the frame's
+ * sixteen slots would not have had room for either.
+ */
+enum { MAX_EFFECT_LIGHTS = 192 };
+static Record effectLights[MAX_EFFECT_LIGHTS];
+static int numEffectLights;
+
+void AddEffectLight(const float pos[3], const float colour[3], float range,
+                    float intensity) {
+  if (numEffectLights >= MAX_EFFECT_LIGHTS)
+    return;
+  Record &r = effectLights[numEffectLights++];
+  Defaults(&r);
+  r.type = TYPE_POINT;
+  for (int i = 0; i < 3; i++) {
+    r.pos[i] = pos[i];
+    r.colour[i] = colour[i];
+  }
+  // A lamp with no point light of its own (range 0 is the engine's "fog only")
+  // still has to light its own pavement now that the sprite and the pool are
+  // gone, so it gets a street-lamp radius rather than nothing.
+  r.range = range > 0.5f ? range : 12.0f;
+  r.intensity = intensity;
+}
+
+// What the frame's selection was, for Covers() and the probe.
+static Record sel[MAX_LIGHTS];
 static int selCount;
 
 bool Covers(float x, float y, float z, float radius) {
   float p[3] = {x, y, z};
   float r2 = radius * radius;
   for (int i = 0; i < selCount; i++)
-    if (DistSqr(selPos[i], p) <= r2)
+    if (DistSqr(sel[i].pos, p) <= r2)
       return true;
   return false;
+}
+
+const Record *Selected(int *count) {
+  *count = selCount;
+  return sel;
 }
 
 /*
@@ -327,6 +364,28 @@ static void AddCarLights(const float eye[3], Candidate *candidates, int *n,
   }
 }
 
+// A second of truth about what the records are made of: how many came from the
+// authored effects, how many from coronas, and what the two intensity sources
+// read. A lamp whose record is there with intensity 0 is a lamp that lights
+// nothing, and that is invisible in a picture of the frame.
+static void LogRecordSources(int effects, int coronas,
+                             CRegisteredCorona *const *list) {
+  static uint32 last;
+  uint32 now = CTimer::GetTimeInMilliseconds();
+  if (now - last < 1000)
+    return;
+  last = now;
+  int alpha = -1, fade = -1;
+  if (coronas > 0 && list[0] != nil) {
+    alpha = list[0]->alpha;
+    fade = list[0]->fadeAlpha;
+  }
+  LOGD(LOGCAT_RENDERER,
+       "coral lights: %d effect records, %d coronas (first alpha %d fade %d), "
+       "sprite brightness %.1f\n",
+       effects, coronas, alpha, fade, CTimeCycle::GetSpriteBrightness());
+}
+
 void Select(const float eye[3], float (*out)[16], int *count, int max) {
   static Candidate candidates[MAX_CANDIDATES];
   int n = 0;
@@ -354,10 +413,25 @@ void Select(const float eye[3], float (*out)[16], int *count, int max) {
     n++;
   }
 
+  // The 2dfx lamps first: they are the authored records, they carry the radius,
+  // and they are what a lamp is lit by now that its sprite and its pool are gone.
+  for (int i = 0; i < numEffectLights && n < MAX_CANDIDATES; i++) {
+    Record *r = &effectLights[i];
+    float d = DistSqr(r->pos, eye);
+    if (d > 60.0f * 60.0f)
+      continue;
+    candidates[n].rec = *r;
+    candidates[n].dist = d;
+    n++;
+  }
+  // Consumed: the list is refilled by this frame's entity registration.
+  numEffectLights = 0;
+
   // Then the map's 2dfx lights, as the engine registered them this frame. Their
   // pool is already culled and distance-limited, so this is a short walk.
   CRegisteredCorona *coronas[64];
   int numCoronas = CCoronas::GetActiveCoronas(coronas, 64);
+  LogRecordSources(n, numCoronas, coronas);
   for (int i = 0; i < numCoronas && n < MAX_CANDIDATES; i++) {
     CRegisteredCorona *c = coronas[i];
     if (c == nil)
@@ -365,6 +439,14 @@ void Select(const float eye[3], float (*out)[16], int *count, int max) {
     float pos[3] = {c->coors.x, c->coors.y, c->coors.z};
     float d = DistSqr(pos, eye);
     if (d > 60.0f * 60.0f)
+      continue;
+    // A corona that an effect record already describes is the same lamp twice.
+    bool covered = false;
+    for (int k = 0; k < n && !covered; k++)
+      if (candidates[k].rec.type != TYPE_DIRECTIONAL &&
+          DistSqr(candidates[k].rec.pos, pos) < 1.0f)
+        covered = true;
+    if (covered)
       continue;
     Candidate &cand = candidates[n++];
     Defaults(&cand.rec);
@@ -379,7 +461,11 @@ void Select(const float eye[3], float (*out)[16], int *count, int max) {
     cand.rec.range = Clamp(c->size * 6.0f, 5.0f, 30.0f);
     // A corona that is fading or off screen contributes less, which keeps a
     // light behind the camera from lighting the wall in front of it.
-    cand.rec.intensity = (c->alpha / 255.0f) * (c->fadeAlpha / 255.0f);
+    //
+    // The fade is not part of this: fadeAlpha is the registration fade-in and it
+    // is zero on the frame a corona is (re)made, so using it made every
+    // corona-derived light dark for its whole life.
+    cand.rec.intensity = c->alpha / 255.0f;
     cand.dist = d;
   }
 
@@ -403,9 +489,7 @@ void Select(const float eye[3], float (*out)[16], int *count, int max) {
   float *dst = &out[0][0];
   for (int i = 0; i < take; i++) {
     Record *r = &candidates[i].rec;
-    selPos[i][0] = r->pos[0];
-    selPos[i][1] = r->pos[1];
-    selPos[i][2] = r->pos[2];
+    sel[i] = *r;
     float range = r->range > 0.01f ? r->range : 0.01f;
     float inner = cosf(r->inner * 3.14159265f / 180.0f);
     float outer = cosf(r->outer * 3.14159265f / 180.0f);
