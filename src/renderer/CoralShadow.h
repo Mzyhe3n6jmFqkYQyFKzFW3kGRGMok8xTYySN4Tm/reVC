@@ -138,6 +138,17 @@ void QuadModelCounts(int32 *hidden, int32 *pending, int32 *rejected);
 // shader samples it.
 bool SelfTest(void);
 
+/*
+ * The factor a receiver at pos with normal 
+ormal gets from this frame's
+ * map, decoded and compared exactly as the shader does: the same 3x3 PCF and the
+ * same bias. For the test bridge, so a shadowed spot can be found by arithmetic
+ * instead of by guessing coordinates. Answers false when no map was rendered for
+ * the frame; stored and own are metres along the light axis, for the message.
+ */
+bool FactorAt(const CVector &pos, const CVector &normal, float *factor,
+              float *stored, float *own);
+
 } // namespace CoralShadow
 
 #endif // __GTA_CORALSHADOW_H__

@@ -59,6 +59,8 @@ FSIN float v_fog;
 #define CORAL_LIGHT_MAX 16
 // How much of the baked vertex colour survives as a tint on the albedo.
 #define TINT_AMOUNT 0.35
+// How far below an object's own pixels its shadow is sampled.
+#define OBJECT_LIFT 1.6
 
 vec3
 SrgbToLinear(vec3 c)
@@ -190,7 +192,15 @@ main(void)
 	vec3 L = normalize(u_sunDir.xyz);
 	float NoL = clamp(dot(N, L), 0.0, 1.0);
 	// A fraction of the sun is 0..1 whatever the module publishes today.
-	float shadow = clamp(CoralShadowFactor(v_world, N), 0.0, 1.0);
+	// A car or a ped stands on a surface; its own light-space depth is nearer
+	// the sun than the ground it covers, so the map says 'nothing in front of
+	// me' and the object stays lit while the ground at its feet is shadowed.
+	// Objects sample the factor where they meet the world, the world its own
+	// surface.
+	vec3 receiver = v_world;
+	if(derived == 0)
+		receiver -= vec3(0.0, 0.0, OBJECT_LIFT);
+	float shadow = clamp(CoralShadowFactor(receiver, N), 0.0, 1.0);
 
 	vec3 color;
 	int displaySpace = 0;

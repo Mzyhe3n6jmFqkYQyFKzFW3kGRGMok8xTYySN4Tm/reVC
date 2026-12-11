@@ -74,8 +74,9 @@ static uint32 ms_distance = DEFAULT_DISTANCE;
 static RwCamera *ms_camera;
 static RwTexture *ms_texture;
 
-static bool ms_rendered; // the depth pass ran for this frame
-static bool ms_probe;    // [Debug] ShadowProbe: log what reached the map
+static bool ms_rendered;   // the depth pass ran for this frame
+static bool ms_probe;      // [Debug] ShadowProbe: log what reached the map
+static float ms_boundFlag; // texelSize[3] as the last bind published it
 static Constants ms_constants;
 
 // This frame's sun, straight out of CTimeCycle.
@@ -1049,6 +1050,48 @@ static void Probe(const CVector &centre) {
              points[i].name, u, v, d, m[0], m[1], m[2], m[3]);
   }
 
+  // The factor at two specific points, computed the way the shader does it and
+  // read from the raster the shader is handed: one is the point an outside test
+  // measured 0.00 at, the other is the player's own feet, because "does the
+  // player take the shadow" is the question every photograph has failed to
+  // answer.
+  CVector up(0.0f, 0.0f, 1.0f);
+  auto factorAt = [&](const CVector &p, float *storedMetres, float *ownMetres) {
+    float u, v, d;
+    Project(ms_light, p, &u, &v, &d);
+    *ownMetres = d * ms_light.depth;
+    *storedMetres = 1.0f * ms_light.depth;
+    if (u < 0.0f || u > 1.0f || v < 0.0f || v > 1.0f || d < 0.0f || d > 1.0f)
+      return 1.0f;
+    float bias = (ms_constants.bias[0] + ms_constants.bias[1]) / ms_light.depth;
+    int32 tx = Clamp((int32)(u * size), 0, size - 1);
+    int32 ty = Clamp((int32)(v * height), 0, height - 1);
+    int32 lit = 0;
+    for (int32 oy = -1; oy <= 1; oy++) {
+      for (int32 ox = -1; ox <= 1; ox++) {
+        float s = DecodeDepth((uint16)(texel(Clamp(tx + ox, 0, size - 1),
+                                             Clamp(ty + oy, 0, height - 1)) *
+                                       DEPTH_STEPS));
+        if (ox == 0 && oy == 0)
+          *storedMetres = s * ms_light.depth;
+        lit += d - bias > s ? 0 : 1;
+      }
+    }
+    return (float)lit / 9.0f;
+  };
+
+  CVector testPoint(100.0f, -890.0f, 9.9f);
+  float testStored, testOwn;
+  float testFactor = factorAt(testPoint, &testStored, &testOwn);
+
+  CPed *player = FindPlayerPed();
+  float playerFactor = 1.0f, playerStored = 0.0f, playerOwn = 0.0f;
+  CVector playerPos;
+  if (player != nil) {
+    playerPos = player->GetPosition();
+    playerFactor = factorAt(playerPos, &playerStored, &playerOwn);
+  }
+
   float edge = texel(1, height / 2);
   float edge2 = texel(size / 2, 1);
 
@@ -1080,6 +1123,30 @@ static void Probe(const CVector &centre) {
       100.0f * (float)drawn / (float)total, lo, hi, what[0], what[1], edge,
       edge2, ms_rendered ? "written" : "stale", ms_passMicros, ms_passVertices,
       ms_passAtomics, ms_droppedVertices);
+
+  // The three things that must agree: the light camera the map was built for,
+  // the flag the lit passes trust, and the constants the shader actually got.
+  // When the CPU factor and the shader disagree about one map, one of these
+  // differs.
+  LOGD(
+      LOGCAT_RENDERER,
+      "coral shadow agree: eye %.1f %.1f %.1f rendered %d texel.w(bound) %.1f "
+      "| depth row %.4f %.4f %.4f %.4f | bias %.3f %.3f | tex %p raster %p "
+      "same %d | factor %.2f at %.1f %.1f %.1f (stored %.1f m vs own %.1f m) | "
+      "factor %.2f at player %.1f %.1f %.1f (stored %.1f m vs own %.1f m)\n",
+      ms_light.eye.x, ms_light.eye.y, ms_light.eye.z, ms_rendered ? 1 : 0,
+      ms_boundFlag, ms_constants.worldToShadow[8],
+      ms_constants.worldToShadow[9], ms_constants.worldToShadow[10],
+      ms_constants.worldToShadow[11], ms_constants.bias[0],
+      ms_constants.bias[1], (void *)ms_texture,
+      (void *)(ms_camera ? RwCameraGetRaster(ms_camera) : nil),
+      (ms_camera != nil && ms_texture != nil &&
+       ms_texture->raster == RwCameraGetRaster(ms_camera))
+          ? 1
+          : 0,
+      testFactor, testPoint.x, testPoint.y, testPoint.z, testStored, testOwn,
+      playerFactor, playerPos.x, playerPos.y, playerPos.z, playerStored,
+      playerOwn);
 }
 
 static void UpdateSun(void) {
@@ -1183,10 +1250,11 @@ void RenderDepth(RwCamera *cam) {
   {
     float texel = 2.0f * ms_light.halfSize / (float)RasterSize();
     float sunHeight = ms_light.at.z < 0.0f ? -ms_light.at.z : 0.0f;
-    // Never more than a couple of texels: an unbounded 1/sin at a low sun lifts a
-    // thin caster (a pole, a wall edge) out of the compare entirely. A metre of
-    // acne is worse than a metre of penumbra, but no shadow at all is worse than
-    // both, and the shader's normal offset is what absorbs grazing acne now.
+    // Never more than a couple of texels: an unbounded 1/sin at a low sun lifts
+    // a thin caster (a pole, a wall edge) out of the compare entirely. A metre
+    // of acne is worse than a metre of penumbra, but no shadow at all is worse
+    // than both, and the shader's normal offset is what absorbs grazing acne
+    // now.
     ms_constants.bias[1] = Min(texel / Max(sunHeight, 0.15f), 2.0f * texel);
     // The shader needs the world size of a texel for its normal offset: it has
     // 1/resolution and the box width, so it can multiply them.
@@ -1321,6 +1389,7 @@ void BindForShading(void) {
     ms_constants.texelSize[3] = 0.0f;
   else
     ms_constants.texelSize[3] = 1.0f;
+  ms_boundFlag = ms_constants.texelSize[3];
 }
 
 void *ShaderConstants(void) { return &ms_constants; }
@@ -1429,6 +1498,53 @@ static bool Check(bool condition, const char *what, float got, float expected) {
   LOGW(LOGCAT_RENDERER, "coral shadow test: %s failed, got %.4f, expected %.4f",
        what, got, expected);
   return false;
+}
+
+bool FactorAt(const CVector &pos, const CVector &normal, float *factor,
+              float *stored, float *own) {
+  if (!ms_rendered || ms_camera == nil)
+    return false;
+  RwRaster *raster = RwCameraGetRaster(ms_camera);
+  if (raster == nil)
+    return false;
+  uint32 res = (uint32)RwRasterGetWidth(raster);
+  if ((int32)res <= 0)
+    return false;
+
+  uint8 *pixels = RwRasterLock(raster, 0, rwRASTERLOCKREAD);
+  if (pixels == nil)
+    return false;
+  int32 stride = raster->stride;
+  if (stride < (int32)res * 4)
+    stride = res * 4;
+  std::vector<uint16> map(res * res);
+  for (uint32 y = 0; y < res; y++)
+    for (uint32 x = 0; x < res; x++) {
+      uint8 *p = pixels + y * stride + x * 4;
+#ifdef RW_GL3
+      uint32 r = p[0];
+      uint32 g = p[1];
+#else
+      uint32 r = p[2]; // D3D9 A8R8G8B8 lays a pixel out B, G, R, A
+      uint32 g = p[1];
+#endif
+      map[y * res + x] = (uint16)(r * 256 + g);
+    }
+  RwRasterUnlock(raster);
+
+  *factor = ShadowFactor(ms_light, &map[0], res, pos, normal);
+
+  float u, v, d;
+  Project(ms_light, pos, &u, &v, &d);
+  *own = d * ms_light.depth;
+  if (u < 0.0f || u > 1.0f || v < 0.0f || v > 1.0f) {
+    *stored = -1.0f;
+  } else {
+    int32 tx = Clamp((int32)(u * res), 0, (int32)res - 1);
+    int32 ty = Clamp((int32)(v * res), 0, (int32)res - 1);
+    *stored = DecodeDepth(map[ty * res + tx]) * ms_light.depth;
+  }
+  return true;
 }
 
 bool SelfTest(void) {

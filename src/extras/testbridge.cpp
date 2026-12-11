@@ -2631,9 +2631,41 @@ static void RunCommand(char *line) {
       Coral::DebugView = atoi(arg + 4);
       LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral debug view %d\n",
            (int32)Coral::DebugView);
+    } else if (strncmp(arg, "factor", 6) == 0) {
+      // The factor a receiver at a world point gets from this frame's map, so a
+      // shadowed spot is found by arithmetic instead of by guessing coordinates.
+      float x, y, z;
+      if (sscanf(arg + 6, "%f %f %f", &x, &y, &z) == 3) {
+        CVector point(x, y, z);
+        CVector up(0.0f, 0.0f, 1.0f);
+        float factor = 1.0f, stored = -1.0f, own = -1.0f;
+        if (CoralShadow::FactorAt(point, up, &factor, &stored, &own))
+          LOGD(LOGCAT_TESTBRIDGE,
+               "shadow factor %.2f at %.1f %.1f %.1f (stored %.1f m vs own "
+               "%.1f m)\n",
+               factor, x, y, z, stored, own);
+        else
+          LOGD(LOGCAT_TESTBRIDGE, "shadow factor: no map for this frame\n");
+      }
     } else {
       LOGD(LOGCAT_TESTBRIDGE,
-           "testbridge: shadow on|off | shadow probe 0|1 | shadow view <n>\n");
+           "testbridge: shadow on|off | shadow probe 0|1 | shadow view <n> | "
+           "shadow factor <x> <y> <z>\n");
+    }
+  } else if (strncmp(line, "shadow factor ", 14) == 0) {
+    // The factor a receiver at a world point gets from this frame's map, so a
+    // shadowed spot is found by arithmetic instead of by guessing coordinates.
+    float x, y, z;
+    if (sscanf(line + 14, "%f %f %f", &x, &y, &z) == 3) {
+      CVector point(x, y, z);
+      CVector up(0.0f, 0.0f, 1.0f);
+      float factor = 1.0f, stored = -1.0f, own = -1.0f;
+      if (CoralShadow::FactorAt(point, up, &factor, &stored, &own))
+        LOGD(LOGCAT_TESTBRIDGE,
+             "shadow factor %.2f at %.1f %.1f %.1f (stored %.1f m vs own %.1f m)\n",
+             factor, x, y, z, stored, own);
+      else
+        LOGD(LOGCAT_TESTBRIDGE, "shadow factor: no map for this frame\n");
     }
   } else if (strncmp(line, "hdr ", 4) == 0) {
     // HDR on or off in one process, so the same frame can be measured twice.

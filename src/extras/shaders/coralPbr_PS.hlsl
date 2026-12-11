@@ -71,6 +71,9 @@ struct PS_in {
 // is daylight, and using it as anything more is what made Coral look like the
 // old renderer wearing a new shader.
 #define TINT_AMOUNT 0.35
+// How far below an object's own pixels its shadow is sampled: roughly the height
+// of a car body or a ped above the pavement it stands on.
+#define OBJECT_LIFT 1.6
 
 float3 ToLinear(float3 c)
 {
@@ -192,7 +195,16 @@ float4 main(PS_in input) : COLOR
 	float3 L = normalize(sunDir.xyz);
 	float NoL = saturate(dot(N, L));
 	// A fraction of the sun is 0..1 whatever the module publishes today.
-	float shadow = saturate(CoralShadowFactor(input.WorldPos, N));
+	// A car or a ped stands on a surface; it does not float in front of it. Its
+	// own light-space depth is nearer the sun than the ground it covers, so the
+	// map - which holds the ground and the buildings, not the object - says
+	// "nothing in front of me" and the object stays lit while the ground at its
+	// feet is in shadow. The object samples the factor where it meets the world,
+	// a receiver height below the pixel; the world samples its own surface.
+	float3 receiver = input.WorldPos;
+	if(derived < 0.5)
+		receiver -= float3(0.0, 0.0, OBJECT_LIFT);
+	float shadow = saturate(CoralShadowFactor(receiver, N));
 
 	float3 color;
 	float displaySpace = 0.0;
