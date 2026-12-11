@@ -4,7 +4,14 @@
 #ifdef EXTENDED_PIPELINES
 
 #include "Coronas.h"
+#include "Automobile.h"
 #include "FileMgr.h"
+#include "ModelInfo.h"
+#include "Pools.h"
+#include "Vehicle.h"
+#include "VehicleModelInfo.h"
+#include "DamageManager.h"
+#include "PlayerInfo.h"
 #include "CoralLights.h"
 
 namespace CoralLights {
@@ -27,6 +34,8 @@ enum { MAX_AUTHORED = 256, MAX_CANDIDATES = MAX_AUTHORED + 64 };
 
 static Record authored[MAX_AUTHORED];
 static int numAuthored;
+
+int32 MaxLights = MAX_LIGHTS;
 
 static void Defaults(Record *r) {
   r->type = TYPE_POINT;
@@ -207,9 +216,131 @@ static float DistSqr(const float a[3], const float b[3]) {
   return x * x + y * y + z * z;
 }
 
+// What the frame's selection was, for Covers(). Positions only: a caller wants
+// to know whether a lamp is lit by the list, not by how much.
+static float selPos[MAX_LIGHTS][3];
+static int selCount;
+
+bool Covers(float x, float y, float z, float radius) {
+  float p[3] = {x, y, z};
+  float r2 = radius * radius;
+  for (int i = 0; i < selCount; i++)
+    if (DistSqr(selPos[i], p) <= r2)
+      return true;
+  return false;
+}
+
+/*
+ * A car's own lamps.
+ *
+ * The coronas a car registers are glows, not cones: a headlight is a spot with an
+ * edge and a range, and the painted pool the engine stores for it was the
+ * stand-in for exactly that. Two records per car that has its lights on - a spot
+ * at the headlights, a point at the taillights - and only for the nearest few,
+ * because a street full of traffic would otherwise spend the whole light budget
+ * on cars.
+ *
+ * The positions are the model's own: CVehicleModelInfo::m_positions has the
+ * headlight and taillight anchors, which is what the engine itself uses when it
+ * places the coronas this replaces.
+ */
+static void AddCarLights(const float eye[3], Candidate *candidates, int *n,
+                         int max) {
+  CVehiclePool *pool = CPools::GetVehiclePool();
+  if (pool == nil)
+    return;
+
+  CVehicle *player = FindPlayerVehicle();
+  int added = 0;
+  for (int i = 0; i < pool->GetSize() && *n < max && added < 12; i++) {
+    CVehicle *v = pool->GetSlot(i);
+    if (v == nil || !v->IsCar())
+      continue;
+    // The engine's own test for "this car has its lights on", so Coral and the
+    // stock renderer agree about which cars are lit.
+    if (!v->bLightsOn || !v->bEngineOn || v->GetStatus() == STATUS_WRECKED)
+      continue;
+
+    float pos[3] = {v->GetPosition().x, v->GetPosition().y, v->GetPosition().z};
+    float d = DistSqr(pos, eye);
+    // A headlight reaches thirty metres; past that it cannot light anything
+    // this eye can see, and the slot is better spent on a nearer car.
+    if (d > 45.0f * 45.0f && v != player)
+      continue;
+
+    CVehicleModelInfo *mi =
+        (CVehicleModelInfo *)CModelInfo::GetModelInfo(v->GetModelIndex());
+    if (mi == nil)
+      continue;
+
+    bool halogen = v->pHandling != nil && (v->pHandling->Flags & HANDLING_HALOGEN_LIGHTS) != 0;
+    float warm[3] = {0.82f, 0.82f, 0.74f};
+    float cool[3] = {0.72f, 0.78f, 1.0f};
+    float *beam = halogen ? cool : warm;
+
+    if (((CAutomobile*)v)->Damage.GetLightStatus(VEHLIGHT_FRONT_LEFT) != LIGHT_STATUS_OK &&
+        ((CAutomobile*)v)->Damage.GetLightStatus(VEHLIGHT_FRONT_RIGHT) != LIGHT_STATUS_OK)
+      continue;
+    CVector head = v->GetMatrix() * mi->m_positions[CAR_POS_HEADLIGHTS];
+    CVector forward = v->GetForward();
+    Candidate &cand = candidates[(*n)++];
+    Defaults(&cand.rec);
+    cand.rec.type = TYPE_SPOT;
+    cand.rec.pos[0] = head.x;
+    cand.rec.pos[1] = head.y;
+    cand.rec.pos[2] = head.z;
+    cand.rec.dir[0] = forward.x;
+    cand.rec.dir[1] = forward.y;
+    cand.rec.dir[2] = forward.z;
+    for (int k = 0; k < 3; k++)
+      cand.rec.colour[k] = beam[k];
+    // A beam, not a floodlight: thirty metres of range and a cone that is full
+    // inside twelve degrees and gone by thirty-four.
+    cand.rec.range = 30.0f;
+    cand.rec.inner = 12.0f;
+    cand.rec.outer = 34.0f;
+    cand.rec.intensity = 1.4f;
+    cand.dist = d;
+    added++;
+
+    // The taillights: dim red points, brighter while braking, which is what the
+    // engine's own light records for them already meant.
+    if (((CAutomobile*)v)->Damage.GetLightStatus(VEHLIGHT_REAR_LEFT) != LIGHT_STATUS_OK &&
+        ((CAutomobile*)v)->Damage.GetLightStatus(VEHLIGHT_REAR_RIGHT) != LIGHT_STATUS_OK)
+      continue;
+    if (*n >= max)
+      break;
+    CVector tail = v->GetMatrix() * mi->m_positions[CAR_POS_TAILLIGHTS];
+    Candidate &rear = candidates[(*n)++];
+    Defaults(&rear.rec);
+    rear.rec.type = TYPE_POINT;
+    rear.rec.pos[0] = tail.x;
+    rear.rec.pos[1] = tail.y;
+    rear.rec.pos[2] = tail.z;
+    rear.rec.colour[0] = 0.62f;
+    rear.rec.colour[1] = 0.06f;
+    rear.rec.colour[2] = 0.03f;
+    rear.rec.range = 4.5f;
+    rear.rec.intensity = v->m_fBrakePedal > 0.0f ? 1.1f : 0.55f;
+    rear.dist = d;
+    added++;
+  }
+}
+
 void Select(const float eye[3], float (*out)[16], int *count, int max) {
   static Candidate candidates[MAX_CANDIDATES];
   int n = 0;
+
+  // The frame's budget, which the A/B and the 8/16 cost curve move at runtime.
+  if (max > MaxLights)
+    max = MaxLights;
+  if (max < 0)
+    max = 0;
+  if (max == 0) {
+    selCount = 0;
+    *count = 0;
+    return;
+  }
 
   // Authored lights first: they are the only light a room has, so they win a
   // slot over a street lamp. A directional one is global and always included.
@@ -252,6 +383,8 @@ void Select(const float eye[3], float (*out)[16], int *count, int max) {
     cand.dist = d;
   }
 
+  AddCarLights(eye, candidates, &n, MAX_CANDIDATES);
+
   // Nearest first, and only the first `max` get a slot. Selection sort stops
   // after `max`, which is all this needs.
   int take = n < max ? n : max;
@@ -270,6 +403,9 @@ void Select(const float eye[3], float (*out)[16], int *count, int max) {
   float *dst = &out[0][0];
   for (int i = 0; i < take; i++) {
     Record *r = &candidates[i].rec;
+    selPos[i][0] = r->pos[0];
+    selPos[i][1] = r->pos[1];
+    selPos[i][2] = r->pos[2];
     float range = r->range > 0.01f ? r->range : 0.01f;
     float inner = cosf(r->inner * 3.14159265f / 180.0f);
     float outer = cosf(r->outer * 3.14159265f / 180.0f);
@@ -295,6 +431,7 @@ void Select(const float eye[3], float (*out)[16], int *count, int max) {
   for (int i = take; i < max; i++)
     for (int k = 0; k < 16; k++)
       dst[i * 16 + k] = 0.0f;
+  selCount = take;
   *count = take;
 }
 

@@ -42,10 +42,26 @@ void Init(void);
 
 // The lights that reach this frame: everything authored in the file within
 // reach of the eye, then the nearest of the map's 2dfx lights while a slot is
-// left. Fills `out` with four float4 per light (position and 1/range^2, colour
-// and intensity, direction and cos(outer), type and the inner/outer slope) and
-// writes the count.
+// left, then the lamps of the nearest cars. Fills `out` with four float4 per
+// light (position and 1/range^2, colour and intensity, direction and cos(outer),
+// type and the inner/outer slope) and writes the count.
 void Select(const float eye[3], float (*out)[16], int *count, int max);
+
+/*
+ * True when a record selected for this frame is at this point: the lamp is lit by
+ * the light list, so the stand-in that used to say "there is a light here" - the
+ * fog sprite, the corona - has nothing left to say and is not drawn.
+ *
+ * It answers about this frame's *selection*, so a lamp beyond the light budget
+ * keeps its sprite: something has to show where the light is when its record did
+ * not fit.
+ */
+bool Covers(float x, float y, float z, float radius);
+
+// How many of the sixteen slots this frame may use. 0 is "lamps off", which is
+// the A/B: the sun, the sky and the emissive surfaces are unchanged, so a frame
+// with it at 0 differs by the lamps and nothing else.
+extern int32 MaxLights;
 
 // How many authored records were read, for the log line.
 int AuthoredCount(void);

@@ -7,6 +7,11 @@
 #include "PointLights.h"
 #include "Sprite.h"
 #include "Timer.h"
+
+#ifdef EXTENDED_PIPELINES
+#include "CoralLights.h"
+#include "coral.h"
+#endif
 #include "Weather.h"
 #include "World.h"
 #include "main.h"
@@ -159,6 +164,16 @@ void CPointLights::RenderFogEffect(void) {
   for (i = 0; i < NumLights; i++) {
     if (aLights[i].fogType != FOG_NORMAL && aLights[i].fogType != FOG_ALWAYS)
       continue;
+
+#ifdef EXTENDED_PIPELINES
+    // The fog sprite is the lamp's stand-in in the same way the corona is: once
+    // Coral's light list has the lamp, the shaft it paints over the road is a
+    // second answer to "there is light here".
+    if (Coral::WantsWorld() &&
+        CoralLights::Covers(aLights[i].coors.x, aLights[i].coors.y,
+                            aLights[i].coors.z, 1.5f))
+      continue;
+#endif
 
     fogginess = aLights[i].fogType == FOG_NORMAL ? CWeather::Foggyness : 1.0f;
     if (fogginess == 0.0f)

@@ -43,6 +43,7 @@
 #ifdef EXTENDED_PIPELINES
 #include "CoralAO.h"
 #include "CoralHDR.h"
+#include "CoralLights.h"
 #include "CoralMaterials.h"
 #include "coral.h"
 #endif
@@ -2884,6 +2885,14 @@ static void RunCommand(char *line) {
     Coral::NormalStrength = (float)atof(line + 21);
     LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral normal strength %.2f\n",
          Coral::NormalStrength);
+#endif
+  } else if (strncmp(line, "coral lights ", 13) == 0) {
+    // The light budget, live: 16 and 8 are the cost curve, 0 is lamps off and is
+    // the frame the acceptance compares against.
+#ifdef EXTENDED_PIPELINES
+    CoralLights::MaxLights = atoi(line + 13);
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral light budget %d\n",
+         (int32)CoralLights::MaxLights);
 #endif
   } else if (strncmp(line, "coral materialmaps ", 19) == 0) {
     // The standard set's master switch: the same seam, the same camera, the

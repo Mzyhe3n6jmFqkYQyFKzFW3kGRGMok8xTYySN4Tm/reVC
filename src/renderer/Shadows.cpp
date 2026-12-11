@@ -36,6 +36,10 @@
 // NoteHiddenQuad().
 static int32 ms_drawStored, ms_drawStatic, ms_extraStored, ms_hiddenQuads;
 
+// Defined below, beside the audit it belongs to; the store sites above it need to
+// know whether the frame is Coral's before they decide to paint anything.
+static bool CoralDrawsTheFrame(void);
+
 #ifdef DEBUGMENU
 // SETTWEAKPATH("Shadows");
 // TWEAKBOOL(gbPrintShite);
@@ -684,6 +688,14 @@ void CShadows::StoreCarLightShadow(CVehicle *pCar, int32 nID,
   ASSERT(pCar != nil);
   ASSERT(pPosn != nil);
 
+  // Class B, and the last of it: a painted pool where a car's headlights hit the
+  // road. Coral lights the car with a real spot (CoralLights::AddCarLights), so
+  // the pool is a second, flat answer to the same question.
+  if (CoralDrawsTheFrame()) {
+    ms_extraStored++;
+    return;
+  }
+
   float fDistToCamSqr = (*pPosn - TheCamera.GetPosition()).MagnitudeSqr2D();
 
   bool bSpecialCam =
@@ -957,6 +969,12 @@ void CShadows::StoreShadowForPole(CEntity *pPole, float fOffsetX,
                                   float fPoleHeight, float fPoleWidth,
                                   uint32 nID) {
   ASSERT(pPole != nil);
+
+  // A baked sun shadow under a pole, which Coral's own sun map draws properly.
+  if (CoralDrawsTheFrame()) {
+    ms_extraStored++;
+    return;
+  }
 
   if (CTimeCycle::GetShadowStrength() != 0) {
     if (pPole->GetUp().z < 0.5f)
@@ -2296,10 +2314,13 @@ void CShadows::CalcPedShadowValues(CVector vecLightDir, float *pfFrontX,
 
 void CShadows::RenderExtraPlayerShadows(void) {
   // Class B: the point-light pools under the player's car (headlights, street
-  // lamps) - light, not a fake sun shadow. This function only *stores* them;
-  // the stored list is painted by RenderStoredShadows, which is gated, so none
-  // of it reaches the screen while Coral draws. ms_extraStored counts the
-  // stores.
+  // lamps) - light, not a fake sun shadow. Coral lights both from its own light
+  // list now, so this has nothing left to do: it does not even store them, which
+  // is what the audit's B row reads.
+  if (CoralDrawsTheFrame()) {
+    ms_extraStored++;
+    return;
+  }
 
 #ifdef FIX_BUGS
   if (CReplay::IsPlayingBack())

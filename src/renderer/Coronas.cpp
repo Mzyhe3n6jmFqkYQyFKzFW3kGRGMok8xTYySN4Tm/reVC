@@ -20,6 +20,11 @@
 #include "World.h"
 #include "main.h"
 
+#ifdef EXTENDED_PIPELINES
+#include "CoralLights.h"
+#include "coral.h"
+#endif
+
 struct FlareDef {
   float position;
   float size;
@@ -548,6 +553,18 @@ void CCoronas::Render(void) {
     if (aCoronas[i].id == 0 ||
         aCoronas[i].fadeAlpha == 0 && aCoronas[i].alpha == 0)
       continue;
+
+    // A lamp that Coral's light list is lighting this frame does not also need
+    // its glow sprite: the light is in the frame, on the wall and on the road,
+    // and the sprite is the stand-in that said so before there was one. The
+    // record is read from this same corona, so the light stays; only the sprite
+    // goes.
+#ifdef EXTENDED_PIPELINES
+    if (Coral::WantsWorld() &&
+        CoralLights::Covers(aCoronas[i].coors.x, aCoronas[i].coors.y,
+                            aCoronas[i].coors.z, 1.0f))
+      continue;
+#endif
 
     CVector spriteCoors;
     float spritew, spriteh;

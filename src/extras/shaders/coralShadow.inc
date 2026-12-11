@@ -74,20 +74,27 @@ float CoralShadowDepth(sampler2D map, vec2 uv) {
   return (texel.r * 65280.0 + texel.g * 255.0) / 65535.0;
 }
 
-// The PCF both maps share. A rotated ring rather than a 3x3 box: the box's taps
-// land on the texel grid and read as stairs, a ring turned per pixel by a hash
-// of the coordinate breaks the grid into a gradient. 12 taps, one and a half
-// texels out, so the penumbra is ~3 texels like the box was but without the
-// alignment.
+// The PCF both maps share: five taps in a rotated pentagon, see the HLSL half.
 float CoralShadowRing(sampler2D map, vec2 uv, vec2 texel, float depth) {
   float ang = fract(sin(dot(uv, vec2(12.9898, 78.233))) * 43758.5453) * 6.2831853;
+  float sa = sin(ang);
+  float ca = cos(ang);
+  vec2 r0 = vec2(ca, sa) * 1.5;
+  vec2 r1 = vec2(ca * 0.30901699 - sa * 0.95105652,
+                 sa * 0.30901699 + ca * 0.95105652) * 1.5;
+  vec2 r2 = vec2(ca * -0.80901699 - sa * 0.58778525,
+                 sa * -0.80901699 + ca * 0.58778525) * 1.5;
+  vec2 r3 = vec2(ca * -0.80901699 - sa * -0.58778525,
+                 sa * -0.80901699 + ca * -0.58778525) * 1.5;
+  vec2 r4 = vec2(ca * 0.30901699 - sa * -0.95105652,
+                 sa * 0.30901699 + ca * -0.95105652) * 1.5;
   float lit = 0.0;
-  for (int i = 0; i < 12; i++) {
-    float a = (float(i) / 12.0) * 6.2831853 + ang;
-    vec2 d = vec2(cos(a), sin(a)) * 1.5;
-    lit += depth > CoralShadowDepth(map, uv + d * texel) ? 0.0 : 1.0;
-  }
-  return lit / 12.0;
+  lit += depth > CoralShadowDepth(map, uv + r0 * texel) ? 0.0 : 1.0;
+  lit += depth > CoralShadowDepth(map, uv + r1 * texel) ? 0.0 : 1.0;
+  lit += depth > CoralShadowDepth(map, uv + r2 * texel) ? 0.0 : 1.0;
+  lit += depth > CoralShadowDepth(map, uv + r3 * texel) ? 0.0 : 1.0;
+  lit += depth > CoralShadowDepth(map, uv + r4 * texel) ? 0.0 : 1.0;
+  return lit * 0.2;
 }
 
 // 0 is fully shadowed, 1 fully lit. `normal` is the receiver's world normal:
@@ -173,16 +180,42 @@ float CoralShadowDepth(sampler2D map, float2 uv) {
   return (texel.r * 65280.0 + texel.g * 255.0) / 65535.0;
 }
 
-// The PCF both maps share: a rotated 12-tap ring, see the GLSL half.
+// The PCF both maps share.
+//
+// Five taps in a pentagon one and a half texels out, turned per pixel by a hash
+// of the coordinate: the box's taps land on the texel grid and read as stairs, a
+// turned ring breaks the grid into a gradient. The radius is what sets the
+// penumbra width - three texels, as the old twelve-tap ring had - and the tap
+// count only decides how smooth the gradient across it is.
+//
+// Two things here are about the shader budget on purpose. The five directions are
+// constants rotated by a single per-pixel angle, so a pixel costs one sine and
+// one cosine instead of a pair for every tap, and five fetches instead of twelve.
+// With two maps that is ten fetches in total instead of twenty-four, and the
+// ps_3_0 temporary file was full to r31 before this.
 float CoralShadowRing(sampler2D map, float2 uv, float2 texel, float depth) {
   float ang = frac(sin(dot(uv, float2(12.9898, 78.233))) * 43758.5453) * 6.2831853;
+  float sa, ca;
+  sincos(ang, sa, ca);
+  // cos/sin of 0, 72, 144, 216 and 288 degrees, turned by the pixel's angle and
+  // scaled to the ring's radius in texels.
+  float2 r0 = float2(ca, sa) * 1.5;
+  float2 r1 = float2(ca * 0.30901699 - sa * 0.95105652,
+                     sa * 0.30901699 + ca * 0.95105652) * 1.5;
+  float2 r2 = float2(ca * -0.80901699 - sa * 0.58778525,
+                     sa * -0.80901699 + ca * 0.58778525) * 1.5;
+  float2 r3 = float2(ca * -0.80901699 - sa * -0.58778525,
+                     sa * -0.80901699 + ca * -0.58778525) * 1.5;
+  float2 r4 = float2(ca * 0.30901699 - sa * -0.95105652,
+                     sa * 0.30901699 + ca * -0.95105652) * 1.5;
+
   float lit = 0.0;
-  [unroll] for (int i = 0; i < 12; i++) {
-    float a = (float(i) / 12.0) * 6.2831853 + ang;
-    float2 d = float2(cos(a), sin(a)) * 1.5;
-    lit += depth > CoralShadowDepth(map, uv + d * texel) ? 0.0 : 1.0;
-  }
-  return lit / 12.0;
+  lit += depth > CoralShadowDepth(map, uv + r0 * texel) ? 0.0 : 1.0;
+  lit += depth > CoralShadowDepth(map, uv + r1 * texel) ? 0.0 : 1.0;
+  lit += depth > CoralShadowDepth(map, uv + r2 * texel) ? 0.0 : 1.0;
+  lit += depth > CoralShadowDepth(map, uv + r3 * texel) ? 0.0 : 1.0;
+  lit += depth > CoralShadowDepth(map, uv + r4 * texel) ? 0.0 : 1.0;
+  return lit * 0.2;
 }
 
 // 0 is fully shadowed, 1 fully lit. `normal` is the receiver's world normal:
