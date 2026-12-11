@@ -49,14 +49,14 @@ import sys
 import numpy as np
 from PIL import Image
 
-# channel: (subdirectory, file suffix, is it a colour image, flip green)
+# channel: (subdirectory, file suffix, is it a colour image)
 CHANNELS = {
-    "albedo": ("textures", "d", True, False),
-    "normal": ("normals", "n", True, None),  # None: decided by the source
-    "roughness": ("rough", "r", False, False),
-    "metalness": ("metal", "m", False, False),
-    "ao": ("ao", "ao", False, False),
-    "height": ("height", "h", False, False),
+    "albedo": ("textures", "d", True),
+    "normal": ("normals", "n", True),
+    "roughness": ("rough", "r", False),
+    "metalness": ("metal", "m", False),
+    "ao": ("ao", "ao", False),
+    "height": ("height", "h", False),
 }
 
 # How the tail of a file name says what it is, after the set's own name and the
@@ -169,7 +169,7 @@ def main():
 
     written = {}
     print("writing %s" % args.out)
-    for channel, (sub, suffix, colour, flip_this) in CHANNELS.items():
+    for channel, (sub, suffix, colour) in CHANNELS.items():
         path = found.get(channel)
         if path is None:
             print("  %-9s -" % channel)

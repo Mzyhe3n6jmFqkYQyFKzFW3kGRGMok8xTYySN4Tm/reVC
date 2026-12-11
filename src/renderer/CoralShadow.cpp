@@ -909,10 +909,15 @@ static void DrawEntity(CEntity *ent, const CVector &centre, float reach) {
   // all: a wrong-shaped shadow is worse than none.
   if (ent->IsPed())
     return;
-  // What moves belongs to the near map. A vehicle left in the far map would
-  // keep its shadow where it stood when that map was last rebuilt - a ghost that
-  // stands a metre behind the car the moment the car drives.
-  if (ent->IsVehicle() != ms_movingOnly)
+  // What moves belongs to the near map, but only while the near map is actually
+  // drawing it: a vehicle left in the far map would keep its shadow where it
+  // stood when that map was last rebuilt - a ghost that stands a metre behind the
+  // car the moment the car drives. With the near map off there is nowhere else
+  // for a car's shadow to come from, so the far map keeps them, ghost and all.
+  // (The near pass takes vehicles and nothing else; the far pass takes everything
+  // but vehicles, unless it is the only map drawing them.)
+  if (ent->IsVehicle() != ms_movingOnly &&
+      (ms_movingOnly || ms_nearEnabled))
     return;
   if (HidesModel(ent->GetModelIndex()))
     return; // a fake shadow quad is not a caster
