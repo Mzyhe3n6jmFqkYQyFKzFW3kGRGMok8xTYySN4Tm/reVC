@@ -22,6 +22,17 @@
 #include "Weather.h"
 #include "World.h"
 #include "coral.h"
+
+#ifdef RW_VULKAN
+// The backend's own refusal count. Declared here the way this tree declares
+// backend entry points: the header that owns it is librw's, and this file is
+// compiled for every platform.
+namespace rw {
+namespace vulkan {
+uint64 coralRefusedDraws(void);
+}
+} // namespace rw
+#endif
 #include "pipes.h"
 #include "main.h"
 
@@ -357,6 +368,22 @@ static float LinearFromByte(float v) {
  */
 int NumDrawn[NUM_CORAL_CLASSES];
 int NumShaded[NUM_CORAL_CLASSES];
+// When the counters above were last reset: the shot line quotes them, and a
+// number without the age of its window is a number that can mean "one frame ago"
+// or "four seconds ago" and be read as either.
+static uint32 ms_coverageSince;
+
+uint32 CoverageWindowMs(void) {
+  return CTimer::GetTimeInMilliseconds() - ms_coverageSince;
+}
+
+int RefusedDraws(void) {
+#ifdef RW_VULKAN
+  return (int)rw::vulkan::coralRefusedDraws();
+#else
+  return 0;
+#endif
+}
 
 static bool IsCoralPipeline(rw::Atomic *atomic) {
   if (atomic == nil)
@@ -443,6 +470,7 @@ void ReportStockCoverage(void) {
     NumDrawn[i] = 0;
     NumShaded[i] = 0;
   }
+  ms_coverageSince = now;
 }
 
 static uint8 DisplayByte(float linear) {
@@ -768,17 +796,18 @@ void UpdateLighting(void) {
       LOGD(LOGCAT_DEFAULT,
            "coral coverage: world %d (%d shaded) vehicles %d (%d shaded) "
            "peds %d (%d shaded) props %d (%d shaded) sky %d (%d shaded) | "
-           "lights %d daylight %.2f\n",
+           "lights %d daylight %.2f | refused %d\n",
            NumDrawn[CORAL_CLASS_WORLD], NumShaded[CORAL_CLASS_WORLD],
            NumDrawn[CORAL_CLASS_VEHICLE], NumShaded[CORAL_CLASS_VEHICLE],
            NumDrawn[CORAL_CLASS_PED], NumShaded[CORAL_CLASS_PED],
            NumDrawn[CORAL_CLASS_PROP], NumShaded[CORAL_CLASS_PROP],
            NumDrawn[CORAL_CLASS_SKY], NumShaded[CORAL_CLASS_SKY],
-           Lighting.lightCount, daylight);
+           Lighting.lightCount, daylight, RefusedDraws());
       for (int i = 0; i < NUM_CORAL_CLASSES; i++) {
         NumDrawn[i] = 0;
         NumShaded[i] = 0;
       }
+      ms_coverageSince = now;
     }
   }
 }

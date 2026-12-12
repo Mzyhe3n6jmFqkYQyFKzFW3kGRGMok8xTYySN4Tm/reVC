@@ -28,6 +28,15 @@
 namespace rw {
 namespace vulkan {
 void requestDepthReadback(Raster *cameraTexture);
+// The same readback at named texture coordinates instead of four fixed places,
+// so the probe's own uv can be looked up in the image the shader samples.
+void requestDepthSamples(Raster *cameraTexture, const float *uvs, int32 count,
+                         const char *tag);
+// The whole image the shaded pass samples, written as a PGM.
+void requestDepthImage(Raster *cameraTexture, const char *path);
+// The caster pass's own vertex ring: see the comment in rwvulkan.h.
+void casterVertexPass(bool32 on);
+uint64 casterRingBytes(void);
 void objSetCasterAlpha(int32 func, uint32 ref);
 bool32 objCasterHasAlpha(Raster *raster);
 }
@@ -175,6 +184,12 @@ struct WorldBound {
 };
 static WorldBound ms_bounds[10];
 static int32 ms_boundCount;
+// The same measurement without the square: the six casters whose own vertices
+// reach highest anywhere in the map. The square filter answers "what is over
+// this point", which is the right question once the lid is known; this answers
+// "what is in the map at all, and how high", which is the question before it.
+static WorldBound ms_tallest[6];
+static int32 ms_tallestCount;
 // The square the table is about: a mesh 100 m east can be the highest thing in
 // the map and shade only its neighbour, so the table is filtered to casters
 // whose own x/y box contains this point.
@@ -185,6 +200,28 @@ static void RecordWorldBound(const char *name, int32 serial, int32 vertices,
                              const float mn[3], const float mx[3]) {
   if (name == nil)
     return;
+  // The unfiltered list first: it is what names a lid that spans the map.
+  {
+    int32 at = ms_tallestCount;
+    for (int32 i = 0; i < ms_tallestCount; i++)
+      if (mx[2] > ms_tallest[i].mx[2]) {
+        at = i;
+        break;
+      }
+    if (at < 6) {
+      for (int32 j = 5; j > at; j--)
+        ms_tallest[j] = ms_tallest[j - 1];
+      ms_tallest[at].name = name;
+      ms_tallest[at].serial = serial;
+      ms_tallest[at].vertices = vertices;
+      for (int32 k = 0; k < 3; k++) {
+        ms_tallest[at].mn[k] = mn[k];
+        ms_tallest[at].mx[k] = mx[k];
+      }
+      if (ms_tallestCount < 6)
+        ms_tallestCount++;
+    }
+  }
   if (mx[0] < ms_boundX || mn[0] > ms_boundX || mx[1] < ms_boundY ||
       mn[1] > ms_boundY)
     return; // not over the square being asked about
@@ -210,6 +247,15 @@ static void RecordWorldBound(const char *name, int32 serial, int32 vertices,
 }
 
 static void LogWorldBounds(void) {
+  for (int32 i = 0; i < ms_tallestCount; i++) {
+    const WorldBound &b = ms_tallest[i];
+    LOGD(LOGCAT_RENDERER,
+         "coral shadow tall %d: %s serial %d verts %d | x %.1f..%.1f "
+         "y %.1f..%.1f z %.1f..%.1f\n",
+         i, b.name, b.serial, b.vertices, b.mn[0], b.mx[0], b.mn[1], b.mx[1],
+         b.mn[2], b.mx[2]);
+  }
+  ms_tallestCount = 0;
   for (int32 i = 0; i < ms_boundCount; i++) {
     const WorldBound &b = ms_bounds[i];
     LOGD(LOGCAT_RENDERER,
@@ -280,6 +326,7 @@ static int32 ms_cachedVertices; // vertices the cached map was built from
 // because the pass is single threaded and runs once a frame.
 static RwIm3DVertex ms_batch[MAX_BATCH];
 static int32 ms_batchCount;
+static bool ms_batchSaid; // the pass's camera line was printed once
 static std::vector<RwV3d> ms_world; // one atomic's vertices, in world space
 static std::vector<RwMatrix> ms_bones;
 
@@ -744,6 +791,28 @@ static bool EnsureResources(void) {
 static void FlushBatch(void) {
   if (ms_batchCount == 0)
     return;
+  // The immediate-mode path projects through `engine->currentCamera`. The pass
+  // begins the light's camera before it draws, so that pointer is the map's
+  // camera - unless the begin did not take, in which case every caster is
+  // projected by the *scene* camera into the light's raster: a map of the
+  // street in perspective, which reads as a lid over everything under the sun.
+  // One line per map, because this is the one matrix the pass cannot check by
+  // arithmetic.
+  {
+    static bool &saidThisPass = ms_batchSaid;
+    if (!saidThisPass) {
+      saidThisPass = true;
+      rw::Camera *now = (rw::Camera *)rw::engine->currentCamera;
+      LOGD(LOGCAT_RENDERER,
+           "coral shadow batch: current camera %p shadow %p scene %p | proj "
+           "%.6f %.6f view %.1f %.1f %.1f | light eye %.1f %.1f %.1f\n",
+           (void *)now, (void *)ms_camera, (void *)Scene.camera,
+           now ? now->devProj.right.x : 0.0f, now ? now->devProj.at.z : 0.0f,
+           now ? now->devView.pos.x : 0.0f, now ? now->devView.pos.y : 0.0f,
+           now ? now->devView.pos.z : 0.0f, ms_passLight->eye.x,
+           ms_passLight->eye.y, ms_passLight->eye.z);
+    }
+  }
   if (RwIm3DTransform(ms_batch, ms_batchCount, nil,
                       rwIM3D_VERTEXXYZ | rwIM3D_VERTEXRGBA) != nil) {
     // Indexed, because the compatibility layer declares the plain primitive
@@ -1476,6 +1545,7 @@ static void SetPassState(bool movingOnly) {
   ms_alphaAtomics = 0;
   ms_batchDraws = 0;
   ms_alphaLogs = 0;
+  ms_batchSaid = false;
   // No texture, no blending, no fog: the only thing that reaches the raster is
   // the vertex colour, which carries the depth, and the z-test decides which
   // surface's depth that is.
@@ -1983,6 +2053,12 @@ static bool DrawMap(RwCamera *camera, const Light &light, const CVector &centre,
   RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void *)TRUE);
   RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)TRUE);
   SetPassState(movingOnly);
+#ifdef RW_VULKAN
+  // This pass' vertices must outlive the frame's own draws: see
+  // casterVertexPass. Set before the first batch is encoded, cleared before the
+  // camera is handed back.
+  rw::vulkan::casterVertexPass(1);
+#endif
 
   ms_batchCount = 0;
   ms_passVertices = 0;
@@ -2046,6 +2122,9 @@ static bool DrawMap(RwCamera *camera, const Light &light, const CVector &centre,
           .count();
   *micros = ms_lastGatherUs + ms_lastFlushUs;
 
+#ifdef RW_VULKAN
+  rw::vulkan::casterVertexPass(0);
+#endif
   RwCameraEndUpdate(camera);
   *vertices = ms_passVertices;
   *atomics = ms_passAtomics;
@@ -2586,6 +2665,22 @@ void RequestDepthReadback(void) {
 #endif
 }
 
+// The whole depth attachment, as a PGM. The probe's map is the colour copy,
+// which the CPU can lock; this is the image the shader samples, and "the map
+// says lit but the frame is dark" is a question about which of the two is the
+// map. False when there is no map for this frame.
+bool RequestDepthImage(const char *path) {
+  if (!ms_rendered || ms_texture == nil || path == nil)
+    return false;
+#ifdef RW_VULKAN
+  rw::vulkan::requestDepthImage(ms_texture->raster, path);
+  return true;
+#else
+  (void)path;
+  return false;
+#endif
+}
+
 static bool ReadMap(RwCamera *camera, RwTexture *texture, std::vector<uint16> &map,
                     uint32 *resolution) {
   if (camera == nil || texture == nil)
@@ -2744,6 +2839,152 @@ bool NearFactorAt(const CVector &pos, const CVector &normal, float *factor,
   int32 tx = Clamp((int32)(u * nearRes), 0, (int32)nearRes - 1);
   int32 ty = Clamp((int32)(v * nearRes), 0, (int32)nearRes - 1);
   *stored = DecodeDepth(near[ty * nearRes + tx]) * ms_nearLight.depth;
+  return true;
+}
+
+// One texel of a read map, as a fraction of the light's depth, or -1 when the
+// coordinate is outside the image: the shader returns "lit" there, and a number
+// that hid that case would turn "outside the box" into a plausible depth.
+static float MapAt(const std::vector<uint16> &map, uint32 res, float u,
+                   float v) {
+  if (map.empty() || u < 0.0f || u >= 1.0f || v < 0.0f || v >= 1.0f)
+    return -1.0f;
+  int32 tx = Clamp((int32)(u * (float)res), 0, (int32)res - 1);
+  int32 ty = Clamp((int32)(v * (float)res), 0, (int32)res - 1);
+  return DecodeDepth(map[(size_t)ty * res + tx]);
+}
+
+bool CrossAt(const CVector &pos, const CVector &normal) {
+  if (!ms_rendered || ms_camera == nil)
+    return false;
+
+  std::vector<uint16> far, near;
+  uint32 farRes = 0, nearRes = 0;
+  if (!ReadMap(ms_camera, ms_texture, far, &farRes))
+    return false;
+  bool haveNear =
+      ms_nearRendered && ReadMap(ms_nearCamera, ms_nearTexture, near, &nearRes);
+
+  // The two matrices, on the same point: this pair is the "cross" the probe is
+  // for. Both are read even when the near map is off, because a near matrix
+  // whose uv lands near the receiver while the far map's does not is exactly
+  // the shape of the bug this line exists to catch.
+  float uf, vf, df, un, vn, dn;
+  Project(ms_light, pos, &uf, &vf, &df);
+  un = vn = dn = -1.0f;
+  if (haveNear)
+    Project(ms_nearLight, pos, &un, &vn, &dn);
+
+  // The same uv out of the rows the shader was handed. When this differs from
+  // the far projection above, the frame's constants and the probe's light are
+  // not the same light, and no pixel measurement of the map means anything.
+  const float *rows = ms_constants.worldToShadow;
+  float pubU = rows[0] * pos.x + rows[1] * pos.y + rows[2] * pos.z + rows[3];
+  float pubV = rows[4] * pos.x + rows[5] * pos.y + rows[6] * pos.z + rows[7];
+  float pubD = rows[8] * pos.x + rows[9] * pos.y + rows[10] * pos.z + rows[11];
+
+  // How far the point sits from the far box's own edges, in metres, along the
+  // light's image axes. Outside the box nothing is known and the shader returns
+  // lit; inside but near an edge the sample is the edge texel, which is a
+  // constant, so the number that matters is the margin, not the uv.
+  CVector rel = pos - ms_light.eye;
+  float alongRight = DotProduct(rel, ms_light.right);
+  float alongUp = DotProduct(rel, ms_light.up);
+  float alongAt = DotProduct(rel, ms_light.at);
+  float edgeRight = ms_light.halfSize - Abs(alongRight);
+  float edgeUp = ms_light.halfSize - Abs(alongUp);
+  float edgeAt = Min(alongAt, ms_light.depth - alongAt);
+
+  float farAtFar = MapAt(far, farRes, uf, vf);
+  float farAtNear = MapAt(far, farRes, un, vn);
+  float nearAtFar = MapAt(near, nearRes, uf, vf);
+  float nearAtNear = MapAt(near, nearRes, un, vn);
+  float mirrorU = MapAt(far, farRes, 1.0f - uf, vf);
+  float mirrorV = MapAt(far, farRes, uf, 1.0f - vf);
+  float mirrorUV = MapAt(far, farRes, 1.0f - uf, 1.0f - vf);
+
+  CVector up(0.0f, 0.0f, 1.0f);
+  float farFactor = ShadowFactor(ms_light, &far[0], farRes, pos, up,
+                                 ms_constants.bias[0], ms_constants.bias[1]);
+  float nearFactor = near.empty()
+                         ? -1.0f
+                         : ShadowFactor(ms_nearLight, &near[0], nearRes, pos,
+                                        up, ms_constants.nearBias[0],
+                                        ms_constants.nearBias[1]);
+
+  // A texel read of -1 is outside the image; print it as "outside" rather than
+  // as a depth, or a missed box looks like a surface at the eye.
+  char farFarText[24], farNearText[24], nearFarText[24], nearNearText[24];
+  auto cell = [](char *out, size_t size, float q, float scale) {
+    if (q < 0.0f)
+      snprintf(out, size, "outside");
+    else
+      snprintf(out, size, "%.1f", q * scale);
+  };
+  cell(farFarText, sizeof(farFarText), farAtFar, ms_light.depth);
+  cell(farNearText, sizeof(farNearText), farAtNear, ms_light.depth);
+  cell(nearFarText, sizeof(nearFarText), nearAtFar, ms_nearLight.depth);
+  cell(nearNearText, sizeof(nearNearText), nearAtNear, ms_nearLight.depth);
+
+  LOGD(LOGCAT_RENDERER,
+       "coral shadow cross: p %.2f %.2f %.2f n %.2f %.2f %.2f | far uv %.4f "
+       "%.4f d %.4f own %.1f m | near uv %.4f %.4f d %.4f own %.1f m | far "
+       "map @far %s @near %s | near map @far %s @near %s | far reach right "
+       "%.1f m up %.1f m depth %.1f of %.1f m | far mirrors Mu %.1f Mv %.1f MM "
+       "%.1f m | constants uv %.4f %.4f d %.4f (%s) | factor far %.2f near "
+       "%.2f | far %dx%d texel %.3f m near %dx%d texel %.3f m\n",
+       pos.x, pos.y, pos.z, normal.x, normal.y, normal.z, uf, vf, df,
+       df * ms_light.depth, un, vn, dn, dn * ms_nearLight.depth, farFarText,
+       farNearText, nearFarText, nearNearText, edgeRight, edgeUp, alongAt,
+       ms_light.depth,
+       mirrorU < 0.0f ? -1.0f : mirrorU * ms_light.depth,
+       mirrorV < 0.0f ? -1.0f : mirrorV * ms_light.depth,
+       mirrorUV < 0.0f ? -1.0f : mirrorUV * ms_light.depth, pubU, pubV, pubD,
+       Abs(pubU - uf) < 1e-4f && Abs(pubV - vf) < 1e-4f ? "same light" : "DIFFERENT",
+       farFactor, nearFactor, (int32)farRes, 2.0f * ms_light.halfSize / (float)farRes,
+       (int32)nearRes,
+       near.empty() ? 0.0f : 2.0f * ms_nearLight.halfSize / (float)nearRes);
+
+#ifdef RW_VULKAN
+  // The image the shaded pass samples, at the same four coordinates: the colour
+  // reader above is the CPU's copy of the map, and this is the depth attachment
+  // the shader's texel comes from. Two reads of one map, so a disagreement
+  // between the probe and the picture is a number rather than a guess.
+  {
+    float uvs[4] = {uf, vf, un, vn};
+    rw::vulkan::requestDepthSamples(ms_texture ? ms_texture->raster : nil, uvs, 2,
+                                    "far");
+    if (haveNear && ms_nearTexture != nil)
+      rw::vulkan::requestDepthSamples(ms_nearTexture->raster, uvs, 2, "near");
+  }
+#endif
+  // What the light camera *is*, as opposed to what PlaceCamera asked for: the
+  // map's own view and projection. A map whose matrix and image disagree is
+  // either a wrong box or a camera that was not moved, and these four numbers
+  // say which without another frame.
+  {
+    RwFrame *frame = ms_camera ? RwCameraGetFrame(ms_camera) : nil;
+    const RwV3d *pos = frame ? &RwFrameGetLTM(frame)->pos : nil;
+    RwV2d window = {0.0f, 0.0f};
+    if (ms_camera) {
+      const RwV2d *asked = RwCameraGetViewWindow(ms_camera);
+      if (asked != nil)
+        window = *asked;
+    }
+    LOGD(LOGCAT_RENDERER,
+         "coral shadow camera: eye %.1f %.1f %.1f (asked %.1f %.1f %.1f) "
+         "window %.1f %.1f (asked %.1f) near %.2f far %.1f | devProj %.6f "
+         "%.6f | devView %.1f %.1f %.1f\n",
+         pos ? pos->x : 0.0f, pos ? pos->y : 0.0f, pos ? pos->z : 0.0f,
+         ms_light.eye.x, ms_light.eye.y, ms_light.eye.z, window.x, window.y,
+         ms_light.halfSize, ms_camera ? ms_camera->nearPlane : 0.0f,
+         ms_camera ? ms_camera->farPlane : 0.0f,
+         ms_camera ? ms_camera->devProj.right.x : 0.0f,
+         ms_camera ? ms_camera->devProj.at.z : 0.0f,
+         ms_camera ? ms_camera->devView.pos.x : 0.0f,
+         ms_camera ? ms_camera->devView.pos.y : 0.0f,
+         ms_camera ? ms_camera->devView.pos.z : 0.0f);
+  }
   return true;
 }
 

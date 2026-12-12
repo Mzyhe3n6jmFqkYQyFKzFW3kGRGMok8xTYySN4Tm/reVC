@@ -199,6 +199,18 @@ enum { CORAL_CLASS_WORLD, CORAL_CLASS_VEHICLE, CORAL_CLASS_PED, CORAL_CLASS_PROP
 extern int NumDrawn[NUM_CORAL_CLASSES];
 extern int NumShaded[NUM_CORAL_CLASSES];
 void CountDrawnEntity(CEntity *e);
+
+/*
+ * The coverage counters as a screenshot reports them. The numbers accumulate
+ * since the last four-second report rather than over one frame, so the age of
+ * that window is part of the answer: a shutter line that said "world 0" would
+ * otherwise read as an empty frame even when the last report reset the counters
+ * one millisecond earlier. `RefusedDraws` counts the draws the shaded pass
+ * could not start at all, which is a different failure from "not Coral".
+ */
+uint32 CoverageWindowMs(void);
+int RefusedDraws(void);
+
 bool BeginAtomic(rw::Atomic *atomic, int flags, bool skinned = false);
 void SetMaterialConstants(rw::Material *material, int flags);
 void EndAtomic(void);

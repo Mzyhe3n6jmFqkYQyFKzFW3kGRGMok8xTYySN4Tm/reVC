@@ -3022,6 +3022,19 @@ static void RunCommand(char *line) {
            "light %d, flip u %d)\n",
            rw::MatFX::envMapApplyLight ? 1 : 0, rw::MatFX::envMapFlipU ? 1 : 0);
     }
+  } else if (strncmp(line, "shadow depth image ", 19) == 0) {
+    // The image the shader samples, as a file: the probe's map is the colour
+    // copy, and when their numbers disagree only the picture says which one the
+    // frame is built from.
+    const char *arg = line + 19;
+    while (*arg == ' ')
+      arg++;
+    if (CoralShadow::RequestDepthImage(arg))
+      LOGD(LOGCAT_TESTBRIDGE, "testbridge: shadow depth image %s requested\n",
+           arg);
+    else
+      LOGD(LOGCAT_TESTBRIDGE,
+           "testbridge: shadow depth image: no map for this frame\n");
   } else if (strncmp(line, "shadow depth", 12) == 0) {
     // The device's own depth attachment, four texels of it. The probes read the
     // colour image, which the CPU can lock; this is the resource the shader
@@ -3141,11 +3154,28 @@ static void RunCommand(char *line) {
         else
           LOGD(LOGCAT_TESTBRIDGE, "shadow factor: no map for this frame\n");
       }
+    } else if (strncmp(arg, "cross", 5) == 0) {
+      // The two-map cross: both matrices on one point, both images at both of
+      // the coordinates they give. A convention bug shows as a uv that reads
+      // far away while its mirror reads the receiver; a crossed pair shows as
+      // a near coordinate finding the receiver in one image and a far one in
+      // the other. Four numbers, two matrices, two images.
+      float x, y, z;
+      if (sscanf(arg + 5, "%f %f %f", &x, &y, &z) == 3) {
+        CVector up(0.0f, 0.0f, 1.0f);
+        if (CoralShadow::CrossAt(CVector(x, y, z), up))
+          LOGD(LOGCAT_TESTBRIDGE, "testbridge: shadow cross at %.1f %.1f %.1f\n",
+               x, y, z);
+        else
+          LOGD(LOGCAT_TESTBRIDGE, "shadow cross: no map for this frame\n");
+      } else {
+        LOGD(LOGCAT_TESTBRIDGE, "testbridge: shadow cross needs x y z\n");
+      }
     } else {
       LOGD(LOGCAT_TESTBRIDGE,
            "testbridge: shadow on|off | shadow near on|off | shadow probe 0|1 | "
-           "shadow view <n> | shadow factor <x> <y> <z> | shadow line x0 y0 z0 "
-           "x1 y1 z1 [n]\n");
+           "shadow view <n> | shadow factor <x> <y> <z> | shadow cross <x> <y> "
+           "<z> | shadow line x0 y0 z0 x1 y1 z1 [n]\n");
     }
   } else if (strncmp(line, "shadow factor ", 14) == 0) {
     // The factor a receiver at a world point gets from this frame's map, so a
@@ -3926,7 +3956,21 @@ void TestBridgeEndOfFrame(void) {
   if (s_shotName[0] == '\0')
     return;
   RwGrabScreen(Scene.camera, s_shotName);
-  LOGD(LOGCAT_TESTBRIDGE, "testbridge: %s written\n", s_shotName);
+  // The coverage totals ride with the shutter. A file name and a size say a
+  // picture was written; they do not say a world was in it, and a frame whose
+  // shaded pass refused every atomic looks exactly like a picture of the sky.
+  // "world D (S shaded)" is the proof, "over 1.2 s" is the window it covers
+  // (Coral.resets them every four seconds), and "refused" is the case where the
+  // shaded pass could not start at all.
+  LOGD(LOGCAT_TESTBRIDGE,
+       "testbridge: %s written | world %d (%d shaded) vehicles %d (%d shaded) "
+       "peds %d (%d shaded) props %d (%d shaded) over %.1f s | refused %d\n",
+       s_shotName, Coral::NumDrawn[Coral::CORAL_CLASS_WORLD],
+       Coral::NumShaded[Coral::CORAL_CLASS_WORLD], Coral::NumDrawn[Coral::CORAL_CLASS_VEHICLE],
+       Coral::NumShaded[Coral::CORAL_CLASS_VEHICLE], Coral::NumDrawn[Coral::CORAL_CLASS_PED],
+       Coral::NumShaded[Coral::CORAL_CLASS_PED], Coral::NumDrawn[Coral::CORAL_CLASS_PROP],
+       Coral::NumShaded[Coral::CORAL_CLASS_PROP],
+       (double)Coral::CoverageWindowMs() / 1000.0, Coral::RefusedDraws());
   s_shotName[0] = '\0';
   if (s_burstRemaining > 0) {
     s_burstIndex++;

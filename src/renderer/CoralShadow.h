@@ -117,6 +117,11 @@ bool WriteMapImage(const char *path, bool near);
 // A backend that cannot read it logs that instead.
 void RequestDepthReadback(void);
 
+// The whole depth attachment as a 16-bit PGM, the image the shader samples. The
+// probes read the colour copy, and "the map says lit but the frame is dark" is a
+// question about which of the two is the map; this is the other one as a picture.
+bool RequestDepthImage(const char *path);
+
 // True when this frame's map was rendered and can be sampled.
 bool Ready(void);
 
@@ -230,6 +235,23 @@ bool FactorsAt(const CVector *points, int32 count, float *out);
  */
 bool NearFactorAt(const CVector &pos, const CVector &normal, float *factor,
                   float *stored);
+
+/*
+ * The two-map cross, as four numbers: for one world point, the texture
+ * coordinate and depth each map's matrix gives it, and the depth stored in each
+ * image at both of those coordinates. Two matrices and two images, read against
+ * each other - the only shape that distinguishes "each map's matrix and its own
+ * image describe one box" from "a near matrix was crossed with a far texture".
+ * The mirrors of the far coordinate are printed beside the published one, and so
+ * is the point's distance to the far box's edge, because a point outside the box
+ * clamps to an edge texel and an edge reads as a constant, not as a shadow.
+ *
+ * On a backend whose shaded pass samples the depth attachment rather than the
+ * packed colour, the same coordinates are also sent to the device for a readback
+ * of the image the shader actually samples: the probe lines that follow say what
+ * that image holds at them.
+ */
+bool CrossAt(const CVector &pos, const CVector &normal);
 
 } // namespace CoralShadow
 
