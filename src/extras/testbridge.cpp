@@ -56,6 +56,7 @@
 #include "LodGen.h"
 #include "LodGenRustShim.h"
 #include "Clouds.h"
+#include "rpmatfx.h"
 
 #include "testbridge.h"
 #include "debugmenu.h"
@@ -300,6 +301,15 @@ static void WriteState(void) {
   fprintf(f, "  \"frameMs\": %.1f,\n", CTimer::GetFrameDelta() * 1000.0f);
   fprintf(f, "  \"clock\": {\"hour\": %d, \"minute\": %d},\n",
           (int)CClock::GetHours(), (int)CClock::GetMinutes());
+  // The sky, because two runs a minute apart at the same clock can come out
+  // with a different cloud layer and a different weather row, and a gate that
+  // compares frames has to say which sky it measured.
+  fprintf(f,
+          "  \"weather\": {\"old\": %d, \"new\": %d, \"forced\": %d, "
+          "\"interp\": %.2f, \"clouds\": %.2f, \"extraSunny\": %.2f},\n",
+          (int)CWeather::OldWeatherType, (int)CWeather::NewWeatherType,
+          (int)CWeather::ForcedWeatherType, CWeather::InterpolationValue,
+          CWeather::CloudCoverage, CWeather::ExtraSunnyness);
   fprintf(f, "  \"paused\": %s,\n", CTimer::GetIsPaused() ? "true" : "false");
   fprintf(f, "  \"menu\": %s,\n",
           FrontEndMenuManager.m_bMenuActive ? "true" : "false");
@@ -2729,6 +2739,51 @@ static void RunCommand(char *line) {
     int h, m;
     if (sscanf(line + 5, "%d %d", &h, &m) == 2)
       CClock::SetGameClock((uint8)h, (uint8)m);
+  } else if (strncmp(line, "weather", 7) == 0) {
+    // The row the sky is drawn from. A comparison frame is only the same frame
+    // if the weather matches, and the row drifts between runs on its own, so a
+    // gate pins it here and the state line reports what it actually got.
+    const char *arg = line[7] == '\0' ? "" : line + 8;
+    if (*arg == '\0') {
+      LOGD(LOGCAT_TESTBRIDGE,
+           "testbridge: weather row %d -> %d (forced %d, interp %.2f, clouds "
+           "%.2f, extra sunny %.2f)\n",
+           (int)CWeather::OldWeatherType, (int)CWeather::NewWeatherType,
+           (int)CWeather::ForcedWeatherType, CWeather::InterpolationValue,
+           CWeather::CloudCoverage, CWeather::ExtraSunnyness);
+    } else if (strcmp(arg, "random") == 0) {
+      CWeather::ForceWeather(WEATHER_RANDOM);
+      LOGD(LOGCAT_TESTBRIDGE, "testbridge: weather released (forced %d)\n",
+           (int)CWeather::ForcedWeatherType);
+    } else {
+      int row = atoi(arg);
+      if (row >= 0 && row < WEATHER_TOTAL) {
+        CWeather::ForceWeatherNow((int16)row);
+        LOGD(LOGCAT_TESTBRIDGE, "testbridge: weather forced to row %d\n", row);
+      } else
+        LOGD(LOGCAT_TESTBRIDGE, "testbridge: weather row 0..%d\n",
+             WEATHER_TOTAL - 1);
+    }
+  } else if (strncmp(line, "matfx", 5) == 0) {
+    // The environment map's switches, for the pair a comparison run takes
+    // without moving the camera: with the light applied the reflection carries
+    // the lit colour and falls in the shade, without it the reflection is the
+    // effect's own constant.
+    const char *arg = line[5] == '\0' ? "" : line + 6;
+    if (strncmp(arg, "applylight ", 11) == 0) {
+      rw::MatFX::envMapApplyLight = strcmp(arg + 11, "on") == 0;
+      LOGD(LOGCAT_TESTBRIDGE, "testbridge: matfx apply light %d\n",
+           rw::MatFX::envMapApplyLight ? 1 : 0);
+    } else if (strncmp(arg, "flipu ", 6) == 0) {
+      rw::MatFX::envMapFlipU = strcmp(arg + 6, "on") == 0;
+      LOGD(LOGCAT_TESTBRIDGE, "testbridge: matfx flip u %d\n",
+           rw::MatFX::envMapFlipU ? 1 : 0);
+    } else {
+      LOGD(LOGCAT_TESTBRIDGE,
+           "testbridge: matfx applylight on|off | matfx flipu on|off (apply "
+           "light %d, flip u %d)\n",
+           rw::MatFX::envMapApplyLight ? 1 : 0, rw::MatFX::envMapFlipU ? 1 : 0);
+    }
   } else if (strncmp(line, "shadow", 6) == 0) {
     // Runtime switch for the sun map, so one run can take the same frame with
     // it off and on: the world does not change between two launches, and a
