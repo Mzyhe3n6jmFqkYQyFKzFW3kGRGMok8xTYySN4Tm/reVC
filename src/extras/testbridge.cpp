@@ -83,6 +83,11 @@ bool RwGrabScreen(RwCamera *camera, RwChar *filename);
 static bool s_enabled;
 static bool s_initDone;
 static char s_shotName[64];
+// The grab guard's own counters: a burst of retries and a named failure are the
+// only outcomes that make a missing frame visible in the record.
+static int32 s_shotRetries;
+static int32 s_grabsRetried;
+static int32 s_grabsFailed;
 // A burst of consecutive frames: "shot burst N" writes N frames from inside the
 // frame loop, one per rendered frame. A shot a second cannot see an alternation
 // of two frames in flight - the sample lands on the same slot every time - and a
@@ -4005,7 +4010,30 @@ void TestBridgeEndOfFrame(void) {
   }
   if (s_shotName[0] == '\0')
     return;
-  RwGrabScreen(Scene.camera, s_shotName);
+  {
+    // The grab guard: a uniform black grab while the frame drew a world is a
+    // wrong measurement, not a picture. Retry a few frames and then fail the shot
+    // by name, and count both in every shutter line.
+    extern float gGrabMean, gGrabStd;
+    int32 worldDrawn = Coral::NumDrawn[Coral::CORAL_CLASS_WORLD];
+    RwGrabScreen(Scene.camera, s_shotName);
+    if (worldDrawn > 0 && (gGrabMean < 2.0f || gGrabStd < 1.0f)) {
+      s_grabsRetried++;
+      if (s_shotRetries < 3) {
+        s_shotRetries++;
+        LOGD(LOGCAT_TESTBRIDGE,
+             "testbridge: grab blank while world drawn (%d atomics, mean %.2f "
+             "std %.2f); retry %d\n", worldDrawn, gGrabMean, gGrabStd,
+             s_shotRetries);
+        return; // keep the name: the next frame takes the shot again
+      }
+      s_grabsFailed++;
+      LOGD(LOGCAT_TESTBRIDGE,
+           "testbridge: grab blank while world drawn (%d atomics, mean %.2f std "
+           "%.2f): %s FAILED\n", worldDrawn, gGrabMean, gGrabStd, s_shotName);
+    }
+    s_shotRetries = 0;
+  }
   // The camera the frame was actually drawn from, not the one that was asked
   // for: this bridge's pose goes through the free camera or the matrix override,
   // both of which can lag an aim call, and two of tonight's "pairs" turned out to
@@ -4026,7 +4054,7 @@ void TestBridgeEndOfFrame(void) {
        "testbridge: %s written | world %d (%d shaded) vehicles %d (%d shaded) "
        "peds %d (%d shaded) props %d (%d shaded) over %.1f s | refused %d | "
        "ring overflows %d | time %d:%02d weather %d | debug view %d | "
-       "cam %.2f %.2f %.2f at %.3f %.3f %.3f\n",
+       "cam %.2f %.2f %.2f at %.3f %.3f %.3f | grabs retried %d / failed %d\n",
        s_shotName, Coral::NumDrawn[Coral::CORAL_CLASS_WORLD],
        Coral::NumShaded[Coral::CORAL_CLASS_WORLD], Coral::NumDrawn[Coral::CORAL_CLASS_VEHICLE],
        Coral::NumShaded[Coral::CORAL_CLASS_VEHICLE], Coral::NumDrawn[Coral::CORAL_CLASS_PED],
@@ -4035,7 +4063,7 @@ void TestBridgeEndOfFrame(void) {
        (double)Coral::CoverageWindowMs() / 1000.0, Coral::RefusedDraws(),
        Coral::RingOverflows(), (int)CClock::GetHours(), (int)CClock::GetMinutes(),
        (int)CWeather::ForcedWeatherType, (int)Coral::DebugView,
-       camX, camY, camZ, fwdX, fwdY, fwdZ);
+       camX, camY, camZ, fwdX, fwdY, fwdZ, s_grabsRetried, s_grabsFailed);
   s_shotName[0] = '\0';
   if (s_burstRemaining > 0) {
     s_burstIndex++;

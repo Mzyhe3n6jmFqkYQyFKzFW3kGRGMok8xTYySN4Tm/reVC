@@ -330,6 +330,13 @@ DoFade(void)
 	}
 }
 
+// What the last grab actually held, so the shutter can refuse a blank one: the
+// swapchain grab has produced a uniform black image (374 bytes of PNG) while the
+// frame's own coverage line said the world was drawn, four times in twelve
+// cycles. A silent wrong measurement is worse than a failed shot, so the numbers
+// are kept here and checked by the caller.
+float gGrabMean, gGrabStd;
+
 bool
 RwGrabScreen(RwCamera *camera, RwChar *filename)
 {
@@ -339,6 +346,32 @@ RwGrabScreen(RwCamera *camera, RwChar *filename)
 
 	if (pImage == nil)
 		return false;
+
+	// The mean and the spread, over every channel sample: a blank grab has both
+	// near zero, whatever the image's depth.
+	{
+		double sum = 0.0, sumSq = 0.0;
+		long n = 0;
+		int stride = pImage->stride;
+		int bytes = pImage->depth <= 8 ? 1 : (pImage->depth <= 16 ? 2 : 4);
+		for (int y = 0; y < pImage->height; y++) {
+			const uint8 *row = pImage->pixels + (size_t)y * stride;
+			for (int x = 0; x < pImage->width * bytes; x++) {
+				double v = (double)row[x];
+				sum += v;
+				sumSq += v * v;
+				n++;
+			}
+		}
+		if (n > 0) {
+			double mean = sum / (double)n;
+			double var = sumSq / (double)n - mean * mean;
+			gGrabMean = (float)mean;
+			gGrabStd = (float)(var > 0.0 ? sqrt(var) : 0.0);
+		} else {
+			gGrabMean = gGrabStd = 0.0f;
+		}
+	}
 
 	strcpy(temp, CFileMgr::GetRootDirName());
 	strcat(temp, filename);
