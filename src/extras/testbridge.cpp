@@ -246,17 +246,75 @@ static const float SPEED_UNITS = 50.0f;
 bool ReadSettingFromFile(const char *file, const char *cat, const char *key,
                          uint32 *out);
 
+// The window title is how a person tells several installs apart: the two of them
+// can be running the same build, driving the same camera, and the only thing
+// that differs on screen before the world draws is the title bar.
+#if defined _WIN32
+#include <windows.h>
+
+// The game's own window, found by process id rather than by the skel's global,
+// which is only declared when DirectInput headers happen to be in scope.
+static BOOL CALLBACK TitleWindow(HWND w, LPARAM param) {
+  DWORD pid = 0;
+  GetWindowThreadProcessId(w, &pid);
+  if (pid != GetCurrentProcessId() || !IsWindowVisible(w))
+    return TRUE;
+  if (GetWindow(w, GW_OWNER) != nil)
+    return TRUE;
+  *(HWND *)param = w;
+  return FALSE;
+}
+#endif
+
+static void SetWindowTitle(const char *text) {
+#if defined _WIN32
+  HWND window = nil;
+  EnumWindows(TitleWindow, (LPARAM)&window);
+  if (window != nil && text != nil && text[0] != '\0')
+    SetWindowTextA(window, text);
+#else
+  (void)text;
+#endif
+}
+
+// The install folder is the part that differs, and the game's own title does not
+// mention it. "reVC - agent-d12" is enough to know which window to watch.
+static void SetWindowTitleFromInstall(void) {
+  const char *root = CFileMgr::GetRootDirName();
+  if (root == nil)
+    return;
+  char folder[64];
+  size_t len = strlen(root);
+  while (len > 0 && (root[len - 1] == '\\' || root[len - 1] == '/'))
+    len--;
+  size_t start = len;
+  while (start > 0 && root[start - 1] != '\\' && root[start - 1] != '/')
+    start--;
+  size_t n = len - start;
+  if (n == 0 || n >= sizeof(folder))
+    return;
+  memcpy(folder, root + start, n);
+  folder[n] = '\0';
+  char title[96];
+  snprintf(title, sizeof(title), "reVC - %s", folder);
+  SetWindowTitle(title);
+}
+
 static void Init(void) {
   if (s_initDone)
     return;
   s_initDone = true;
-
   uint32 on = 0;
   if (ReadSettingFromFile("revc.toml", "Debug", "TestBridge", &on))
     s_enabled = on != 0;
-  if (s_enabled)
+  if (s_enabled) {
     LOGD(LOGCAT_TESTBRIDGE, "testbridge: watching for %sopencode-cmd.txt\n",
          CFileMgr::GetRootDirName());
+    // Several installs can be running at once, and the window title is the only
+    // thing that tells a person which one is which. The install's own folder
+    // name is the part that differs; the game's title does not mention it.
+    SetWindowTitleFromInstall();
+  }
 }
 
 // The key is read straight from the file by this module, so the save has to
@@ -2970,6 +3028,10 @@ static void RunCommand(char *line) {
     LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral exposure %.2f\n",
          CoralHDR::Exposure);
 #endif
+  } else if (strncmp(line, "title ", 6) == 0) {
+    // A script's own name for this window, on top of the install's name.
+    SetWindowTitle(line + 6);
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: window title -> %s\n", line + 6);
   } else if (strncmp(line, "hdrprobe ", 9) == 0) {
     // The HDR target read back once a second: is anything in this frame above
     // 1.0, and what does the emitter's own pixel hold.
