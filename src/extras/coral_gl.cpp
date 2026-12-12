@@ -439,6 +439,8 @@ static void pedRenderCB(rw::Atomic *atomic,
  * off; one triangle covers the screen and the fragment stage paints it from the
  * hour's values and the camera's own axes.
  */
+void ProbeFrameSize(const char *where) { (void)where; }
+
 bool RenderSky(void) {
   if (!Enabled || skyShader == nil)
     return false;

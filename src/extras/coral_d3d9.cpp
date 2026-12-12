@@ -621,11 +621,86 @@ static void pedRenderCB(rw::Atomic *atomic,
  * clouds and the stars from the hour's timecycle values. Depth test and write
  * are off, so it is behind everything and costs one draw call.
  */
+/*
+ * The frame's size, from the three places that have to agree: the camera's raster,
+ * the device's render target and the device's viewport.
+ *
+ * They disagree when the device is not the mode's size - librw resets its
+ * backbuffer to the window's client rect on every camera begin-update, so a
+ * window left at the size it was created with (it is made before the settings are
+ * read) gives a device larger than the camera's raster. At 640x480 that was a
+ * 1920x1080 target with a 640x480 viewport: the world was submitted - 85 draws,
+ * 23 visible - and landed nowhere, while the sky and the HUD, which set their own
+ * target, still drew. A frame that is submitted and never lands is worth a line
+ * in the log rather than a picture to notice, so this speaks only when they
+ * disagree and stays quiet when they do not.
+ */
+void ProbeFrameSize(const char *where) {
+  if (rw::d3d::d3ddevice == nil)
+    return;
+  static uint32 last;
+  uint32 now = CTimer::GetTimeInMilliseconds();
+  if (now - last < 1000)
+    return;
+  last = now;
+
+  int32 targetW = 0, targetH = 0;
+  IDirect3DSurface9 *rt = nil;
+  rw::d3d::d3ddevice->GetRenderTarget(0, &rt);
+  if (rt != nil) {
+    D3DSURFACE_DESC desc;
+    if (SUCCEEDED(rt->GetDesc(&desc))) {
+      targetW = (int32)desc.Width;
+      targetH = (int32)desc.Height;
+    }
+    rt->Release();
+  }
+
+  D3DVIEWPORT9 vp;
+  rw::d3d::d3ddevice->GetViewport(&vp);
+
+  int32 camW = 0, camH = 0;
+  float winX = 0.0f, winY = 0.0f;
+  rw::Camera *cam = rw::engine->currentCamera;
+  if (cam != nil) {
+    rw::Raster *ras = RwCameraGetRaster(cam);
+    if (ras != nil) {
+      camW = ras->width;
+      camH = ras->height;
+    }
+    winX = cam->viewWindow.x;
+    winY = cam->viewWindow.y;
+  }
+
+  int32 clientW = 0, clientH = 0;
+  {
+    D3DDEVICE_CREATION_PARAMETERS cp;
+    if (SUCCEEDED(rw::d3d::d3ddevice->GetCreationParameters(&cp)) &&
+        cp.hFocusWindow != nil) {
+      RECT r;
+      if (GetClientRect(cp.hFocusWindow, &r)) {
+        clientW = (int32)r.right;
+        clientH = (int32)r.bottom;
+      }
+    }
+  }
+
+  if (targetW == camW && targetH == camH &&
+      (int32)vp.Width == camW && (int32)vp.Height == camH)
+    return;
+
+  LOGW(LOGCAT_RENDERER,
+       "frame size [%s]: target %dx%d viewport %dx%d at %d %d camera raster "
+       "%dx%d window client %dx%d viewWindow %.4f %.4f - the world will be drawn "
+       "into a frame that is not its own\n",
+       where, targetW, targetH, (int32)vp.Width, (int32)vp.Height, (int32)vp.X,
+       (int32)vp.Y, camW, camH, clientW, clientH, winX, winY);
+}
+
 bool RenderSky(void) {
   using namespace rw;
   using namespace rw::d3d;
   using namespace rw::d3d9;
-
   if (!Enabled || sky_VS == nil || sky_PS == nil || skyVB == nil)
     return false;
 

@@ -163,6 +163,14 @@ void PrepareFrame(void);
 void FinishFrame(void);
 
 /*
+ * The frame's size, as the three things that have to agree see it: the camera's
+ * raster, the device's render target and the device's viewport, plus the camera's
+ * view window. A frame that is submitted but never lands is usually one of these
+ * disagreeing with another, and the picture cannot say which.
+ */
+void ProbeFrameSize(const char *where);
+
+/*
  * One shaded draw, for the world batches that librw's pipelines do not own:
  * the new renderer's building list keeps its own instance headers, so it asks
  * Coral to set up the state for one atomic and then draws the meshes itself.

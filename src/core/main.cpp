@@ -985,6 +985,7 @@ RenderScene_new(void)
 {
 	PUSH_RENDERGROUP("RenderScene_new");
 #ifdef EXTENDED_PIPELINES
+	Coral::ProbeFrameSize("scene-new");
 	// Coral's shadow map is drawn for this camera before anything lit, and the
 	// shading of this frame reads it from here on.
 	Coral::PrepareFrame();
@@ -1090,6 +1091,7 @@ RenderScene(void)
 #endif
 	PUSH_RENDERGROUP("RenderScene");
 #ifdef EXTENDED_PIPELINES
+	Coral::ProbeFrameSize("scene");
 	Coral::PrepareFrame();
 	CoralHDR::RebindScene();
 #endif
