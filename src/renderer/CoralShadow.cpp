@@ -519,11 +519,16 @@ static bool EnsureResources(void) {
     return true;
 
   uint32 size = RasterSize();
+#ifndef RW_D3D12
+  // The Direct3D 12 pass renders into the backend's own depth target; the
+  // cameras and the packed colour rasters the other two backends need would be
+  // dead weight (and a second depth buffer the shader never samples).
   if (ms_camera == nil && !CreateMap(size, &ms_camera, &ms_texture))
     return false;
   if (ms_nearCamera == nil &&
       !CreateMap(NEAR_RESOLUTION, &ms_nearCamera, &ms_nearTexture))
     return false;
+#endif
 
   ms_constants.texelSize[0] = 1.0f / (float)size;
   ms_constants.texelSize[1] = 1.0f / (float)size;
@@ -866,6 +871,18 @@ static void EmitAtomic(RpAtomic *atomic) {
     return;
 
   ms_passAtomics++;
+
+#ifdef RW_D3D12
+  // A real depth target instead of a CPU raster: the backend has the atomic's
+  // vertex and index buffers (it builds them for the scene draw), so the pass
+  // costs one draw per mesh and no vertex touches the CPU. The budget is
+  // checked above: an atomic either fits or is skipped whole.
+  ms_passVertices += numTriangles * 3;
+  if (ms_passRecord)
+    RecordCaster(ms_currentName, numTriangles * 3);
+  rw::d3d12::shadowDrawAtomic(atomic);
+  return;
+#endif
 
   RpSkin *skin = RpSkinGeometryGetSkin(geo);
   const RwMatrix *bones = nil;
@@ -1607,6 +1624,13 @@ static bool DrawMap(RwCamera *camera, const Light &light, const CVector &centre,
                     int32 *micros) {
   static RwRGBA clear = {255, 255, 255, 255};
 
+#ifdef RW_D3D12
+  // Direct3D 12 renders the map as a real depth target: the backend holds a
+  // D32 texture and a depth-only pipeline, and the pass is recorded into the
+  // scene camera's command list rather than a camera of its own. The CPU raster
+  // the other two backends build is not involved at all.
+  rw::d3d12::shadowBegin((int32)RasterSize(), light.matrix);
+#else
   PlaceCamera(camera, light);
   RwCameraClear(camera, &clear, rwCAMERACLEARZ | rwCAMERACLEARIMAGE);
   if (RwCameraBeginUpdate(camera) == nil) {
@@ -1616,6 +1640,7 @@ static bool DrawMap(RwCamera *camera, const Light &light, const CVector &centre,
   RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void *)TRUE);
   RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)TRUE);
   SetPassState(movingOnly);
+#endif
 
   ms_batchCount = 0;
   ms_passVertices = 0;
@@ -1641,7 +1666,11 @@ static bool DrawMap(RwCamera *camera, const Light &light, const CVector &centre,
   auto started = std::chrono::steady_clock::now();
   GatherEntities(centre, reach);
   auto gathered = std::chrono::steady_clock::now();
+#ifdef RW_D3D12
+  rw::d3d12::shadowEnd();
+#else
   FlushBatch();
+#endif
   auto flushed = std::chrono::steady_clock::now();
   ms_lastGatherUs =
       (int32)std::chrono::duration_cast<std::chrono::microseconds>(gathered -
@@ -1653,7 +1682,9 @@ static bool DrawMap(RwCamera *camera, const Light &light, const CVector &centre,
           .count();
   *micros = ms_lastGatherUs + ms_lastFlushUs;
 
+#ifndef RW_D3D12
   RwCameraEndUpdate(camera);
+#endif
   *vertices = ms_passVertices;
   *atomics = ms_passAtomics;
   *dropped = ms_droppedVertices;
@@ -1817,10 +1848,15 @@ void RenderDepth(RwCamera *cam) {
 
   // The frame is in the middle of its own camera's pass; the depth passes take
   // the device for a while and hand it back the way it found it, which is what
-  // the engine already does for its environment map.
+  // the engine already does for its environment map. On Direct3D 12 the pass is
+  // recorded into that same command list - there is no second camera and no
+  // list to close - and the backend hands the frame's own render target back
+  // when the pass ends.
+#ifndef RW_D3D12
   PassState state;
   SaveState(state);
   RwCameraEndUpdate(cam);
+#endif
 
   bool drawnFar = false;
   if (cached) {
@@ -1842,7 +1878,10 @@ void RenderDepth(RwCamera *cam) {
   }
 
   // The near map is drawn every frame: it is the only place a car's shadow can
-  // be, because the far map is a photograph of where the world stood.
+  // be, because the far map is a photograph of where the world stood. The
+  // Direct3D 12 backend carries one map in this phase, so the near pass is off
+  // here; the shader's near flag is zero and its factor is 1.
+#ifndef RW_D3D12
   if (hasNear) {
     ms_nearRendered =
         DrawMap(ms_nearCamera, ms_nearLight, centre, NEAR_BOX * 0.5f + 12.0f,
@@ -1852,14 +1891,18 @@ void RenderDepth(RwCamera *cam) {
     ms_nearFlushUs = ms_lastFlushUs;
     ms_nearVehicles = ms_vehiclesSeen;
     ms_nearEmittedNow = ms_vehiclesEmitted;
-  } else {
+  } else
+#endif
+  {
     ms_nearRendered = false;
     ms_nearMicros = 0;
     ms_nearVertices = 0;
   }
 
+#ifndef RW_D3D12
   RwCameraBeginUpdate(cam);
   RestoreState(state);
+#endif
 
   ms_rendered = cached || drawnFar;
 
@@ -1893,7 +1936,15 @@ RwTexture *NearDepthTexture(void) {
   return ms_nearRendered ? ms_nearTexture : nil;
 }
 
-bool Ready(void) { return ms_rendered && ms_texture != nil; }
+bool Ready(void) {
+#ifdef RW_D3D12
+  // The map is the backend's depth target, bound by the backend; the game only
+  // needs to know whether this frame's pass ran.
+  return ms_rendered;
+#else
+  return ms_rendered && ms_texture != nil;
+#endif
+}
 
 bool ProbeEnabled(void) { return ms_probe; }
 

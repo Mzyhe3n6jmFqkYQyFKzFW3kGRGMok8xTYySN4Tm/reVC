@@ -6,12 +6,13 @@
 // backend's object shader, so the world path does not need to know about
 // instance headers, transformed vertices or blend lists.
 //
-// What is deliberately not here yet: Coral's and Neo's shading, the sky, the
-// sun shadow, and transparency. Opaque and alpha-tested geometry is drawn where
-// it stands, with its prelight colour and its texture; a batch that asks to be
-// blended is drawn in the same pass, so it is present but not sorted.
+// The shading itself is Coral's, in coral_d3d12.cpp and the backend: an atomic
+// that Coral selected carries Coral's pipeline, so this file only has to hand
+// it the frame's states and let it render. A batch that asks to be blended is
+// drawn where it stands (the blend state reaches the pipeline state), so it is
+// present rather than sorted: the map's transparency order is the next phase.
 #include "common.h"
-#include "custompipes.h"
+#include "pipes.h"
 
 #ifdef RW_D3D12
 
@@ -52,22 +53,48 @@ void AtomicFullyTransparent(RpAtomic *atomic, int, int) {
 }
 
 void RenderBlendPass(int) {}
-void DrawTileAtomic(RpAtomic *, int, int) {}
+
+// A far-field tile: the same object path, with the mode's states. The depth
+// push the other backends apply is a raster state the backend reads; on this
+// one the mode picks the blend and the write mask.
+void DrawTileAtomic(RpAtomic *atomic, int mode, int) {
+  if (atomic == nil || atomic->geometry == nil)
+    return;
+  rw::SetRenderState(rw::ZTESTENABLE, 1);
+  rw::SetRenderState(rw::ZWRITEENABLE, mode != WORLD_TILE_BLEND &&
+                                           mode != WORLD_TILE_ADD);
+  rw::SetRenderState(rw::ALPHATESTFUNC,
+                     mode == WORLD_TILE_CUTOUT ? rw::ALPHAGREATEREQUAL
+                                               : rw::ALPHAALWAYS);
+  rw::SetRenderState(rw::ALPHATESTREF, 1);
+  rw::SetRenderState(rw::CULLMODE, rw::CULLNONE);
+  if (mode == WORLD_TILE_ADD) {
+    rw::SetRenderState(rw::SRCBLEND, rw::BLENDONE);
+    rw::SetRenderState(rw::DESTBLEND, rw::BLENDONE);
+  } else if (mode == WORLD_TILE_BLEND) {
+    rw::SetRenderState(rw::SRCBLEND, rw::BLENDSRCALPHA);
+    rw::SetRenderState(rw::DESTBLEND, rw::BLENDINVSRCALPHA);
+  } else {
+    rw::SetRenderState(rw::SRCBLEND, rw::BLENDONE);
+    rw::SetRenderState(rw::DESTBLEND, rw::BLENDZERO);
+  }
+  atomic->getPipeline()->instance(atomic);
+  atomic->getPipeline()->render(atomic);
+  rw::SetRenderState(rw::SRCBLEND, rw::BLENDSRCALPHA);
+  rw::SetRenderState(rw::DESTBLEND, rw::BLENDINVSRCALPHA);
+}
 } // namespace WorldRender
 
 #ifdef EXTENDED_PIPELINES
-namespace CustomPipes {
-
-void CreateVehiclePipe(void) {}
+// Neo's pipes are the shader family this backend does not run: every entry
+// point exists so the shared start-up and shut-down link, and none of them
+// creates anything.
+namespace NeoPipes {
 void DestroyVehiclePipe(void) {}
-void CreateWorldPipe(void) {}
 void DestroyWorldPipe(void) {}
-void CreateGlossPipe(void) {}
 void DestroyGlossPipe(void) {}
-void CreateRimLightPipes(void) {}
 void DestroyRimLightPipes(void) {}
-
-} // namespace CustomPipes
+} // namespace NeoPipes
 #endif
 
 #endif // RW_D3D12
