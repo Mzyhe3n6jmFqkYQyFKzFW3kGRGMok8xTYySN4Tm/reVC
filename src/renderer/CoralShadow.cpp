@@ -32,6 +32,11 @@ void requestDepthReadback(Raster *cameraTexture);
 } // namespace rw
 #endif
 
+// The name-list reader, declared where it is used: the same shape luaconsole.cpp
+// uses, because the engine owns the settings table and this file only reads it.
+extern bool ReadIniIfExists(const char *cat, const char *key, char *out,
+                            int size);
+
 // One value straight from revc.toml, the same read the rest of the engine does
 // for a setting it needs before the menu has loaded its table.
 bool ReadSettingFromFile(const char *file, const char *cat, const char *key,
@@ -254,6 +259,43 @@ struct BigCaster {
 };
 static BigCaster ms_biggest[6];
 
+// [Debug] ShadowSkip: comma-separated substrings of model names the depth pass
+// must not draw. A caster that is not one is the whole "everything is shadowed"
+// family: a vegetation billboard, a cloud plane or a water plate drawn into the
+// map without the alpha test that makes it look like leaves or haze in the
+// picture becomes a solid lid over every street under it. The list is a test
+// hook first - it says which model is the lid - and a setting after that.
+static char ms_skip[128];
+
+static bool SkippedModel(const char *name) {
+  if (name == nil || ms_skip[0] == '\0')
+    return false;
+  const char *p = ms_skip;
+  while (*p) {
+    const char *start = p;
+    while (*p && *p != ',')
+      p++;
+    int32 n = (int32)(p - start);
+    if (n > 0) {
+      // A substring, case-insensitive: model names are not uniform in case and
+      // "veg" has to match "washpshoutveg" wherever it sits in the name.
+      int32 hits = 0;
+      for (const char *s = name; *s; s++) {
+        hits = 0;
+        while (hits < n && s[hits] &&
+               tolower((unsigned char)s[hits]) ==
+                   tolower((unsigned char)start[hits]))
+          hits++;
+        if (hits == n)
+          return true;
+      }
+    }
+    if (*p == ',')
+      p++;
+  }
+  return false;
+}
+
 //
 // Settings
 //
@@ -309,6 +351,7 @@ static void ReadSettings(void) {
   bool probe = false;
   if (ReadIniIfExists("Debug", "ShadowProbe", &probe))
     ms_probe = probe;
+  ReadIniIfExists("Debug", "ShadowSkip", ms_skip, sizeof(ms_skip));
 
   if (ms_probe)
     LOGD(LOGCAT_RENDERER,
@@ -1052,8 +1095,7 @@ static void DrawEntity(CEntity *ent, const CVector &centre, float reach) {
     return;
   if (!ent->IsBuilding() && !ent->IsVehicle() && !ent->IsPed() &&
       !ent->IsObject())
-    return;
-  // What moves is drawn in *both* maps while the near map is on: the near map is
+    return;  // What moves is drawn in *both* maps while the near map is on: the near map is
   // what makes a nearby body resolvable, and the far map is what a player sees at
   // 50 m, where the near map's box has ended. A distant car with no shadow at all
   // is worse than a soft one from the coarser map, and the far map's version is
@@ -1066,6 +1108,11 @@ static void DrawEntity(CEntity *ent, const CVector &centre, float reach) {
     return;
   if (HidesModel(ent->GetModelIndex()))
     return; // a fake shadow quad is not a caster
+  if (SkippedModel(CModelInfo::GetModelInfo(ent->GetModelIndex()) != nil
+                       ? CModelInfo::GetModelInfo(ent->GetModelIndex())
+                             ->GetModelName()
+                       : nil))
+    return; // [Debug] ShadowSkip: a billboard is not a lid
 
   // The map only covers `reach` around the camera, and a model's own size is
   // the margin that decides whether it can reach into it.
