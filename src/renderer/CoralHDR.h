@@ -63,6 +63,13 @@ bool Enabled();
 void BeginScene(RwCamera *cam);
 void EndScene();
 
+// A pass inside the frame ended and re-began the camera, which hands the device
+// the camera's own raster back: everything drawn after that would go to the
+// backbuffer while the resolve reads an empty float target. Call this after
+// such a pass - in this tree, after the sun shadow map - to put the frame's
+// target back. A no-op when no floating point scene is open.
+void Reassert(void);
+
 // The curve the resolve shader applies to one channel, in the same expression,
 // so the maths can be checked without a device.
 namespace ToneCurve {

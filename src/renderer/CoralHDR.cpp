@@ -122,6 +122,12 @@ static RwImVertexIndex s_quadIndices[6] = {0, 1, 2, 0, 2, 3};
 // ---------------------------------------------------------------------------
 // Targets
 
+// The format the resolve can use. CheckDeviceFormat answers
+// D3DERR_NOTAVAILABLE for every float format on this device even though it
+// renders them, so the probe is deliberately left as it is here: the fix (make
+// a 16x16 target instead of asking) lives with the rest of the HDR work on the
+// Direct3D 9 side, and until the whole resolve is fixed turning the target on
+// only replaces an LDR frame with a black one.
 static uint32 PickFormat(const char **name) {
   IDirect3DDevice9 *device = rw::d3d::d3ddevice;
   if (device == nil)
@@ -534,13 +540,23 @@ void BeginScene(RwCamera *cam) {
   s_inScene = true;
 }
 
+// The sun shadow pass ends and re-begins the scene camera to draw its own
+// target, and a camera begin binds the camera's raster - the backbuffer. The
+// float target has to be the render target again before the next world draw, or
+// the frame is drawn to the backbuffer and the resolve copies an empty target
+// over it. That is a silently black frame, not a crash.
+void Reassert(void) {
+  if (!s_inScene || s_scene == nil)
+    return;
+  BindTarget(s_scene, s_width, s_height);
+}
+
 void EndScene(void) {
   if (!s_inScene)
     return;
   s_inScene = false;
 
   QuadsState();
-
   float exposure = Exposure;
   if (Adapt) {
     float average = 0.0f;
@@ -591,12 +607,63 @@ void EndScene(void) {
 
 } // namespace CoralHDR
 
-#else // !RW_D3D9
+#elif defined(RW_D3D12)
 
-// The resolve is a D3D9 one. This build keeps the switches and the settings so
-// the menu and revc.toml still read the same, and says once why the frame does
-// not change.
+// The Direct3D 12 half: the target, the bloom and the resolve live in the
+// backend (librw d3d12/d3d12coral.cpp), because they are resources and passes,
+// not tuning. This side owns the numbers and the frame placement, which are the
+// same ones the Direct3D 9 resolve uses.
+namespace CoralHDR {
 
+static bool s_inScene;
+
+bool Init(int w, int h) {
+  (void)w;
+  (void)h;
+  ReadSettings();
+  s_inScene = false;
+  return Hdr != 0;
+}
+
+void Shutdown(void) { s_inScene = false; }
+void Resize(int w, int h) {
+  (void)w;
+  (void)h;
+}
+void SetEnabled(bool on) { Hdr = on ? 1 : 0; }
+bool Enabled(void) { return Hdr != 0; }
+
+void BeginScene(RwCamera *cam) {
+  // Every frame goes through the floating point target (the backend binds it at
+  // frame begin); this call is the frame's marker. The resolve is published at
+  // EndScene: the tone curve when HDR is on, a plain copy when it is off.
+  if (cam == nil)
+    return;
+  s_inScene = true;
+}
+
+// Nothing to re-assert: the device binds the scene target at frame begin and
+// the shadow pass restores that same handle.
+void Reassert(void) {}
+
+void EndScene(void) {
+  if (!s_inScene)
+    return;
+  s_inScene = false;
+  if (Hdr != 0)
+    rw::d3d12::hdrEndScene(Exposure, Bloom, (int32)ToneMap, 2.0f);
+  else
+    // -1 is the copy: the scene is already display encoded, so the resolve
+    // passes it through untouched.
+    rw::d3d12::hdrEndScene(1.0f, 0.0f, -1, 2.0f);
+}
+
+} // namespace CoralHDR
+
+#else // neither backend
+
+// These builds keep the switches and the settings so the menu and revc.toml
+// still read the same, and say once why the frame does not change.
 namespace CoralHDR {
 
 static bool s_said;
@@ -607,8 +674,8 @@ bool Init(int w, int h) {
   ReadSettings();
   if (!s_said) {
     s_said = true;
-    LOGW(LOGCAT_RENDERER, "coral: HDR needs the D3D9 backend, the frame is "
-                          "left alone on this one\n");
+    LOGW(LOGCAT_RENDERER, "coral: HDR needs the D3D9 or D3D12 backend, the "
+                          "frame is left alone on this one\n");
   }
   return false;
 }
@@ -621,8 +688,9 @@ void Resize(int w, int h) {
 void SetEnabled(bool on) { Hdr = on ? 1 : 0; }
 bool Enabled(void) { return false; }
 void BeginScene(RwCamera *cam) { (void)cam; }
+void Reassert(void) {}
 void EndScene(void) {}
 
 } // namespace CoralHDR
 
-#endif // RW_D3D9
+#endif // backend

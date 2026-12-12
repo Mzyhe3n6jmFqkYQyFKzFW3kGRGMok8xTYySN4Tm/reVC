@@ -768,6 +768,10 @@ void PrepareFrame(void) {
       pDirect->color.red = pDirect->color.green = pDirect->color.blue = 0.0f;
   }
   CoralShadow::RenderDepth();
+  // The depth pass ends and re-begins the scene camera for its own target, and
+  // a camera begin hands the device the camera's raster back. A floating point
+  // frame has to put its own target in place again before the world is drawn.
+  CoralHDR::Reassert();
   CoralShadow::BindForShading();
   UpdateLighting();
 }
