@@ -265,13 +265,20 @@ static void ReadSettings(void) {
   // `ShadowNear = 0` under [Coral] turns it off and keeps the far map's cheap
   // moving casters (and their ghosts) instead.
   //
-  // What that default costs, in the build a player gets, one fixed camera with
-  // two parked cars and the player standing, 2560x1440: 274 fps against 323 with
-  // `ShadowNear = 0` (alternating rows, 24 samples each) - so the reference is
-  // the far map alone and the near map is 15% of the frame. The near pass itself
-  // is 167 us of that ~3.2 ms frame (19 transform + 104 push + 5 flush, 20811
-  // vertices, 8 ns a vertex); the rest of the 15% is the second shadow sample in
-  // the lit shader and the per-frame camera, which the pass does not own.
+  // THE ROW TO QUOTE: `ShadowNear` = 1 (this default) at 274 fps of a 323 fps
+  // reference, with the near pass at 167 us of a ~3.2 ms frame - Release build,
+  // 2560x1440, one fixed camera, two parked cars and the player standing, the two
+  // rows alternating so the machine's load hits both, 24 samples each. The
+  // reference is `ShadowNear = 0`, which is the far map alone. A later reader who
+  // sees "15%" and wonders whether the near map is worth it should weigh it
+  // against that pair, not against the Debug numbers below.
+  //
+  // Release also reproduces the Debug picture, which is what makes those numbers
+  // usable: four runs at one camera and one hour (debug, debug, release, release)
+  // give the same factors at a car's wheels to the hundredth (0.42 near-only,
+  // 0.00 combined, 1.00 three metres away) and the whole frame to 0.19 mean levels
+  // across builds against 0.17 within a build - the world moves more between two
+  // launches than the optimiser does.
   //
   // Those are Release numbers. The 1177 us pass, the 55 ns a vertex and the
   // 300 -> 222 fps that this decision was first argued with were all from a Debug
