@@ -250,3 +250,27 @@ that a switch needs a settle before its frame is read.
 So the map eats **66 levels** of this courtyard, against a D3D9 reference that
 keeps 69-75 *with its map on*. The room for a lid is large, and no exclusion
 tested so far has moved it by more than a level.
+
+
+## The map's depth attachment, read back
+
+    shadow depth readback 1024x1024:
+      (q,q) 0.275   (3q,q) 0.513   (q/2,q/2) 0.313   (q,3q) 0.119
+      clear 1.000, near 0.000
+    receiver at 76.0 -858.0 10.4: stored 65.7 m vs own 209.2 m   (0.157 vs 0.523)
+
+Three facts, and they eliminate the whole clip-space family:
+
+* the clear is the **far** value (1.000), not 0;
+* the texels **vary**, so the attachment is neither a plane of zeros nor a plane
+  of ones - the `z = 2d-1` mapping and the strength are both fine;
+* every texel is far **nearer** than the receiver: 0.119 of a 400 m range is 48 m
+  along the light from an eye about 171 m up, i.e. geometry at roughly **130 m
+  altitude** spread across the whole 300 m box.
+
+So the map contains something very high that covers everything, and it is none of
+the named candidates: not a leaf card (alpha gate), not an insert or the LOD
+family (exclusions were within a level), not the seabed (that is 136 m *below*).
+The model sphere cannot describe it - the same inflated-box problem that made
+cdseabed03 un-rejectable - so the predicate that will name it is a per-geometry
+vertex-bounds test: log each atomic's own min/max z, not its sphere.
