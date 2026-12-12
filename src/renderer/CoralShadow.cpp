@@ -28,6 +28,7 @@
 namespace rw {
 namespace vulkan {
 void requestDepthReadback(Raster *cameraTexture);
+void objSetCasterAlpha(int32 func, uint32 ref);
 }
 } // namespace rw
 #endif
@@ -965,6 +966,34 @@ static void RecordCaster(const char *name, int32 vertices) {
   }
 }
 
+// The batch's material. One batch carries one texture and one alpha reference, so
+// a change of material has to be a draw: a leaf billboard's quad must be tested
+// against its own texture's alpha, or the whole rectangle casts a lid. Opaque
+// materials take the same path - their alpha is 255, so the test discards
+// nothing - which keeps one code path for both.
+static RpMaterial *ms_batchMaterial;
+static int32 ms_alphaAtomics; // atomics whose batch carried a texture
+static int32 ms_batchDraws;   // batches this pass (the flush's own count)
+
+static void UseCasterMaterial(RpMaterial *material) {
+  if (material == ms_batchMaterial)
+    return;
+  FlushBatch();
+  ms_batchMaterial = material;
+  ms_batchDraws++;
+  RwRaster *raster = material != nil && material->texture != nil
+                         ? material->texture->raster
+                         : nil;
+  RwRenderStateSet(rwRENDERSTATETEXTURERASTER, raster);
+#ifdef RW_VULKAN
+  if (raster != nil) {
+    rw::vulkan::objSetCasterAlpha(1, 0x80);
+    ms_alphaAtomics++;
+  } else
+    rw::vulkan::objSetCasterAlpha(0, 0);
+#endif
+}
+
 static void EmitAtomic(RpAtomic *atomic) {
   if (atomic == nil)
     return;
@@ -1069,6 +1098,13 @@ static void EmitAtomic(RpAtomic *atomic) {
     if (tri.v[0] >= numVertices || tri.v[1] >= numVertices ||
         tri.v[2] >= numVertices)
       continue;
+    // Mid-atomic: a geometry can carry several materials, and the leaf and the
+    // trunk of one palm are two of them.
+    RpMaterial *material = nil;
+    if (geo->matList.numMaterials > 0 && geo->matList.materials != nil &&
+        tri.matId < geo->matList.numMaterials)
+      material = geo->matList.materials[tri.matId];
+    UseCasterMaterial(material);
     PushTriangle(tri.v[0], tri.v[1], tri.v[2]);
   }
   if (ms_probe) {
@@ -1321,6 +1357,11 @@ static void RestoreState(const PassState &state) {
 }
 
 static void SetPassState(bool movingOnly) {
+  // A new pass starts with no material bound: the pass's own state set the
+  // texture to nil, so the first material has to be bound rather than assumed.
+  ms_batchMaterial = nil;
+  ms_alphaAtomics = 0;
+  ms_batchDraws = 0;
   // No texture, no blending, no fog: the only thing that reaches the raster is
   // the vertex colour, which carries the depth, and the z-test decides which
   // surface's depth that is.
@@ -1872,6 +1913,11 @@ static bool DrawMap(RwCamera *camera, const Light &light, const CVector &centre,
   }
   auto gathered = std::chrono::steady_clock::now();
   FlushBatch();
+  if (ms_probe)
+    LOGD(LOGCAT_RENDERER,
+         "coral shadow alpha path: %d atomics textured, %d batches, %d "
+         "vertices\n",
+         ms_alphaAtomics, ms_batchDraws, ms_passVertices);
   auto flushed = std::chrono::steady_clock::now();
   ms_lastGatherUs =
       (int32)std::chrono::duration_cast<std::chrono::microseconds>(gathered -
