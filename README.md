@@ -554,7 +554,13 @@ so the old car cannot keep answering the pad. `veh exit` is the engine's own
 car-exit sequence (`WARP_CHAR_FROM_CAR_TO_COORD`), run at once instead of through
 `OBJECTIVE_LEAVE_CAR`, so a spawn or delete in the same command is safe;
 `state` reports `player.inVehicleHandle`, `player.inVehicleModel` and every
-vehicle whose driver is the player, and says so when there is more than one. The camera override is held and applied every frame after
+vehicle whose driver is the player, and says so when there is more than one.
+`veh spawn <model> x y z` places the car with its origin at `z`, and that origin
+sits under the body: asking for the ground plane itself puts the hull through the
+pavement and the car settles **on its roof**, upright in no useful sense. Spawn at
+ground + 0.75 for a cheetah and check `state` for the z before taking a frame -
+`z` near `ground - 0.65` is a car on its roof, `ground + 0.75` is a car standing
+on its wheels. The camera override is held and applied every frame after
 `CGame::Process` and before the render list is built, so what is asked for is
 what is culled and drawn. `veh drive` writes the pad, and the pad's accelerate
 and brake are buttons (`Cross`/`Square`), so only the steering axis is analog —

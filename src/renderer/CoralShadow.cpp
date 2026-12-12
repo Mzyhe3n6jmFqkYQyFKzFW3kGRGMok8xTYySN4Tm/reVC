@@ -93,30 +93,28 @@ static RwTexture *ms_texture;
 // The near map: its own camera and raster, and the switch that lets one run
 // measure the same frame with it on and off.
 //
+// ON by default, because it is the only map that can hold a person. The far map
+// covers 150 m with 1024 texels - 0.146 m each - so a body 0.39 m wide is three
+// texels under a 12-tap ring wider than it is, and a ped in the far map reads as
+// a smudge at the best of times; with the near map off there is no ped shadow at
+// all. `ShadowNear = 0` under [Coral] puts the cheap map back, and with it the
+// far map's moving casters and their ghosts.
+//
 // Two things had to be fixed before it could put a car's shadow under the car,
-// and both were measured rather than guessed.
+// and both were measured rather than guessed. The orientation: the texture
+// coordinate a light camera actually writes is mirrored on both axes on D3D9 and
+// on one on GL3, and BuildLight carries both signs - the probe's "agree" line
+// measures them, and reads the clear value with either one reversed. And the
+// pass leaving the frame unable to draw the world: Coral's sky set its "no depth
+// write" through librw's state cache without flushing it, so after a pass the
+// sky's quad wrote depth over the frame and every world draw behind it lost a
+// depth test (coral_d3d9.cpp flushes before the sky now).
 //
-// The first was the orientation. The map was drawn but every caster landed where
-// the matrix did not look, because the texture coordinate a light camera
-// actually writes is mirrored on both axes on D3D9 and on one on GL3. BuildLight
-// carries the two signs, and the probe's "agree" line measures them: a caster's
-// own depth comes back at 0.5 m with the signs in place and reads the clear
-// value with either one reversed. The far map had the same error, which is why
-// its shadows sat away from their casters instead of under them.
-//
-// The second was the pass leaving the frame unable to draw the world: any shadow
-// pass that drew made the frame read as sky and HUD only. The pass itself was
-// clean - camera, render target, depth surface and viewport were all correct at
-// the first world draw, and the world was still submitted - but Coral's sky is
-// drawn straight after it, and the sky set its "no depth write" through librw's
-// state cache without flushing it. After a pass, the device still had ZWRITE on,
-// so the sky's quad wrote depth over the whole frame and the world behind it was
-// rejected. The sky now flushes before it draws (coral_d3d9.cpp), which is what
-// fixed it; the far map only escaped notice because it draws on a cache miss.
-//
-// It stays OFF by default because turning it on costs a millisecond of caster
-// gather per frame (300 -> 222 fps at 2560x1440 in one measurement) and the
-// switch is the caller's to make, not because the frame is wrong any more.
+// The cost, measured in a Release build at 2560x1440 with two parked cars and the
+// player standing: 274 fps against the far map's 323, and the near pass itself is
+// 167 us (8 ns a vertex) of that ~3.2 ms frame. It is not free and it is not a
+// millisecond. [Debug] ShadowProbe = 1 prints the pass's own microseconds every
+// second, so the number this default is judged on is measured, not remembered.
 static RwCamera *ms_nearCamera;
 static RwTexture *ms_nearTexture;
 static bool ms_nearEnabled;
@@ -132,6 +130,14 @@ static int32 ms_pedsSeen;       // peds offered to the pass being drawn
 static int32 ms_pedsEmitted;    // ... and how many reached it
 static int32 ms_nearGatherUs;   // the near pass's two halves, for the probe
 static int32 ms_nearFlushUs;
+// Where the gather goes: the per-vertex transform (model to world, with the
+// bones for a skinned atomic) and the per-triangle push into the batch. The
+// device draw can only remove the second one, so the split decides whether it is
+// worth building.
+static int64 ms_gatherTransformUs;
+static int64 ms_gatherPushUs;
+static int32 ms_nearTransformUs;
+static int32 ms_nearPushUs;
 static int32 ms_lastGatherUs;   // what the last DrawMap call spent where
 static int32 ms_lastFlushUs;
 
@@ -252,6 +258,37 @@ static void ReadSettings(void) {
     ms_resolution = Clamp(value, MIN_RESOLUTION, MAX_RESOLUTION);
   if (ReadSettingFromFile("revc.toml", "Coral", "ShadowDistance", &value))
     ms_distance = Clamp(value, MIN_DISTANCE, MAX_DISTANCE);
+  // The near map is ON unless the file says otherwise, because it is the only
+  // map that can hold a person: the far map is 0.146 m per texel, so a 0.39 m
+  // wide body is three texels under a 12-tap ring wider than he is, and a ped in
+  // it reads as a smudge. Shipping the near map off ships no ped shadow at all.
+  // `ShadowNear = 0` under [Coral] turns it off and keeps the far map's cheap
+  // moving casters (and their ghosts) instead.
+  //
+  // THE ROW TO QUOTE: `ShadowNear` = 1 (this default) at 274 fps of a 323 fps
+  // reference, with the near pass at 167 us of a ~3.2 ms frame - Release build,
+  // 2560x1440, one fixed camera, two parked cars and the player standing, the two
+  // rows alternating so the machine's load hits both, 24 samples each. The
+  // reference is `ShadowNear = 0`, which is the far map alone. A later reader who
+  // sees "15%" and wonders whether the near map is worth it should weigh it
+  // against that pair, not against the Debug numbers below.
+  //
+  // Release also reproduces the Debug picture, which is what makes those numbers
+  // usable: four runs at one camera and one hour (debug, debug, release, release)
+  // give the same factors at a car's wheels to the hundredth (0.42 near-only,
+  // 0.00 combined, 1.00 three metres away) and the whole frame to 0.19 mean levels
+  // across builds against 0.17 within a build - the world moves more between two
+  // launches than the optimiser does.
+  //
+  // Those are Release numbers. The 1177 us pass, the 55 ns a vertex and the
+  // 300 -> 222 fps that this decision was first argued with were all from a Debug
+  // build: same code, /Od, no inlining. Any cost quoted here has to name the
+  // build, or the next reader compares a Debug measurement with a Release frame
+  // and concludes the near map is four times more expensive than it is.
+  if (ReadSettingFromFile("revc.toml", "Coral", "ShadowNear", &value))
+    ms_nearEnabled = value != 0;
+  else
+    ms_nearEnabled = true;
   // The probe is the one key here that belongs to the run, not to this module:
   // it is read from the table the engine loaded, so the value is the one every
   // other system sees, and nothing writes it back (a save that echoed the
@@ -944,6 +981,14 @@ static void EmitAtomic(RpAtomic *atomic) {
   }
 
   ms_world.resize(numVertices);
+  // The split is a diagnostic, and the timers it needs are not free: two clocks
+  // per atomic is five microseconds of a pass that has 53 atomics, which is three
+  // percent of the thing being measured. Probe on, they are taken; probe off,
+  // nothing is.
+  std::chrono::steady_clock::time_point xformStart, xformEnd;
+  if (ms_probe) {
+    xformStart = std::chrono::steady_clock::now();
+  }
   for (int32 v = 0; v < numVertices; v++) {
     RwV3d p = vertices[v];
     if (bones != nil) {
@@ -963,6 +1008,9 @@ static void EmitAtomic(RpAtomic *atomic) {
       p = skinned;
     }
     RwV3dTransformPoints(&ms_world[v], &p, 1, ltm);
+  }
+  if (ms_probe) {
+    xformEnd = std::chrono::steady_clock::now();
   }
 
   // The pass's vertex budget: draw what fits, count what does not.
@@ -985,6 +1033,16 @@ static void EmitAtomic(RpAtomic *atomic) {
       continue;
     PushTriangle(tri.v[0], tri.v[1], tri.v[2]);
   }
+  if (ms_probe) {
+    ms_gatherTransformUs +=
+        std::chrono::duration_cast<std::chrono::microseconds>(xformEnd -
+                                                             xformStart)
+            .count();
+    ms_gatherPushUs +=
+        std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now() - xformEnd)
+            .count();
+  }
 }
 
 static RpAtomic *EmitAtomicCB(RpAtomic *atomic, void *data) {
@@ -1000,16 +1058,16 @@ static void DrawEntity(CEntity *ent, const CVector &centre, float reach) {
   if (!ent->IsBuilding() && !ent->IsVehicle() && !ent->IsPed() &&
       !ent->IsObject())
     return;
-  // Anything that moves belongs to the near map, and only while the near map is
-  // actually drawing it: a body left in the far map would keep its shadow where
-  // it stood when that map was last rebuilt - a ghost that stands a metre behind
-  // the car the moment the car drives, and behind the ped the moment he walks.
-  // With the near map off there is nowhere else for a moving caster's shadow to
-  // come from, so the far map keeps them, ghost and all.
+  // What moves is drawn in *both* maps while the near map is on: the near map is
+  // what makes a nearby body resolvable, and the far map is what a player sees at
+  // 50 m, where the near map's box has ended. A distant car with no shadow at all
+  // is worse than a soft one from the coarser map, and the far map's version is
+  // the ghost it always was when it stood still - it is rebuilt when the light or
+  // the camera moves, not every frame.
   // (The near pass takes what moves and nothing else; the far pass takes
-  // everything else, unless it is the only map drawing the movers.)
+  // everything.)
   bool moving = ent->IsVehicle() || ent->IsPed();
-  if (moving != ms_movingOnly && (ms_movingOnly || ms_nearEnabled))
+  if (ms_movingOnly && !moving)
     return;
   if (HidesModel(ent->GetModelIndex()))
     return; // a fake shadow quad is not a caster
@@ -1608,7 +1666,8 @@ static void Probe(const CVector &centre) {
       "pass %d us, %d vertices, %d atomics, dropped %d | vehicles seen %d "
       "emitted %d dropped %d, peds seen %d emitted %d | near %dx%d box %.0f m "
       "texel %.3f m %d us "
-      "(%d gather, %d flush), %d vertices, %d atomics, dropped %d, casters %d\n",
+      "(%d gather, %d flush), %d vertices, %d atomics, dropped %d, casters %d | "
+      "gather split %d transform %d push\n",
       (int32)size, (int32)height, ms_light.halfSize * 2.0f,
       ms_light.halfSize * 2.0f / (float)size, ms_light.depth, ms_light.at.x,
       ms_light.at.y, ms_light.at.z, CTimeCycle::GetDirectionalRed(),
@@ -1623,7 +1682,7 @@ static void Probe(const CVector &centre) {
       (int32)NEAR_RESOLUTION,
       NEAR_BOX, NEAR_BOX / (float)NEAR_RESOLUTION, ms_nearMicros,
       ms_nearGatherUs, ms_nearFlushUs, ms_nearVertices, ms_nearAtomics,
-      ms_nearDropped, ms_vehiclesEmitted);
+      ms_nearDropped, ms_vehiclesEmitted, ms_nearTransformUs, ms_nearPushUs);
 
   // The three things that must agree: the light camera the map was built for,
   // the flag the lit passes trust, and the constants the shader actually got.
@@ -1730,6 +1789,8 @@ static bool DrawMap(RwCamera *camera, const Light &light, const CVector &centre,
   ms_passVertices = 0;
   ms_passAtomics = 0;
   ms_droppedVertices = 0;
+  ms_gatherTransformUs = 0;
+  ms_gatherPushUs = 0;
   ms_movingOnly = movingOnly;
   ms_passLight = &light;
   ms_passBudget = budget;
@@ -1755,6 +1816,16 @@ static bool DrawMap(RwCamera *camera, const Light &light, const CVector &centre,
     GatherMoving(centre, reach);
   else
     GatherEntities(centre, reach);
+  if (ms_probe && !movingOnly) {
+    static uint32 lastFar;
+    uint32 nowF = CTimer::GetTimeInMilliseconds();
+    if (nowF - lastFar > 1000) {
+      lastFar = nowF;
+      LOGD(LOGCAT_RENDERER,
+           "coral shadow far pass: vehicles %d emitted %d, peds %d emitted %d\n",
+           ms_vehiclesSeen, ms_vehiclesEmitted, ms_pedsSeen, ms_pedsEmitted);
+    }
+  }
   auto gathered = std::chrono::steady_clock::now();
 #ifdef RW_D3D12
   rw::d3d12::shadowEnd();
@@ -1979,6 +2050,8 @@ void RenderDepth(RwCamera *cam) {
                 &ms_nearAtomics, &ms_nearDropped, &ms_nearMicros);
     ms_nearGatherUs = ms_lastGatherUs;
     ms_nearFlushUs = ms_lastFlushUs;
+    ms_nearTransformUs = (int32)ms_gatherTransformUs;
+    ms_nearPushUs = (int32)ms_gatherPushUs;
     ms_nearVehicles = ms_vehiclesSeen;
     ms_nearEmittedNow = ms_vehiclesEmitted;
   } else
@@ -2362,6 +2435,35 @@ bool LineFactors(const CVector &from, const CVector &to, int32 count,
   return true;
 }
 
+bool FactorsAt(const CVector *points, int32 count, float *out) {
+  if (points == nil || count <= 0 || out == nil)
+    return false;
+  if (!ms_rendered || ms_camera == nil)
+    return false;
+
+  std::vector<uint16> far, near;
+  uint32 farRes = 0, nearRes = 0;
+  if (!ReadMap(ms_camera, ms_texture, far, &farRes))
+    return false;
+  bool haveNear =
+      ms_nearRendered && ReadMap(ms_nearCamera, ms_nearTexture, near, &nearRes);
+
+  CVector up(0.0f, 0.0f, 1.0f);
+  for (int32 i = 0; i < count; i++) {
+    float f = ShadowFactor(ms_light, &far[0], farRes, points[i], up,
+                           ms_constants.bias[0], ms_constants.bias[1]);
+    if (haveNear) {
+      float n = ShadowFactor(ms_nearLight, &near[0], nearRes, points[i], up,
+                             ms_constants.nearBias[0],
+                             ms_constants.nearBias[1]);
+      if (n < f)
+        f = n;
+    }
+    out[i] = f;
+  }
+  return true;
+}
+
 bool NearFactorAt(const CVector &pos, const CVector &normal, float *factor,
                   float *stored) {
   if (!ms_nearRendered || ms_nearCamera == nil)
@@ -2501,6 +2603,10 @@ void SaveSettings(void) {
   StoreIni("Coral", "Shadow", (int32)(ms_enabled ? 1 : 0));
   StoreIni("Coral", "ShadowDistance", (int32)ms_distance);
   StoreIni("Coral", "ShadowResolution", (int32)ms_resolution);
+  // The near map's switch is a settings key like the other three, so a save has
+  // to write the value the run ended with or the next run comes up with the
+  // default and loses the choice.
+  StoreIni("Coral", "ShadowNear", (int32)(ms_nearEnabled ? 1 : 0));
   // [Debug] ShadowProbe is deliberately not written. It was loaded from the
   // settings table, so a save keeps the value the user gave it; writing the
   // runtime switch back would make one run's debug toggle the next run's

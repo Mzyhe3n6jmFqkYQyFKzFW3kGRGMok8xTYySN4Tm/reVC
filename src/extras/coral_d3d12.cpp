@@ -19,6 +19,8 @@
 #include "CoralShadow.h"
 #include "CoralAO.h"
 #include "Renderer.h"
+#include "RwHelper.h"
+#include "Timer.h"
 #include "Timecycle.h"
 #include "coral.h"
 #include "pipes.h"
@@ -30,6 +32,29 @@
 #endif
 
 namespace Coral {
+
+// The frame-size check the other halves run against their device: here the
+// question is whether the camera, the window and the swap chain are the same
+// size, because on this backend the scene target follows the swap chain and the
+// swap chain follows the camera. One line a second, and only when they differ.
+void ProbeFrameSize(const char *where) {
+  static uint32 last;
+  uint32 now = CTimer::GetTimeInMilliseconds();
+  if (now - last < 1000)
+    return;
+  last = now;
+
+  int32 cw = 0, ch = 0;
+  if (rw::engine->currentCamera != nil &&
+      rw::engine->currentCamera->frameBuffer != nil) {
+    cw = rw::engine->currentCamera->frameBuffer->width;
+    ch = rw::engine->currentCamera->frameBuffer->height;
+  }
+  if (cw != RsGlobal.width || ch != RsGlobal.height)
+    LOGW(LOGCAT_RENDERER,
+         "coral frame: camera %dx%d is not the window %dx%d at %s\n", cw, ch,
+         RsGlobal.width, RsGlobal.height, where);
+}
 
 rw::ObjPipeline *vehiclePipe;
 rw::ObjPipeline *worldPipe;

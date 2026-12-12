@@ -16,6 +16,7 @@
 
 #include "debugmenu.h"
 #include "Entity.h"
+#include "coral.h"
 #include "main.h"
 #include "Renderer.h"
 #include "Timer.h"
@@ -1028,6 +1029,13 @@ const Constants *ShaderConstants(void) { return &ms_constants; }
 
 void BeginDepthPass(void) {
   s_rendered = false;
+  // AO is Coral's term, so it only exists while Coral is shading the world. It
+  // used to key off `[Coral] AO` alone, which meant a Coral-off frame was still
+  // multiplied by the occlusion pass: 8.44 levels away from the engine's own
+  // renderer, and vertical banding on every wall - the occlusion of the balcony
+  // edges, at a low resolution, on a surface that was supposed to be untouched.
+  if (!Coral::WantsWorld())
+    return;
   if (!Enabled())
     return;
 
@@ -1135,6 +1143,8 @@ void EndDepthPass(void) {
 }
 
 void Resolve(void) {
+  if (!Coral::WantsWorld())
+    return;
   if (!Ready())
     return;
   if (rw::d3d::d3ddevice == nil)

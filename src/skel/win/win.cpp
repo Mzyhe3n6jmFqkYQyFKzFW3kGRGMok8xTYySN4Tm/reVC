@@ -1447,18 +1447,23 @@ RwBool psSelectDevice() {
     PSGLOBAL(fullScreen) = TRUE;
 
 #ifdef IMPROVED_VIDEOMODE
-#ifdef RW_D3D12
-    // Direct3D 12 has no exclusive mode. A fullscreen frame is therefore a
-    // borderless window of the mode's size, and the window has to be given that
-    // size: the swap chain follows the camera, which follows these numbers.
+    /*
+     * The window has to be the size of the mode. librw resets its backbuffer to
+     * the window's client rect on every camera begin-update, and the window is
+     * made before the settings are read, so it keeps the default size while the
+     * game adopts the ini's mode: at 640x480 that is a 1920x1080 target with a
+     * 640x480 viewport and a 640x480 camera raster, so the world is submitted -
+     * 85 draws, 23 visible - and lands nowhere, while the sky and the HUD,
+     * which set their own target, still draw. The style is set to visible here
+     * as well, so the resize cannot leave the frame's window hidden.
+     *
+     * Direct3D 12 has no exclusive mode at all: for it this borderless popup is
+     * the only fullscreen there is, and the swap chain follows the camera, which
+     * follows these numbers.
+     */
     SetWindowLong(PSGLOBAL(window), GWL_STYLE, WS_VISIBLE | WS_POPUP);
     SetWindowPos(PSGLOBAL(window), HWND_TOP, 0, 0, vm.width, vm.height,
                  SWP_SHOWWINDOW);
-#else
-    SetWindowLong(PSGLOBAL(window), GWL_STYLE, WS_POPUP);
-    SetWindowPos(PSGLOBAL(window), nil, 0, 0, 0, 0,
-                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
-#endif
   } else {
     // "Borderless" is the Unity kind of fullscreen: a windowed display
     // with no frame, at the screen size, on top. The device stays a normal

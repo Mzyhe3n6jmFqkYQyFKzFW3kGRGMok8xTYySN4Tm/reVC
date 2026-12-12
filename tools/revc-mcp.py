@@ -47,6 +47,20 @@ DMPS = os.path.join(GAME_DIR, "dmps")
 
 TOOLS = [
     {
+        "name": "set_window_title",
+        "description": (
+            "Put a label in the game window's title bar. With several installs "
+            "running at once the title is the only thing that says which window is "
+            "which; the bridge already appends the install's folder name at startup, "
+            "and this replaces it with whatever a script is doing right now."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"title": {"type": "string"}},
+            "required": ["title"],
+        },
+    },
+    {
         "name": "state",
         "description": "Ask the game for its state and return it: fps, paused, menu, player, pools, memory and the mod list.",
         "inputSchema": {"type": "object", "properties": {}},
@@ -705,6 +719,13 @@ def call_tool(name, args):
         with open(path, "r", encoding="utf-8", errors="replace") as f:
             lines = f.read().split("[DBG]: ")
         return text_result("[DBG]: " + "\n".join(lines[-count:]))
+
+    if name == "set_window_title":
+        title = str(args.get("title", "")).strip()
+        if not title:
+            return text_result("set_window_title needs a title")
+        send("title " + title)
+        return text_result("window title: " + title)
 
     if name == "crashes":
         files = sorted(glob.glob(os.path.join(DMPS, "*.txt")), key=os.path.getmtime)

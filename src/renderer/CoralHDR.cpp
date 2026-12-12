@@ -94,7 +94,13 @@ static const float BLOOM_THRESHOLD = 0.8f;
 static const float BLOOM_KNEE = 0.2f;
 
 static const int32 LUM_SIZE = 16;
-static const float REINHARD_WHITE = 2.0f;
+// The white point of the tone curve: the light value that renders as white. It
+// is above one because the frame is scene referred - at noon the sun measures
+// 3.3 times the light of a white surface, and normalising the curve at 1.0
+// discarded everything from a bright wall to the sun into the last two codes of
+// the backbuffer. 2.0 keeps the sun's disc on the shoulder, where it still has
+// shape, and leaves the surfaces around it below the top code.
+static const float TONE_WHITE = 2.0f;
 
 static rw::Raster *s_scene;
 static rw::Raster *s_bloom[2];
@@ -155,9 +161,11 @@ static float HalfToFloat(uint16 h) {
 // "what is the peak", not "what is every texel". False when it could not read the
 // target back at all, which is a different answer from "the peak is 0".
 static bool ProbeTarget(float exposure, bool bloom, float *outMax,
-                        float *outPixel, int32 *outX, int32 *outY) {
+                        float *outPixel, int32 *outX, int32 *outY,
+                        float *outRgb) {
   *outMax = 0.0f;
   *outPixel = 0.0f;
+  outRgb[0] = outRgb[1] = outRgb[2] = 0.0f;
   if (s_scene == nil || rw::d3d::d3ddevice == nil)
     return false;
   void *surface = rw::d3d::rasterGetSurface(s_scene);
@@ -213,8 +221,12 @@ static bool ProbeTarget(float exposure, bool bloom, float *outMax,
         *outX = (int32)x;
         *outY = (int32)y;
       }
-      if ((int32)x == s_probeX && (int32)y == s_probeY)
+      if ((int32)x == s_probeX && (int32)y == s_probeY) {
         *outPixel = v;
+        outRgb[0] = r;
+        outRgb[1] = g;
+        outRgb[2] = b;
+      }
     }
   }
   sys->UnlockRect();
@@ -385,6 +397,16 @@ static void SetShaderConstants(float param0, float param1, float param2,
   float step[4] = {stepX, stepY, 0.0f, 0.0f};
   rw::d3d::d3ddevice->SetPixelShaderConstantF(10, params, 1);
   rw::d3d::d3ddevice->SetPixelShaderConstantF(11, step, 1);
+}
+
+// The reciprocal of each curve at the white point, for the tone pass. It is a
+// constant of the frame, so it is computed here rather than per pixel: the
+// shader has three instructions of headroom in ps_2_0 and evaluating the curve
+// at a register value in it costs more than that.
+static void SetCurveWhite(float white) {
+  float scale[4] = {1.0f / ToneCurve::AcesWhite(white),
+                    1.0f / ToneCurve::ReinhardWhite(white), 0.0f, 0.0f};
+  rw::d3d::d3ddevice->SetPixelShaderConstantF(12, scale, 1);
 }
 
 // The quad always covers the frame the camera is rendering, whatever the
@@ -646,12 +668,25 @@ void EndScene(void) {
   s_inScene = false;
 
   // What the device was drawing into at the end of the scene, before this
-  // function rebinds anything: if it is not the HDR target, the scene never
-  // reached it and the resolve is about to blit an empty buffer over the frame.
+  // function rebinds anything: if it is not the HDR target, something re-entered
+  // the camera inside the scene and part of the frame went to the backbuffer.
+  // The number is worth having in the log rather than in a black picture.
   IDirect3DSurface9 *rtAtEnd = nil;
   if (rw::d3d::d3ddevice != nil)
     rw::d3d::d3ddevice->GetRenderTarget(0, &rtAtEnd);
   void *sceneSurf = rw::d3d::rasterGetSurface(s_scene);
+  if (rtAtEnd != nil && sceneSurf != nil &&
+      (void *)rtAtEnd != sceneSurf) {
+    static uint32 lastWarn;
+    uint32 now = CTimer::GetTimeInMilliseconds();
+    if (now - lastWarn >= 1000) {
+      lastWarn = now;
+      LOGW(LOGCAT_RENDERER,
+           "coral hdr: the scene ended on the wrong target (%p, scene %p) - "
+           "something re-entered the camera and the frame was split\n",
+           (void *)rtAtEnd, sceneSurf);
+    }
+  }
 
   QuadsState();
 
@@ -667,12 +702,29 @@ void EndScene(void) {
   }
 
   bool bloom = Bloom > 0.0f && s_bloom[0] && s_bloom[1];
+  if (s_probe) {
+    static uint32 lastBloomLog;
+    uint32 now = CTimer::GetTimeInMilliseconds();
+    if (now - lastBloomLog >= 2000) {
+      lastBloomLog = now;
+      LOGD(LOGCAT_RENDERER,
+           "coral hdr bloom: on %d (Bloom %.2f) targets %p %p %dx%d shaders "
+           "bright %p blur %p threshold %.2f knee %.2f\n",
+           bloom ? 1 : 0, Bloom, (void *)s_bloom[0], (void *)s_bloom[1],
+           (int)s_bloomWidth, (int)s_bloomHeight, s_brightShader, s_blurShader,
+           BLOOM_THRESHOLD, BLOOM_KNEE);
+    }
+  }
   if (bloom) {
     // Downsample, threshold, then one blur axis per draw.
     BindTarget(s_bloom[0], s_bloomWidth, s_bloomHeight);
     BindSource(s_scene);
+    // The taps are on the *source* grid: this is a downsample of the full
+    // resolution target, so half a bloom texel is four source texels. Handing it
+    // the bloom texel size made every tap sample four texels away from its
+    // neighbour's, which is a blur, not a downsample.
     SetShaderConstants(BLOOM_THRESHOLD, BLOOM_KNEE, 0.0f, 0.0f,
-                       1.0f / s_bloomWidth, 1.0f / s_bloomHeight);
+                       1.0f / s_width, 1.0f / s_height);
     DrawQuad(s_brightShader);
 
     BindTarget(s_bloom[1], s_bloomWidth, s_bloomHeight);
@@ -686,8 +738,7 @@ void EndScene(void) {
     DrawQuad(s_blurShader);
   }
 
-  // The resolve itself: the whole frame, HUD and text included, onto the
-  // target the camera was using.
+  // The resolve itself: the whole frame, onto the target the camera was using.
   rw::d3d::setRenderTarget(s_frame);
   s_frame = nil;
   rw::d3d::d3ddevice->SetViewport(&s_savedViewport);
@@ -695,7 +746,8 @@ void EndScene(void) {
   BindSource(s_scene);
   BindBloom(bloom ? s_bloom[0] : nil);
   SetShaderConstants(exposure, bloom ? Bloom : 0.0f, (float)ToneMap,
-                     REINHARD_WHITE, 1.0f / s_width, 1.0f / s_height);
+                     TONE_WHITE, 1.0f / s_width, 1.0f / s_height);
+  SetCurveWhite(TONE_WHITE);
   DrawQuad(s_toneShader);
 
   BindSource(nil);
@@ -713,12 +765,15 @@ void EndScene(void) {
       if (s_probe) {
         float peak = 0.0f, pixel = 0.0f;
         int32 px = -1, py = -1;
-        bool ok = ProbeTarget(exposure, bloom, &peak, &pixel, &px, &py);
+        float rgb[3];
+        bool ok = ProbeTarget(exposure, bloom, &peak, &pixel, &px, &py, rgb);
         LOGD(LOGCAT_RENDERER,
-             "coral hdr: target max %.3f at %d %d  emitter pixel %.3f  exposure "
+             "coral hdr: target max %.3f at %d %d  emitter pixel %.3f"
+             " (rgb %.3f %.3f %.3f)  exposure "
              "%.3f  tonemap %d  bloom %.2f  scene %p sceneEnd %p%s\n",
-             peak, px, py, pixel, exposure, (int32)ToneMap, bloom ? Bloom : 0.0f,
-             sceneSurf, (void *)rtAtEnd, ok ? "" : "  (no readback)");
+             peak, px, py, pixel, rgb[0], rgb[1], rgb[2], exposure, (int32)ToneMap,
+             bloom ? Bloom : 0.0f, sceneSurf, (void *)rtAtEnd,
+             ok ? "" : "  (no readback)");
       } else {
         LOGD(LOGCAT_RENDERER, "coral hdr: end, probe off\n");
       }

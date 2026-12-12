@@ -101,6 +101,13 @@ void RenderEnvMapScene(void) {
 void EnvMapRender(void) {
   if (CustomPipes::VehiclePipeSwitch != CustomPipes::VEHICLEPIPE_NEO)
     return;
+  // The camera is created for a backend that can give a raster of its own; a
+  // backend that cannot returns nil here, and a teardown can leave it nil while
+  // Neo is still selected. Dereferencing it crashed the D3D12 build at frame
+  // 293 with a read at 0x8, in the middle of a configuration sweep - a missing
+  // reflection is a much better failure than a crash.
+  if (EnvMapCam == nil)
+    return;
 
   RwCameraEndUpdate(Scene.camera);
 
@@ -146,6 +153,14 @@ static void EnvMapInit(void) {
     EnvMaskTex = neoTxd->find("CarReflectionMask");
 
   EnvMapCam = CreateEnvMapCam(Scene.world);
+
+  // A backend without off-screen camera targets returns nil from there. Say so
+  // once and leave the rest of the pipe intact: car reflections disappear, the
+  // game keeps drawing. Everything below this line assumes a camera exists.
+  if (EnvMapCam == nil) {
+    printf("Neo: no off-screen camera on this backend; reflections are off\n");
+    return;
+  }
 
   int width = EnvMapCam->frameBuffer->width;
   int height = EnvMapCam->frameBuffer->height;
