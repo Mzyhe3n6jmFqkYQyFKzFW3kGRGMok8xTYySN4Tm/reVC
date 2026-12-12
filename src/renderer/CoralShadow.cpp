@@ -1,6 +1,7 @@
 #include "common.h"
 
 #include <chrono>
+#include <algorithm>
 #include <vector>
 
 #include "debugmenu.h"
@@ -223,6 +224,14 @@ static int32 ms_passVertices;
 static int32 ms_passAtomics;
 static int32 ms_passMicros;
 static int32 ms_droppedVertices;
+// What the budget refused, by class of caster. A budget that spends its vertices
+// on props and drops the building next to the camera produces a picture that
+// looks like a renderer which cannot cast, and for hours that is exactly what was
+// being chased, so the drops are counted where they happen.
+enum CasterClass { CASTER_MOVING = 0, CASTER_BUILDING, CASTER_PROP, NUM_CASTER_CLASSES };
+static int32 ms_currentClass = CASTER_PROP;
+static int32 ms_droppedByClass[NUM_CASTER_CLASSES];
+static int32 ms_oversizeCulled;
 static int32 ms_vehiclesSeen, ms_vehiclesEmitted, ms_vehiclesDropped;
 // What the pass being drawn takes: the gather's filter (the near map takes only
 // what moves), its vertex budget, and whether its biggest casters are recorded
@@ -788,6 +797,15 @@ static bool CasterVisible(const Light &light, RwMatrix *ltm, RwSphere *sphere) {
   float alongUp = DotProduct(c, light.up) - DotProduct(light.eye, light.up);
   float alongAt = DotProduct(c, light.at) - light.eyeAlong;
 
+  // A caster wider than the map is a stand-in, not a building: its silhouette
+  // would be one block thrown across the whole box. Allowing them in darkened
+  // the hotel courtyard to 16.6 where Direct3D 9 has 70.8, so they are refused
+  // by their own bounds rather than by a longer list.
+  if (radius > light.halfSize) {
+    ms_oversizeCulled++;
+    return false;
+  }
+
   float limit = light.halfSize + radius;
   if (Abs(alongRight) > limit || Abs(alongUp) > limit)
     return false;
@@ -929,8 +947,10 @@ static void RecordCaster(const char *name, int32 vertices) {
 static void EmitAtomic(RpAtomic *atomic) {
   if (atomic == nil)
     return;
-  if (ms_passVertices >= ms_passBudget)
+  if (ms_passVertices >= ms_passBudget) {
+    ms_droppedByClass[ms_currentClass]++;
     return; // the pass's budget is spent
+  }
   RpGeometry *geo = RpAtomicGetGeometry(atomic);
   if (geo == nil)
     return;
@@ -1167,8 +1187,50 @@ static void GatherMoving(const CVector &centre, float reach) {
 // the big buildings, which live in their own lists. The generated far field is
 // not here: those chunks are not entities and the map does not need them.
 static void GatherEntities(const CVector &centre, float reach) {
-  float span = reach;
+  // Importance, in the order a person would name it: the buildings around the
+  // camera first, then the props. The budget used to stop in the middle of the
+  // sector walk, so at the hotel courtyard it kept the lamp posts and the palm
+  // trees and dropped the hotel - the one caster the picture was about - and the
+  // yard came out unshadowed while the frame around it darkened. A budget that
+  // drops near geometry to keep far geometry is worse than no budget.
+  //
+  // Nearest first inside each class, so when something has to go it is the
+  // farthest of its kind, not whatever the list happened to reach last.
+  struct Candidate {
+    CEntity *entity;
+    float dist2;
+  };
+  static std::vector<Candidate> candidates;
 
+  candidates.clear();
+  for (int32 level = 0; level < NUM_LEVELS; level++) {
+    for (CPtrNode *node = CWorld::GetBigBuildingList((eLevelName)level).first;
+         node != nil; node = node->next) {
+      CEntity *entity = (CEntity *)node->item;
+      if (entity == nil)
+        continue;
+      const CVector &p = entity->GetPosition();
+      float dx = p.x - centre.x, dy = p.y - centre.y, dz = p.z - centre.z;
+      candidates.push_back({entity, dx * dx + dy * dy + dz * dz});
+    }
+  }
+  std::sort(candidates.begin(), candidates.end(),
+            [](const Candidate &a, const Candidate &b) {
+              return a.dist2 < b.dist2;
+            });
+
+  ms_currentClass = CASTER_BUILDING;
+  for (size_t k = 0; k < candidates.size(); k++) {
+    int32 before = ms_passVertices;
+    DrawEntity(candidates[k].entity, centre, reach);
+    ms_bigBuildings++;
+    if (ms_passVertices > before)
+      ms_bigDrawn++;
+  }
+
+  // Then the world's ordinary bodies, from the sector lists the renderer scans.
+  ms_currentClass = CASTER_PROP;
+  float span = reach;
   int32 x0 = CWorld::GetSectorIndexX(centre.x - span);
   int32 x1 = CWorld::GetSectorIndexX(centre.x + span);
   int32 y0 = CWorld::GetSectorIndexY(centre.y - span);
@@ -1179,27 +1241,11 @@ static void GatherEntities(const CVector &centre, float reach) {
       CSector *sector = CWorld::FindSector(x, y);
       if (sector == nil)
         continue;
-      // Every second list is the overlap list of the one before it, and an
-      // entity that spans two sectors is in both. The reach above is larger
-      // than the map, so an entity whose centre has not been reached yet
-      // cannot put a shadow inside it: walking the plain lists visits every
-      // entity once.
       for (int32 list = 0; list < NUMSECTORENTITYLISTS; list += 2) {
         for (CPtrNode *node = sector->m_lists[list].first; node != nil;
              node = node->next)
           DrawEntity((CEntity *)node->item, centre, reach);
       }
-    }
-  }
-
-  for (int32 level = 0; level < NUM_LEVELS; level++) {
-    for (CPtrNode *node = CWorld::GetBigBuildingList((eLevelName)level).first;
-         node != nil; node = node->next) {
-      int32 before = ms_passVertices;
-      DrawEntity((CEntity *)node->item, centre, reach);
-      ms_bigBuildings++;
-      if (ms_passVertices > before)
-        ms_bigDrawn++;
     }
   }
 }
@@ -2037,14 +2083,16 @@ void RenderDepth(RwCamera *cam) {
     LOGD(LOGCAT_RENDERER,
          "coral shadow: cache hit %d / miss %d (cell frames %d, casters %d, "
          "vertices %d, centre %.2f %.2f %.2f cell %.1f %.1f, lightdiff %d of "
-         "%d, top %s %d | %s %d | %s %d) | near %d us, %d vertices, %d "
-         "vehicles of %d\n",
+         "%d, top %s %d | %s %d | %s %d, dropped prop %d building %d, "
+         "oversize %d) | near %d us, %d vertices, %d vehicles of %d\n",
          ms_cacheHits, ms_cacheMisses, ms_framesInCell, ms_cachedAtomics,
          ms_cachedVertices, centre.x, centre.y, centre.z, cellX, cellY,
          lightDiff, (int32)sizeof(Light),
          ms_biggest[0].name ? ms_biggest[0].name : "-", ms_biggest[0].vertices,
          ms_biggest[1].name ? ms_biggest[1].name : "-", ms_biggest[1].vertices,
          ms_biggest[2].name ? ms_biggest[2].name : "-", ms_biggest[2].vertices,
+         ms_droppedByClass[CASTER_PROP], ms_droppedByClass[CASTER_BUILDING],
+         ms_oversizeCulled,
          ms_nearMicros, ms_nearVertices, ms_nearEmittedNow, ms_nearVehicles);
     ms_cacheHits = 0;
     ms_cacheMisses = 0;
@@ -2071,6 +2119,8 @@ void RenderDepth(RwCamera *cam) {
   } else {
     ms_cacheMisses++;
     ms_bigBuildings = ms_bigDrawn = 0;
+    memset(ms_droppedByClass, 0, sizeof(ms_droppedByClass));
+    ms_oversizeCulled = 0;
     drawnFar = DrawMap(ms_camera, ms_light, centre, halfSize * 1.5f + 25.0f,
                        false, MAX_PASS_VERTICES, true, &ms_passVertices,
                        &ms_passAtomics, &ms_droppedVertices, &ms_passMicros);
