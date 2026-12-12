@@ -60,6 +60,10 @@ void DestroyPipes(void) {
   pedSkinPipe = nil;
 }
 
+// Nothing here draws into a target of its own, so there is no frame size to
+// probe; the Direct3D 9 half uses this to prove a pass drew where it should.
+void ProbeFrameSize(const char *where) { (void)where; }
+
 bool RenderSky(void) {
   // The engine's own sky, drawn the way the Direct3D 9 path draws it without
   // Coral. False is the answer Coral::RenderSky exists to be able to give.
