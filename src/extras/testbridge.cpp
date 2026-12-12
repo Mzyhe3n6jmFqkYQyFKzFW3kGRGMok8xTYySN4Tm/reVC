@@ -3199,6 +3199,18 @@ static void RunCommand(char *line) {
     const char *arg = line + 11;
     while (*arg == ' ')
       arg++;
+    if (strncmp(arg, "mips ", 5) == 0) {
+      const char *state = arg + 5;
+      bool on = strcmp(state, "on") == 0 || strcmp(state, "1") == 0;
+      bool off = strcmp(state, "off") == 0 || strcmp(state, "0") == 0;
+      if (on || off) {
+        rw::vulkan::objSetAlphaMips(on);
+        LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral alpha mips %d\n", on ? 1 : 0);
+      } else
+        LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral alpha mips %d (on|off)\n",
+             rw::vulkan::objAlphaMipsEnabled() ? 1 : 0);
+      return;
+    }
     bool on = strcmp(arg, "on") == 0 || strcmp(arg, "1") == 0;
     bool off = strcmp(arg, "off") == 0 || strcmp(arg, "0") == 0;
     if (on || off) {
@@ -3974,16 +3986,27 @@ void TestBridgeEndOfFrame(void) {
   if (s_shotName[0] == '\0')
     return;
   RwGrabScreen(Scene.camera, s_shotName);
-  // The coverage totals ride with the shutter. A file name and a size say a
-  // picture was written; they do not say a world was in it, and a frame whose
-  // shaded pass refused every atomic looks exactly like a picture of the sky.
-  // "world D (S shaded)" is the proof, "over 1.2 s" is the window it covers
-  // (Coral.resets them every four seconds), and "refused" is the case where the
-  // shaded pass could not start at all.
+  // The camera the frame was actually drawn from, not the one that was asked
+  // for: this bridge's pose goes through the free camera or the matrix override,
+  // both of which can lag an aim call, and two of tonight's "pairs" turned out to
+  // be two different views. The shutter line therefore states the render
+  // camera's own eye and forward, so a frame's pose is provable after the fact.
+  float camX = 0.0f, camY = 0.0f, camZ = 0.0f, fwdX = 0.0f, fwdY = 0.0f,
+        fwdZ = 0.0f;
+  if (Scene.camera != nil && RwCameraGetFrame(Scene.camera) != nil) {
+    const RwMatrix *ltm = RwFrameGetLTM(RwCameraGetFrame(Scene.camera));
+    camX = ltm->pos.x;
+    camY = ltm->pos.y;
+    camZ = ltm->pos.z;
+    fwdX = ltm->at.x;
+    fwdY = ltm->at.y;
+    fwdZ = ltm->at.z;
+  }
   LOGD(LOGCAT_TESTBRIDGE,
        "testbridge: %s written | world %d (%d shaded) vehicles %d (%d shaded) "
        "peds %d (%d shaded) props %d (%d shaded) over %.1f s | refused %d | "
-       "ring overflows %d | time %d:%02d weather %d | debug view %d\n",
+       "ring overflows %d | time %d:%02d weather %d | debug view %d | "
+       "cam %.2f %.2f %.2f at %.3f %.3f %.3f\n",
        s_shotName, Coral::NumDrawn[Coral::CORAL_CLASS_WORLD],
        Coral::NumShaded[Coral::CORAL_CLASS_WORLD], Coral::NumDrawn[Coral::CORAL_CLASS_VEHICLE],
        Coral::NumShaded[Coral::CORAL_CLASS_VEHICLE], Coral::NumDrawn[Coral::CORAL_CLASS_PED],
@@ -3991,7 +4014,8 @@ void TestBridgeEndOfFrame(void) {
        Coral::NumShaded[Coral::CORAL_CLASS_PROP],
        (double)Coral::CoverageWindowMs() / 1000.0, Coral::RefusedDraws(),
        Coral::RingOverflows(), (int)CClock::GetHours(), (int)CClock::GetMinutes(),
-       (int)CWeather::ForcedWeatherType, (int)Coral::DebugView);
+       (int)CWeather::ForcedWeatherType, (int)Coral::DebugView,
+       camX, camY, camZ, fwdX, fwdY, fwdZ);
   s_shotName[0] = '\0';
   if (s_burstRemaining > 0) {
     s_burstIndex++;
