@@ -298,3 +298,30 @@ wrong by a sign reads as a lid over everything.
 Two rules from this pass: **the world-space bound is the instrument** (a model
 sphere cannot describe a 300 m lid), and **a name test must be case-insensitive**
 - the LOD family went unexcluded for four passes on 	olower alone.
+
+
+## Filtered to the yard, and the two switches
+
+The bounds table ranks casters whose own x/y box contains (76, -858), by z:
+
+    wshbuildws09   z  9.4..24.9   (the tallest thing over this square)
+    wshbuildws312  z  7.6..14.1
+    wshnrthroad02  z  7.2..9.4
+    wshnrthroad21  z  9.3..9.4
+    cdseabed03     z -33.2..6.3
+
+**Nothing gathered over the yard reaches even 25 m**, so the 66-level loss cannot
+come from a caster above this square. Two switches in the same launch say where
+part of it does come from:
+
+    base (water on)   30.1 / 29.2 / 24.8
+    water off         38.9 / 37.9 / 33.1     +8.8  water is part of it
+    ShadowSkip=sky    29.2 / 28.3 / 23.5     -0.9  the sky mesh is not
+    base again        30.1 / 29.2 / 24.8     the switch is reversible
+
+So roughly nine of the sixty-six levels are the water plane, the LOD sky mesh is
+innocent over this square, and **about fifty-seven levels are not explained by any
+gathered caster**. That points into the pass or the sampling rather than the
+gather: the map's depth over the yard holds something nearer than the ground, and
+nothing the gather offered is nearer - which is the signature of the yard sampling
+another region's texels (matrix/uv) rather than of a caster above it.

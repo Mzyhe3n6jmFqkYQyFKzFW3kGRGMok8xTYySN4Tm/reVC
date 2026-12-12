@@ -175,11 +175,19 @@ struct WorldBound {
 };
 static WorldBound ms_bounds[10];
 static int32 ms_boundCount;
+// The square the table is about: a mesh 100 m east can be the highest thing in
+// the map and shade only its neighbour, so the table is filtered to casters
+// whose own x/y box contains this point.
+static float ms_boundX = 76.0f;
+static float ms_boundY = -858.0f;
 
 static void RecordWorldBound(const char *name, int32 serial, int32 vertices,
                              const float mn[3], const float mx[3]) {
   if (name == nil)
     return;
+  if (mx[0] < ms_boundX || mn[0] > ms_boundX || mx[1] < ms_boundY ||
+      mn[1] > ms_boundY)
+    return; // not over the square being asked about
   int32 at = ms_boundCount;
   for (int32 i = 0; i < ms_boundCount; i++)
     if (mx[2] > ms_bounds[i].mx[2]) {
