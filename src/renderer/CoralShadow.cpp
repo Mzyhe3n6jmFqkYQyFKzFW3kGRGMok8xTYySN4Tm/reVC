@@ -162,6 +162,56 @@ static int32 ms_lastFlushUs;
 
 static bool ms_rendered;   // the depth pass ran for this frame
 static int32 ms_bigLogged; // big casters logged this pass
+
+// The ten casters whose own vertices reach highest in world space. A model's
+// sphere says nothing about where its vertices are - cdseabed03 is 136 m below
+// ground with a 352 m radius - so the lid has to be found by transforming the
+// geometry, which this pass already does for every vertex it draws.
+struct WorldBound {
+  const char *name;
+  int32 serial;
+  int32 vertices;
+  float mn[3], mx[3];
+};
+static WorldBound ms_bounds[10];
+static int32 ms_boundCount;
+
+static void RecordWorldBound(const char *name, int32 serial, int32 vertices,
+                             const float mn[3], const float mx[3]) {
+  if (name == nil)
+    return;
+  int32 at = ms_boundCount;
+  for (int32 i = 0; i < ms_boundCount; i++)
+    if (mx[2] > ms_bounds[i].mx[2]) {
+      at = i;
+      break;
+    }
+  if (at >= 10)
+    return;
+  for (int32 j = 9; j > at; j--)
+    ms_bounds[j] = ms_bounds[j - 1];
+  ms_bounds[at].name = name;
+  ms_bounds[at].serial = serial;
+  ms_bounds[at].vertices = vertices;
+  for (int32 k = 0; k < 3; k++) {
+    ms_bounds[at].mn[k] = mn[k];
+    ms_bounds[at].mx[k] = mx[k];
+  }
+  if (ms_boundCount < 10)
+    ms_boundCount++;
+}
+
+static void LogWorldBounds(void) {
+  for (int32 i = 0; i < ms_boundCount; i++) {
+    const WorldBound &b = ms_bounds[i];
+    LOGD(LOGCAT_RENDERER,
+         "coral shadow bound %d: %s serial %d verts %d | x %.1f..%.1f "
+         "y %.1f..%.1f z %.1f..%.1f\n",
+         i, b.name, b.serial, b.vertices, b.mn[0], b.mx[0], b.mn[1], b.mx[1],
+         b.mn[2], b.mx[2]);
+  }
+  ms_boundCount = 0;
+}
 static bool ms_probe;      // [Debug] ShadowProbe: log what reached the map
 static float ms_boundFlag; // texelSize[3] as the last bind published it
 static Constants ms_constants;
@@ -277,7 +327,9 @@ static bool SkippedModel(const char *name) {
   // a pass that ignores every render state the colour pass used to fade them, a
   // lid over whole streets. Casters are near geometry, so the family goes -
   // by its own name prefix, which is what LodGen builds them with.
-  if (name[0] == 'l' && name[1] == 'o' && name[2] == 'd')
+  if (tolower((unsigned char)name[0]) == 'l' &&
+      tolower((unsigned char)name[1]) == 'o' &&
+      tolower((unsigned char)name[2]) == 'd')
     return true;
   if (ms_skip[0] == '\0')
     return false;
@@ -1101,6 +1153,22 @@ static void EmitAtomic(RpAtomic *atomic) {
       p = skinned;
     }
     RwV3dTransformPoints(&ms_world[v], &p, 1, ltm);
+  }
+  if (ms_probe) {
+    float mn[3] = {1.0e9f, 1.0e9f, 1.0e9f};
+    float mx[3] = {-1.0e9f, -1.0e9f, -1.0e9f};
+    for (int32 v = 0; v < numVertices; v++) {
+      const RwV3d &w = ms_world[v];
+      if (w.x < mn[0]) mn[0] = w.x;
+      if (w.y < mn[1]) mn[1] = w.y;
+      if (w.z < mn[2]) mn[2] = w.z;
+      if (w.x > mx[0]) mx[0] = w.x;
+      if (w.y > mx[1]) mx[1] = w.y;
+      if (w.z > mx[2]) mx[2] = w.z;
+    }
+    RecordWorldBound(ms_currentName,
+                     geo->meshHeader != nil ? geo->meshHeader->serialNum : 0,
+                     numVertices, mn, mx);
   }
   if (ms_probe) {
     xformEnd = std::chrono::steady_clock::now();
@@ -1952,6 +2020,8 @@ static bool DrawMap(RwCamera *camera, const Light &light, const CVector &centre,
   }
   auto gathered = std::chrono::steady_clock::now();
   FlushBatch();
+  if (ms_probe)
+    LogWorldBounds();
   if (ms_probe)
     LOGD(LOGCAT_RENDERER,
          "coral shadow alpha path: %d atomics textured, %d batches, %d "

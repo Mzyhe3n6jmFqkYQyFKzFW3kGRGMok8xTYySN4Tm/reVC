@@ -274,3 +274,27 @@ family (exclusions were within a level), not the seabed (that is 136 m *below*).
 The model sphere cannot describe it - the same inflated-box problem that made
 cdseabed03 un-rejectable - so the predicate that will name it is a per-geometry
 vertex-bounds test: log each atomic's own min/max z, not its sphere.
+
+
+## The world-space bounds, and the one that matched 130 m
+
+Top of the table at the courtyard pose, from the pass's own transformed vertices:
+
+    LODhnewsky1    232 verts  x 160.7..198.1  y -920.9..-872.2  z 11.4..129.8
+    wshbuildws19  1659 verts  x  58.0..105.8  y -825.2..-769.7  z  9.4..89.4
+    LODbuildws19   226 verts  x  58.2..105.6  y -825.1..-769.8  z  9.5..89.3
+    LODh_deco01    476 verts  x 121.7..249.4  y -938.7..-836.5  z  8.7..34.1
+    BillBd3        672 verts  x  33.5..57.9   y -855.2..-847.5  z  9.2..31.0
+
+LODhnewsky1 reaches the 129.8 m the depth readback put the lid at, so it is a lid
+- but it spans x 160..198, about 100 m east of the yard at x 76, and excluding the
+whole LOD family (now case-insensitively, which the first test was not) left the
+courtyard at 29.1. So it is not the surface over this courtyard.
+
+The ±130 m pair is still worth remembering: LODhnewsky1 at +129.8 and cdseabed03
+at -136.7 are a matched pair of district-sized planes, and a plane whose height is
+wrong by a sign reads as a lid over everything.
+
+Two rules from this pass: **the world-space bound is the instrument** (a model
+sphere cannot describe a 300 m lid), and **a name test must be case-insensitive**
+- the LOD family went unexcluded for four passes on 	olower alone.
