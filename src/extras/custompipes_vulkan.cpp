@@ -11,6 +11,7 @@
 // the state this file sets reaches a pipeline that draws the stock way.
 #include "common.h"
 #include "pipes.h"
+#include "neopipes.h"
 
 #ifdef RW_VULKAN
 
@@ -80,15 +81,24 @@ void DrawTileAtomic(RpAtomic *atomic, int mode, int) {
 } // namespace WorldRender
 
 #ifdef EXTENDED_PIPELINES
-// Neo's pipes are the shader family this backend does not run: every entry
-// point exists so the shared start-up and shut-down link, and none of them
-// creates anything.
+// Neo's pipes on Vulkan. Only the vehicle pipe exists as a shaded pass so far:
+// it draws the engine's lit program with the reflection the frame rendered.
+// The world, gloss and rim families stay the stock pipeline (their attach
+// points leave the atomic's own pipeline in place when they are nil), which is
+// what this backend has always drawn with.
 namespace NeoPipes {
-void CreateVehiclePipe(void) {}
+void CreateVehiclePipe(void) {
+  vehiclePipe = rw::vulkan::makeNeoVehiclePipeline();
+}
 void CreateWorldPipe(void) {}
 void CreateGlossPipe(void) {}
 void CreateRimLightPipes(void) {}
-void DestroyVehiclePipe(void) {}
+void DestroyVehiclePipe(void) {
+  if (vehiclePipe) {
+    vehiclePipe->destroy();
+    vehiclePipe = nil;
+  }
+}
 void DestroyWorldPipe(void) {}
 void DestroyGlossPipe(void) {}
 void DestroyRimLightPipes(void) {}

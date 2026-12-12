@@ -162,6 +162,13 @@ static void EnvMapInit(void) {
     return;
   }
 
+#ifdef RW_VULKAN
+  // The vehicle program samples this camera texture; the backend cannot reach
+  // the game's texture dictionary, so it is handed over here. The pointer lives
+  // as long as the camera does.
+  rw::vulkan::setNeoReflection(EnvMapTex->raster);
+#endif
+
   int width = EnvMapCam->frameBuffer->width;
   int height = EnvMapCam->frameBuffer->height;
   float screenZ = RwIm2DGetNearScreenZ();
@@ -205,6 +212,9 @@ static void EnvMapInit(void) {
 }
 
 static void EnvMapShutdown(void) {
+#ifdef RW_VULKAN
+  rw::vulkan::setNeoReflection(nil);
+#endif
   EnvMapTex->raster = nil;
   EnvMapTex->destroy();
   EnvMapTex = nil;

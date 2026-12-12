@@ -342,6 +342,8 @@ static void BridgePath(char *out, size_t size, const char *name) {
   CPHostPath(joined, out, size);
 }
 
+static float BridgeHeadingFromForward(const CVector &f);
+
 static void WriteState(void) {
   char path[FILEMGR_PATH_SIZE];
   BridgePath(path, sizeof(path), "opencode-state.json");
@@ -636,6 +638,25 @@ static void WriteState(void) {
         "\"blendedBones\": %d},\n",
         Interp::Bones ? "true" : "false", Interp::Cull, entities, slots,
         slotsMax, bones);
+  }
+
+  // The player, so a sequence test can aim at him and say whether he stayed
+  // where it put him: an image cannot tell "the animation froze" from "he
+  // walked out of the crop".
+  {
+    CPed *pp = FindPlayerPed();
+    if (pp == nil) {
+      fprintf(f, "  \"player\": null,\n");
+    } else {
+      CVector pos = pp->GetPosition();
+      fprintf(f,
+              "  \"player\": {\"x\": %.2f, \"y\": %.2f, \"z\": %.2f, "
+              "\"inVehicle\": %s, \"pedState\": %d, \"moveState\": %d, "
+              "\"heading\": %.1f, \"health\": %.0f},\n",
+              pos.x, pos.y, pos.z, pp->bInVehicle ? "true" : "false",
+              (int)pp->GetPedState(), (int)pp->m_nMoveState,
+              BridgeHeadingFromForward(pp->GetForward()), pp->m_fHealth);
+    }
   }
 
   {
