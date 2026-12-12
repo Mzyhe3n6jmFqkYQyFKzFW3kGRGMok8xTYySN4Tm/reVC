@@ -66,3 +66,61 @@ together.
 3. Empty `ShadowSkip`, take the caster percentage and the courtyard frame.
 4. Then the depth write for alpha-tested geometry in the colour pass.
 5. Then ped and car shadow crops - a false lid hides exactly what they test.
+
+
+## What the four measured attempts established
+
+`ShadowSkip` empty, 12:00, car park, 1920x1080, validation 0 errors 0 warnings.
+
+| attempt | map drawn | courtyard | alpha path | probe |
+| :--- | ---: | ---: | ---: | :--- |
+| no test | 100.0 % | 32.5 / 29.8 / 25.1 | - | valid |
+| test on every texture | 63.7 % | 57.0 / 52.7 / 45.8 | 2716 atomics | valid |
+| gated on `RasterExt::hasAlpha` | 96.7 % | 33.0 / 31.3 / 27.0 | 0 atomics | valid |
+| gated + BC1 + `Raster::C8888` | 100.0 % | 33.2 / 31.5 / 27.2 | 69 atomics | **invalid** (`clear 0.302`) |
+
+Three facts from that table:
+
+* `hasAlpha` is not set for the caster rasters; BC1 and `C8888` together select
+  **69 atomics** - the right set, leaves and little else.
+* Binding a texture **destroys the depth**: `obj.hlsl` multiplies the vertex
+  colour by the sampled texel, and the caster pass packs its depth into that
+  colour. The probe's `clear` fell from `1.000` to `0.302` the moment the test
+  switched on, and the courtyard did not move. This is the blocker, and it is a
+  mechanism, not a tuning problem.
+* A lid that neither the alpha test nor a name exclusion removes is not a leaf
+  card: the profile says whatever it is, it is big and above the courtyard.
+
+## The fix: sample alpha only, never modulate the colour
+
+In `obj.hlsl`, behind a per-draw constant (`alphaParams` already exists):
+
+```hlsl
+if (casterAlphaOnly) {
+    if (tex.a < ref) discard;
+    col = vertexColour;          // the packed depth survives
+} else
+    col = vertexColour * tex;    // the shaded pass, unchanged
+```
+
+The pipeline key gains the flag only for the caster pass, the reference stays
+0x80, and the channel is the one the town's leaf textures carry their mask in.
+The colour image then keeps both the depth and the mask, so the CPU probe stays
+valid and the depth the shader samples stays correct.
+
+### Acceptance, in this order
+
+1. **percentage** 98.5-100;
+2. **alpha-path count** near **69**;
+3. **probe validity**: the colour's packed depth reads back sane, `clear` back
+   to `1.000`, not `0.302`;
+4. **courtyard** in the 70s.
+
+If the courtyard still does not light with the 69 fixed, re-run `ShadowSkip=veg`
+and then `deco,skyplant` with the fixed pass: a lid that neither the alpha test
+nor the exclusions remove is something else in the pass, and the vertical profile
+("shaded to 38 m, lit above") says it is big and above the yard.
+
+The same flag is the colour pass's alpha test, and the alpha-tested **depth
+write** goes with it - a leaf quad writing depth punches out everything behind it.
+One commit, two crops: the shadow map's lid and the foliage's black edges.
