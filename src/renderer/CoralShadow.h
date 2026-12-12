@@ -199,6 +199,15 @@ bool LineFactors(const CVector &from, const CVector &to, int32 count,
                  float *out);
 
 /*
+ * Factors on many points at once, sampled exactly as FactorAt samples one, with
+ * the two rasters read once: a grid of ground is hundreds of points, and a lock
+ * per point would copy the whole surface hundreds of times. This is what the
+ * test bridge's shadow grid asks, so a field of shadow can be read as one
+ * picture instead of a crawl of single samples.
+ */
+bool FactorsAt(const CVector *points, int32 count, float *out);
+
+/*
  * The near map's own answer at a point, and the depth it stored there in metres:
  * the two halves of FactorAt, separable, so "the car's shadow is missing" can be
  * told apart from "the far map's answer is hiding it".

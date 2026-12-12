@@ -2451,6 +2451,128 @@ static void PedCommand(const char *arg) {
 // five-level profile so the line can be read without the numbers. This is what
 // measures "does the edge crawl", "how wide is the penumbra at 5 m and at 30 m"
 // and "is there acne on open ground" the same way.
+// shadow grid x0 y0 x1 y1 step [z]
+//
+// A rectangle of ground as one picture: '#' where the sun does not reach, '.' where
+// it does, north at the top, with the fraction lit. Finding open ground used to be
+// a crawl of single shadow factor requests - hundreds of them, each one a log
+// line and a round trip - and a field of shadow is one line this way. The ground
+// height comes from the world per column unless z is given, and the samples run at
+// the end of the frame the request arrives in, so they read the map this frame's
+// camera built rather than the one before the teleport.
+static bool s_gridPending;
+static int32 s_gridDelay;
+static float s_gridX0, s_gridY0, s_gridX1, s_gridY1, s_gridStep, s_gridZ;
+static bool s_gridHaveZ;
+
+static void ShadowGridCommand(const char *arg) {
+  float x0, y0, x1, y1, step = 2.0f, z = 0.0f;
+  int got = sscanf(arg, "%f %f %f %f %f %f", &x0, &y0, &x1, &y1, &step, &z);
+  if (got < 5) {
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: shadow grid needs x0 y0 x1 y1 [step] [z]\n");
+    return;
+  }
+  if (step < 0.2f)
+    step = 0.2f;
+  int32 cols = (int32)((x1 - x0) / step) + 1;
+  int32 rows = (int32)((y1 - y0) / step) + 1;
+  if (cols < 2 || rows < 2 || cols * rows > 12000) {
+    LOGD(LOGCAT_TESTBRIDGE,
+         "testbridge: shadow grid %.1f x %.1f m at %.2f m is %d x %d samples; "
+         "cap is 12000\n",
+         x1 - x0, y1 - y0, step, cols, rows);
+    return;
+  }
+  s_gridX0 = x0;
+  s_gridY0 = y0;
+  s_gridX1 = x1;
+  s_gridY1 = y1;
+  s_gridStep = step;
+  s_gridZ = z;
+  s_gridHaveZ = got >= 6;
+  s_gridPending = true;
+  // One frame: the map is rebuilt for the pose the caller just set.
+  s_gridDelay = 1;
+  LOGD(LOGCAT_TESTBRIDGE,
+       "testbridge: shadow grid %.1f %.1f to %.1f %.1f every %.2f m (%d x %d), "
+       "reading after the next frame\n",
+       x0, y0, x1, y1, step, cols, rows);
+}
+
+// Runs after the frame, so the map is the one this frame built.
+static void RunPendingGrid(void) {
+  if (!s_gridPending)
+    return;
+  if (s_gridDelay-- > 0)
+    return;
+  s_gridPending = false;
+
+  int32 cols = (int32)((s_gridX1 - s_gridX0) / s_gridStep) + 1;
+  int32 rows = (int32)((s_gridY1 - s_gridY0) / s_gridStep) + 1;
+  static CVector points[12000];
+  static float factors[12000];
+  // The ground the samples sat on, so water and roofs can be told from a street:
+  // a grid over the sea is all lit and means nothing.
+  float zlo = 1.0e9f, zhi = -1.0e9f;
+  for (int32 r = 0; r < rows; r++) {
+    // North at the top: the last row is the far one.
+    float y = s_gridY1 - (float)r * s_gridStep;
+    for (int32 c = 0; c < cols; c++) {
+      float x = s_gridX0 + (float)c * s_gridStep;
+      float z = s_gridHaveZ ? s_gridZ : CWorld::FindGroundZForCoord(x, y);
+      points[r * cols + c] = CVector(x, y, z);
+      if (z < zlo)
+        zlo = z;
+      if (z > zhi)
+        zhi = z;
+    }
+  }
+  if (!CoralShadow::FactorsAt(points, cols * rows, factors)) {
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: shadow grid: no map for this frame\n");
+    return;
+  }
+
+  static char block[12000 + 256];
+  int32 at = 0;
+  int32 lit = 0;
+  int32 other = 0;
+  int32 worst = 0;
+  for (int32 r = 0; r < rows; r++) {
+    if (at > (int32)sizeof(block) - (cols + 2)) {
+      worst = r;
+      break;
+    }
+    for (int32 c = 0; c < cols; c++) {
+      // A point whose ground is not the level the caller asked about is marked
+      // rather than counted: a grid over the sea is all lit and means nothing,
+      // and so is one over a roof.
+      bool elsewhere = s_gridHaveZ &&
+                       Abs(points[r * cols + c].z - s_gridZ) > 1.0f;
+      if (elsewhere) {
+        other++;
+        block[at++] = '~';
+        continue;
+      }
+      bool shadowed = factors[r * cols + c] < 0.999f;
+      if (!shadowed)
+        lit++;
+      block[at++] = shadowed ? '#' : '.';
+    }
+    block[at++] = '\n';
+  }
+  block[at] = '\0';
+  int32 total = cols * rows;
+  int32 checked = total - other;
+  LOGD(LOGCAT_TESTBRIDGE,
+       "testbridge: shadow grid %.0f %.0f to %.0f %.0f, %.2f m, %d x %d = %d "
+       "samples, lit %.1f%% of %d at this level (%d elsewhere), ground z "
+       "%.1f..%.1f, maps %s (darker) %s\n%s",
+       s_gridX0, s_gridY0, s_gridX1, s_gridY1, s_gridStep, cols, rows, total,
+       checked > 0 ? 100.0f * (float)lit / (float)checked : 0.0f, checked,
+       other, zlo, zhi, CoralShadow::NearEnabled() ? "near+far" : "far",
+       worst ? " (block truncated)" : "", block);
+}
+
 static void ShadowLineCommand(const char *arg) {
   float x0, y0, z0, x1, y1, z1;
   int32 n = 64;
@@ -2789,6 +2911,8 @@ static void RunCommand(char *line) {
                                    strcmp(state, "0") != 0);
       LOGD(LOGCAT_TESTBRIDGE, "testbridge: shadow near %d\n",
            CoralShadow::NearEnabled() ? 1 : 0);
+    } else if (strncmp(arg, "grid", 4) == 0) {
+      ShadowGridCommand(arg + 4);
     } else if (strncmp(arg, "line", 4) == 0) {
       ShadowLineCommand(arg + 4);
     } else if (strncmp(arg, "view", 4) == 0) {
@@ -3579,7 +3703,12 @@ void TestBridgeProcess(void) {
 }
 
 void TestBridgeEndOfFrame(void) {
-  if (!s_enabled || s_shotName[0] == '\0')
+  if (!s_enabled)
+    return;
+  // The grid is read here, after the frame, so the map it samples is the one
+  // this frame's camera built and not the one before a teleport.
+  RunPendingGrid();
+  if (s_shotName[0] == '\0')
     return;
   RwGrabScreen(Scene.camera, s_shotName);
   LOGD(LOGCAT_TESTBRIDGE, "testbridge: %s written\n", s_shotName);

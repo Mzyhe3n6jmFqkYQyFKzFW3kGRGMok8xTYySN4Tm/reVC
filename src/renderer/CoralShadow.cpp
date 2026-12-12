@@ -93,30 +93,26 @@ static RwTexture *ms_texture;
 // The near map: its own camera and raster, and the switch that lets one run
 // measure the same frame with it on and off.
 //
+// ON by default, because it is the only map that can hold a person. The far map
+// covers 150 m with 1024 texels - 0.146 m each - so a body 0.39 m wide is three
+// texels under a 12-tap ring wider than it is, and a ped in the far map reads as
+// a smudge at the best of times; with the near map off there is no ped shadow at
+// all. `ShadowNear = 0` under [Coral] puts the cheap map back, and with it the
+// far map's moving casters and their ghosts.
+//
 // Two things had to be fixed before it could put a car's shadow under the car,
-// and both were measured rather than guessed.
+// and both were measured rather than guessed. The orientation: the texture
+// coordinate a light camera actually writes is mirrored on both axes on D3D9 and
+// on one on GL3, and BuildLight carries both signs - the probe's "agree" line
+// measures them, and reads the clear value with either one reversed. And the
+// pass leaving the frame unable to draw the world: Coral's sky set its "no depth
+// write" through librw's state cache without flushing it, so after a pass the
+// sky's quad wrote depth over the frame and every world draw behind it lost a
+// depth test (coral_d3d9.cpp flushes before the sky now).
 //
-// The first was the orientation. The map was drawn but every caster landed where
-// the matrix did not look, because the texture coordinate a light camera
-// actually writes is mirrored on both axes on D3D9 and on one on GL3. BuildLight
-// carries the two signs, and the probe's "agree" line measures them: a caster's
-// own depth comes back at 0.5 m with the signs in place and reads the clear
-// value with either one reversed. The far map had the same error, which is why
-// its shadows sat away from their casters instead of under them.
-//
-// The second was the pass leaving the frame unable to draw the world: any shadow
-// pass that drew made the frame read as sky and HUD only. The pass itself was
-// clean - camera, render target, depth surface and viewport were all correct at
-// the first world draw, and the world was still submitted - but Coral's sky is
-// drawn straight after it, and the sky set its "no depth write" through librw's
-// state cache without flushing it. After a pass, the device still had ZWRITE on,
-// so the sky's quad wrote depth over the whole frame and the world behind it was
-// rejected. The sky now flushes before it draws (coral_d3d9.cpp), which is what
-// fixed it; the far map only escaped notice because it draws on a cache miss.
-//
-// It stays OFF by default because turning it on costs a millisecond of caster
-// gather per frame (300 -> 222 fps at 2560x1440 in one measurement) and the
-// switch is the caller's to make, not because the frame is wrong any more.
+// The cost is a millisecond of caster gather per frame on top of the second
+// shadow sample - 300 -> 222 fps at 2560x1440 with three casters - and that
+// number is what decides whether it stays the default.
 static RwCamera *ms_nearCamera;
 static RwTexture *ms_nearTexture;
 static bool ms_nearEnabled;
@@ -252,6 +248,16 @@ static void ReadSettings(void) {
     ms_resolution = Clamp(value, MIN_RESOLUTION, MAX_RESOLUTION);
   if (ReadSettingFromFile("revc.toml", "Coral", "ShadowDistance", &value))
     ms_distance = Clamp(value, MIN_DISTANCE, MAX_DISTANCE);
+  // The near map is ON unless the file says otherwise, because it is the only
+  // map that can hold a person: the far map is 0.146 m per texel, so a 0.39 m
+  // wide body is three texels under a 12-tap ring wider than he is, and a ped in
+  // it reads as a smudge. Shipping the near map off ships no ped shadow at all.
+  // `ShadowNear = 0` under [Coral] turns it off and keeps the far map's cheap
+  // moving casters (and their ghosts) instead.
+  if (ReadSettingFromFile("revc.toml", "Coral", "ShadowNear", &value))
+    ms_nearEnabled = value != 0;
+  else
+    ms_nearEnabled = true;
   // The probe is the one key here that belongs to the run, not to this module:
   // it is read from the table the engine loaded, so the value is the one every
   // other system sees, and nothing writes it back (a save that echoed the
@@ -2311,6 +2317,35 @@ bool LineFactors(const CVector &from, const CVector &to, int32 count,
   return true;
 }
 
+bool FactorsAt(const CVector *points, int32 count, float *out) {
+  if (points == nil || count <= 0 || out == nil)
+    return false;
+  if (!ms_rendered || ms_camera == nil)
+    return false;
+
+  std::vector<uint16> far, near;
+  uint32 farRes = 0, nearRes = 0;
+  if (!ReadMap(ms_camera, ms_texture, far, &farRes))
+    return false;
+  bool haveNear =
+      ms_nearRendered && ReadMap(ms_nearCamera, ms_nearTexture, near, &nearRes);
+
+  CVector up(0.0f, 0.0f, 1.0f);
+  for (int32 i = 0; i < count; i++) {
+    float f = ShadowFactor(ms_light, &far[0], farRes, points[i], up,
+                           ms_constants.bias[0], ms_constants.bias[1]);
+    if (haveNear) {
+      float n = ShadowFactor(ms_nearLight, &near[0], nearRes, points[i], up,
+                             ms_constants.nearBias[0],
+                             ms_constants.nearBias[1]);
+      if (n < f)
+        f = n;
+    }
+    out[i] = f;
+  }
+  return true;
+}
+
 bool NearFactorAt(const CVector &pos, const CVector &normal, float *factor,
                   float *stored) {
   if (!ms_nearRendered || ms_nearCamera == nil)
@@ -2450,6 +2485,10 @@ void SaveSettings(void) {
   StoreIni("Coral", "Shadow", (int32)(ms_enabled ? 1 : 0));
   StoreIni("Coral", "ShadowDistance", (int32)ms_distance);
   StoreIni("Coral", "ShadowResolution", (int32)ms_resolution);
+  // The near map's switch is a settings key like the other three, so a save has
+  // to write the value the run ended with or the next run comes up with the
+  // default and loses the choice.
+  StoreIni("Coral", "ShadowNear", (int32)(ms_nearEnabled ? 1 : 0));
   // [Debug] ShadowProbe is deliberately not written. It was loaded from the
   // settings table, so a save keeps the value the user gave it; writing the
   // runtime switch back would make one run's debug toggle the next run's
