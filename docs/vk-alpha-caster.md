@@ -150,3 +150,35 @@ put something in the world rather than in the 2D or sprite group.
 For this pass that predicate is now `Coral::SkyOwned()` + the scene-begin
 position + the sector and big-building lists, which is why the search for the
 remaining lid belongs in those two lists and not in the frame's sprites.
+
+
+## The reference frame, and what it closes
+
+D3D9, Coral on, 1920x1080, the same car-park pose, hour 12, weather 0, measured on
+the same rect (rows 55-85%, columns 20-80%):
+
+| frame | courtyard | top band |
+| :--- | ---: | ---: |
+| D3D9 Coral on (reference) | 75.4 / 71.5 / 60.1 | 58.9 / 55.4 / 52.8 |
+| Vulkan, impostor excluded | 29.0 / 29.3 / 25.6 | 49.8 / 43.7 / 37.7 |
+| Vulkan, before the exclusion | 28.8 / 28.8 / 24.6 | 35.5 / 32.6 / 27.5 |
+
+Two conclusions:
+
+* The courtyard is lit in the reference and the Vulkan number is **46 levels
+  short in red**, while the **top band is within nine**. The light is missing
+  from the *ground*, not from the frame.
+* **The diagonal band across the near ground is in the reference too.** The same
+  dark olive surface with regular diagonal stripes appears in d9-court.png at the
+  identical pose, so it is the world's own road texture or the engine's stock
+  fake shadow, on both backends. It is not a Coral defect and is no longer
+  tracked as one; if it ever *differs* from that frame, the difference is the bug.
+
+## What can still reject the named candidates
+
+cdseabed03 (radius 352, centred 136 m below ground) and wshbuildws312
+(radius 88, at the camera's own position) both survive every sphere test,
+including CasterVisible: an inflated sphere intersects the light's box by
+construction. The predicate that can reject them is a **per-geometry vertex
+bounds** test - transform the geometry's own min/max, not its model sphere - or
+splitting the big-building list by what it is for.
