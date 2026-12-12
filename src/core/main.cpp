@@ -989,6 +989,7 @@ RenderScene_new(void)
 	Coral::PrepareFrame();
 #endif
 	Coral::RenderSky();
+	Coral::ReportStockCoverage();
 	// When Coral owns the frame it just painted the whole sky: the engine's
 	// cloud sprites and horizon pass are not drawn at all.
 	if(!Coral::SkyOwned()){
@@ -1088,6 +1089,7 @@ RenderScene(void)
 	Coral::PrepareFrame();
 #endif
 	Coral::RenderSky();
+	Coral::ReportStockCoverage();
 	// When Coral owns the frame it just painted the whole sky: the engine's
 	// cloud sprites and horizon pass are not drawn at all.
 	if(!Coral::SkyOwned()){

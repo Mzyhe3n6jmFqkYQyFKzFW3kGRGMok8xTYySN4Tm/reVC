@@ -146,6 +146,12 @@ void UpdateLighting(void);
  */
 bool SkyOwned(void);
 bool RenderSky(void);
+// The coverage line for a frame that is not Coral's: how many entities per class
+// the renderer was asked for and how many of their atomics reached a pipeline
+// that will actually draw them. It prints from Coral::RenderSky, which runs
+// whether or not Coral is enabled, and reports what the frames since the last
+// report drew.
+void ReportStockCoverage(void);
 // The colours the caller should clear the frame with, as 8-bit display values.
 bool SkyColours(int16 *top, int16 *bottom);
 
