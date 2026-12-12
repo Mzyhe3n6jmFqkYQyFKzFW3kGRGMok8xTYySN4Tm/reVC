@@ -29,6 +29,7 @@ namespace rw {
 namespace vulkan {
 void requestDepthReadback(Raster *cameraTexture);
 void objSetCasterAlpha(int32 func, uint32 ref);
+bool32 objCasterHasAlpha(Raster *raster);
 }
 } // namespace rw
 #endif
@@ -974,6 +975,7 @@ static void RecordCaster(const char *name, int32 vertices) {
 static RpMaterial *ms_batchMaterial;
 static int32 ms_alphaAtomics; // atomics whose batch carried a texture
 static int32 ms_batchDraws;   // batches this pass (the flush's own count)
+static int32 ms_alphaLogs;    // the first few batches, printed once
 
 static void UseCasterMaterial(RpMaterial *material) {
   if (material == ms_batchMaterial)
@@ -986,11 +988,26 @@ static void UseCasterMaterial(RpMaterial *material) {
                          : nil;
   RwRenderStateSet(rwRENDERSTATETEXTURERASTER, raster);
 #ifdef RW_VULKAN
-  if (raster != nil) {
-    rw::vulkan::objSetCasterAlpha(1, 0x80);
+  // The test applies only where the raster has an alpha channel, from the
+  // backend's own record - the same answer covers a compressed texture, whose
+  // mask is not in its format bits. An opaque raster takes func = 0 and behaves
+  // exactly as it does in the colour pass. The reference is the engine's own
+  // 0x80 and is not tuned to a pose.
+  bool alpha = raster != nil && rw::vulkan::objCasterHasAlpha(raster) != 0;
+  rw::vulkan::objSetCasterAlpha(alpha ? 1 : 0, alpha ? 0x80 : 0);
+  if (alpha)
     ms_alphaAtomics++;
-  } else
-    rw::vulkan::objSetCasterAlpha(0, 0);
+  // The quadruple, for the first three batches: material, func, ref and the
+  // raster. A key that matches nothing and an effect that does nothing are
+  // indistinguishable without it.
+  if (ms_probe && ms_alphaLogs < 3) {
+    ms_alphaLogs++;
+    LOGD(LOGCAT_RENDERER,
+         "coral shadow batch %d: material %p func %d ref %d raster %p "
+         "hasAlpha %d\n",
+         ms_alphaLogs, (void *)material, alpha ? 1 : 0, alpha ? 0x80 : 0,
+         (void *)raster, alpha ? 1 : 0);
+  }
 #endif
 }
 
@@ -1362,6 +1379,7 @@ static void SetPassState(bool movingOnly) {
   ms_batchMaterial = nil;
   ms_alphaAtomics = 0;
   ms_batchDraws = 0;
+  ms_alphaLogs = 0;
   // No texture, no blending, no fog: the only thing that reaches the raster is
   // the vertex colour, which carries the depth, and the z-test decides which
   // surface's depth that is.
