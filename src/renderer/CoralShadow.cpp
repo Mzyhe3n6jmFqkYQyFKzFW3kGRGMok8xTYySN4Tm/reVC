@@ -37,6 +37,8 @@ void requestDepthImage(Raster *cameraTexture, const char *path);
 // The caster pass's own vertex ring: see the comment in rwvulkan.h.
 void casterVertexPass(bool32 on);
 uint64 casterRingBytes(void);
+uint64 casterRingCapacity(void);
+uint64 casterRingOverflows(void);
 void objSetCasterAlpha(int32 func, uint32 ref);
 bool32 objCasterHasAlpha(Raster *raster);
 }
@@ -268,6 +270,7 @@ static void LogWorldBounds(void) {
 }
 static bool ms_probe;      // [Debug] ShadowProbe: log what reached the map
 static float ms_boundFlag; // texelSize[3] as the last bind published it
+static uint64 ms_ringOverflowsSeen; // the backend's counter, as last printed
 static Constants ms_constants;
 
 // A few vertices of a depth pass, kept as world position plus the depth the
@@ -324,6 +327,16 @@ static int32 ms_cachedVertices; // vertices the cached map was built from
 
 // The batch the pass draws through and the scratch the transform needs. Static
 // because the pass is single threaded and runs once a frame.
+//
+// The class of defect these batches are exposed to, because it cost a night: a
+// draw is *recorded* into the frame's command buffer and reads its vertices when
+// the frame is submitted, not when it is encoded. Any vertex data that shares a
+// ring with the frame's own draws is therefore overwritten before it is read,
+// and the draw silently renders the *later* geometry - here, the scene's, which
+// re-projected through the light became a lid 60..200 m up that no gather had
+// put there. A pass that uploads more than its slot is not slow; it is wrong.
+// The pass now uploads to its own ring (rw::vulkan::casterVertexPass) and DrawMap
+// asserts the ring's use against its capacity after every pass.
 static RwIm3DVertex ms_batch[MAX_BATCH];
 static int32 ms_batchCount;
 static bool ms_batchSaid; // the pass's camera line was printed once
@@ -2104,6 +2117,30 @@ static bool DrawMap(RwCamera *camera, const Light &light, const CVector &centre,
   }
   auto gathered = std::chrono::steady_clock::now();
   FlushBatch();
+#ifdef RW_VULKAN
+  // The ring's budget, checked once per pass against what the pass actually
+  // uploaded. A deferred draw recorded into the frame's buffer reads whatever
+  // the ring holds at submit time, so a pass that uploads more than its slot is
+  // not slow, it is wrong - and the picture it makes is a plausible one (the
+  // frame's own geometry, re-projected). This line is the assertion that keeps
+  // a budget change from silently reintroducing that.
+  {
+    uint64 used = rw::vulkan::casterRingBytes();
+    uint64 capacity = rw::vulkan::casterRingCapacity();
+    uint64 overflows = rw::vulkan::casterRingOverflows();
+    if (ms_probe || overflows != ms_ringOverflowsSeen) {
+      ms_ringOverflowsSeen = overflows;
+      LOGD(LOGCAT_RENDERER,
+           "coral shadow ring: %s pass %d vertices, ring %llu of %llu bytes "
+           "(%llu spare), overflows %llu%s\n",
+           movingOnly ? "near" : "far", ms_passVertices,
+           (unsigned long long)used, (unsigned long long)capacity,
+           (unsigned long long)(capacity > used ? capacity - used : 0),
+           (unsigned long long)overflows,
+           used > capacity ? " - OVERFLOW: this map is not the gather's" : "");
+    }
+  }
+#endif
   if (ms_probe)
     LogWorldBounds();
   if (ms_probe)

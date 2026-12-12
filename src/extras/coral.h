@@ -210,6 +210,10 @@ void CountDrawnEntity(CEntity *e);
  */
 uint32 CoverageWindowMs(void);
 int RefusedDraws(void);
+// The shadow caster pass's vertex ring, as the backend counts it: a pass whose
+// vertices did not fit is a map drawn from the frame's geometry, not from the
+// gather, and the shutter line says so beside the coverage.
+int RingOverflows(void);
 
 bool BeginAtomic(rw::Atomic *atomic, int flags, bool skinned = false);
 void SetMaterialConstants(rw::Material *material, int flags);

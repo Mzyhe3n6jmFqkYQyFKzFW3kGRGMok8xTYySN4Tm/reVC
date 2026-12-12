@@ -3964,13 +3964,15 @@ void TestBridgeEndOfFrame(void) {
   // shaded pass could not start at all.
   LOGD(LOGCAT_TESTBRIDGE,
        "testbridge: %s written | world %d (%d shaded) vehicles %d (%d shaded) "
-       "peds %d (%d shaded) props %d (%d shaded) over %.1f s | refused %d\n",
+       "peds %d (%d shaded) props %d (%d shaded) over %.1f s | refused %d | "
+       "ring overflows %d\n",
        s_shotName, Coral::NumDrawn[Coral::CORAL_CLASS_WORLD],
        Coral::NumShaded[Coral::CORAL_CLASS_WORLD], Coral::NumDrawn[Coral::CORAL_CLASS_VEHICLE],
        Coral::NumShaded[Coral::CORAL_CLASS_VEHICLE], Coral::NumDrawn[Coral::CORAL_CLASS_PED],
        Coral::NumShaded[Coral::CORAL_CLASS_PED], Coral::NumDrawn[Coral::CORAL_CLASS_PROP],
        Coral::NumShaded[Coral::CORAL_CLASS_PROP],
-       (double)Coral::CoverageWindowMs() / 1000.0, Coral::RefusedDraws());
+       (double)Coral::CoverageWindowMs() / 1000.0, Coral::RefusedDraws(),
+       Coral::RingOverflows());
   s_shotName[0] = '\0';
   if (s_burstRemaining > 0) {
     s_burstIndex++;

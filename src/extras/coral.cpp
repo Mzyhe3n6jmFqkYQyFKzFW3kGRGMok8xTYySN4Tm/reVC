@@ -30,6 +30,7 @@
 namespace rw {
 namespace vulkan {
 uint64 coralRefusedDraws(void);
+uint64 casterRingOverflows(void);
 }
 } // namespace rw
 #endif
@@ -380,6 +381,14 @@ uint32 CoverageWindowMs(void) {
 int RefusedDraws(void) {
 #ifdef RW_VULKAN
   return (int)rw::vulkan::coralRefusedDraws();
+#else
+  return 0;
+#endif
+}
+
+int RingOverflows(void) {
+#ifdef RW_VULKAN
+  return (int)rw::vulkan::casterRingOverflows();
 #else
   return 0;
 #endif
