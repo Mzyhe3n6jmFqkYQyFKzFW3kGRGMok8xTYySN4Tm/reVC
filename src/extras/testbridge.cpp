@@ -3192,6 +3192,24 @@ static void RunCommand(char *line) {
       else
         LOGD(LOGCAT_TESTBRIDGE, "shadow factor: no map for this frame\n");
     }
+  } else if (strncmp(line, "coral alpha", 11) == 0) {
+    // The colour pass's alpha test, live: a leaf card's cut-out on and off in
+    // the same frame's terms, which is the only pair that isolates the test.
+#ifdef RW_VULKAN
+    const char *arg = line + 11;
+    while (*arg == ' ')
+      arg++;
+    bool on = strcmp(arg, "on") == 0 || strcmp(arg, "1") == 0;
+    bool off = strcmp(arg, "off") == 0 || strcmp(arg, "0") == 0;
+    if (on || off) {
+      rw::vulkan::objSetAlphaCut(on);
+      LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral alpha cut %d\n", on ? 1 : 0);
+    } else
+      LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral alpha cut %d (on|off)\n",
+           rw::vulkan::objAlphaCutEnabled() ? 1 : 0);
+#else
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: this backend has no alpha cut switch\n");
+#endif
   } else if (strncmp(line, "coral bloom ", 12) == 0) {
     // The bloom dial, live: the pair that answers "does a highlight bleed into
     // its neighbours" is one frame with it on and the same frame with it off.
@@ -3965,7 +3983,7 @@ void TestBridgeEndOfFrame(void) {
   LOGD(LOGCAT_TESTBRIDGE,
        "testbridge: %s written | world %d (%d shaded) vehicles %d (%d shaded) "
        "peds %d (%d shaded) props %d (%d shaded) over %.1f s | refused %d | "
-       "ring overflows %d | time %d:%02d weather %d\n",
+       "ring overflows %d | time %d:%02d weather %d | debug view %d\n",
        s_shotName, Coral::NumDrawn[Coral::CORAL_CLASS_WORLD],
        Coral::NumShaded[Coral::CORAL_CLASS_WORLD], Coral::NumDrawn[Coral::CORAL_CLASS_VEHICLE],
        Coral::NumShaded[Coral::CORAL_CLASS_VEHICLE], Coral::NumDrawn[Coral::CORAL_CLASS_PED],
@@ -3973,7 +3991,7 @@ void TestBridgeEndOfFrame(void) {
        Coral::NumShaded[Coral::CORAL_CLASS_PROP],
        (double)Coral::CoverageWindowMs() / 1000.0, Coral::RefusedDraws(),
        Coral::RingOverflows(), (int)CClock::GetHours(), (int)CClock::GetMinutes(),
-       (int)CWeather::ForcedWeatherType);
+       (int)CWeather::ForcedWeatherType, (int)Coral::DebugView);
   s_shotName[0] = '\0';
   if (s_burstRemaining > 0) {
     s_burstIndex++;
