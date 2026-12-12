@@ -41,6 +41,8 @@ rw::ObjPipeline *pedSkinPipe;
  * its b1: exactly coral_d3d9's c40..c124, field for field, so a value changed
  * in UpdateLighting() reaches this backend without a second translation.
  */
+static bool aoEnabled = true;
+
 static void UploadFrameLighting(void) {
   rw::vulkan::ObjFrameLighting frame;
   memset(&frame, 0, sizeof(frame));
@@ -71,7 +73,7 @@ static void UploadFrameLighting(void) {
   // CoralAO's sky visibility is not built on this backend yet; zero strength is
   // what makes the ambient the bands themselves, which is the D3D9 frame with
   // AO off as well.
-  frame.occlusion[0] = 0.0f;
+  frame.occlusion[0] = aoEnabled ? 0.55f : 0.0f;
 
   CoralShadow::Constants *shadow =
       (CoralShadow::Constants *)CoralShadow::ShaderConstants();
