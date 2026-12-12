@@ -161,6 +161,7 @@ static int32 ms_lastGatherUs;   // what the last DrawMap call spent where
 static int32 ms_lastFlushUs;
 
 static bool ms_rendered;   // the depth pass ran for this frame
+static int32 ms_bigLogged; // big casters logged this pass
 static bool ms_probe;      // [Debug] ShadowProbe: log what reached the map
 static float ms_boundFlag; // texelSize[3] as the last bind published it
 static Constants ms_constants;
@@ -270,7 +271,15 @@ static BigCaster ms_biggest[6];
 static char ms_skip[128];
 
 static bool SkippedModel(const char *name) {
-  if (name == nil || ms_skip[0] == '\0')
+  if (name == nil)
+    return false;
+  // LODGen's impostors are far geometry: hundreds of metres wide, smooth, and in
+  // a pass that ignores every render state the colour pass used to fade them, a
+  // lid over whole streets. Casters are near geometry, so the family goes -
+  // by its own name prefix, which is what LodGen builds them with.
+  if (name[0] == 'l' && name[1] == 'o' && name[2] == 'd')
+    return true;
+  if (ms_skip[0] == '\0')
     return false;
   const char *p = ms_skip;
   while (*p) {
@@ -1199,6 +1208,17 @@ static void DrawEntity(CEntity *ent, const CVector &centre, float reach) {
   // half is a body with half a shadow, and counting it as emitted is how
   // "seen 3 emitted 3" once hid the real problem.
   bool whole = !ms_entityTruncated && ms_passVertices != before;
+  // A caster far bigger than the map is the shape that hides a whole court:
+  // log the ones that could be a lid, by name and size, once per pass.
+  if (whole && info != nil && ms_bigLogged < 12 &&
+      (radius > 30.0f || ent->bIsBIGBuilding)) {
+    ms_bigLogged++;
+    LOGD(LOGCAT_RENDERER,
+         "coral shadow: big caster %s radius %.1f pos %.1f %.1f %.1f big %d\n",
+         info->GetModelName(), radius, ent->GetPosition().x,
+         ent->GetPosition().y, ent->GetPosition().z,
+         ent->bIsBIGBuilding ? 1 : 0);
+  }
   if (vehicle) {
     ms_vehiclesSeen++;
     if (!whole)
@@ -1908,6 +1928,7 @@ static bool DrawMap(RwCamera *camera, const Light &light, const CVector &centre,
   // and a counter that kept yesterday's vehicles would say 3 seen / 0 emitted
   // while the car in front of the camera was never looked for.
   ms_vehiclesSeen = ms_vehiclesEmitted = ms_vehiclesDropped = 0;
+  ms_bigLogged = 0;
   ms_pedsSeen = ms_pedsEmitted = 0;
   if (record)
     memset(ms_biggest, 0, sizeof(ms_biggest));
