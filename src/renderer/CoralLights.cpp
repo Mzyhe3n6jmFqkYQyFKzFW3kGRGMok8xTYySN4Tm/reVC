@@ -555,7 +555,7 @@ void Select(const float eye[3], float (*out)[16], int *count, int max) {
  * blending: Im3D carries vertex colours as bytes, so one draw cannot exceed white,
  * and four passes of a quarter-strength colour add up to the strength exactly.
  */
-#ifdef RW_D3D9
+#if defined(RW_D3D9) || defined(RW_D3D12)
 void RenderEmitters(void) {
   if (!Coral::WantsWorld() || EmitterStrength <= 0.0f || selCount == 0)
     return;
@@ -650,8 +650,10 @@ void RenderEmitters(void) {
   RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)FALSE);
   RwRenderStateSet(rwRENDERSTATESRCBLEND, (void *)rwBLENDONE);
   RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)rwBLENDONE);
+#ifdef RW_D3D9
   if (rw::d3d::d3ddevice != nil)
     rw::d3d::d3ddevice->SetRenderState(D3DRS_DITHERENABLE, FALSE);
+#endif
 
   for (int32 pass = 0; pass < passes; pass++)
     if (RwIm3DTransform(verts, n, nil,

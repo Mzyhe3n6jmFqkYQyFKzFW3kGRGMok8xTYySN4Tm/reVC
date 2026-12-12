@@ -1483,12 +1483,23 @@ Idle(void *arg)
 #endif
 
 #ifdef EXTENDED_PIPELINES
+#ifdef RW_D3D12
+	// The lamps' emitters, inside the floating point target and before the
+	// resolve: they are unlit and additive, and on this backend the resolve is
+	// an explicit pass, so a lamp can exceed white and bloom. That is a
+	// deliberate difference from the Direct3D 9 arrangement, which has to draw
+	// them after the resolve because drawing them inside its target emptied the
+	// frame.
+	CoralLights::RenderEmitters();
+	CoralHDR::EndScene();
+#else
 	CoralHDR::EndScene();
 	// The lamps' emitters, after the resolve and outside the floating point
 	// target. They are unlit and additive, and drawing them inside the scene's
 	// float buffer emptied the frame - so they live here, on the 8-bit side,
 	// where nothing they do can reach the picture the resolve wrote.
 	CoralLights::RenderEmitters();
+#endif
 #endif
 
 	DoRWStuffEndOfFrame();
