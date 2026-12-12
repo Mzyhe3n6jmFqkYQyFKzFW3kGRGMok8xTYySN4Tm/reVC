@@ -1134,6 +1134,18 @@ LRESULT CALLBACK MainWndProc(HWND window, UINT message, WPARAM wParam,
   case WM_SETFOCUS:
 #endif
   {
+    // A second window taking the focus must not pause this one when the frame is
+    // being driven from a script. The pause opens the frontend, and a paused game
+    // stops consuming the test bridge's command file - so a focus steal does not
+    // merely put a menu in the picture, it looks like the game stopped
+    // answering. Several installs running at once made that the common case.
+    extern bool ReadSettingFromFile(const char *file, const char *cat,
+                                    const char *key, uint32 *out);
+    uint32 pauseOnLoss = 1;
+    if (ReadSettingFromFile("revc.toml", "Display", "PauseOnFocusLoss",
+                            &pauseOnLoss) &&
+        pauseOnLoss == 0)
+      break;
     CGame::InitAfterFocusLoss();
 #ifdef FIX_BUGS
     // give the cursor and the mouse back to whatever window is in use
