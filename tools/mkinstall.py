@@ -121,6 +121,14 @@ def main():
             print("%-12s %s" % (name, make_junction(os.path.join(dst, name), s)))
     for name in PRIVATE:
         os.makedirs(os.path.join(dst, name), exist_ok=True)
+    # `materials` is authored data, not state: an install that starts with an
+    # empty one silently measures a renderer with every material at its defaults,
+    # which is exactly what happened when the backends were asked about PBR.
+    src_materials = os.path.join(src, "materials")
+    if os.path.isdir(src_materials):
+        shutil.copytree(src_materials, os.path.join(dst, "materials"),
+                        dirs_exist_ok=True)
+        print("materials    copied from the source install")
 
     copied = 0
     for entry in os.listdir(src):
