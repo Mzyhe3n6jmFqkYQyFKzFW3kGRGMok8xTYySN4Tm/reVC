@@ -334,8 +334,11 @@ DoFade(void)
 // swapchain grab has produced a uniform black image (374 bytes of PNG) while the
 // frame's own coverage line said the world was drawn, four times in twelve
 // cycles. A silent wrong measurement is worse than a failed shot, so the numbers
-// are kept here and checked by the caller.
+// are kept here and checked by the caller. The geometry is kept beside them: an
+// image whose stride and depth do not describe its buffer is a truncated image,
+// and the encoder then writes nearly nothing.
 float gGrabMean, gGrabStd;
+int32 gGrabWidth, gGrabHeight, gGrabDepth, gGrabStride;
 
 bool
 RwGrabScreen(RwCamera *camera, RwChar *filename)
@@ -350,6 +353,10 @@ RwGrabScreen(RwCamera *camera, RwChar *filename)
 	// The mean and the spread, over every channel sample: a blank grab has both
 	// near zero, whatever the image's depth.
 	{
+		gGrabWidth = pImage->width;
+		gGrabHeight = pImage->height;
+		gGrabDepth = pImage->depth;
+		gGrabStride = pImage->stride;
 		double sum = 0.0, sumSq = 0.0;
 		long n = 0;
 		int stride = pImage->stride;

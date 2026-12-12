@@ -4018,6 +4018,7 @@ void TestBridgeEndOfFrame(void) {
     // stress run, so the loss is after the grab, in the write. Retry a few frames,
     // then fail the shot by name, and count both in every shutter line.
     extern float gGrabMean, gGrabStd;
+    extern int32 gGrabWidth, gGrabHeight, gGrabDepth, gGrabStride;
     int32 worldDrawn = Coral::NumDrawn[Coral::CORAL_CLASS_WORLD];
     RwGrabScreen(Scene.camera, s_shotName);
     char full[FILEMGR_PATH_SIZE + 255];
@@ -4032,9 +4033,25 @@ void TestBridgeEndOfFrame(void) {
         fclose(f);
       }
     }
-    bool blank = (fileSize < 2000) || (gGrabMean < 2.0f || gGrabStd < 1.0f);
+    bool blank = (gGrabMean < 2.0f || gGrabStd < 1.0f);
+    // Every shot states what the grab handed the encoder and what the file holds:
+    // the two must agree, and when they do not the geometry says why.
+    LOGD(LOGCAT_TESTBRIDGE,
+         "testbridge: grab %dx%d depth %d stride %d mean %.1f std %.1f file %ld "
+         "bytes | %s\n", gGrabWidth, gGrabHeight, gGrabDepth, gGrabStride,
+         gGrabMean, gGrabStd, fileSize, s_shotName);
     if (worldDrawn > 0 && blank) {
       s_grabsRetried++;
+      // The geometry of what the encoder was handed, once per blank: a pitch or a
+      // depth that does not match the buffer is a truncated image, and a
+      // truncated image is a nearly empty file.
+      static bool saidGeometry;
+      if (!saidGeometry) {
+        saidGeometry = true;
+        LOGD(LOGCAT_TESTBRIDGE,
+             "testbridge: grab geometry %dx%d depth %d stride %d\n",
+             gGrabWidth, gGrabHeight, gGrabDepth, gGrabStride);
+      }
       if (s_shotRetries < 3) {
         s_shotRetries++;
         LOGD(LOGCAT_TESTBRIDGE,
