@@ -593,6 +593,24 @@ void UpdateLighting(void) {
      * everything not facing up falls away from it toward the bounce. Per channel,
      * because that is what makes the fall-off a hue as well as a level.
      */
+    // Hue from the sky, level from the hour. The timecycle's ambient is warm at
+    // noon (0.15 0.14 0.10), so taking the shade's colour from it left a shadow
+    // the same warmth as the sun - brightness fell, the hue did not move, and the
+    // frame read like a flashlight. A shade is lit by the sky, so its colour is
+    // the sky's: the cosine-weighted mean of the gradient, scaled to the hour's
+    // own ambient *luminance*, so the exposure does not change, only the tint.
+    float upLum = 0.0f, ambLum = 0.0f;
+    {
+      static const float lum[3] = { 0.2126f, 0.7152f, 0.0722f };
+      for (int i = 0; i < 3; i++) {
+        float up = 0.708f * Lighting.skyTop[i] + 0.292f * Lighting.skyHorizon[i];
+        upLum += lum[i] * up;
+        ambLum += lum[i] * Lighting.ambient[i];
+      }
+    }
+    float skyGain = upLum > 1e-4f ? ambLum / upLum : 0.0f;
+    skyGain = Clamp(skyGain, 0.0f, 8.0f);
+
     for (int i = 0; i < 3; i++) {
       float up = 0.708f * Lighting.skyTop[i] + 0.292f * Lighting.skyHorizon[i];
       float level = Lighting.ambient[i];
@@ -602,8 +620,9 @@ void UpdateLighting(void) {
       float gain = up > 1e-3f ? level / up : 0.0f;
       gain = Clamp(gain, 0.0f, 8.0f);
       float bounce = gain * Lighting.ground[i];
-      Lighting.ambientC0[i] = 0.5f * (level + bounce);
-      Lighting.ambientC1[i] = 0.5f * (level - bounce);
+      float sky = up * skyGain;
+      Lighting.ambientC0[i] = 0.5f * (sky + bounce);
+      Lighting.ambientC1[i] = 0.5f * (sky - bounce);
     }
     Lighting.ambientC0[3] = 1.0f;
     Lighting.ambientC1[3] = 0.0f;
