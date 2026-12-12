@@ -1424,9 +1424,20 @@ RwBool psSelectDevice() {
     PSGLOBAL(fullScreen) = TRUE;
 
 #ifdef IMPROVED_VIDEOMODE
-    SetWindowLong(PSGLOBAL(window), GWL_STYLE, WS_POPUP);
-    SetWindowPos(PSGLOBAL(window), nil, 0, 0, 0, 0,
-                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+    /*
+     * The window has to be the size of the mode. librw resets its backbuffer to
+     * the window's client rect on every camera begin-update
+     * (vendor/librw/src/d3d/d3ddevice.cpp, beginUpdate), and the window is made
+     * before the settings are read, so it keeps the default size while the game
+     * adopts the ini's mode: at 640x480 that is a 1920x1080 target with a 640x480
+     * viewport and a 640x480 camera raster, so the world is submitted - 85 draws,
+     * 23 visible - and lands nowhere, while the sky and the HUD, which set their
+     * own target, still draw. The style is set to visible here as well, so the
+     * resize cannot leave the frame's window hidden.
+     */
+    SetWindowLong(PSGLOBAL(window), GWL_STYLE, WS_VISIBLE | WS_POPUP);
+    SetWindowPos(PSGLOBAL(window), HWND_TOP, 0, 0, vm.width, vm.height,
+                 SWP_SHOWWINDOW);
   } else {
     // "Borderless" is the Unity kind of fullscreen: a windowed display
     // with no frame, at the screen size, on top. The device stays a normal
