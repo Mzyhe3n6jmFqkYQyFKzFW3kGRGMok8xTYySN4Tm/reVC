@@ -128,6 +128,14 @@ static int32 ms_pedsSeen;       // peds offered to the pass being drawn
 static int32 ms_pedsEmitted;    // ... and how many reached it
 static int32 ms_nearGatherUs;   // the near pass's two halves, for the probe
 static int32 ms_nearFlushUs;
+// Where the gather goes: the per-vertex transform (model to world, with the
+// bones for a skinned atomic) and the per-triangle push into the batch. The
+// device draw can only remove the second one, so the split decides whether it is
+// worth building.
+static int64 ms_gatherTransformUs;
+static int64 ms_gatherPushUs;
+static int32 ms_nearTransformUs;
+static int32 ms_nearPushUs;
 static int32 ms_lastGatherUs;   // what the last DrawMap call spent where
 static int32 ms_lastFlushUs;
 
@@ -933,6 +941,14 @@ static void EmitAtomic(RpAtomic *atomic) {
   }
 
   ms_world.resize(numVertices);
+  // The split is a diagnostic, and the timers it needs are not free: two clocks
+  // per atomic is five microseconds of a pass that has 53 atomics, which is three
+  // percent of the thing being measured. Probe on, they are taken; probe off,
+  // nothing is.
+  std::chrono::steady_clock::time_point xformStart, xformEnd;
+  if (ms_probe) {
+    xformStart = std::chrono::steady_clock::now();
+  }
   for (int32 v = 0; v < numVertices; v++) {
     RwV3d p = vertices[v];
     if (bones != nil) {
@@ -952,6 +968,9 @@ static void EmitAtomic(RpAtomic *atomic) {
       p = skinned;
     }
     RwV3dTransformPoints(&ms_world[v], &p, 1, ltm);
+  }
+  if (ms_probe) {
+    xformEnd = std::chrono::steady_clock::now();
   }
 
   // The pass's vertex budget: draw what fits, count what does not.
@@ -974,6 +993,16 @@ static void EmitAtomic(RpAtomic *atomic) {
       continue;
     PushTriangle(tri.v[0], tri.v[1], tri.v[2]);
   }
+  if (ms_probe) {
+    ms_gatherTransformUs +=
+        std::chrono::duration_cast<std::chrono::microseconds>(xformEnd -
+                                                             xformStart)
+            .count();
+    ms_gatherPushUs +=
+        std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now() - xformEnd)
+            .count();
+  }
 }
 
 static RpAtomic *EmitAtomicCB(RpAtomic *atomic, void *data) {
@@ -989,16 +1018,16 @@ static void DrawEntity(CEntity *ent, const CVector &centre, float reach) {
   if (!ent->IsBuilding() && !ent->IsVehicle() && !ent->IsPed() &&
       !ent->IsObject())
     return;
-  // Anything that moves belongs to the near map, and only while the near map is
-  // actually drawing it: a body left in the far map would keep its shadow where
-  // it stood when that map was last rebuilt - a ghost that stands a metre behind
-  // the car the moment the car drives, and behind the ped the moment he walks.
-  // With the near map off there is nowhere else for a moving caster's shadow to
-  // come from, so the far map keeps them, ghost and all.
+  // What moves is drawn in *both* maps while the near map is on: the near map is
+  // what makes a nearby body resolvable, and the far map is what a player sees at
+  // 50 m, where the near map's box has ended. A distant car with no shadow at all
+  // is worse than a soft one from the coarser map, and the far map's version is
+  // the ghost it always was when it stood still - it is rebuilt when the light or
+  // the camera moves, not every frame.
   // (The near pass takes what moves and nothing else; the far pass takes
-  // everything else, unless it is the only map drawing the movers.)
+  // everything.)
   bool moving = ent->IsVehicle() || ent->IsPed();
-  if (moving != ms_movingOnly && (ms_movingOnly || ms_nearEnabled))
+  if (ms_movingOnly && !moving)
     return;
   if (HidesModel(ent->GetModelIndex()))
     return; // a fake shadow quad is not a caster
@@ -1597,7 +1626,8 @@ static void Probe(const CVector &centre) {
       "pass %d us, %d vertices, %d atomics, dropped %d | vehicles seen %d "
       "emitted %d dropped %d, peds seen %d emitted %d | near %dx%d box %.0f m "
       "texel %.3f m %d us "
-      "(%d gather, %d flush), %d vertices, %d atomics, dropped %d, casters %d\n",
+      "(%d gather, %d flush), %d vertices, %d atomics, dropped %d, casters %d | "
+      "gather split %d transform %d push\n",
       (int32)size, (int32)height, ms_light.halfSize * 2.0f,
       ms_light.halfSize * 2.0f / (float)size, ms_light.depth, ms_light.at.x,
       ms_light.at.y, ms_light.at.z, CTimeCycle::GetDirectionalRed(),
@@ -1612,7 +1642,7 @@ static void Probe(const CVector &centre) {
       (int32)NEAR_RESOLUTION,
       NEAR_BOX, NEAR_BOX / (float)NEAR_RESOLUTION, ms_nearMicros,
       ms_nearGatherUs, ms_nearFlushUs, ms_nearVertices, ms_nearAtomics,
-      ms_nearDropped, ms_vehiclesEmitted);
+      ms_nearDropped, ms_vehiclesEmitted, ms_nearTransformUs, ms_nearPushUs);
 
   // The three things that must agree: the light camera the map was built for,
   // the flag the lit passes trust, and the constants the shader actually got.
@@ -1711,6 +1741,8 @@ static bool DrawMap(RwCamera *camera, const Light &light, const CVector &centre,
   ms_passVertices = 0;
   ms_passAtomics = 0;
   ms_droppedVertices = 0;
+  ms_gatherTransformUs = 0;
+  ms_gatherPushUs = 0;
   ms_movingOnly = movingOnly;
   ms_passLight = &light;
   ms_passBudget = budget;
@@ -1736,6 +1768,16 @@ static bool DrawMap(RwCamera *camera, const Light &light, const CVector &centre,
     GatherMoving(centre, reach);
   else
     GatherEntities(centre, reach);
+  if (ms_probe && !movingOnly) {
+    static uint32 lastFar;
+    uint32 nowF = CTimer::GetTimeInMilliseconds();
+    if (nowF - lastFar > 1000) {
+      lastFar = nowF;
+      LOGD(LOGCAT_RENDERER,
+           "coral shadow far pass: vehicles %d emitted %d, peds %d emitted %d\n",
+           ms_vehiclesSeen, ms_vehiclesEmitted, ms_pedsSeen, ms_pedsEmitted);
+    }
+  }
   auto gathered = std::chrono::steady_clock::now();
   FlushBatch();
   auto flushed = std::chrono::steady_clock::now();
@@ -1946,6 +1988,8 @@ void RenderDepth(RwCamera *cam) {
                 &ms_nearAtomics, &ms_nearDropped, &ms_nearMicros);
     ms_nearGatherUs = ms_lastGatherUs;
     ms_nearFlushUs = ms_lastFlushUs;
+    ms_nearTransformUs = (int32)ms_gatherTransformUs;
+    ms_nearPushUs = (int32)ms_gatherPushUs;
     ms_nearVehicles = ms_vehiclesSeen;
     ms_nearEmittedNow = ms_vehiclesEmitted;
   } else {
