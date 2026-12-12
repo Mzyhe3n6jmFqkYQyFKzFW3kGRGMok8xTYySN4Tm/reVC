@@ -255,6 +255,14 @@ static void ShadedRender(rw::Atomic *atomic,
   if (!BeginAtomic(atomic, flags, false))
     return;
 
+  // The sun map this frame's light pass wrote: the light camera's depth
+  // attachment, sampled as a depth texture. Nil when no pass ran, and the
+  // shader's strength is zero then.
+  {
+    rw::Texture *depth = CoralShadow::DepthTexture();
+    rw::vulkan::objSetShadowMap(depth ? depth->raster : nil);
+  }
+
   rw::vulkan::InstanceMesh *mesh = header->meshes;
   for (uint32 i = 0; i < header->numMeshes; i++, mesh++) {
     rw::Material *material = mesh->material;
@@ -300,6 +308,12 @@ static rw::vulkan::ObjPipeline *CreatePipe(
 }
 
 void CreatePipes(void) {
+  // Coral is the only renderer this backend has: there is no stock pipeline to
+  // fall back to, so the selector is not a choice here. The variable is still
+  // what the frame hooks read, so it is set rather than assumed.
+  Enabled = true;
+  // No sky pass on this backend yet: the engine keeps its horizon and clouds.
+  SkyPassAvailable = false;
   // The backend half: its shader, the three descriptor sets and the dummy
   // textures the shaded program binds when a material has no map.
   rw::vulkan::coralOpen();

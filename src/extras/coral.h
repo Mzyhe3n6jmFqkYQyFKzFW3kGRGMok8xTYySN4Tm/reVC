@@ -18,6 +18,7 @@ class CEntity;
 namespace Coral {
 
 extern bool Enabled;
+extern bool SkyPassAvailable;
 extern bool UsePbr;
 
 // How much of a material's specular value becomes metalness, and the roughness

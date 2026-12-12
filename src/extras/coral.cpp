@@ -37,6 +37,9 @@ bool ReadSettingStringFromFile(const char *file, const char *cat,
 namespace Coral {
 
 bool Enabled;
+// Whether this backend draws a sky of its own. Vulkan does not yet: the object
+// pass is what landed first, so the engine keeps its horizon and clouds.
+bool SkyPassAvailable = true;
 bool UsePbr;
 float VehicleMetalness = 0.6f;
 float VehicleRoughness = 0.25f;
@@ -786,7 +789,7 @@ void UpdateLighting(void) {
  * street it lights. Called before the frame's clear; a false answer means Coral
  * is not selected and the caller keeps the timecycle's colours.
  */
-bool SkyOwned(void) { return WantsWorld(); }
+bool SkyOwned(void) { return WantsWorld() && SkyPassAvailable; }
 
 bool SkyColours(int16 *top, int16 *bottom) {
   if (!WantsWorld())
@@ -807,6 +810,15 @@ bool SkyColours(int16 *top, int16 *bottom) {
  * and publishes the matrix and the map that the lit passes sample.
  */
 void PrepareFrame(void) {
+  {
+    static bool once;
+    if (!once) {
+      once = true;
+      LOGD(LOGCAT_RENDERER,
+           "coral: prepare ran (coral %d, shadow %d, camera %p)\n",
+           (int)Enabled, (int)CoralShadow::Enabled(), (void *)Scene.camera);
+    }
+  }
   if (!Enabled)
     return;
   if (DebugZeroLights) {

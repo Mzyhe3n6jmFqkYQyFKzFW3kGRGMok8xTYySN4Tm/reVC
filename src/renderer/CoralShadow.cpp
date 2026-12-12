@@ -591,11 +591,15 @@ static bool EnsureResources(void) {
   // The Direct3D 12 pass renders into the backend's own depth target; the
   // cameras and the packed colour rasters the other two backends need would be
   // dead weight (and a second depth buffer the shader never samples).
-  if (ms_camera == nil && !CreateMap(size, &ms_camera, &ms_texture))
+  if (ms_camera == nil && !CreateMap(size, &ms_camera, &ms_texture)) {
+    LOGD(LOGCAT_RENDERER, "coral shadow: the far map has no camera or raster\n");
     return false;
+  }
   if (ms_nearCamera == nil &&
-      !CreateMap(NEAR_RESOLUTION, &ms_nearCamera, &ms_nearTexture))
+      !CreateMap(NEAR_RESOLUTION, &ms_nearCamera, &ms_nearTexture)) {
+    LOGD(LOGCAT_RENDERER, "coral shadow: the near map has no camera or raster\n");
     return false;
+  }
 #endif
 
   ms_constants.texelSize[0] = 1.0f / (float)size;
@@ -1906,8 +1910,14 @@ void RenderDepth(RwCamera *cam) {
     cam = Scene.camera;
   if (cam == nil)
     return;
-  if (!EnsureResources())
+  if (!EnsureResources()) {
+    static bool said;
+    if (!said) {
+      said = true;
+      LOGD(LOGCAT_RENDERER, "coral shadow: no map resources, the pass is off\n");
+    }
     return;
+  }
   if (ms_sunDir.MagnitudeSqr() == 0.0f)
     UpdateSun(); // BeginFrame was not called; the sun is cheap to read
 
@@ -1925,6 +1935,13 @@ void RenderDepth(RwCamera *cam) {
   CVector centre(position.x, position.y, position.z);
   float depth = (float)ms_distance * 2.0f + 100.0f;
   if (!BuildLight(centre, ms_sunDir, halfSize, depth, RasterSize(), ms_light)) {
+    static bool saidLight;
+    if (!saidLight) {
+      saidLight = true;
+      LOGD(LOGCAT_RENDERER,
+           "coral shadow: BuildLight refused the sun (%f %f %f), the pass is off\n",
+           ms_sunDir.x, ms_sunDir.y, ms_sunDir.z);
+    }
     ms_rendered = false;
     return;
   }
