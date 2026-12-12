@@ -182,3 +182,21 @@ including CasterVisible: an inflated sphere intersects the light's box by
 construction. The predicate that can reject them is a **per-geometry vertex
 bounds** test - transform the geometry's own min/max, not its model sphere - or
 splitting the big-building list by what it is for.
+
+
+## The gap's sign: a real caster, not self-shadow
+
+Probe on the courtyard ground, 12:00, after the impostor exclusion:
+
+    shadow factor 0.00 at 66.7 -861.7 9.7  (stored 142.9 m vs own 212.1 m)
+    shadow factor 0.00 at 45.6 -867.8 9.4  (stored 102.3 m vs own 216.2 m)
+
+The map holds a surface 69 m and 114 m **nearer the sun** than the receiver, so
+the ground is not shadowing itself: the front-face/back-face hypothesis and the
+cull side are both innocent. There is geometry between the sun and the yard, and
+a per-geometry vertex-bounds test - not the model sphere, which an inflated box
+defeats - is the predicate that will name it.
+
+Reference numbers to measure against, same rect, same pose: courtyard
+75.4 / 71.5 / 60.1, top band 58.9 / 55.4 / 52.8 (D3D9, Coral on). Vulkan today:
+courtyard 29.0 / 29.3 / 25.6, top 49.8 / 43.7 / 37.7.
