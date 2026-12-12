@@ -3965,14 +3965,15 @@ void TestBridgeEndOfFrame(void) {
   LOGD(LOGCAT_TESTBRIDGE,
        "testbridge: %s written | world %d (%d shaded) vehicles %d (%d shaded) "
        "peds %d (%d shaded) props %d (%d shaded) over %.1f s | refused %d | "
-       "ring overflows %d\n",
+       "ring overflows %d | time %d:%02d weather %d\n",
        s_shotName, Coral::NumDrawn[Coral::CORAL_CLASS_WORLD],
        Coral::NumShaded[Coral::CORAL_CLASS_WORLD], Coral::NumDrawn[Coral::CORAL_CLASS_VEHICLE],
        Coral::NumShaded[Coral::CORAL_CLASS_VEHICLE], Coral::NumDrawn[Coral::CORAL_CLASS_PED],
        Coral::NumShaded[Coral::CORAL_CLASS_PED], Coral::NumDrawn[Coral::CORAL_CLASS_PROP],
        Coral::NumShaded[Coral::CORAL_CLASS_PROP],
        (double)Coral::CoverageWindowMs() / 1000.0, Coral::RefusedDraws(),
-       Coral::RingOverflows());
+       Coral::RingOverflows(), (int)CClock::GetHours(), (int)CClock::GetMinutes(),
+       (int)CWeather::ForcedWeatherType);
   s_shotName[0] = '\0';
   if (s_burstRemaining > 0) {
     s_burstIndex++;
