@@ -383,6 +383,26 @@ static void WriteState(void) {
             s_camRaw ? "true" : "false");
   else
     fprintf(f, "  \"camera\": {\"held\": false},\n");
+  // The camera the frame was actually *drawn* from. `camera` above is the pose
+  // that was asked for; the free camera glides, the matrix override follows an
+  // aim call a frame late, and a pose can sit inside geometry - all three have
+  // produced wrong measurements tonight, and this is the line that makes a frame
+  // checkable after the fact.
+  {
+    float rx = 0.0f, ry = 0.0f, rz = 0.0f, ax = 0.0f, ay = 0.0f, az = 0.0f;
+    if (Scene.camera != nil && RwCameraGetFrame(Scene.camera) != nil) {
+      const RwMatrix *ltm = RwFrameGetLTM(RwCameraGetFrame(Scene.camera));
+      rx = ltm->pos.x;
+      ry = ltm->pos.y;
+      rz = ltm->pos.z;
+      ax = ltm->at.x;
+      ay = ltm->at.y;
+      az = ltm->at.z;
+    }
+    fprintf(f,
+            "  \"render\": {\"x\": %.3f, \"y\": %.3f, \"z\": %.3f, "
+            "\"atx\": %.4f, \"aty\": %.4f, \"atz\": %.4f},\n", rx, ry, rz, ax, ay, az);
+  }
   // The sky, because two runs a minute apart at the same clock can come out
   // with a different cloud layer and a different weather row, and a gate that
   // compares frames has to say which sky it measured.
