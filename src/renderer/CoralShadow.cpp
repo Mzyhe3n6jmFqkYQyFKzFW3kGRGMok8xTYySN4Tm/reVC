@@ -2915,6 +2915,7 @@ bool CrossAt(const CVector &pos, const CVector &normal) {
   // A texel read of -1 is outside the image; print it as "outside" rather than
   // as a depth, or a missed box looks like a surface at the eye.
   char farFarText[24], farNearText[24], nearFarText[24], nearNearText[24];
+  char nearText[48];
   auto cell = [](char *out, size_t size, float q, float scale) {
     if (q < 0.0f)
       snprintf(out, size, "outside");
@@ -2925,6 +2926,13 @@ bool CrossAt(const CVector &pos, const CVector &normal) {
   cell(farNearText, sizeof(farNearText), farAtNear, ms_light.depth);
   cell(nearFarText, sizeof(nearFarText), nearAtFar, ms_nearLight.depth);
   cell(nearNearText, sizeof(nearNearText), nearAtNear, ms_nearLight.depth);
+  // A near map that was not built has no resolution and no texel: printing a
+  // division by zero there reads as a measurement, so it says "none".
+  if (near.empty())
+    snprintf(nearText, sizeof(nearText), "near none");
+  else
+    snprintf(nearText, sizeof(nearText), "near %dx%d texel %.3f m", (int32)nearRes,
+             2.0f * ms_nearLight.halfSize / (float)nearRes);
 
   LOGD(LOGCAT_RENDERER,
        "coral shadow cross: p %.2f %.2f %.2f n %.2f %.2f %.2f | far uv %.4f "
@@ -2932,7 +2940,7 @@ bool CrossAt(const CVector &pos, const CVector &normal) {
        "map @far %s @near %s | near map @far %s @near %s | far reach right "
        "%.1f m up %.1f m depth %.1f of %.1f m | far mirrors Mu %.1f Mv %.1f MM "
        "%.1f m | constants uv %.4f %.4f d %.4f (%s) | factor far %.2f near "
-       "%.2f | far %dx%d texel %.3f m near %dx%d texel %.3f m\n",
+       "%.2f | far %d texels of %.3f m | %s\n",
        pos.x, pos.y, pos.z, normal.x, normal.y, normal.z, uf, vf, df,
        df * ms_light.depth, un, vn, dn, dn * ms_nearLight.depth, farFarText,
        farNearText, nearFarText, nearNearText, edgeRight, edgeUp, alongAt,
@@ -2941,9 +2949,8 @@ bool CrossAt(const CVector &pos, const CVector &normal) {
        mirrorV < 0.0f ? -1.0f : mirrorV * ms_light.depth,
        mirrorUV < 0.0f ? -1.0f : mirrorUV * ms_light.depth, pubU, pubV, pubD,
        Abs(pubU - uf) < 1e-4f && Abs(pubV - vf) < 1e-4f ? "same light" : "DIFFERENT",
-       farFactor, nearFactor, (int32)farRes, 2.0f * ms_light.halfSize / (float)farRes,
-       (int32)nearRes,
-       near.empty() ? 0.0f : 2.0f * ms_nearLight.halfSize / (float)nearRes);
+       farFactor, nearFactor, (int32)farRes,
+       2.0f * ms_light.halfSize / (float)farRes, nearText);
 
 #ifdef RW_VULKAN
   // The image the shaded pass samples, at the same four coordinates: the colour
