@@ -810,6 +810,15 @@ bool SkyColours(int16 *top, int16 *bottom) {
  * and publishes the matrix and the map that the lit passes sample.
  */
 void PrepareFrame(void) {
+#ifdef RW_VULKAN
+  // The world's atomics are not attached to Coral by the game (only LODGen
+  // attaches), so on this backend the shaded pipe has to *be* the default one.
+  // It is set here rather than at CreatePipes because the driver opens after
+  // that call and its default pipeline replaces anything set before.
+  if (worldPipe != nil && rw::engine != nil &&
+      rw::engine->driver[rw::PLATFORM_VULKAN] != nil)
+    rw::engine->driver[rw::PLATFORM_VULKAN]->defaultPipeline = worldPipe;
+#endif
   {
     static bool once;
     if (!once) {
