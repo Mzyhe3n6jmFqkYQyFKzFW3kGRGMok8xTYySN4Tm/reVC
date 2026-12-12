@@ -4011,26 +4011,43 @@ void TestBridgeEndOfFrame(void) {
   if (s_shotName[0] == '\0')
     return;
   {
-    // The grab guard: a uniform black grab while the frame drew a world is a
-    // wrong measurement, not a picture. Retry a few frames and then fail the shot
-    // by name, and count both in every shutter line.
+    // The grab guard: a blank grab while the frame drew a world is a wrong
+    // measurement, not a picture. The *file* is what is trusted, because a blank
+    // 1280x720 PNG is under a kilobyte and a real one is hundreds: the grabbed
+    // image's own statistics came back healthy on all 18 blank files of the first
+    // stress run, so the loss is after the grab, in the write. Retry a few frames,
+    // then fail the shot by name, and count both in every shutter line.
     extern float gGrabMean, gGrabStd;
     int32 worldDrawn = Coral::NumDrawn[Coral::CORAL_CLASS_WORLD];
     RwGrabScreen(Scene.camera, s_shotName);
-    if (worldDrawn > 0 && (gGrabMean < 2.0f || gGrabStd < 1.0f)) {
+    char full[FILEMGR_PATH_SIZE + 255];
+    strcpy(full, CFileMgr::GetRootDirName());
+    strcat(full, s_shotName);
+    long fileSize = 0;
+    {
+      FILE *f = fopen(full, "rb");
+      if (f) {
+        fseek(f, 0, SEEK_END);
+        fileSize = ftell(f);
+        fclose(f);
+      }
+    }
+    bool blank = (fileSize < 2000) || (gGrabMean < 2.0f || gGrabStd < 1.0f);
+    if (worldDrawn > 0 && blank) {
       s_grabsRetried++;
       if (s_shotRetries < 3) {
         s_shotRetries++;
         LOGD(LOGCAT_TESTBRIDGE,
-             "testbridge: grab blank while world drawn (%d atomics, mean %.2f "
-             "std %.2f); retry %d\n", worldDrawn, gGrabMean, gGrabStd,
-             s_shotRetries);
+             "testbridge: grab blank while world drawn (%d atomics, %ld bytes, "
+             "mean %.2f std %.2f); retry %d\n", worldDrawn, fileSize, gGrabMean,
+             gGrabStd, s_shotRetries);
         return; // keep the name: the next frame takes the shot again
       }
       s_grabsFailed++;
       LOGD(LOGCAT_TESTBRIDGE,
-           "testbridge: grab blank while world drawn (%d atomics, mean %.2f std "
-           "%.2f): %s FAILED\n", worldDrawn, gGrabMean, gGrabStd, s_shotName);
+           "testbridge: grab blank while world drawn (%d atomics, %ld bytes, mean "
+           "%.2f std %.2f): %s FAILED\n", worldDrawn, fileSize, gGrabMean,
+           gGrabStd, s_shotName);
     }
     s_shotRetries = 0;
   }
