@@ -194,7 +194,8 @@ static float ms_sunStrength; // 0..1, the alpha the engine gives its own shadows
 static Light ms_light;
 static CVector ms_cachedCell; // the cell the cached map was built for
 static bool ms_haveCell;
-static int32 ms_framesInCell;   // frames since the cell changed
+static int32 ms_framesInCell;   // ms since the cell changed (the settle window)
+static uint32 ms_settleStart;   // when that window opened
 static int32 ms_cachedAtomics;  // casters the cached map was built from
 static int32 ms_cachedVertices; // vertices the cached map was built from
 
@@ -1973,13 +1974,22 @@ void RenderDepth(RwCamera *cam) {
   // shadows in a cell whose build came after the world had arrived). So the
   // cache is only trusted when the build it holds looked populated and the cell
   // has had a second to settle.
-  static const int32 CACHE_SETTLE_FRAMES = 60;
+  static const int32 CACHE_SETTLE_MS = 500;
   static const int32 CACHE_MIN_ATOMICS = 20;
 
   uint32 now = CTimer::GetTimeInMilliseconds();
   // The settle window is the only thing that still looks at a coarse cell: it
   // exists so a map built immediately after a teleport (world still streaming)
   // is not trusted. It does not move the anchor.
+  //
+  // It is a window in milliseconds, not in frames. In frames it coupled the
+  // cache to the frame rate in the wrong direction: a rebuild costs tens of
+  // milliseconds on a busy scene, so 60 frames of settle took a second at 60 fps
+  // and fifteen at four - and the map kept repainting every frame, which is
+  // what kept the frame slow. The log showed the exact shape of it: the light
+  // identical to the cached one (`lightdiff -1`), the centre exactly on the pose,
+  // and still `miss 17` a second. Half a second is longer than the streaming a
+  // teleport needs and shorter than any camera move a person can see.
   float cell = halfSize;
   float cellX = Floor(centre.x / cell + 0.5f) * cell;
   float cellY = Floor(centre.y / cell + 0.5f) * cell;
@@ -1989,12 +1999,11 @@ void RenderDepth(RwCamera *cam) {
     ms_haveCell = true;
     ms_cachedCell.x = cellX;
     ms_cachedCell.y = cellY;
-    ms_framesInCell = 0;
-  } else if (ms_framesInCell < CACHE_SETTLE_FRAMES) {
-    ms_framesInCell++;
+    ms_settleStart = now;
   }
+  ms_framesInCell = (int32)(now - ms_settleStart);
 
-  bool settled = ms_framesInCell >= CACHE_SETTLE_FRAMES &&
+  bool settled = ms_framesInCell >= CACHE_SETTLE_MS &&
                  ms_cachedAtomics >= CACHE_MIN_ATOMICS;
   bool cached = settled && ms_cached &&
                 memcmp(&ms_light, &ms_cachedLight, sizeof(Light)) == 0;
@@ -2002,12 +2011,27 @@ void RenderDepth(RwCamera *cam) {
     cached = true;
 
   if (now - ms_lastRate >= 1000) {
+    // Which field of the light moved, so a cache that never hits names its
+    // cause instead of being guessed at. The centre is reported too: a camera
+    // that is not where the pose said shows up here first.
+    int32 lightDiff = -1;
+    if (ms_cacheMisses > 0) {
+      const unsigned char *a = (const unsigned char *)&ms_light;
+      const unsigned char *b = (const unsigned char *)&ms_cachedLight;
+      for (size_t i = 0; i < sizeof(Light); i++)
+        if (a[i] != b[i]) {
+          lightDiff = (int32)i;
+          break;
+        }
+    }
     LOGD(LOGCAT_RENDERER,
          "coral shadow: cache hit %d / miss %d (cell frames %d, casters %d, "
-         "vertices %d) | near %d us, %d vertices, %d vehicles of %d\n",
+         "vertices %d, centre %.2f %.2f %.2f cell %.1f %.1f, lightdiff %d of "
+         "%d) | near %d us, %d vertices, %d vehicles of %d\n",
          ms_cacheHits, ms_cacheMisses, ms_framesInCell, ms_cachedAtomics,
-         ms_cachedVertices, ms_nearMicros, ms_nearVertices, ms_nearEmittedNow,
-         ms_nearVehicles);
+         ms_cachedVertices, centre.x, centre.y, centre.z, cellX, cellY,
+         lightDiff, (int32)sizeof(Light), ms_nearMicros, ms_nearVertices,
+         ms_nearEmittedNow, ms_nearVehicles);
     ms_cacheHits = 0;
     ms_cacheMisses = 0;
     ms_nearEmittedNow = 0;
