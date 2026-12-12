@@ -9,6 +9,7 @@
 #include "common.h"
 
 #include "CoralHDR.h"
+#include "coral.h"
 #include "Timer.h"
 
 // [Coral] is read straight from the file, like the other settings a system
@@ -607,6 +608,14 @@ void SetEnabled(bool on) {
 bool Enabled(void) { return Hdr != 0 && !s_failed; }
 
 void BeginScene(RwCamera *cam) {
+  // HDR is Coral's own output stage, so it only exists while Coral is shading
+  // the world. Keyed on [Coral] Hdr alone, a Coral-off frame with Hdr left on
+  // went through the float target and the tone curve anyway: the sky came out
+  // pure black and the whole picture was tone mapped twice, which looks like a
+  // renderer bug in whichever install happened to have the key set. Same shape
+  // as the AO gate - one selector, not two.
+  if (!Coral::WantsWorld())
+    return;
   {
     static int logged;
     if (logged < 3) {
