@@ -11,11 +11,13 @@
 #include "main.h"
 #include "Ped.h"
 #include "PlayerPed.h"
+#include "Pools.h"
 #include "Shadows.h"
 #include "Timer.h"
 #include "Timecycle.h"
 #include "World.h"
 
+#include "CoralHDR.h"
 #include "CoralShadow.h"
 
 // One value straight from revc.toml, the same read the rest of the engine does
@@ -126,6 +128,8 @@ static int32 ms_nearMicros;
 static int32 ms_nearDropped;
 static int32 ms_nearVehicles;
 static int32 ms_nearEmittedNow; // vehicles that reached the map, per the last pass
+static int32 ms_pedsSeen;       // peds offered to the pass being drawn
+static int32 ms_pedsEmitted;    // ... and how many reached it
 static int32 ms_nearGatherUs;   // the near pass's two halves, for the probe
 static int32 ms_nearFlushUs;
 static int32 ms_lastGatherUs;   // what the last DrawMap call spent where
@@ -877,8 +881,15 @@ static void EmitAtomic(RpAtomic *atomic) {
   RpGeometry *geo = RpAtomicGetGeometry(atomic);
   if (geo == nil)
     return;
-  if (RpGeometryGetFlags(geo) & rpGEOMETRYNATIVE)
-    return; // the vertices are not in memory to read
+  // An instanced geometry is marked NATIVE, but its vertices are still in
+  // memory: every instance callback, the skin one included, reads them from the
+  // morph target and uploads a copy rather than moving them. A skinned caster is
+  // therefore readable here - the pose comes from BuildBones, not from the
+  // uploaded copy - and only a rigid NATIVE geometry is skipped, where reading is
+  // pointless rather than impossible.
+  if ((RpGeometryGetFlags(geo) & rpGEOMETRYNATIVE) &&
+      RpSkinGeometryGetSkin(geo) == nil)
+    return;
 
   int32 numVertices = RpGeometryGetNumVertices(geo);
   int32 numTriangles = RpGeometryGetNumTriangles(geo);
@@ -972,20 +983,16 @@ static void DrawEntity(CEntity *ent, const CVector &centre, float reach) {
   if (!ent->IsBuilding() && !ent->IsVehicle() && !ent->IsPed() &&
       !ent->IsObject())
     return;
-  // Peds are skinned, and a ped's shadow is only as right as the bone palette
-  // the depth pass rebuilds. Until that is settled a ped stands in no map at
-  // all: a wrong-shaped shadow is worse than none.
-  if (ent->IsPed())
-    return;
-  // What moves belongs to the near map, but only while the near map is actually
-  // drawing it: a vehicle left in the far map would keep its shadow where it
-  // stood when that map was last rebuilt - a ghost that stands a metre behind the
-  // car the moment the car drives. With the near map off there is nowhere else
-  // for a car's shadow to come from, so the far map keeps them, ghost and all.
-  // (The near pass takes vehicles and nothing else; the far pass takes everything
-  // but vehicles, unless it is the only map drawing them.)
-  if (ent->IsVehicle() != ms_movingOnly &&
-      (ms_movingOnly || ms_nearEnabled))
+  // Anything that moves belongs to the near map, and only while the near map is
+  // actually drawing it: a body left in the far map would keep its shadow where
+  // it stood when that map was last rebuilt - a ghost that stands a metre behind
+  // the car the moment the car drives, and behind the ped the moment he walks.
+  // With the near map off there is nowhere else for a moving caster's shadow to
+  // come from, so the far map keeps them, ghost and all.
+  // (The near pass takes what moves and nothing else; the far pass takes
+  // everything else, unless it is the only map drawing the movers.)
+  bool moving = ent->IsVehicle() || ent->IsPed();
+  if (moving != ms_movingOnly && (ms_movingOnly || ms_nearEnabled))
     return;
   if (HidesModel(ent->GetModelIndex()))
     return; // a fake shadow quad is not a caster
@@ -1011,21 +1018,62 @@ static void DrawEntity(CEntity *ent, const CVector &centre, float reach) {
   uint32 type = RwObjectGetType(ent->m_rwObject);
   ms_currentName = info != nil ? info->GetModelName() : nil;
   bool vehicle = ent->IsVehicle();
+  bool ped = ent->IsPed();
   int32 before = ms_passVertices;
   ms_entityTruncated = false;
   if (type == rpCLUMP)
     RpClumpForAllAtomics(ent->GetClump(), EmitAtomicCB, nil);
   else if (type == rpATOMIC)
     EmitAtomic(ent->GetAtomic());
+  // Emitted means the whole body reached the map. A caster the budget cut in
+  // half is a body with half a shadow, and counting it as emitted is how
+  // "seen 3 emitted 3" once hid the real problem.
+  bool whole = !ms_entityTruncated && ms_passVertices != before;
   if (vehicle) {
-    // Emitted means the whole car reached the map. A car the budget cut in half
-    // is a car with half a shadow, and counting it as emitted is how
-    // "seen 3 emitted 3" once hid the real problem.
     ms_vehiclesSeen++;
-    if (ms_entityTruncated || ms_passVertices == before)
+    if (!whole)
       ms_vehiclesDropped++;
     else
       ms_vehiclesEmitted++;
+  } else if (ped) {
+    ms_pedsSeen++;
+    if (whole)
+      ms_pedsEmitted++;
+  }
+}
+
+// What moves, straight from the pools: they hold exactly the vehicles and peds
+// and nothing else, so the pass no longer walks every body in a 32 m circle to
+// find the handful that are casters, and a sphere test against the light's box
+// rejects most of the pool before its geometry is touched. That matters with
+// 600-odd peds alive and a handful within reach.
+//
+// It is not, as it turned out, where the time goes: measured at one spot with
+// three casters, the gather was 956-1745 us before this and 1181-1608 us after,
+// and the per-vertex figure is the same ~55 ns in both. The cost is handing each
+// vertex to the immediate-mode batch, not finding it. The pool route stays
+// because it is the correct set and the walk would grow with the entity count,
+// but a pass this size needs the vertices drawn on the device to get cheaper.
+static void GatherMoving(const CVector &centre, float reach) {
+  CVehiclePool *vehicles = CPools::GetVehiclePool();
+  if (vehicles != nil) {
+    int32 count = vehicles->GetSize();
+    for (int32 i = 0; i < count; i++) {
+      CVehicle *vehicle = vehicles->GetSlot(i);
+      if (vehicle != nil)
+        DrawEntity(vehicle, centre, reach);
+    }
+  }
+  CPedPool *peds = CPools::GetPedPool();
+  if (peds != nil) {
+    int32 count = peds->GetSize();
+    for (int32 i = 0; i < count; i++) {
+      CPed *ped = peds->GetSlot(i);
+      // A ped inside a car is drawn seated inside the car's own shadow; his
+      // bind-pose clump would put a standing shadow across the roof.
+      if (ped != nil && !ped->bInVehicle)
+        DrawEntity(ped, centre, reach);
+    }
   }
 }
 
@@ -1541,7 +1589,8 @@ static void Probe(const CVector &centre) {
       "%.2f %.2f strength %.2f light %.2f %.2f %.2f | clear %.3f "
       "drawn %.1f%% stored %.3f..%.3f | %s | %s | edges %.3f %.3f | map %s | "
       "pass %d us, %d vertices, %d atomics, dropped %d | vehicles seen %d "
-      "emitted %d dropped %d | near %dx%d box %.0f m texel %.3f m %d us "
+      "emitted %d dropped %d, peds seen %d emitted %d | near %dx%d box %.0f m "
+      "texel %.3f m %d us "
       "(%d gather, %d flush), %d vertices, %d atomics, dropped %d, casters %d\n",
       (int32)size, (int32)height, ms_light.halfSize * 2.0f,
       ms_light.halfSize * 2.0f / (float)size, ms_light.depth, ms_light.at.x,
@@ -1553,7 +1602,8 @@ static void Probe(const CVector &centre) {
       100.0f * (float)drawn / (float)total, lo, hi, what[0], what[1], edge,
       edge2, ms_rendered ? "written" : "stale", ms_passMicros, ms_passVertices,
       ms_passAtomics, ms_droppedVertices, ms_vehiclesSeen, ms_vehiclesEmitted,
-      ms_vehiclesDropped, (int32)NEAR_RESOLUTION, (int32)NEAR_RESOLUTION,
+      ms_vehiclesDropped, ms_pedsSeen, ms_pedsEmitted, (int32)NEAR_RESOLUTION,
+      (int32)NEAR_RESOLUTION,
       NEAR_BOX, NEAR_BOX / (float)NEAR_RESOLUTION, ms_nearMicros,
       ms_nearGatherUs, ms_nearFlushUs, ms_nearVertices, ms_nearAtomics,
       ms_nearDropped, ms_vehiclesEmitted);
@@ -1669,11 +1719,17 @@ static bool DrawMap(RwCamera *camera, const Light &light, const CVector &centre,
   // and a counter that kept yesterday's vehicles would say 3 seen / 0 emitted
   // while the car in front of the camera was never looked for.
   ms_vehiclesSeen = ms_vehiclesEmitted = ms_vehiclesDropped = 0;
+  ms_pedsSeen = ms_pedsEmitted = 0;
   if (record)
     memset(ms_biggest, 0, sizeof(ms_biggest));
 
   auto started = std::chrono::steady_clock::now();
-  GatherEntities(centre, reach);
+  // The pass that draws what moves takes it from the pools; the pass that draws
+  // the world walks the sectors, because that is where the world lives.
+  if (movingOnly)
+    GatherMoving(centre, reach);
+  else
+    GatherEntities(centre, reach);
   auto gathered = std::chrono::steady_clock::now();
   FlushBatch();
   auto flushed = std::chrono::steady_clock::now();
@@ -1893,6 +1949,14 @@ void RenderDepth(RwCamera *cam) {
   }
 
   RwCameraBeginUpdate(cam);
+  // The camera is re-entered, and that rebinds its own raster - the backbuffer -
+  // so a frame drawn into Coral's floating point target has to be put back on it.
+  // This is not only the once-a-frame path: a clock change rebuilds the map inside
+  // the scene, and without this call everything drawn after it lands on the
+  // backbuffer while the float target stays black.
+#ifdef EXTENDED_PIPELINES
+  CoralHDR::RebindScene();
+#endif
   RestoreState(state);
 
   // Which projection the frame's draws will use. The scene camera's devProj is
