@@ -680,11 +680,13 @@ bool RenderSky(void) {
            misc[1], (int)vp.Width, (int)vp.Height);
       LOGD(LOGCAT_DEFAULT,
            "coral sky: sunDir %.3f %.3f %.3f core %.3f %.3f %.3f size %.3f "
-           "corona %.3f %.3f %.3f top %.3f %.3f %.3f horizon %.3f %.3f %.3f "
-           "daylight %.3f\n",
+           "radius %.3f corona %.3f %.3f %.3f top %.3f %.3f %.3f horizon %.3f "
+           "%.3f %.3f daylight %.3f\n",
            Lighting.sunDir[0], Lighting.sunDir[1], Lighting.sunDir[2],
            Lighting.sunCore[0], Lighting.sunCore[1], Lighting.sunCore[2],
-           Lighting.sunCore[3], Lighting.sunCorona[0], Lighting.sunCorona[1],
+           Lighting.sunCore[3],
+           Clamp(Lighting.sunCore[3] * 0.013f, 0.004f, 0.06f),
+           Lighting.sunCorona[0], Lighting.sunCorona[1],
            Lighting.sunCorona[2], Lighting.skyTop[0], Lighting.skyTop[1],
            Lighting.skyTop[2], Lighting.skyHorizon[0], Lighting.skyHorizon[1],
            Lighting.skyHorizon[2], Lighting.skyParams[0]);
