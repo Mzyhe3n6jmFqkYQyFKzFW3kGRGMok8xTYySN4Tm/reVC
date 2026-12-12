@@ -1,16 +1,16 @@
 // Vulkan half of Coral.
 //
-// Coral is the game's shaded pipeline: the frame's sun, sky and lamps go into
-// one record, a material's metalness, roughness, maps and emission into another,
-// and every atomic is drawn through them. The Direct3D 9, GL3 and Direct3D 12
-// halves turn those records into their backend's calls; this one does not have
-// them yet, because the backend's shaded object pass arrives with the map.
+// This is the same model coral_d3d9.cpp and coral_gl.cpp implement: the frame's
+// sun, sky and lamps go into one record, a material's metalness, roughness,
+// maps and emission into another, and every atomic is drawn through them. The
+// arithmetic is not repeated here - it lives in UpdateLighting() and in the
+// material tables - so the three backends agree about what a surface is; what
+// this file owns is turning those records into the backend's calls and drawing
+// the sky.
 //
-// So this file answers the shared interface honestly rather than pretending:
-// the pipes are the stock ones (an atomic Coral selects draws the way the
-// engine has always drawn it), and RenderSky declines so the engine paints its
-// own sky. When the shaded pass lands, this file becomes the Direct3D 12 file
-// with the backend's names, which is exactly what that one is to Direct3D 9's.
+// The backend's shaded pass (librw d3d12/d3d12coral.cpp) is the other half: it
+// holds the shader, the pipeline states, the constant ring and the sun shadow
+// map's depth target.
 #include "common.h"
 
 #ifdef RW_VULKAN
@@ -36,39 +36,314 @@ rw::ObjPipeline *propPipe;
 rw::ObjPipeline *pedPipe;
 rw::ObjPipeline *pedSkinPipe;
 
+/*
+ * The frame's lighting record, in the layout the backend's shader declares as
+ * its b1: exactly coral_d3d9's c40..c124, field for field, so a value changed
+ * in UpdateLighting() reaches this backend without a second translation.
+ */
+static void UploadFrameLighting(void) {
+  rw::vulkan::ObjFrameLighting frame;
+  memset(&frame, 0, sizeof(frame));
+
+  memcpy(frame.sunDir, Lighting.sunDir, sizeof(frame.sunDir));
+  memcpy(frame.sunColor, Lighting.sunColor, sizeof(frame.sunColor));
+  memcpy(frame.skyTop, Lighting.skyTop, sizeof(frame.skyTop));
+  memcpy(frame.skyHorizon, Lighting.skyHorizon, sizeof(frame.skyHorizon));
+  memcpy(frame.ground, Lighting.ground, sizeof(frame.ground));
+  memcpy(frame.ambient, Lighting.ambient, sizeof(frame.ambient));
+  memcpy(frame.ambientC0, Lighting.ambientC0, sizeof(frame.ambientC0));
+  memcpy(frame.ambientC1, Lighting.ambientC1, sizeof(frame.ambientC1));
+
+  rw::V3d eye = rw::engine->currentCamera->getFrame()->getLTM()->pos;
+  frame.eye[0] = eye.x;
+  frame.eye[1] = eye.y;
+  frame.eye[2] = eye.z;
+  frame.eye[3] = 1.0f;
+
+  // The Direct3D 9 uploader writes the LDR exposure, the HDR target flag, the
+  // daylight and the debug view into c42. The exposure is 1 here because the
+  // only frame this backend resolves is the LDR one.
+  frame.misc[0] = 1.0f;
+  frame.misc[1] = Lighting.params[1];
+  frame.misc[2] = Lighting.params[0];
+  frame.misc[3] = (float)DebugView;
+
+  // CoralAO's sky visibility is not built on this backend yet; zero strength is
+  // what makes the ambient the bands themselves, which is the D3D9 frame with
+  // AO off as well.
+  frame.occlusion[0] = 0.0f;
+
+  CoralShadow::Constants *shadow =
+      (CoralShadow::Constants *)CoralShadow::ShaderConstants();
+  memcpy(frame.shadowRows, shadow->worldToShadow, sizeof(frame.shadowRows));
+  memcpy(frame.shadowDirection, shadow->lightDirection,
+         sizeof(frame.shadowDirection));
+  // A cast shadow blocks the sun; it is not a faded blob. The Direct3D 9
+  // uploader publishes the strength as 1 for the same reason: the timecyc's
+  // shadow alpha is meant for the engine's fake blobs, and with it the factor
+  // could never fall below 1-strength and a shadow would read as a smudge.
+  // Vulkan has no sun map yet - the pass that renders it is the next piece -
+  // so the strength is zero, which is the shader's own "shadows off" switch and
+  // keeps this frame comparable with a Direct3D 9 frame whose shadow is off.
+  frame.shadowDirection[3] = 0.0f;
+  memcpy(frame.shadowTexel, shadow->texelSize, sizeof(frame.shadowTexel));
+  memcpy(frame.shadowDepth, shadow->depthRange, sizeof(frame.shadowDepth));
+  memcpy(frame.shadowBias, shadow->bias, sizeof(frame.shadowBias));
+  memcpy(frame.nearRows, shadow->nearWorldToShadow, sizeof(frame.nearRows));
+  memcpy(frame.nearTexel, shadow->nearTexelSize, sizeof(frame.nearTexel));
+  memcpy(frame.nearDepth, shadow->nearDepthRange, sizeof(frame.nearDepth));
+  memcpy(frame.nearBias, shadow->nearBias, sizeof(frame.nearBias));
+
+  int count = Lighting.lightCount;  if (count < 0)
+    count = 0;
+  if (count > CORAL_LIGHT_MAX)
+    count = CORAL_LIGHT_MAX;
+  if (count > 0)
+    memcpy(frame.lights, Lighting.lights,
+           (size_t)count * 16 * sizeof(float));
+  frame.lightParams[0] = (float)count;
+  frame.lightParams[1] = 1.0f; // gain: a light is a light, no global fudge
+
+  rw::vulkan::objSetFrameLighting(&frame);
+}
+
+/*
+ * One material, in the layout the backend's shader declares as its b2: c40..c59
+ * of the Direct3D 9 pipeline. Every value comes from the same getters that
+ * backend uses, so a table entry means the same thing on both.
+ */
+static void SetMaterialConstants(rw::Material *material, int flags) {
+  rw::vulkan::ObjMaterial m;
+  memset(&m, 0, sizeof(m));
+
+  float classMetal =
+      (flags & CORAL_DRAW_VEHICLE) ? VehicleMetalness : WorldMetalness;
+  float classRough =
+      (flags & CORAL_DRAW_VEHICLE) ? VehicleRoughness : WorldRoughness;
+  float s = material->surfaceProps.specular;
+  GetMaterialSpecular(material, &s);
+  s = s < 0.0f ? 0.0f : (s > 1.0f ? 1.0f : s);
+  float metal = classMetal * s;
+  float rough = 1.0f - s * (1.0f - classRough);
+  float overMetal, overRough;
+  if (GetMaterialSurface(material, &overMetal, &overRough)) {
+    metal = overMetal;
+    rough = overRough;
+  }
+  if (rough < 0.03f)
+    rough = 0.03f;
+
+  m.coralMat[0] = metal;
+  m.coralMat[1] = rough;
+  m.coralMat[2] = LightmapEnable ? LightmapMult : 0.0f;
+  m.coralMat[3] = GlossEnable ? GlossMult : 0.0f;
+
+  rw::Texture *gloss = GlossEnable ? GetGlossTex(material) : nil;
+  // The same four values the Direct3D 9 uploader writes: the class, whether the
+  // material has a gloss texture, the game's ambient, and the lightmap flag.
+  m.coralFlags[0] = (flags & CORAL_DRAW_VEHICLE) ? 1.0f : 0.0f;
+  m.coralFlags[1] = gloss != nil ? 1.0f : 0.0f;
+  m.coralFlags[2] = material->surfaceProps.ambient;
+  m.coralFlags[3] = LightmapEnable && HasLightmap(material) ? 1.0f : 0.0f;
+
+  m.matColour[0] = material->color.red / 255.0f;
+  m.matColour[1] = material->color.green / 255.0f;
+  m.matColour[2] = material->color.blue / 255.0f;
+  m.matColour[3] = material->color.alpha / 255.0f;
+
+  float uvScale[2] = {1.0f, 1.0f};
+  bool worldProjection = false;
+  rw::Texture *normal =
+      GetNormalTex(material, &m.normal[1], uvScale, &worldProjection);
+
+  MaterialMapSet maps;
+  GetMaterialMaps(material, &maps);
+  m.normal[2] = uvScale[0];
+  m.normal[3] = uvScale[1];
+  if (normal != nil) {
+    m.normal[0] = 1.0f;
+  } else {
+    m.normal[1] = 0.0f;
+    if (maps.packed != nil) {
+      m.normal[2] = maps.uvScale[0];
+      m.normal[3] = maps.uvScale[1];
+      worldProjection = maps.worldProjection;
+    } else {
+      m.normal[2] = m.normal[3] = 1.0f;
+    }
+  }
+
+  rw::Texture *gated = normal != nil ? normal : maps.packed;
+  m.normalSize[0] =
+      gated != nil && gated->raster != nil ? (float)gated->raster->width : 1.0f;
+  m.normalSize[1] =
+      gated != nil && gated->raster != nil ? (float)gated->raster->height : 1.0f;
+  m.normalSize[2] = worldProjection ? 1.0f : 0.0f;
+
+  m.maps[0] = maps.packed != nil ? 1.0f : 0.0f;
+  m.maps[1] = maps.ao ? 1.0f : 0.0f;
+  m.maps[2] = maps.roughness ? 1.0f : 0.0f;
+  m.maps[3] = maps.metalness ? 1.0f : 0.0f;
+  m.mapMisc[0] = maps.emissive != nil ? 1.0f : 0.0f;
+  m.mapMisc[1] = maps.aoStrength;
+
+  float emissionColour[3] = {1.0f, 1.0f, 1.0f};
+  float emissionStrength = 0.0f;
+  if (GetMaterialEmission(material, emissionColour, &emissionStrength)) {
+    m.emissionParams[0] = 1.0f;
+    m.emissionParams[1] = emissionStrength;
+  }
+  m.emissionColour[0] = emissionColour[0];
+  m.emissionColour[1] = emissionColour[1];
+  m.emissionColour[2] = emissionColour[2];
+  m.emissionColour[3] = 1.0f;
+
+  rw::vulkan::objSetMaterial(&m);
+
+  rw::Texture *albedo = CoralMaterials::Albedo(material);
+  if (albedo == nil)
+    albedo = material->texture;
+  rw::vulkan::objSetTexture(rw::vulkan::OBJTEX_ALBEDO,
+                           albedo ? albedo->raster : nil);
+  rw::Texture *dual = nil;
+  if (HasLightmap(material)) {
+    rw::MatFX *matfx = rw::MatFX::get(material);
+    if (matfx != nil)
+      dual = matfx->getDualTexture();
+  }
+  rw::vulkan::objSetTexture(rw::vulkan::OBJTEX_LIGHTMAP,
+                           dual ? dual->raster : nil);
+  rw::vulkan::objSetTexture(rw::vulkan::OBJTEX_GLOSS,
+                           gloss ? gloss->raster : nil);
+  rw::vulkan::objSetTexture(rw::vulkan::OBJTEX_NORMAL,
+                           normal ? normal->raster : nil);
+  rw::vulkan::objSetTexture(rw::vulkan::OBJTEX_PACKED,
+                           maps.packed ? maps.packed->raster : nil);
+  rw::vulkan::objSetTexture(rw::vulkan::OBJTEX_EMISSIVE,
+                           maps.emissive ? maps.emissive->raster : nil);
+}
+
+/*
+ * The shaded draw. The backend starts the atomic (pipeline state from the
+ * blend and depth states the engine set, the frame record, the shadow map),
+ * then each mesh brings its own material and textures.
+ */
+static bool BeginAtomic(rw::Atomic *atomic, int flags, bool skinned) {
+  (void)skinned; // no palette pipe on this backend yet
+  if (!WantsWorld() && flags == CORAL_DRAW_WORLD)
+    return false;
+  if (!Enabled || atomic == nil || atomic->geometry == nil)
+    return false;
+
+  UploadFrameLighting();
+  if (!rw::vulkan::objBeginAtomic(atomic))
+    return false;
+
+  rw::vulkan::InstanceDataHeader *header =
+      (rw::vulkan::InstanceDataHeader *)atomic->geometry->instData;
+  if (header == nil || header->platform != rw::PLATFORM_VULKAN)
+    return false;
+  return true;
+}
+
+static void ShadedRender(rw::Atomic *atomic,
+                         rw::vulkan::InstanceDataHeader *header, int flags) {
+  if (!WantsWorld()) {
+    rw::vulkan::defaultRenderCB(atomic, header);
+    return;
+  }
+  if (!BeginAtomic(atomic, flags, false))
+    return;
+
+  rw::vulkan::InstanceMesh *mesh = header->meshes;
+  for (uint32 i = 0; i < header->numMeshes; i++, mesh++) {
+    rw::Material *material = mesh->material;
+    if (material == nil)
+      continue;
+    SetMaterialConstants(material, flags);
+    rw::vulkan::objDrawMesh(header, mesh);
+  }
+  rw::vulkan::objEndAtomic();
+}
+
+static void vehicleRenderCB(rw::Atomic *atomic,
+                            rw::vulkan::InstanceDataHeader *header) {
+  if (!Enabled) {
+    rw::vulkan::defaultRenderCB(atomic, header);
+    return;
+  }
+  ShadedRender(atomic, header, CORAL_DRAW_VEHICLE);
+}
+
+static void worldRenderCB(rw::Atomic *atomic,
+                          rw::vulkan::InstanceDataHeader *header) {
+  ShadedRender(atomic, header, CORAL_DRAW_WORLD);
+}
+
+static void propRenderCB(rw::Atomic *atomic,
+                         rw::vulkan::InstanceDataHeader *header) {
+  ShadedRender(atomic, header, CORAL_DRAW_PROP);
+}
+
+static void pedRenderCB(rw::Atomic *atomic,
+                        rw::vulkan::InstanceDataHeader *header) {
+  ShadedRender(atomic, header, CORAL_DRAW_PED);
+}
+
+static rw::vulkan::ObjPipeline *CreatePipe(
+    void (*renderCB)(rw::Atomic *, rw::vulkan::InstanceDataHeader *)) {
+  rw::vulkan::ObjPipeline *pipe = rw::vulkan::ObjPipeline::create();
+  pipe->instanceCB = rw::vulkan::defaultInstanceCB;
+  pipe->uninstanceCB = rw::vulkan::defaultUninstanceCB;
+  pipe->renderCB = renderCB;
+  return pipe;
+}
+
 void CreatePipes(void) {
-  // The stock pipeline of this platform: the game's renderer calls instance()
-  // and render() on whatever is attached, and until the shaded pass exists that
-  // is the pipeline the engine made for the backend.
-  rw::ObjPipeline *stock = rw::engine->driver[rw::PLATFORM_VULKAN]->defaultPipeline;
-  vehiclePipe = stock;
-  worldPipe = stock;
-  propPipe = stock;
-  pedPipe = stock;
+  // The backend half: its shader, the three descriptor sets and the dummy
+  // textures the shaded program binds when a material has no map.
+  rw::vulkan::coralOpen();
+  vehiclePipe = CreatePipe(vehicleRenderCB);
+  worldPipe = CreatePipe(worldRenderCB);
+  propPipe = CreatePipe(propRenderCB);
+  pedPipe = CreatePipe(pedRenderCB);
+  // A skinned ped keeps the stock skin pipeline: this backend has no palette
+  // variant of the shaded pipe yet.
   pedSkinPipe = nil;
-  if (stock == nil)
-    LOGD(LOGCAT_DEFAULT, "coral: the vulkan backend has no stock pipeline yet\n");
+  // Everything the game does not attach to one of the four draws through the
+  // same shaded program: Coral is the renderer now, and a second (stock)
+  // program for props and effects would be a second picture. Its lighting
+  // record is set per frame by PrepareFrame, so a draw that arrives without one
+  // draws black rather than something that is not Coral.
+  rw::engine->driver[rw::PLATFORM_VULKAN]->defaultPipeline =
+      CreatePipe(worldRenderCB);
 }
 
 void DestroyPipes(void) {
-  // The stock pipeline belongs to the engine; there is nothing of Coral's to
-  // destroy while the shaded pass is missing.
-  vehiclePipe = nil;
-  worldPipe = nil;
-  propPipe = nil;
-  pedPipe = nil;
-  pedSkinPipe = nil;
+  rw::ObjPipeline **pipes[5] = {&vehiclePipe, &worldPipe, &propPipe, &pedPipe,
+                                &pedSkinPipe};
+  for (int i = 0; i < 5; i++) {
+    if (*pipes[i] != nil) {
+      ((rw::vulkan::ObjPipeline *)*pipes[i])->destroy();
+      *pipes[i] = nil;
+    }
+  }
+  rw::vulkan::coralClose();
 }
 
-// Nothing here draws into a target of its own, so there is no frame size to
-// probe; the Direct3D 9 half uses this to prove a pass drew where it should.
+/*
+ * The sky. Coral's own sky pass is ported after the object pass: until
+ * coralSky.hlsl compiles for this backend, the engine's sky draws (the gradient,
+ * the horizon pass and the cloud sprites), which is the same picture the
+ * Direct3D 9 backend had before Coral owned the sky. Answering false is what
+ * tells the caller to use it.
+ */
+bool RenderSky(void) { return false; }
+
+// The Direct3D 9 half uses this to prove a pass drew into the target it named.
+// There is no target of Coral's own on this backend yet, so there is nothing to
+// read back.
 void ProbeFrameSize(const char *where) { (void)where; }
-
-bool RenderSky(void) {
-  // The engine's own sky, drawn the way the Direct3D 9 path draws it without
-  // Coral. False is the answer Coral::RenderSky exists to be able to give.
-  return false;
-}
 
 } // namespace Coral
 
