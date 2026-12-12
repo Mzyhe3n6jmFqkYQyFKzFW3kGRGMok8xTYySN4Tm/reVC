@@ -111,7 +111,15 @@ float4 main(float4 pos : POSITION, float2 ndc : TEXCOORD0) : COLOR
 	float3 flatDir = normalize(float3(dir.x, dir.y, 0.0001));
 	float3 flatSun = normalize(float3(sunDir.x, sunDir.y, 0.0001));
 	float towardsSun = saturate(dot(flatDir, flatSun)*0.5 + 0.5);
-	float lowSun = saturate(sunDir.z*6.0);
+	/*
+	 * How much of the warmth there is. This is the *low* sun - strongest when
+	 * the sun is on the horizon and gone once there is daylight in the sky - and
+	 * it was the other way round: saturate(sunDir.z*6) is one at noon, so the
+	 * whole cloud layer was lit by the sun's own core colour (an orange) at full
+	 * strength in the middle of the day, which is a salmon sky with red above
+	 * one. At night there is no daylight, so there is no band either.
+	 */
+	float lowSun = saturate(1.0 - sunDir.z*4.0)*saturate(daylight*3.0);
 	sky += sunCorona.rgb*pow(towardsSun, 6.0)*exp(-abs(h)*5.0)*0.30*lowSun;
 
 	// The sun: a disc at the light's own direction, with a glow around it. The
@@ -136,8 +144,7 @@ float4 main(float4 pos : POSITION, float2 ndc : TEXCOORD0) : COLOR
 	float3 cloudLit = lerp(float3(0.02, 0.025, 0.035),
 	                       lerp(fogColour.rgb, float3(1.0, 1.0, 1.0), 0.55)*1.15,
 	                       saturate(daylight));
-	cloudLit = lerp(cloudLit, sunCorona.rgb*1.4,
-	                lowSun*0.55*saturate(daylight*2.0));
+	cloudLit = lerp(cloudLit, sunCorona.rgb*1.4, lowSun*0.55);
 	cloudLit *= 0.75 + 0.35*saturate(sunDir.z);
 	sky = lerp(sky, cloudLit, cover*0.9);
 

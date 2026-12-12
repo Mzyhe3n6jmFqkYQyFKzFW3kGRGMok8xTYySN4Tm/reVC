@@ -659,6 +659,38 @@ bool RenderSky(void) {
   d3ddevice->SetPixelShaderConstantF(10, misc, 1);
   d3ddevice->SetPixelShaderConstantF(11, Lighting.sunCorona, 1);
 
+  // What the sky's own math receives. A warm wash over the middle of the frame
+  // and correct sky at the edges can be a wrong view window, a wrong camera basis
+  // or a sun disc with a radius in the wrong units, and those three make the same
+  // picture. One line, so the next run names it.
+  {
+    static uint32 lastSkyLog;
+    uint32 now = CTimer::GetTimeInMilliseconds();
+    if (now - lastSkyLog >= 3000) {
+      lastSkyLog = now;
+      D3DVIEWPORT9 vp;
+      d3ddevice->GetViewport(&vp);
+      LOGD(LOGCAT_DEFAULT,
+           "coral sky: at %.3f %.3f %.3f up %.3f %.3f %.3f right %.3f %.3f "
+           "%.3f win %.4f %.4f indoor %.0f hdr %.0f vp %dx%d\n",
+           Lighting.camAt[0], Lighting.camAt[1], Lighting.camAt[2],
+           Lighting.camUp[0], Lighting.camUp[1], Lighting.camUp[2],
+           Lighting.camRight[0], Lighting.camRight[1], Lighting.camRight[2],
+           Lighting.viewWindow[0], Lighting.viewWindow[1], Lighting.viewWindow[2],
+           misc[1], (int)vp.Width, (int)vp.Height);
+      LOGD(LOGCAT_DEFAULT,
+           "coral sky: sunDir %.3f %.3f %.3f core %.3f %.3f %.3f size %.3f "
+           "corona %.3f %.3f %.3f top %.3f %.3f %.3f horizon %.3f %.3f %.3f "
+           "daylight %.3f\n",
+           Lighting.sunDir[0], Lighting.sunDir[1], Lighting.sunDir[2],
+           Lighting.sunCore[0], Lighting.sunCore[1], Lighting.sunCore[2],
+           Lighting.sunCore[3], Lighting.sunCorona[0], Lighting.sunCorona[1],
+           Lighting.sunCorona[2], Lighting.skyTop[0], Lighting.skyTop[1],
+           Lighting.skyTop[2], Lighting.skyHorizon[0], Lighting.skyHorizon[1],
+           Lighting.skyHorizon[2], Lighting.skyParams[0]);
+    }
+  }
+
   // The states above live in librw's cache until a flush, and DrawPrimitive does
   // not flush. Without this the sky draws with whatever the device last had -
   // and after the shadow map's pass that is ZWRITE on, so the sky's quad writes
