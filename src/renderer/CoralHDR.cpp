@@ -646,12 +646,25 @@ void EndScene(void) {
   s_inScene = false;
 
   // What the device was drawing into at the end of the scene, before this
-  // function rebinds anything: if it is not the HDR target, the scene never
-  // reached it and the resolve is about to blit an empty buffer over the frame.
+  // function rebinds anything: if it is not the HDR target, something re-entered
+  // the camera inside the scene and part of the frame went to the backbuffer.
+  // The number is worth having in the log rather than in a black picture.
   IDirect3DSurface9 *rtAtEnd = nil;
   if (rw::d3d::d3ddevice != nil)
     rw::d3d::d3ddevice->GetRenderTarget(0, &rtAtEnd);
   void *sceneSurf = rw::d3d::rasterGetSurface(s_scene);
+  if (rtAtEnd != nil && sceneSurf != nil &&
+      (void *)rtAtEnd != sceneSurf) {
+    static uint32 lastWarn;
+    uint32 now = CTimer::GetTimeInMilliseconds();
+    if (now - lastWarn >= 1000) {
+      lastWarn = now;
+      LOGW(LOGCAT_RENDERER,
+           "coral hdr: the scene ended on the wrong target (%p, scene %p) - "
+           "something re-entered the camera and the frame was split\n",
+           (void *)rtAtEnd, sceneSurf);
+    }
+  }
 
   QuadsState();
 
@@ -667,12 +680,29 @@ void EndScene(void) {
   }
 
   bool bloom = Bloom > 0.0f && s_bloom[0] && s_bloom[1];
+  if (s_probe) {
+    static uint32 lastBloomLog;
+    uint32 now = CTimer::GetTimeInMilliseconds();
+    if (now - lastBloomLog >= 2000) {
+      lastBloomLog = now;
+      LOGD(LOGCAT_RENDERER,
+           "coral hdr bloom: on %d (Bloom %.2f) targets %p %p %dx%d shaders "
+           "bright %p blur %p threshold %.2f knee %.2f\n",
+           bloom ? 1 : 0, Bloom, (void *)s_bloom[0], (void *)s_bloom[1],
+           (int)s_bloomWidth, (int)s_bloomHeight, s_brightShader, s_blurShader,
+           BLOOM_THRESHOLD, BLOOM_KNEE);
+    }
+  }
   if (bloom) {
     // Downsample, threshold, then one blur axis per draw.
     BindTarget(s_bloom[0], s_bloomWidth, s_bloomHeight);
     BindSource(s_scene);
+    // The taps are on the *source* grid: this is a downsample of the full
+    // resolution target, so half a bloom texel is four source texels. Handing it
+    // the bloom texel size made every tap sample four texels away from its
+    // neighbour's, which is a blur, not a downsample.
     SetShaderConstants(BLOOM_THRESHOLD, BLOOM_KNEE, 0.0f, 0.0f,
-                       1.0f / s_bloomWidth, 1.0f / s_bloomHeight);
+                       1.0f / s_width, 1.0f / s_height);
     DrawQuad(s_brightShader);
 
     BindTarget(s_bloom[1], s_bloomWidth, s_bloomHeight);
