@@ -126,6 +126,10 @@ bool Ready(void);
 void SetEnabled(bool on);
 void SetProbe(bool on);
 
+// The [Debug] ShadowSkip list, at runtime: two shots in one launch are the only
+// way to compare an exclusion, because the scene differs between launches.
+void SetSkipList(const char *list);
+
 // The near map's own switch: on when a session is measuring it, off by default
 // because it is not delivering a car's shadow yet (see the state declaration for
 // the measured reason). Turning it on is the frame's own A/B.

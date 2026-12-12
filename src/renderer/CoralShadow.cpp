@@ -2244,6 +2244,19 @@ bool Ready(void) { return ms_rendered && ms_texture != nil; }
 
 bool ProbeEnabled(void) { return ms_probe; }
 
+void SetSkipList(const char *list) {
+  if (list == nil) {
+    ms_skip[0] = '\0';
+    return;
+  }
+  strncpy(ms_skip, list, sizeof(ms_skip) - 1);
+  ms_skip[sizeof(ms_skip) - 1] = '\0';
+  // A change of list is a change of map: the cache must not keep the old one.
+  DestroyResources();
+  ms_cached = false;
+  LOGD(LOGCAT_RENDERER, "coral shadow: skip list '%s'\n", ms_skip);
+}
+
 void SetProbe(bool on) {
   ms_probe = on;
   // A switch thrown mid-run starts its own window: whatever the last second

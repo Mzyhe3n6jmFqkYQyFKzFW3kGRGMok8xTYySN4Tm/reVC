@@ -3029,6 +3029,11 @@ static void RunCommand(char *line) {
     // image and no other.
     CoralShadow::RequestDepthReadback();
     LOGD(LOGCAT_TESTBRIDGE, "testbridge: shadow depth readback requested\n");
+  } else if (strncmp(line, "shadow skip", 11) == 0) {
+    // An exclusion A/B in one launch: the scene differs between launches, so two
+    // shots from one run are the only comparable pair.
+    const char *arg = line[11] == '\0' ? "" : line + 12;
+    CoralShadow::SetSkipList(arg);
   } else if (strncmp(line, "shadow image ", 13) == 0) {
     // The map itself, as a file. "There is no shadow on screen" is either a map
     // with nothing in it, a map full of something it should not have, or a map
