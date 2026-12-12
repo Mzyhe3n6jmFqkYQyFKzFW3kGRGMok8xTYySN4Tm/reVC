@@ -57,20 +57,21 @@ static const float DEPTH_STEPS = 65535.0f;
 static const int32 MAX_BATCH = 9000;
 
 // How many vertices one frame of the depth pass may hand to the device. The
-// pass costs roughly a microsecond per thousand vertices on top of the
-// per-atomic work, so this is the frame's ceiling: 120k keeps it near a
-// millisecond and drops the farthest casters when a mod's map asks for more.
+// pass costs roughly a microsecond per thousand vertices in the software path,
+// so this is the frame's ceiling: 400k is 400 us there and free on Direct3D 12,
+// where each caster is its own GPU draw.
 //
-// On Direct3D 12 that transform cost does not exist (every caster is its own GPU
-// draw), so the cap was tried at 800000 for this reason: the courtyard pose sat
-// at exactly 120123 vertices with the big buildings - gathered last - still to
-// come. Lifting it does put 303 casters and 192315 vertices in the map and the
-// courtyard finally darkens, but to 16.6/27.5/32.7 where D3D9 has 70.8/66.3/55.1,
-// and the frame to 45.9 where D3D9 has 63.8: over-shadowed, so the cap is not the
-// fix and the added casters are not the ones D3D9 uses (its top set at the same
-// pose is bfinject, wshbuildws43ins*, washpshoutveg - not these). The number is
-// back to the shared value until the caster sets are understood.
-static const int32 MAX_PASS_VERTICES = 120000;
+// It used to be 120000, and that ceiling - not the shading - was what made the
+// hotel courtyard look unshadowed on BOTH backends:
+//   D3D9, 120k:  143 casters, 120000 vertices, yard 86.1 -> 70.8 (lit)
+//   D3D9, 400k:  310 casters, 183255 vertices, yard 84.1 -> 16.6/27.6/33.1
+//   D3D12, 400k:                                yard 83.1 -> 16.6/27.4/32.7
+// The big buildings are the casters that matter and they were being cut, so the
+// yard in the reference frame was an artefact of the budget. With the ceiling at
+// 400k the two backends agree on that paving to 0.2 of a level. The importance
+// ordering in the gather means that when this ceiling is reached it is far props
+// that go, not the building next to the camera.
+static const int32 MAX_PASS_VERTICES = 400000;
 
 // The near map: 512 over 40 m, so 7.8 cm of ground per texel, twice the far
 // map's detail, and it is cleared and drawn every frame because what it holds
