@@ -659,6 +659,13 @@ bool RenderSky(void) {
   d3ddevice->SetPixelShaderConstantF(10, misc, 1);
   d3ddevice->SetPixelShaderConstantF(11, Lighting.sunCorona, 1);
 
+  // The states above live in librw's cache until a flush, and DrawPrimitive does
+  // not flush. Without this the sky draws with whatever the device last had -
+  // and after the shadow map's pass that is ZWRITE on, so the sky's quad writes
+  // depth over the whole frame and every world draw behind it loses a depth test
+  // it should have won. The frame then reads as sky and HUD with no world in it,
+  // which is what the near map looked like before this line.
+  d3d::flushCache();
   d3ddevice->DrawPrimitive(D3DPT_TRIANGLELIST, 0, 1);
 
   // Back to what the world passes expect to find.

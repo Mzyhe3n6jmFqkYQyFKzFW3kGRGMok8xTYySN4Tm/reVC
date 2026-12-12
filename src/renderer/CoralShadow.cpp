@@ -91,27 +91,30 @@ static RwTexture *ms_texture;
 // The near map: its own camera and raster, and the switch that lets one run
 // measure the same frame with it on and off.
 //
-// OFF by default, for two reasons, both measured rather than guessed.
+// Two things had to be fixed before it could put a car's shadow under the car,
+// and both were measured rather than guessed.
 //
-// The orientation used to be one: the map was drawn (2% of 512^2, depths
-// 0.45..1.0, matching the cars' heights) but every caster landed where the
-// matrix did not look, because the texture coordinate a light camera actually
-// writes is mirrored on both axes on D3D9 and on one on GL3. BuildLight now
+// The first was the orientation. The map was drawn but every caster landed where
+// the matrix did not look, because the texture coordinate a light camera
+// actually writes is mirrored on both axes on D3D9 and on one on GL3. BuildLight
 // carries the two signs, and the probe's "agree" line measures them: a caster's
 // own depth comes back at 0.5 m with the signs in place and reads the clear
 // value with either one reversed. The far map had the same error, which is why
 // its shadows sat away from their casters instead of under them.
 //
-// The one that keeps the switch off now is the pass itself: while it draws, the
-// frame loses the world. The camera, the render target, the depth surface and
-// the viewport are all correct at the moment of the first world draw (the probe
-// says so) and the world is still submitted (the profile's draw count does not
-// change), yet nothing of it reaches the screen - the frame is the sky and the
-// HUD. Skipping the pass, or keeping its batch without handing it to the device,
-// gives the frame back; drawing it into the far map's camera instead of its own
-// does not. So it is the second im3d pass of the frame that breaks the world,
-// not the near raster and not the matrix; a pass that costs a millisecond and
-// draws no scene must not be on by default.
+// The second was the pass leaving the frame unable to draw the world: any shadow
+// pass that drew made the frame read as sky and HUD only. The pass itself was
+// clean - camera, render target, depth surface and viewport were all correct at
+// the first world draw, and the world was still submitted - but Coral's sky is
+// drawn straight after it, and the sky set its "no depth write" through librw's
+// state cache without flushing it. After a pass, the device still had ZWRITE on,
+// so the sky's quad wrote depth over the whole frame and the world behind it was
+// rejected. The sky now flushes before it draws (coral_d3d9.cpp), which is what
+// fixed it; the far map only escaped notice because it draws on a cache miss.
+//
+// It stays OFF by default because turning it on costs a millisecond of caster
+// gather per frame (300 -> 222 fps at 2560x1440 in one measurement) and the
+// switch is the caller's to make, not because the frame is wrong any more.
 static RwCamera *ms_nearCamera;
 static RwTexture *ms_nearTexture;
 static bool ms_nearEnabled;
