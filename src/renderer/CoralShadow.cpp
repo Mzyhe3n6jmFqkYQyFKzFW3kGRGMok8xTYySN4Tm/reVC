@@ -1210,8 +1210,8 @@ static void DrawEntity(CEntity *ent, const CVector &centre, float reach) {
   bool whole = !ms_entityTruncated && ms_passVertices != before;
   // A caster far bigger than the map is the shape that hides a whole court:
   // log the ones that could be a lid, by name and size, once per pass.
-  if (whole && info != nil && ms_bigLogged < 12 &&
-      (radius > 30.0f || ent->bIsBIGBuilding)) {
+  if (whole && info != nil && ms_bigLogged < 24 &&
+      (radius > 15.0f || ent->bIsBIGBuilding)) {
     ms_bigLogged++;
     LOGD(LOGCAT_RENDERER,
          "coral shadow: big caster %s radius %.1f pos %.1f %.1f %.1f big %d\n",
