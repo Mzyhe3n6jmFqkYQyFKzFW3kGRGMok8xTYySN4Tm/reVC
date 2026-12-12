@@ -106,6 +106,19 @@ void mysrand(unsigned int seed) { myrand_seed = seed; }
 #ifdef CUSTOM_FRONTEND_OPTIONS
 #include "frontendoption.h"
 
+
+#ifdef EXTENDED_PIPELINES
+// The vehicle-pipeline select offers MatFX and Coral. Neo keeps its enum value
+// but is not offered: a car's reflection is Coral's material work from here on,
+// and the Neo code stays in the tree for reference until Coral is mature.
+static int8 vehPipelineSelect;
+static void VehiclePipelineChange(int8 before, int8 after) {
+  (void)before;
+  CustomPipes::VehiclePipeSwitch = after == 0 ? CustomPipes::VEHICLEPIPE_MATFX
+                                              : CustomPipes::VEHICLEPIPE_CORAL;
+}
+#endif
+
 void CustomFrontendOptionsPopulate(void) {
   // Most of custom options are done statically in MenuScreensCustom.cpp, we add
   // them here only if they're dependent to extra files
@@ -114,7 +127,11 @@ void CustomFrontendOptionsPopulate(void) {
   // These work only if the pipeline's folder is there, so they're dynamically
   // added: Neo reads neo/, Coral reads coral/.
 #ifdef EXTENDED_PIPELINES
-  const char *vehPipelineNames[] = {"FED_MFX", "FED_NEO", "FED_CRL"};
+  // Neo is retired as an option: the vehicle pipeline is MatFX or Coral, and a
+  // car's reflection is Coral's material work from here on. The Neo code stays
+  // in the tree for reference and is deleted once Coral is mature, so it holds
+  // its enum value but is no longer offered.
+  const char *vehPipelineNames[] = {"FED_MFX", "FED_CRL"};
   const char *off_on[] = {"FEM_OFF", "FEM_ON"};
 #if defined ANDROID
   CFileMgr::ChangeDir("\\");
@@ -127,10 +144,13 @@ void CustomFrontendOptionsPopulate(void) {
     FrontendOptionSetCursor(MENUPAGE_DISPLAY_SETTINGS, -3, false);
 #endif
     // One selector for the whole family: MatFX, Neo or Coral.
+    vehPipelineSelect =
+        CustomPipes::VehiclePipeSwitch == CustomPipes::VEHICLEPIPE_CORAL ? 1 : 0;
     FrontendOptionAddSelect("FED_VPL", 0, 0, MENUALIGN_LEFT, vehPipelineNames,
                             ARRAY_SIZE(vehPipelineNames),
-                            (int8 *)&CustomPipes::VehiclePipeSwitch, false, nil,
-                            "Graphics", "VehiclePipeline");
+                            (int8 *)&vehPipelineSelect, false,
+                            VehiclePipelineChange, "Graphics",
+                            "VehiclePipeline");
     FrontendOptionAddSelect("FED_PRM", 0, 0, MENUALIGN_LEFT, off_on, 2,
                             (int8 *)&NeoPipes::RimlightEnable, false, nil,
                             "Graphics", "NeoRimLight");
@@ -786,8 +806,12 @@ bool LoadINISettings() {
                         sizeof(pipelineName))) {
       char *end = nil;
       long number = strtol(pipelineName, &end, 0);
-      if (end != pipelineName && *end == '\0')
-        pipeline = (int32)number; // a saved select: 0, 1 or 2
+      if (end != pipelineName && *end == '\0') {
+        // The select offers two entries now, so 1 is Coral; a legacy 2 was Neo
+        // and maps to Coral as well, since Neo is no longer reachable.
+        pipeline = number == 0 ? CustomPipes::VEHICLEPIPE_MATFX
+                               : CustomPipes::VEHICLEPIPE_CORAL;
+      }
       else if (cpstricmp(pipelineName, "neo") == 0)
         pipeline = CustomPipes::VEHICLEPIPE_NEO;
       else if (cpstricmp(pipelineName, "coral") == 0)
