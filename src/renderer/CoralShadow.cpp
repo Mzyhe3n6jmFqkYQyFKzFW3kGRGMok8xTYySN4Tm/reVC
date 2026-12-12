@@ -35,10 +35,14 @@ namespace CoralShadow {
 
 // 1024 over 150 m is one texel per 15 cm, an edge the eye does not see the
 // stairs in; the depth range leaves room for a tower on top of the square.
-static const uint32 DEFAULT_RESOLUTION = 1024;
+// The map's default is 4096 because the edge's stair-step is texel size, measured
+// rather than assumed: at the hotel wall the same crop at 2048 and at 4096 shows
+// the step roughly halving (ref/wall-pair.png), and the projection's extent is
+// not implicated. It costs memory - 64 MB instead of 16 - and no code.
+static const uint32 DEFAULT_RESOLUTION = 4096;
 static const uint32 DEFAULT_DISTANCE = 150;
 static const uint32 MIN_RESOLUTION = 256;
-static const uint32 MAX_RESOLUTION = 2048;
+static const uint32 MAX_RESOLUTION = 4096;
 static const uint32 MIN_DISTANCE = 50;
 static const uint32 MAX_DISTANCE = 600;
 
