@@ -107,12 +107,12 @@ inline float Reinhard(float x, float white) {
   return v < 1.0f ? v : 1.0f;
 }
 
-// The resolve divides each curve by its value at display white, so what the
-// game drew as white comes back white and only the range around it is shaped;
-// without that the HUD and the text, drawn at full brightness, would come back
-// grey. The test checks that the curve divided by this is one at one.
-inline float AcesWhite(void) { return Aces(1.0f); }
-inline float ReinhardWhite(float white) { return Reinhard(1.0f, white); }
+// The resolve divides each curve by its value at the *white point*, not at one:
+// white is the light that should read as white, and the frame is scene referred,
+// so the sun at noon sits well above a white surface. The HUD and the text are
+// drawn after the resolve, so nothing here is pinned to 255 any more.
+inline float AcesWhite(float white) { return Aces(white); }
+inline float ReinhardWhite(float white) { return Reinhard(white, white); }
 } // namespace ToneCurve
 
 } // namespace CoralHDR
