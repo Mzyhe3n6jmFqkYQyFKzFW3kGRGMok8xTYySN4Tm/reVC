@@ -2833,6 +2833,19 @@ static void RunCommand(char *line) {
       else
         LOGD(LOGCAT_TESTBRIDGE, "shadow factor: no map for this frame\n");
     }
+  } else if (strncmp(line, "coral bloom ", 12) == 0) {
+    // The bloom dial, live: the pair that answers "does a highlight bleed into
+    // its neighbours" is one frame with it on and the same frame with it off.
+#ifdef EXTENDED_PIPELINES
+    CoralHDR::Bloom = (float)atof(line + 12);
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral bloom %.2f\n", CoralHDR::Bloom);
+#endif
+  } else if (strncmp(line, "coral exposure ", 15) == 0) {
+#ifdef EXTENDED_PIPELINES
+    CoralHDR::Exposure = (float)atof(line + 15);
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral exposure %.2f\n",
+         CoralHDR::Exposure);
+#endif
   } else if (strncmp(line, "hdrprobe ", 9) == 0) {
     // The HDR target read back once a second: is anything in this frame above
     // 1.0, and what does the emitter's own pixel hold.
