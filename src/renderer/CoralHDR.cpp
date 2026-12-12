@@ -634,6 +634,12 @@ void BeginScene(RwCamera *cam) {
   s_inScene = true;
 }
 
+void RebindScene(void) {
+  if (!s_inScene || s_scene == nil)
+    return;
+  BindTarget(s_scene, s_width, s_height);
+}
+
 void EndScene(void) {
   if (!s_inScene)
     return;

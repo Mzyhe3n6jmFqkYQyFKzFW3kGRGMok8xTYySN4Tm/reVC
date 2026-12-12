@@ -64,6 +64,18 @@ void BeginScene(RwCamera *cam);
 void EndScene();
 
 /*
+ * Put the scene's target back.
+ *
+ * A pass that re-enters the camera - the sun shadow map's does, because it draws
+ * from a light camera and then begins the scene camera again - leaves the camera's
+ * own raster bound, which is the backbuffer, not the HDR target. Anything drawn
+ * after that goes to the backbuffer and the resolve then blits an empty target
+ * over the frame, which is a black picture with the HUD wiped out of it. Calling
+ * this after such a pass re-asserts the target; it is a no-op when HDR is off.
+ */
+void RebindScene(void);
+
+/*
  * The probe: once a second, the peak of the resolve's own source and the value at
  * one chosen pixel, logged with the exposure, the tone map and the bloom amount.
  * A picture cannot answer "is anything in this frame above 1.0", and that is the
