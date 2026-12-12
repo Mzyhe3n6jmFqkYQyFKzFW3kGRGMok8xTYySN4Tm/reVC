@@ -63,12 +63,28 @@ bool Enabled();
 void BeginScene(RwCamera *cam);
 void EndScene();
 
-// A pass inside the frame ended and re-began the camera, which hands the device
-// the camera's own raster back: everything drawn after that would go to the
-// backbuffer while the resolve reads an empty float target. Call this after
-// such a pass - in this tree, after the sun shadow map - to put the frame's
-// target back. A no-op when no floating point scene is open.
-void Reassert(void);
+/*
+ * Put the scene's target back.
+ *
+ * A pass that re-enters the camera - the sun shadow map's does, because it draws
+ * from a light camera and then begins the scene camera again - leaves the camera's
+ * own raster bound, which is the backbuffer, not the HDR target. Anything drawn
+ * after that goes to the backbuffer and the resolve then blits an empty target
+ * over the frame, which is a black picture with the HUD wiped out of it. Calling
+ * this after such a pass re-asserts the target; it is a no-op when HDR is off.
+ */
+void RebindScene(void);
+
+/*
+ * The probe: once a second, the peak of the resolve's own source and the value at
+ * one chosen pixel, logged with the exposure, the tone map and the bloom amount.
+ * A picture cannot answer "is anything in this frame above 1.0", and that is the
+ * question the tone curve and the bloom both turn on. Off by default; the test
+ * bridge turns it on.
+ */
+void SetProbe(bool on);
+bool ProbeOn(void);
+void SetProbePixel(int32 x, int32 y);
 
 // The curve the resolve shader applies to one channel, in the same expression,
 // so the maths can be checked without a device.

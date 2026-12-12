@@ -2777,8 +2777,11 @@ static void RunCommand(char *line) {
           LOGD(LOGCAT_TESTBRIDGE, "shadow nearfactor: no near map this frame\n");
       }
     } else if (strncmp(arg, "near", 4) == 0) {
-      // The near map, on by default: off is the same frame without the pass
-      // that draws the moving casters, so the fps difference is that pass.
+      // The near map, off unless a run asks for it: on and off are the same frame
+      // with and without the pass that draws the moving casters, so the fps
+      // difference is that pass. Turning it *off* while the game runs still kills
+      // the process (see the state declaration in CoralShadow.cpp); ask for it on
+      // at the start of a run.
       const char *state = arg + 4;
       while (*state == ' ')
         state++;
@@ -2830,6 +2833,35 @@ static void RunCommand(char *line) {
       else
         LOGD(LOGCAT_TESTBRIDGE, "shadow factor: no map for this frame\n");
     }
+  } else if (strncmp(line, "coral bloom ", 12) == 0) {
+    // The bloom dial, live: the pair that answers "does a highlight bleed into
+    // its neighbours" is one frame with it on and the same frame with it off.
+#ifdef EXTENDED_PIPELINES
+    CoralHDR::Bloom = (float)atof(line + 12);
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral bloom %.2f\n", CoralHDR::Bloom);
+#endif
+  } else if (strncmp(line, "coral exposure ", 15) == 0) {
+#ifdef EXTENDED_PIPELINES
+    CoralHDR::Exposure = (float)atof(line + 15);
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral exposure %.2f\n",
+         CoralHDR::Exposure);
+#endif
+  } else if (strncmp(line, "hdrprobe ", 9) == 0) {
+    // The HDR target read back once a second: is anything in this frame above
+    // 1.0, and what does the emitter's own pixel hold.
+#ifdef EXTENDED_PIPELINES
+    CoralHDR::SetProbe(strcmp(line + 9, "on") == 0);
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: hdr probe %s\n",
+         CoralHDR::ProbeOn() ? "on" : "off");
+#endif
+  } else if (strncmp(line, "hdrpixel ", 9) == 0) {
+#ifdef EXTENDED_PIPELINES
+    int x, y;
+    if (sscanf(line + 9, "%d %d", &x, &y) == 2) {
+      CoralHDR::SetProbePixel(x, y);
+      LOGD(LOGCAT_TESTBRIDGE, "testbridge: hdr probe pixel %d %d\n", x, y);
+    }
+#endif
   } else if (strncmp(line, "hdr ", 4) == 0) {
     // HDR on or off in one process, so the same frame can be measured twice.
     CoralHDR::SetEnabled(strcmp(line + 4, "on") == 0);
@@ -2885,6 +2917,93 @@ static void RunCommand(char *line) {
     Coral::NormalStrength = (float)atof(line + 21);
     LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral normal strength %.2f\n",
          Coral::NormalStrength);
+#endif
+  } else if (strncmp(line, "uvband ", 7) == 0) {
+    // Where the top of a model sits in its texture: a mask for an emissive head
+    // has to be drawn in the texture's own UV space, and a model with one
+    // material for the whole post gives no other way to find the lens.
+    // Arguments: x y z radius band - the world point, how far to look, and how
+    // many metres down from the model's top count as "head".
+#ifdef EXTENDED_PIPELINES
+    float x, y, z, r, band;
+    if (sscanf(line + 7, "%f %f %f %f %f", &x, &y, &z, &r, &band) == 5) {
+      CVector eye(x, y, z);
+      int32 x0 = CWorld::GetSectorIndexX(eye.x - r);
+      int32 x1 = CWorld::GetSectorIndexX(eye.x + r);
+      int32 y0 = CWorld::GetSectorIndexY(eye.y - r);
+      int32 y1 = CWorld::GetSectorIndexY(eye.y + r);
+      for (int32 sy = y0; sy <= y1; sy++) {
+        for (int32 sx = x0; sx <= x1; sx++) {
+          CSector *sector = CWorld::FindSector(sx, sy);
+          if (sector == nil)
+            continue;
+          for (int32 list = 0; list < NUMSECTORENTITYLISTS; list += 2) {
+            for (CPtrNode *node = sector->m_lists[list].first; node != nil;
+                 node = node->next) {
+              CEntity *e = (CEntity *)node->item;
+              if (e == nil || e->m_rwObject == nil)
+                continue;
+              CVector d = e->GetPosition() - eye;
+              if (d.MagnitudeSqr() > r * r)
+                continue;
+              CBaseModelInfo *mi = CModelInfo::GetModelInfo(e->GetModelIndex());
+              if (RwObjectGetType(e->m_rwObject) != rpATOMIC)
+                continue;
+              RpAtomic *atomic = e->GetAtomic();
+              rw::Geometry *g = atomic ? atomic->geometry : nil;
+              if (g == nil || g->numVertices == 0 || g->numTexCoordSets == 0 ||
+                  g->texCoords[0] == nil || g->morphTargets == nil)
+                continue;
+              const rw::Matrix *m = atomic->getFrame()->getLTM();
+              rw::V3d *verts = g->morphTargets[0].vertices;
+              float top = -1e30f, bottom = 1e30f;
+              for (int32 v = 0; v < g->numVertices; v++) {
+                rw::V3d w;
+                rw::V3d::transformPoints(&w, &verts[v], 1, m);
+                if (w.z > top)
+                  top = w.z;
+                if (w.z < bottom)
+                  bottom = w.z;
+              }
+              float umin = 1e30f, umax = -1e30f, vmin = 1e30f, vmax = -1e30f;
+              float bumin = 1e30f, bumax = -1e30f, bvmin = 1e30f, bvmax = -1e30f;
+              int32 taken = 0, below = 0;
+              for (int32 v = 0; v < g->numVertices; v++) {
+                rw::V3d w;
+                rw::V3d::transformPoints(&w, &verts[v], 1, m);
+                rw::TexCoords t = g->texCoords[0][v];
+                if (w.z < top - band) {
+                  // The pole: if these uvs sit inside the head's, no mask can
+                  // separate them and the model needs a second material.
+                  if (t.u < bumin) bumin = t.u;
+                  if (t.u > bumax) bumax = t.u;
+                  if (t.v < bvmin) bvmin = t.v;
+                  if (t.v > bvmax) bvmax = t.v;
+                  below++;
+                  continue;
+                }
+                if (t.u < umin) umin = t.u;
+                if (t.u > umax) umax = t.u;
+                if (t.v < vmin) vmin = t.v;
+                if (t.v > vmax) vmax = t.v;
+                taken++;
+              }
+              LOGD(LOGCAT_TESTBRIDGE,
+                   "uvband: %s -> %s world z %.1f..%.1f, head %.1f m: %d verts, u "
+                   "%.3f..%.3f v %.3f..%.3f | pole %d verts, u %.3f..%.3f v "
+                   "%.3f..%.3f\n",
+                   mi ? mi->GetModelName() : "?",
+                   g->matList.numMaterials > 0 && g->matList.materials[0] &&
+                           g->matList.materials[0]->texture
+                       ? g->matList.materials[0]->texture->name
+                       : "none",
+                   bottom, top, band, taken, umin, umax, vmin, vmax, below,
+                   bumin, bumax, bvmin, bvmax);
+            }
+          }
+        }
+      }
+    }
 #endif
   } else if (strncmp(line, "coral lightprobe ", 17) == 0) {
     // What the frame's light list has at a world point, and what it does to it.
@@ -3021,6 +3140,14 @@ static void RunCommand(char *line) {
       }
       LOGD(LOGCAT_TESTBRIDGE, "texturenear: %d materials within %.1f m\n", seen, r);
     }
+#endif
+  } else if (strncmp(line, "coral emitters ", 15) == 0) {
+    // The globes' brightness, live: the acceptance pair is 4 against 0 in one
+    // run, so the glow is the only difference between the two frames.
+#ifdef EXTENDED_PIPELINES
+    CoralLights::EmitterStrength = (float)atof(line + 15);
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral emitters %.2f\n",
+         CoralLights::EmitterStrength);
 #endif
   } else if (strncmp(line, "coral lights ", 13) == 0) {
     // The light budget, live: 16 and 8 are the cost curve, 0 is lamps off and is

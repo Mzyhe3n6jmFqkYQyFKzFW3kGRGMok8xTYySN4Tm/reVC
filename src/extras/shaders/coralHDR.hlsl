@@ -95,5 +95,14 @@ float4 Tone(float2 uv : TEXCOORD0) : COLOR0
 	float3 reinhard = Reinhard(c, params.w) / Reinhard(1.0, params.w);
 	float3 curve = lerp(aces, reinhard, step(1.5, params.z));
 	curve = lerp(saturate(c), curve, step(0.5, params.z));
+	/*
+	 * The curve above is a *scene referred* value: it says how much of white the
+	 * pixel is worth, not what eight bit number to store. The backbuffer is a
+	 * plain UNORM target, so without this step the frame is displayed linearly
+	 * while the LDR path displays the same light through the sRGB curve - and a
+	 * night street came out 3x darker than the frame it was copied from. White
+	 * stays white (1^0.4545 = 1), which is why the HUD survives it.
+	 */
+	curve = pow(saturate(curve), 1.0 / 2.2);
 	return float4(saturate(curve), 1.0);
 }

@@ -80,6 +80,13 @@ const Record *Selected(int *count);
 // with it at 0 differs by the lamps and nothing else.
 extern int32 MaxLights;
 
+// The small emissive body drawn at each selected light, and how bright it is
+// before the frame's exposure. 0 draws nothing, which is the other half of the
+// emitter pair: the glow is then the only difference between two frames.
+extern float EmitterStrength;
+void RenderEmitters(void);
+int EmittersDrawn(void);
+
 // How many authored records were read, for the log line.
 int AuthoredCount(void);
 

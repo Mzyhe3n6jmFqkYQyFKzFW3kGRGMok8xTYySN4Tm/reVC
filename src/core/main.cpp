@@ -80,6 +80,7 @@
 #include "neopipes.h"
 #include "CoralAO.h"
 #include "CoralHDR.h"
+#include "CoralLights.h"
 #include "CoralShadow.h"
 #include "CoralWater.h"
 #include "screendroplets.h"
@@ -987,6 +988,10 @@ RenderScene_new(void)
 	// Coral's shadow map is drawn for this camera before anything lit, and the
 	// shading of this frame reads it from here on.
 	Coral::PrepareFrame();
+	// The shadow pass re-entered the camera, which rebinds the camera's own raster
+	// over the HDR target; the scene has to go back to the float target before
+	// anything is drawn into it, or the resolve blits an empty buffer.
+	CoralHDR::RebindScene();
 #endif
 	Coral::RenderSky();
 	// When Coral owns the frame it just painted the whole sky: the engine's
@@ -1086,6 +1091,7 @@ RenderScene(void)
 	PUSH_RENDERGROUP("RenderScene");
 #ifdef EXTENDED_PIPELINES
 	Coral::PrepareFrame();
+	CoralHDR::RebindScene();
 #endif
 	Coral::RenderSky();
 	// When Coral owns the frame it just painted the whole sky: the engine's
@@ -1478,6 +1484,11 @@ Idle(void *arg)
 
 #ifdef EXTENDED_PIPELINES
 	CoralHDR::EndScene();
+	// The lamps' emitters, after the resolve and outside the floating point
+	// target. They are unlit and additive, and drawing them inside the scene's
+	// float buffer emptied the frame - so they live here, on the 8-bit side,
+	// where nothing they do can reach the picture the resolve wrote.
+	CoralLights::RenderEmitters();
 #endif
 
 	DoRWStuffEndOfFrame();
