@@ -20,6 +20,18 @@
 #include "CoralHDR.h"
 #include "CoralShadow.h"
 
+#ifdef RW_VULKAN
+// Declared here the way the Vulkan half of Coral declares its entry points: the
+// header that owns it is the backend's, and this file is compiled for all of
+// them. The depth readback is the one diagnostic that reads the image the
+// shader samples rather than the colour copy the probes read.
+namespace rw {
+namespace vulkan {
+void requestDepthReadback(Raster *cameraTexture);
+}
+} // namespace rw
+#endif
+
 // One value straight from revc.toml, the same read the rest of the engine does
 // for a setting it needs before the menu has loaded its table.
 bool ReadSettingFromFile(const char *file, const char *cat, const char *key,
@@ -2285,8 +2297,72 @@ static bool Check(bool condition, const char *what, float got, float expected) {
   return false;
 }
 
-// One raster, decoded into the packed depths the compare works on. False when
-// the map is not this frame's or the device will not let it be read.
+// The map as a file, so it can be looked at rather than only measured: a
+// 16-bit greyscale PGM whose value is the depth the pass stored, 0 nearest the
+// light and 65535 at the far end. One look answers "is there geometry in it",
+// "is it a silhouette", "is it the right way up" and "what is the caster that
+// covers a whole street", which no summary line can.
+bool WriteMapImage(const char *path, bool near) {
+  RwCamera *camera = near ? ms_nearCamera : ms_camera;
+  RwTexture *texture = near ? ms_nearTexture : ms_texture;
+  if (path == nil || camera == nil || texture == nil)
+    return false;
+  if (near ? !ms_nearRendered : !ms_rendered)
+    return false;
+  RwRaster *raster = RwCameraGetRaster(camera);
+  if (raster == nil)
+    return false;
+  uint32 res = (uint32)RwRasterGetWidth(raster);
+  if ((int32)res <= 0)
+    return false;
+  uint8 *pixels = RwRasterLock(raster, 0, rwRASTERLOCKREAD);
+  if (pixels == nil)
+    return false;
+
+  FILE *f = fopen(path, "wb");
+  if (f == nil) {
+    RwRasterUnlock(raster);
+    return false;
+  }
+  fprintf(f, "P5\n%u %u\n65535\n", res, res);
+  int32 stride = raster->stride;
+  if (stride < (int32)res * 4)
+    stride = res * 4;
+  for (uint32 y = 0; y < res; y++) {
+    for (uint32 x = 0; x < res; x++) {
+      uint8 *p = pixels + y * stride + x * 4;
+#ifdef RW_GL3
+      uint32 r = p[0];
+      uint32 g = p[1];
+#else
+      uint32 r = p[2]; // D3D9 A8R8G8B8 lays a pixel out B, G, R, A
+      uint32 g = p[1];
+#endif
+      uint16 depth = (uint16)(r * 256 + g);
+      // PGM is big endian.
+      uint8 out[2] = {(uint8)(depth >> 8), (uint8)(depth & 0xFF)};
+      fwrite(out, 1, 2, f);
+    }
+  }
+  fclose(f);
+  RwRasterUnlock(raster);
+  return true;
+}
+
+// The depth attachment the shader actually samples. Asked for by the bridge and
+// performed by the backend after the frame, because the image belongs to the
+// device and cannot be locked the way a colour raster can.
+void RequestDepthReadback(void) {
+  if (!ms_rendered || ms_texture == nil)
+    return;
+#ifdef RW_VULKAN
+  rw::vulkan::requestDepthReadback(ms_texture->raster);
+#else
+  LOGD(LOGCAT_RENDERER,
+       "coral shadow: this backend has no device-side depth readback\n");
+#endif
+}
+
 static bool ReadMap(RwCamera *camera, RwTexture *texture, std::vector<uint16> &map,
                     uint32 *resolution) {
   if (camera == nil || texture == nil)

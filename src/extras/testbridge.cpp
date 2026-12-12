@@ -3000,6 +3000,35 @@ static void RunCommand(char *line) {
            "light %d, flip u %d)\n",
            rw::MatFX::envMapApplyLight ? 1 : 0, rw::MatFX::envMapFlipU ? 1 : 0);
     }
+  } else if (strncmp(line, "shadow depth", 12) == 0) {
+    // The device's own depth attachment, four texels of it. The probes read the
+    // colour image, which the CPU can lock; this is the resource the shader
+    // samples, and a lit surface where a shadow belongs is a question about this
+    // image and no other.
+    CoralShadow::RequestDepthReadback();
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: shadow depth readback requested\n");
+  } else if (strncmp(line, "shadow image ", 13) == 0) {
+    // The map itself, as a file. "There is no shadow on screen" is either a map
+    // with nothing in it, a map full of something it should not have, or a map
+    // the shaded pass is not reading - and the picture of the map says which in
+    // one look, where a summary line has not.
+    const char *arg = line + 13;
+    while (*arg == ' ')
+      arg++;
+    bool nearMap = false;
+    if (strncmp(arg, "near ", 5) == 0) {
+      nearMap = true;
+      arg += 5;
+      while (*arg == ' ')
+        arg++;
+    }
+    if (CoralShadow::WriteMapImage(arg, nearMap))
+      LOGD(LOGCAT_TESTBRIDGE, "testbridge: shadow image %s written (%s map)\n",
+           arg, nearMap ? "near" : "far");
+    else
+      LOGD(LOGCAT_TESTBRIDGE,
+           "testbridge: shadow image: no %s map for this frame\n",
+           nearMap ? "near" : "far");
   } else if (strncmp(line, "shadow", 6) == 0) {
     // Runtime switch for the sun map, so one run can take the same frame with
     // it off and on: the world does not change between two launches, and a

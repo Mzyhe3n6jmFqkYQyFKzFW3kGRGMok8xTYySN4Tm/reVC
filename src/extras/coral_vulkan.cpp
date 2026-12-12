@@ -28,6 +28,12 @@
 #error "Need librw for EXTENDED_PIPELINES"
 #endif
 
+// Declared here the way the rest of the tree declares them (see luaconsole.cpp):
+// they read the engine's own settings table, which is loaded by the time a
+// frame is drawn.
+extern bool ReadIniIfExists(const char *cat, const char *key, int8 *out);
+extern bool ReadIniIfExists(const char *cat, const char *key, float *out);
+
 namespace Coral {
 
 rw::ObjPipeline *vehiclePipe;
@@ -41,11 +47,38 @@ rw::ObjPipeline *pedSkinPipe;
  * its b1: exactly coral_d3d9's c40..c124, field for field, so a value changed
  * in UpdateLighting() reaches this backend without a second translation.
  */
-static bool aoEnabled = true;
+/*
+ * Coral's ambient occlusion on this backend: the shaded pass reads the window
+ * depth of the frame before and darkens the ambient where the depth says
+ * something is close in front. Two numbers come from the file, because the
+ * module that owns them (renderer/CoralAO.cpp) is the Direct3D 9 prepass and
+ * compiles its switches on this platform:
+ *
+ *   [Coral] AO        0 turns the term off in the shader as well as in the file
+ *   [Coral] AOStrength  how much of the twelve-tap occlusion reaches the picture
+ */
+static bool aoEnabled;
+static float aoStrength;
+
+static void ReadAOSettings(void) {
+  static bool read;
+  if (read)
+    return;
+  read = true;
+  int8 ao = 0;
+  if (ReadIniIfExists("Coral", "AO", &ao))
+    aoEnabled = ao != 0;
+  if (ReadIniIfExists("Coral", "AOStrength", &aoStrength))
+    aoStrength = Clamp(aoStrength, 0.0f, 1.0f);
+  LOGI(LOGCAT_RENDERER,
+       "coral ao: %s, strength %.2f, on the previous frame's depth\n",
+       aoEnabled ? "on" : "off", aoStrength);
+}
 
 static void UploadFrameLighting(void) {
   rw::vulkan::ObjFrameLighting frame;
   memset(&frame, 0, sizeof(frame));
+  ReadAOSettings();
 
   memcpy(frame.sunDir, Lighting.sunDir, sizeof(frame.sunDir));
   memcpy(frame.sunColor, Lighting.sunColor, sizeof(frame.sunColor));
@@ -70,24 +103,26 @@ static void UploadFrameLighting(void) {
   frame.misc[2] = Lighting.params[0];
   frame.misc[3] = (float)DebugView;
 
-  // CoralAO's sky visibility is not built on this backend yet; zero strength is
-  // what makes the ambient the bands themselves, which is the D3D9 frame with
-  // AO off as well.
-  frame.occlusion[0] = aoEnabled ? 0.55f : 0.0f;
+  // The screen-space AO the shader takes from the previous frame's depth: the
+  // strength multiplies the ambient band only, which is what keeps a ceiling
+  // lit while the join it meets darkens.
+  frame.occlusion[0] = aoEnabled ? aoStrength : 0.0f;
 
   CoralShadow::Constants *shadow =
       (CoralShadow::Constants *)CoralShadow::ShaderConstants();
   memcpy(frame.shadowRows, shadow->worldToShadow, sizeof(frame.shadowRows));
   memcpy(frame.shadowDirection, shadow->lightDirection,
          sizeof(frame.shadowDirection));
-  // A cast shadow blocks the sun; it is not a faded blob. The Direct3D 9
-  // uploader publishes the strength as 1 for the same reason: the timecyc's
-  // shadow alpha is meant for the engine's fake blobs, and with it the factor
-  // could never fall below 1-strength and a shadow would read as a smudge.
-  // Vulkan has no sun map yet - the pass that renders it is the next piece -
-  // so the strength is zero, which is the shader's own "shadows off" switch and
-  // keeps this frame comparable with a Direct3D 9 frame whose shadow is off.
-  frame.shadowDirection[3] = 0.0f;
+  // The strength. The shader's factor is lerp(1, ring, this value), so zero is
+  // "no shadow anywhere": it used to be written as 0 unconditionally, from the
+  // time this backend had no light pass, and it is the single reason no Vulkan
+  // frame has ever had a shadow in it - the map was drawn, sampled, and then
+  // multiplied by nothing.
+  //
+  // It is the map's own "this frame has one" flag rather than 1: CoralShadow
+  // publishes 1 there only once the pass has actually drawn into the depth
+  // image, and sampling an image that was never drawn is undefined.
+  frame.shadowDirection[3] = shadow->texelSize[3] > 0.5f ? 1.0f : 0.0f;
   memcpy(frame.shadowTexel, shadow->texelSize, sizeof(frame.shadowTexel));
   memcpy(frame.shadowDepth, shadow->depthRange, sizeof(frame.shadowDepth));
   memcpy(frame.shadowBias, shadow->bias, sizeof(frame.shadowBias));

@@ -105,6 +105,18 @@ void *ShaderConstants(void);
 RwTexture *DepthTexture(void);
 RwTexture *NearDepthTexture(void);
 
+// The map as an image file, 16-bit greyscale PGM, so the depth pass can be
+// looked at instead of only measured: is there geometry in it, is it a
+// silhouette, which way up is it, and what is the caster that covers a whole
+// street. Writes the far map unless `near` asks for the other one. False when
+// there is no map for this frame or the file cannot be written.
+bool WriteMapImage(const char *path, bool near);
+
+// Four texels of the map's depth attachment, read back from the GPU after this
+// frame: the resource the shader samples, not the colour image the probes read.
+// A backend that cannot read it logs that instead.
+void RequestDepthReadback(void);
+
 // True when this frame's map was rendered and can be sampled.
 bool Ready(void);
 
