@@ -99,22 +99,20 @@ float ReinhardY(float x, float white)
 	return saturate(x * (1.0 + x / (white * white)) / (1.0 + x));
 }
 
-// Luminance and ratio: curve Y, scale by curvedY/Y, then pull channels that are
-// still over one back toward the curved luminance instead of clipping them, so
-// the ratio between the channels - the hue - survives both steps.
+// Max-channel: curve the largest channel and scale all three by the same
+// factor. The ratio between the channels - the hue and the saturation - is
+// untouched by construction, so this cannot tint the sky and the frame's mean
+// chroma stays what the LDR frame had; the price is that a saturated highlight
+// flattens a little more than a ratio-preserving desaturation would.
 float3 HueCurve(float3 c)
 {
-	float Y = dot(c, float3(0.2126, 0.7152, 0.0722));
+	float m = max(c.r, max(c.g, c.b));
 	float curved;
 	if (params.z > 1.5)
-		curved = ReinhardY(Y, params.w) / ReinhardY(1.0, params.w);
+		curved = ReinhardY(m, params.w) / ReinhardY(1.0, params.w);
 	else
-		curved = AcesY(Y) / AcesY(1.0);
-	float3 outC = c * (curved / max(Y, 1e-5));
-	float m = max(outC.r, max(outC.g, outC.b));
-	if (m > 1.0 && m > curved + 1e-5)
-		outC = curved + (outC - curved) * ((1.0 - curved) / (m - curved));
-	return outC;
+		curved = AcesY(m) / AcesY(1.0);
+	return c * (curved / max(m, 1e-5));
 }
 
 float4 Tone(float2 uv : TEXCOORD0) : COLOR0
