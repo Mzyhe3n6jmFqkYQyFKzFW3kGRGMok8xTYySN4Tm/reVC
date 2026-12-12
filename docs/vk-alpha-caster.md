@@ -200,3 +200,26 @@ defeats - is the predicate that will name it.
 Reference numbers to measure against, same rect, same pose: courtyard
 75.4 / 71.5 / 60.1, top band 58.9 / 55.4 / 52.8 (D3D9, Coral on). Vulkan today:
 courtyard 29.0 / 29.3 / 25.6, top 49.8 / 43.7 / 37.7.
+
+
+## A/B across two launches is not a measurement
+
+Two runs, same pose, the hour pinned before every shot, three shots each:
+
+| frame | courtyard | top band |
+| :--- | ---: | ---: |
+| launch A, no skip | 37.1 / 37.1 / 36.7 | 56.3 / 56.3 / 56.3 |
+| launch B, `ShadowSkip=BillBd` | 27.8 / 28.5 / 27.8 | 35.6 / 35.6 / 35.6 |
+
+**Within a run the spread is at most 0.4 levels, so the per-shot hour pin works.**
+Across two launches the whole frame moves by up to 20 levels, and skipping a
+billboard cannot darken the sky. Now that `PedDensity` and `CarDensity` are 1 the
+scene itself differs per launch - traffic, pedestrians, weather interpolation -
+and that difference is larger than any caster under test.
+
+The consequence for this unit, and it explains several contradictory numbers
+earlier tonight: **a caster A/B must be taken inside one launch.** The bridge can
+do it - `shadow on` / `shadow off` at runtime gives the same frame with and
+without the map - so "how many levels is the map eating" is one run instead of
+two. The reference frame the user took is also a different launch, so its 75.4
+has to be read with that in mind.
