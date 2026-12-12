@@ -300,6 +300,21 @@ static void WriteState(void) {
   fprintf(f, "  \"frameMs\": %.1f,\n", CTimer::GetFrameDelta() * 1000.0f);
   fprintf(f, "  \"clock\": {\"hour\": %d, \"minute\": %d},\n",
           (int)CClock::GetHours(), (int)CClock::GetMinutes());
+  // The sky is part of the picture, and it is not a function of the clock
+  // alone: the timecycle row decides the colours and the cloud layer drifts
+  // with how long the game has been running. Both are logged, because a pair
+  // of frames taken minutes apart otherwise differs in the sky and the
+  // difference is read as a renderer bug.
+  fprintf(f,
+          "  \"weather\": {\"row\": %d, \"old\": %d, \"new\": %d, "
+          "\"forced\": %d, \"interp\": %.3f, \"clouds\": %.3f, "
+          "\"glare\": %.3f, \"extraSun\": %.3f, "
+          "\"cloudRotation\": %.6f, \"individualRotation\": %u},\n",
+          (int)CWeather::WeatherTypeInList, (int)CWeather::OldWeatherType,
+          (int)CWeather::NewWeatherType, (int)CWeather::ForcedWeatherType,
+          CWeather::InterpolationValue, CWeather::CloudCoverage,
+          CWeather::SunGlare, CWeather::ExtraSunnyness,
+          CClouds::CloudRotation, (unsigned)CClouds::IndividualRotation);
   fprintf(f, "  \"paused\": %s,\n", CTimer::GetIsPaused() ? "true" : "false");
   fprintf(f, "  \"menu\": %s,\n",
           FrontEndMenuManager.m_bMenuActive ? "true" : "false");
@@ -3187,6 +3202,18 @@ static void RunCommand(char *line) {
 #endif
   } else if (strncmp(line, "weather ", 8) == 0) {
     CWeather::ForceWeatherNow((int16)atoi(line + 8));
+  } else if (strncmp(line, "clouds ", 7) == 0) {
+    // The cloud layer drifts with game time, so two runs of different length
+    // photograph a different sky at the same clock. Pinning the two rotations
+    // makes the cloud pattern a constant of the run instead of a stopwatch.
+    float rotation = 0.0f;
+    unsigned individual = 0;
+    if (sscanf(line + 7, "%f %u", &rotation, &individual) == 2) {
+      CClouds::CloudRotation = rotation;
+      CClouds::IndividualRotation = individual;
+      LOGD(LOGCAT_TESTBRIDGE,
+           "testbridge: clouds pinned at %.3f / %u\n", rotation, individual);
+    }
   } else if (strcmp(line, "void") == 0 || strncmp(line, "void ", 5) == 0) {
     // The fill below the horizon where nothing was drawn: magenta makes an
     // empty region unmistakable in a screenshot. No argument toggles it.
@@ -3474,7 +3501,8 @@ static void RunCommand(char *line) {
          "[dist] | cam "
          "freecam on|off | cam fov <deg> | cam off | player invuln on|off | "
          "player hover on|off | ped walk <heading> | ped stop | time <h> <m> | "
-         "weather <n> | wanted <n> | hold forward|left|right on|off | wheel "
+         "weather <n> | clouds <rotation> <individual> | wanted <n> | hold "
+         "forward|left|right on|off | wheel "
          "up|down [n] | pools | interp [cull m] [bones on|off] [steps [n]] | "
          "interp cam steps [n] | lod [reset] / lod mode generated or original "
          "/ lod levels / lod chunks / lod show l1..l4 on|off | models | lua "

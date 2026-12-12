@@ -17,6 +17,7 @@
 
 #include "CoralMaterials.h"
 #include "CoralShadow.h"
+#include "CoralAO.h"
 #include "Renderer.h"
 #include "Timecycle.h"
 #include "coral.h"
@@ -68,10 +69,14 @@ static void UploadFrameLighting(void) {
   frame.misc[2] = Lighting.params[0];
   frame.misc[3] = (float)DebugView;
 
-  // CoralAO's sky visibility is not built on this backend yet; zero strength is
-  // what makes the ambient the bands themselves, which is the D3D9 frame with
-  // AO off as well.
-  frame.occlusion[0] = 0.0f;
+  // CoralAO's sky visibility is the previous frame's buffer on this backend, as
+  // it is on Direct3D 9; the ambient band is what it multiplies. The passes
+  // themselves run at the end of the frame, in the backend, on the frame depth.
+  frame.occlusion[0] = CoralAO::OcclusionStrength();
+  rw::d3d12::aoSetParams(CoralAO::Enabled() ? CoralAO::AOStrength : 0.0f,
+                         CoralAO::AORadius, CoralAO::AOSkyRadius,
+                         CoralAO::AOSamples,
+                         CoralAO::Enabled() ? CoralAO::AOSkyStrength : 0.0f);
 
   CoralShadow::Constants *shadow =
       (CoralShadow::Constants *)CoralShadow::ShaderConstants();

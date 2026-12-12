@@ -1262,6 +1262,14 @@ RwBool psSelectDevice() {
 
   RwBool modeFound = FALSE;
 
+  // What the settings asked for, captured before the mode search rewrites the
+  // prefs to the mode it picked. The log at the end of this function is the
+  // only place where "asked for" and "got" can be compared, and they are not
+  // the same number.
+  const RwInt32 askedWidth = FrontEndMenuManager.m_nPrefsWidth;
+  const RwInt32 askedHeight = FrontEndMenuManager.m_nPrefsHeight;
+  const RwUInt32 askedWindowed = FrontEndMenuManager.m_nPrefsWindowed;
+
   if (!useDefault) {
     GnumSubSystems = RwEngineGetNumSubSystems();
     if (!GnumSubSystems) {
@@ -1372,20 +1380,9 @@ RwBool psSelectDevice() {
     }
 
     if (bestFsMode < 0) {
-#ifdef RW_D3D12
-      // The Direct3D 12 backend is windowed only: it offers one mode and it
-      // is not exclusive, so the search above cannot find a fullscreen mode.
-      // Take the windowed one and keep the game windowed.
-      if (bestWndMode >= 0) {
-        FrontEndMenuManager.m_nPrefsWindowed = 1;
-        bestFsMode = bestWndMode;
-      } else
-#endif
-      {
       MessageBox(nil, "Cannot find desired video mode", "GTA: Vice City",
                  MB_OK);
       return FALSE;
-      }
     }
     GcurSelVM = bestFsMode;
 
@@ -1450,9 +1447,18 @@ RwBool psSelectDevice() {
     PSGLOBAL(fullScreen) = TRUE;
 
 #ifdef IMPROVED_VIDEOMODE
+#ifdef RW_D3D12
+    // Direct3D 12 has no exclusive mode. A fullscreen frame is therefore a
+    // borderless window of the mode's size, and the window has to be given that
+    // size: the swap chain follows the camera, which follows these numbers.
+    SetWindowLong(PSGLOBAL(window), GWL_STYLE, WS_VISIBLE | WS_POPUP);
+    SetWindowPos(PSGLOBAL(window), HWND_TOP, 0, 0, vm.width, vm.height,
+                 SWP_SHOWWINDOW);
+#else
     SetWindowLong(PSGLOBAL(window), GWL_STYLE, WS_POPUP);
     SetWindowPos(PSGLOBAL(window), nil, 0, 0, 0, 0,
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+#endif
   } else {
     // "Borderless" is the Unity kind of fullscreen: a windowed display
     // with no frame, at the screen size, on top. The device stays a normal
@@ -1499,6 +1505,35 @@ RwBool psSelectDevice() {
   RwD3D8EngineSetMultiSamplingLevels(1
                                      << FrontEndMenuManager.m_nPrefsMSAALevel);
 #endif
+
+  // One line per launch that says what was asked for and what the window got:
+  // when two backends produce frames of different sizes, this is the line that
+  // says which half moved, without a debugger on either.
+  {
+    RECT client;
+    GetClientRect(PSGLOBAL(window), &client);
+    FILE *f = fopen("videomode.txt", "a");
+    if (f) {
+      const char *api =
+#ifdef RW_D3D12
+          "d3d12";
+#elif defined RW_D3D9
+          "d3d9";
+#else
+          "other";
+#endif
+      fprintf(f,
+              "%s: asked %dx%d depth %d windowed %d -> mode %dx%d flags %u -> "
+              "client %ldx%ld RsGlobal %dx%d\n",
+              api, (int)askedWidth, (int)askedHeight,
+              FrontEndMenuManager.m_nPrefsDepth, (int)askedWindowed, vm.width,
+              vm.height, (unsigned)vm.flags,
+              (long)(client.right - client.left),
+              (long)(client.bottom - client.top), RsGlobal.width,
+              RsGlobal.height);
+      fclose(f);
+    }
+  }
   return TRUE;
 }
 
