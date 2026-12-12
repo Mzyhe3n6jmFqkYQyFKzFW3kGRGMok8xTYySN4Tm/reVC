@@ -3764,12 +3764,74 @@ void TestBridgeProcess(void) {
   remove(pending);
 }
 
+// The populated street, for the migration: `peds N (M in view)` once a second,
+// whatever pipeline is selected.
+//
+// Coral's own line (`coral coverage: ... peds N (M shaded)`) only exists when
+// Coral owns the frame, and the reference the backends are compared against is
+// D3D9 with Coral off - so without this line "P-full passed" means nothing.
+//
+// What M can honestly mean here: the pool count and the peds the camera could
+// draw this frame, from the camera's own frustum. It cannot mean "an atomic left
+// a pipeline", because the stock path has no per-atomic counter to read: every
+// instanced atomic funnels through `drawInst_simple` in
+// vendor/librw/src/d3d/d3d9render.cpp, which is the only place that proves a draw
+// happened (one DrawIndexedPrimitive) and which does not know which ped it is.
+// A backend that leaves a dummy pipe draws nothing there, so the miss shows up as
+// M > 0 against no draws at all - say so when comparing, and if a per-ped shaded
+// count is needed, the counter belongs at that choke point, not here.
+static void CoverageLine(void) {
+  static uint32 last;
+  uint32 now = CTimer::GetTimeInMilliseconds();
+  if (now - last < 1000)
+    return;
+  last = now;
+
+  CPedPool *pool = CPools::GetPedPool();
+  if (pool == nil)
+    return;
+
+  RwCamera *camera = Scene.camera;
+  RwMatrix *ltm = camera != nil ? RwFrameGetLTM(RwCameraGetFrame(camera)) : nil;
+  float halfX = camera != nil ? camera->viewWindow.x : 0.0f;
+  float halfY = camera != nil ? camera->viewWindow.y : 0.0f;
+
+  int32 total = 0;
+  int32 inView = 0;
+  for (int32 i = 0; i < pool->GetSize(); i++) {
+    if (pool->GetIsFree(i))
+      continue;
+    CPed *ped = pool->GetAt(i);
+    if (ped == nil)
+      continue;
+    total++;
+    if (ltm == nil || halfX <= 0.0f)
+      continue;
+    CVector d = ped->GetPosition();
+    d.x -= ltm->pos.x;
+    d.y -= ltm->pos.y;
+    d.z -= ltm->pos.z;
+    float forward = d.x * ltm->at.x + d.y * ltm->at.y + d.z * ltm->at.z;
+    if (forward <= 0.0f)
+      continue;
+    float right = d.x * ltm->right.x + d.y * ltm->right.y + d.z * ltm->right.z;
+    float up = d.x * ltm->up.x + d.y * ltm->up.y + d.z * ltm->up.z;
+    // A metre of slack, so a ped on the edge of the frustum counts as in view:
+    // this is a coverage reference, not a culling test.
+    if (Abs(right) < halfX * forward + 1.0f &&
+        Abs(up) < halfY * forward + 1.0f)
+      inView++;
+  }
+  LOGD(LOGCAT_TESTBRIDGE, "testbridge: peds %d (%d in view)\n", total, inView);
+}
+
 void TestBridgeEndOfFrame(void) {
   if (!s_enabled)
     return;
   // The grid is read here, after the frame, so the map it samples is the one
   // this frame's camera built and not the one before a teleport.
   RunPendingGrid();
+  CoverageLine();
   if (s_shotName[0] == '\0')
     return;
   RwGrabScreen(Scene.camera, s_shotName);
