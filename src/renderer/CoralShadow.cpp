@@ -59,6 +59,16 @@ static const int32 MAX_BATCH = 9000;
 // pass costs roughly a microsecond per thousand vertices on top of the
 // per-atomic work, so this is the frame's ceiling: 120k keeps it near a
 // millisecond and drops the farthest casters when a mod's map asks for more.
+//
+// On Direct3D 12 that transform cost does not exist (every caster is its own GPU
+// draw), so the cap was tried at 800000 for this reason: the courtyard pose sat
+// at exactly 120123 vertices with the big buildings - gathered last - still to
+// come. Lifting it does put 303 casters and 192315 vertices in the map and the
+// courtyard finally darkens, but to 16.6/27.5/32.7 where D3D9 has 70.8/66.3/55.1,
+// and the frame to 45.9 where D3D9 has 63.8: over-shadowed, so the cap is not the
+// fix and the added casters are not the ones D3D9 uses (its top set at the same
+// pose is bfinject, wshbuildws43ins*, washpshoutveg - not these). The number is
+// back to the shared value until the caster sets are understood.
 static const int32 MAX_PASS_VERTICES = 120000;
 
 // The near map: 512 over 40 m, so 7.8 cm of ground per texel, twice the far
@@ -2027,11 +2037,15 @@ void RenderDepth(RwCamera *cam) {
     LOGD(LOGCAT_RENDERER,
          "coral shadow: cache hit %d / miss %d (cell frames %d, casters %d, "
          "vertices %d, centre %.2f %.2f %.2f cell %.1f %.1f, lightdiff %d of "
-         "%d) | near %d us, %d vertices, %d vehicles of %d\n",
+         "%d, top %s %d | %s %d | %s %d) | near %d us, %d vertices, %d "
+         "vehicles of %d\n",
          ms_cacheHits, ms_cacheMisses, ms_framesInCell, ms_cachedAtomics,
          ms_cachedVertices, centre.x, centre.y, centre.z, cellX, cellY,
-         lightDiff, (int32)sizeof(Light), ms_nearMicros, ms_nearVertices,
-         ms_nearEmittedNow, ms_nearVehicles);
+         lightDiff, (int32)sizeof(Light),
+         ms_biggest[0].name ? ms_biggest[0].name : "-", ms_biggest[0].vertices,
+         ms_biggest[1].name ? ms_biggest[1].name : "-", ms_biggest[1].vertices,
+         ms_biggest[2].name ? ms_biggest[2].name : "-", ms_biggest[2].vertices,
+         ms_nearMicros, ms_nearVertices, ms_nearEmittedNow, ms_nearVehicles);
     ms_cacheHits = 0;
     ms_cacheMisses = 0;
     ms_nearEmittedNow = 0;
