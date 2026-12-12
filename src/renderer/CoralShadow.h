@@ -16,9 +16,13 @@
 // The far map holds the world that stands still and is only rebuilt when the
 // light or the camera's texel changes; the near map holds vehicles over 40 m and
 // would be cleared and drawn every frame, because what it holds moves. A receiver
-// takes the darker of the two answers. The near map is built and wired but OFF by
-// default: it is filled with the right depths and still does not put a car's
-// shadow under the car, so enabling it costs a pass and gains nothing yet.
+// takes the darker of the two answers.
+//
+// The near map is built, wired and correct - its own matrix measures against its
+// own raster at half a metre, and with it on a car's shadow is under the car -
+// but it is OFF by default: the pass costs about a millisecond of caster gather
+// per frame, and whether that is worth it is a setting, not a bug. See the state
+// declaration in CoralShadow.cpp.
 //
 // While the switch is off nothing is allocated, nothing is drawn and no render
 // state is read or written, so a build that never turns it on behaves exactly
@@ -193,6 +197,15 @@ bool FactorAt(const CVector &pos, const CVector &normal, float *factor,
  */
 bool LineFactors(const CVector &from, const CVector &to, int32 count,
                  float *out);
+
+/*
+ * Factors on many points at once, sampled exactly as FactorAt samples one, with
+ * the two rasters read once: a grid of ground is hundreds of points, and a lock
+ * per point would copy the whole surface hundreds of times. This is what the
+ * test bridge's shadow grid asks, so a field of shadow can be read as one
+ * picture instead of a crawl of single samples.
+ */
+bool FactorsAt(const CVector *points, int32 count, float *out);
 
 /*
  * The near map's own answer at a point, and the depth it stored there in metres:

@@ -111,18 +111,38 @@ float4 main(float4 pos : POSITION, float2 ndc : TEXCOORD0) : COLOR
 	float3 flatDir = normalize(float3(dir.x, dir.y, 0.0001));
 	float3 flatSun = normalize(float3(sunDir.x, sunDir.y, 0.0001));
 	float towardsSun = saturate(dot(flatDir, flatSun)*0.5 + 0.5);
-	float lowSun = saturate(sunDir.z*6.0);
+	/*
+	 * How much of the warmth there is. This is the *low* sun - strongest when
+	 * the sun is on the horizon and gone once there is daylight in the sky - and
+	 * it was the other way round: saturate(sunDir.z*6) is one at noon, so the
+	 * whole cloud layer was lit by the sun's own core colour (an orange) at full
+	 * strength in the middle of the day, which is a salmon sky with red above
+	 * one. At night there is no daylight, so there is no band either.
+	 */
+	float lowSun = saturate(1.0 - sunDir.z*4.0)*saturate(daylight*3.0);
 	sky += sunCorona.rgb*pow(towardsSun, 6.0)*exp(-abs(h)*5.0)*0.30*lowSun;
 
 	// The sun: a disc at the light's own direction, with a glow around it. The
-	// size is the timecycle's, so a mod that changes it changes the sky.
+	// size is the timecycle's, so a mod that changes it changes the sky - but it
+	// is held to a physical range. The value is authored per weather row, and a
+	// row that carries a large one (the sunset size, a haze row) multiplied by
+	// 0.013 gave the *disc* a radius of a radian: a dome of the sun's colour over
+	// half the sky, with the blue left only in the far corners. No sun is wider
+	// than a few degrees, and a weather row cannot make one.
 	float cosSun = dot(dir, sunDir.xyz);
 	float visSun = saturate(sunDir.z*25.0 + 0.9);
-	float radius = max(0.04, sunCore.w*0.013);
+	float radius = clamp(sunCore.w*0.013, 0.004, 0.06);
 	float disc = smoothstep(cos(radius*1.25), cos(radius*0.8), cosSun)*visSun;
 	float glow = pow(saturate(cosSun), 300.0)*0.55 +
 	             pow(saturate(cosSun), 28.0)*0.07;
-	sky += sunCore.rgb*disc*2.5 + sunCorona.rgb*glow*visSun;
+	// The disc and the forward scatter around it are white while the sun is up,
+	// and take the timecycle's corona colour as it goes down. That colour is
+	// authored for dusk - (1.000 0.216 0.000) at this hour - so applying it to a
+	// noon sun painted the sky the colour of a sunset. The horizon band below
+	// keeps the corona colour, because that is where the low sun lives.
+	float3 sunTint = lerp(sunCorona.rgb, float3(1.0, 1.0, 1.0),
+	                      saturate(sunDir.z*3.0));
+	sky += sunTint*disc*2.5 + sunTint*glow*visSun;
 
 	// Clouds: a moving noise layer on a plane overhead, lit by the same sun -
 	// grey by day, warm at dusk, almost black at night. They fade out at the
@@ -136,8 +156,7 @@ float4 main(float4 pos : POSITION, float2 ndc : TEXCOORD0) : COLOR
 	float3 cloudLit = lerp(float3(0.02, 0.025, 0.035),
 	                       lerp(fogColour.rgb, float3(1.0, 1.0, 1.0), 0.55)*1.15,
 	                       saturate(daylight));
-	cloudLit = lerp(cloudLit, sunCorona.rgb*1.4,
-	                lowSun*0.55*saturate(daylight*2.0));
+	cloudLit = lerp(cloudLit, sunCorona.rgb*1.4, lowSun*0.55);
 	cloudLit *= 0.75 + 0.35*saturate(sunDir.z);
 	sky = lerp(sky, cloudLit, cover*0.9);
 

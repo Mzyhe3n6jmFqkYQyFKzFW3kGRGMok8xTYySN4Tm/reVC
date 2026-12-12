@@ -33,6 +33,13 @@ float4 params : register(c10);
 // xy: one texel of the source, in texture coordinates
 float4 step0 : register(c11);
 
+// x: 1 / the tone curve at the white point (ACES)
+// y: 1 / the tone curve at the white point (Reinhard)
+// The white point is a constant of the frame, not of the pixel, so its reciprocal
+// arrives precomputed: evaluating the curve at a register value in the shader
+// costs the three instructions this pass does not have.
+float4 curveWhite : register(c12);
+
 // ACES filmic, Narkowicz's approximation of the ACES RRT+ODT.
 float3 Aces(float3 x)
 {
@@ -83,17 +90,81 @@ float4 Average(float2 uv : TEXCOORD0) : COLOR0
 	return float4(l, l, l, 1.0);
 }
 
+// The curves on one value. They are applied to a luminance and the colour is
+// rescaled, not applied per channel: ACES compresses the red of a blue sky
+// harder than its blue, and the ratio that comes out of that reads as cyan. The
+// expressions are the same ones CoralHDR::ToneCurve holds.
+float AcesY(float x)
+{
+	x = max(x, 0.0);
+	return saturate((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14));
+}
+
+float ReinhardY(float x, float white)
+{
+	x = max(x, 0.0);
+	return saturate(x * (1.0 + x / (white * white)) / (1.0 + x));
+}
+
+// Luminance and ratio: curve Y, scale by curvedY/Y, then bring a channel that is
+// still over one down by scaling the whole colour rather than clipping it, so the
+// ratio between the channels - the hue - survives both steps.
+float3 HueCurve(float3 c)
+{
+	float Y = dot(c, float3(0.2126, 0.7152, 0.0722));
+	float curved;
+	// Divided by the curve at the white point, not at one. White is the light
+	// that should read as white, and the frame is scene referred: at noon the
+	// sun is three times the light of a white surface, so normalising at one
+	// pressed every value from a bright wall to the sun into the last two codes.
+	// The HUD is drawn after the resolve, so nothing here has to stay at 255.
+	if (params.z > 1.5)
+		curved = ReinhardY(Y, params.w) * curveWhite.y;
+	else
+		curved = AcesY(Y) * curveWhite.x;
+	float3 outC = c * (curved / max(Y, 1e-5));
+	float m = max(outC.r, max(outC.g, outC.b));
+	/*
+	 * A saturated colour can come out of the luminance step with a channel above
+	 * one - a blue sky, a sodium lamp - and the frame has no room for it.
+	 *
+	 * The first version pulled those channels back so that the largest landed on
+	 * exactly 1.0. That does keep the hue, but it lands a whole region on the
+	 * same code: at noon the sky's blue channel sat at 255 over 16% of the sky
+	 * band, which is a flat white patch, not a highlight. So the largest channel
+	 * goes *through the same shoulder* instead - it is tone mapped like the
+	 * luminance - and the colour is scaled to it. The hue is untouched (uniform
+	 * scale), the gradient survives, and only light above the white point times
+	 * the shoulder's reach reaches the top code.
+	 */
+	if (m > 1.0) {
+		float mMapped;
+		if (params.z > 1.5)
+			mMapped = ReinhardY(m, params.w) * curveWhite.y;
+		else
+			mMapped = AcesY(m) * curveWhite.x;
+		outC *= mMapped / m;
+	}
+	return outC;
+}
+
 float4 Tone(float2 uv : TEXCOORD0) : COLOR0
 {
 	float3 c = tex2D(src, uv).rgb * params.x +
 	           tex2D(bloomSrc, uv).rgb * params.y;
 
-	// Each curve is divided by its own value at one, so what the game already
-	// drew as white comes back white and only the range around it is shaped.
-	// Without it the HUD, drawn at full brightness, would come back grey.
-	float3 aces = Aces(c) / Aces(1.0);
-	float3 reinhard = Reinhard(c, params.w) / Reinhard(1.0, params.w);
-	float3 curve = lerp(aces, reinhard, step(1.5, params.z));
+	// The curve is a *scene referred* value: it says how much of white the pixel
+	// is worth, not what eight bit number to store. Mode 0 is the engine's own
+	// frame and keeps the display values it already has.
+	float3 curve = HueCurve(c);
 	curve = lerp(saturate(c), curve, step(0.5, params.z));
+	/*
+	 * The backbuffer is a plain UNORM target, so the resolve has to encode the
+	 * display curve itself: without this the frame is displayed linearly and a
+	 * night street comes out 3x darker than the LDR frame. The HUD, the radar
+	 * and the frontend are drawn after this pass, so they are not in the target
+	 * and need nothing from it.
+	 */
+	curve = pow(saturate(curve), 1.0 / 2.2);
 	return float4(saturate(curve), 1.0);
 }

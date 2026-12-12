@@ -616,8 +616,9 @@ void UpdateLighting(void) {
     Lighting.skyParams[1] =
         Clamp(0.22f + CWeather::CloudCoverage * 0.8f + CWeather::Rain * 0.5f,
               0.2f, 0.95f);
-    Lighting.skyParams[2] = (float)(CTimer::GetTimeInMilliseconds() % 3600000) *
-                            0.001f;
+    Lighting.skyParams[2] = (float)(CClock::GetHours() * 3600 +
+                                    CClock::GetMinutes() * 60 +
+                                    CClock::GetSeconds());
     Lighting.skyParams[3] = CoralHDR::Enabled() ? 1.0f : 0.0f;
 
     /*

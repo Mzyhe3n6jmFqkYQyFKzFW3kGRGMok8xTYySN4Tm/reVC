@@ -80,6 +80,7 @@
 #include "neopipes.h"
 #include "CoralAO.h"
 #include "CoralHDR.h"
+#include "CoralLights.h"
 #include "CoralShadow.h"
 #include "CoralWater.h"
 #include "screendroplets.h"
@@ -984,9 +985,14 @@ RenderScene_new(void)
 {
 	PUSH_RENDERGROUP("RenderScene_new");
 #ifdef EXTENDED_PIPELINES
+	Coral::ProbeFrameSize("scene-new");
 	// Coral's shadow map is drawn for this camera before anything lit, and the
 	// shading of this frame reads it from here on.
 	Coral::PrepareFrame();
+	// The shadow pass re-entered the camera, which rebinds the camera's own raster
+	// over the HDR target; the scene has to go back to the float target before
+	// anything is drawn into it, or the resolve blits an empty buffer.
+	CoralHDR::RebindScene();
 #endif
 	Coral::RenderSky();
 	Coral::ReportStockCoverage();
@@ -1086,7 +1092,9 @@ RenderScene(void)
 #endif
 	PUSH_RENDERGROUP("RenderScene");
 #ifdef EXTENDED_PIPELINES
+	Coral::ProbeFrameSize("scene");
 	Coral::PrepareFrame();
+	CoralHDR::RebindScene();
 #endif
 	Coral::RenderSky();
 	Coral::ReportStockCoverage();
@@ -1403,8 +1411,11 @@ Idle(void *arg)
 
 #ifdef EXTENDED_PIPELINES
 		// The camera is up, so the scene can go to Coral's floating point target
-		// instead of the backbuffer; EndScene resolves it onto the backbuffer
-		// after the sprites and the HUD, and before the frame is presented.
+		// instead of the backbuffer. The resolve happens as soon as the scene is
+		// finished - before the 2D, the radar and the fonts - so that everything
+		// display-space is drawn onto the 8 bit backbuffer and never through the
+		// tone curve. That is what frees the curve's white point: while the HUD
+		// went through it, white had to stay white or the text went grey.
 		//
 		// AO's depth prepass runs first and hands the camera's own raster back:
 		// it must be this side of BeginScene, or the prepass would draw into the
@@ -1446,6 +1457,14 @@ Idle(void *arg)
 			TheCamera.RenderMotionBlur();
 		tbEndTimer("RenderMotionBlur");
 
+#ifdef EXTENDED_PIPELINES
+		// The scene is finished: effects, droplets and motion blur are all world
+		// space and have drawn into the float target, so the resolve can happen
+		// here. Everything below this line - the radar, the fonts, the frontend,
+		// the fade - is display space and lands on the backbuffer untouched.
+		CoralHDR::EndScene();
+#endif
+
 		tbStartTimer(0, "Render2dStuff");
 		Render2dStuff();
 		tbEndTimer("Render2dStuff");
@@ -1479,7 +1498,11 @@ Idle(void *arg)
 #endif
 
 #ifdef EXTENDED_PIPELINES
-	CoralHDR::EndScene();
+	// The lamps' emitters, after the resolve and outside the floating point
+	// target. They are unlit and additive, and drawing them inside the scene's
+	// float buffer emptied the frame - so they live here, on the 8-bit side,
+	// where nothing they do can reach the picture the resolve wrote.
+	CoralLights::RenderEmitters();
 #endif
 
 	DoRWStuffEndOfFrame();

@@ -1144,6 +1144,18 @@ LRESULT CALLBACK MainWndProc(HWND window, UINT message, WPARAM wParam,
   case WM_SETFOCUS:
 #endif
   {
+    // A second window taking the focus must not pause this one when the frame is
+    // being driven from a script. The pause opens the frontend, and a paused game
+    // stops consuming the test bridge's command file - so a focus steal does not
+    // merely put a menu in the picture, it looks like the game stopped
+    // answering. Several installs running at once made that the common case.
+    extern bool ReadSettingFromFile(const char *file, const char *cat,
+                                    const char *key, uint32 *out);
+    uint32 pauseOnLoss = 1;
+    if (ReadSettingFromFile("revc.toml", "Display", "PauseOnFocusLoss",
+                            &pauseOnLoss) &&
+        pauseOnLoss == 0)
+      break;
     CGame::InitAfterFocusLoss();
 #ifdef FIX_BUGS
     // give the cursor and the mouse back to whatever window is in use
@@ -1452,9 +1464,20 @@ RwBool psSelectDevice() {
     PSGLOBAL(fullScreen) = TRUE;
 
 #ifdef IMPROVED_VIDEOMODE
-    SetWindowLong(PSGLOBAL(window), GWL_STYLE, WS_POPUP);
-    SetWindowPos(PSGLOBAL(window), nil, 0, 0, 0, 0,
-                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+    /*
+     * The window has to be the size of the mode. librw resets its backbuffer to
+     * the window's client rect on every camera begin-update
+     * (vendor/librw/src/d3d/d3ddevice.cpp, beginUpdate), and the window is made
+     * before the settings are read, so it keeps the default size while the game
+     * adopts the ini's mode: at 640x480 that is a 1920x1080 target with a 640x480
+     * viewport and a 640x480 camera raster, so the world is submitted - 85 draws,
+     * 23 visible - and lands nowhere, while the sky and the HUD, which set their
+     * own target, still draw. The style is set to visible here as well, so the
+     * resize cannot leave the frame's window hidden.
+     */
+    SetWindowLong(PSGLOBAL(window), GWL_STYLE, WS_VISIBLE | WS_POPUP);
+    SetWindowPos(PSGLOBAL(window), HWND_TOP, 0, 0, vm.width, vm.height,
+                 SWP_SHOWWINDOW);
   } else {
     // "Borderless" is the Unity kind of fullscreen: a windowed display
     // with no frame, at the screen size, on top. The device stays a normal

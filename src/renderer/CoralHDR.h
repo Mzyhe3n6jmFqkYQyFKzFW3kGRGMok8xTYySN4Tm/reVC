@@ -12,8 +12,9 @@ struct RwCamera;
 
 // Coral's HDR half: the scene is drawn into a floating point target and that
 // target is resolved onto the backbuffer with an exposure, a tone curve and an
-// optional bloom, at the end of the frame - so the sprites, the text and the
-// HUD that are drawn after the world go through the same curve.
+// optional bloom, as soon as the world is finished and *before* the display
+// space 2D - so the radar, the fonts, the frontend and the fade are drawn onto
+// the backbuffer and never through the curve.
 //
 // Everything is off until [Coral] Hdr is on: with Hdr = 0 there is no target,
 // no shader and no pass, and the frame is the frame the game always drew.
@@ -22,9 +23,10 @@ struct RwCamera;
 //
 //     DoRWStuffStartOfFrame_Horizon(...)     // clear + RsCameraBeginUpdate
 //     CoralHDR::BeginScene(Scene.camera);    // the game's clear has already
-//     ... world, effects, sprites, HUD ...   // gone to the backbuffer, so the
+//     ... world, effects, blur ...           // gone to the backbuffer, so the
 //     CoralHDR::EndScene();                  // target starts black and the
-//     DoRWStuffEndOfFrame();                 // sky/background paints it
+//     ... HUD, radar, menus, fade ...        // sky/background paints it
+//     DoRWStuffEndOfFrame();
 //
 // BeginScene must come after the camera update (that is what binds the
 // backbuffer) and EndScene before RwCameraEndUpdate, or the resolve lands after
@@ -63,6 +65,29 @@ bool Enabled();
 void BeginScene(RwCamera *cam);
 void EndScene();
 
+/*
+ * Put the scene's target back.
+ *
+ * A pass that re-enters the camera - the sun shadow map's does, because it draws
+ * from a light camera and then begins the scene camera again - leaves the camera's
+ * own raster bound, which is the backbuffer, not the HDR target. Anything drawn
+ * after that goes to the backbuffer and the resolve then blits an empty target
+ * over the frame, which is a black picture with the HUD wiped out of it. Calling
+ * this after such a pass re-asserts the target; it is a no-op when HDR is off.
+ */
+void RebindScene(void);
+
+/*
+ * The probe: once a second, the peak of the resolve's own source and the value at
+ * one chosen pixel, logged with the exposure, the tone map and the bloom amount.
+ * A picture cannot answer "is anything in this frame above 1.0", and that is the
+ * question the tone curve and the bloom both turn on. Off by default; the test
+ * bridge turns it on.
+ */
+void SetProbe(bool on);
+bool ProbeOn(void);
+void SetProbePixel(int32 x, int32 y);
+
 // The curve the resolve shader applies to one channel, in the same expression,
 // so the maths can be checked without a device.
 namespace ToneCurve {
@@ -82,12 +107,12 @@ inline float Reinhard(float x, float white) {
   return v < 1.0f ? v : 1.0f;
 }
 
-// The resolve divides each curve by its value at display white, so what the
-// game drew as white comes back white and only the range around it is shaped;
-// without that the HUD and the text, drawn at full brightness, would come back
-// grey. The test checks that the curve divided by this is one at one.
-inline float AcesWhite(void) { return Aces(1.0f); }
-inline float ReinhardWhite(float white) { return Reinhard(1.0f, white); }
+// The resolve divides each curve by its value at the *white point*, not at one:
+// white is the light that should read as white, and the frame is scene referred,
+// so the sun at noon sits well above a white surface. The HUD and the text are
+// drawn after the resolve, so nothing here is pinned to 255 any more.
+inline float AcesWhite(float white) { return Aces(white); }
+inline float ReinhardWhite(float white) { return Reinhard(white, white); }
 } // namespace ToneCurve
 
 } // namespace CoralHDR

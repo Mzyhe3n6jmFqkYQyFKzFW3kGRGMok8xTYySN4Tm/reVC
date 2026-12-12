@@ -9,6 +9,7 @@
 #include "common.h"
 
 #include "CoralHDR.h"
+#include "Timer.h"
 
 // [Coral] is read straight from the file, like the other settings a system
 // needs before the menu has loaded revc.toml.
@@ -93,7 +94,13 @@ static const float BLOOM_THRESHOLD = 0.8f;
 static const float BLOOM_KNEE = 0.2f;
 
 static const int32 LUM_SIZE = 16;
-static const float REINHARD_WHITE = 2.0f;
+// The white point of the tone curve: the light value that renders as white. It
+// is above one because the frame is scene referred - at noon the sun measures
+// 3.3 times the light of a white surface, and normalising the curve at 1.0
+// discarded everything from a bright wall to the sun into the last two codes of
+// the backbuffer. 2.0 keeps the sun's disc on the shoulder, where it still has
+// shape, and leaves the surfaces around it below the top code.
+static const float TONE_WHITE = 2.0f;
 
 static rw::Raster *s_scene;
 static rw::Raster *s_bloom[2];
@@ -116,6 +123,119 @@ static D3DVIEWPORT9 s_savedViewport;
 static bool s_inScene;
 static float s_adapted = 1.0f;
 
+// The probe: off unless the test bridge turns it on. It reads the resolve's own
+// source back once a second, which answers the one question a picture cannot -
+// whether anything in the frame is actually above 1.0 before the tone curve.
+static bool s_probe;
+static int32 s_probeX = -1, s_probeY = -1;
+
+void SetProbe(bool on) {
+  s_probe = on;
+  LOGD(LOGCAT_RENDERER, "coral hdr: probe %d\n", on ? 1 : 0);
+}
+bool ProbeOn(void) { return s_probe; }
+void SetProbePixel(int32 x, int32 y) {
+  s_probeX = x;
+  s_probeY = y;
+}
+
+// A half float, for reading the A16B16G16R16F target back. Subnormals and
+// infinities are not interesting here; what matters is that a value above one
+// comes back above one.
+static float HalfToFloat(uint16 h) {
+  uint32 sign = (h >> 15) & 1;
+  uint32 exp = (h >> 10) & 0x1F;
+  uint32 man = h & 0x3FF;
+  float v;
+  if (exp == 0)
+    v = man * (1.0f / 16777216.0f);
+  else if (exp == 31)
+    v = man ? 0.0f : 65504.0f;
+  else
+    v = ldexpf(1.0f + man / 1024.0f, (int)exp - 15);
+  return sign ? -v : v;
+}
+
+// The brightest value in the target and the value at a chosen pixel. Every eighth
+// texel of every eighth row: this runs on a live frame, and the question is
+// "what is the peak", not "what is every texel". False when it could not read the
+// target back at all, which is a different answer from "the peak is 0".
+static bool ProbeTarget(float exposure, bool bloom, float *outMax,
+                        float *outPixel, int32 *outX, int32 *outY,
+                        float *outRgb) {
+  *outMax = 0.0f;
+  *outPixel = 0.0f;
+  outRgb[0] = outRgb[1] = outRgb[2] = 0.0f;
+  if (s_scene == nil || rw::d3d::d3ddevice == nil)
+    return false;
+  void *surface = rw::d3d::rasterGetSurface(s_scene);
+  if (surface == nil)
+    return false;
+  IDirect3DSurface9 *src = (IDirect3DSurface9 *)surface;
+  D3DSURFACE_DESC desc;
+  src->GetDesc(&desc);
+  IDirect3DSurface9 *sys = nil;
+  if (FAILED(rw::d3d::d3ddevice->CreateOffscreenPlainSurface(
+          desc.Width, desc.Height, desc.Format, D3DPOOL_SYSTEMMEM, &sys, nil)) ||
+      sys == nil) {
+    src->Release();
+    return false;
+  }
+  HRESULT hr = rw::d3d::d3ddevice->GetRenderTargetData(src, sys);
+  src->Release();
+  if (FAILED(hr)) {
+    sys->Release();
+    return false;
+  }
+  D3DLOCKED_RECT locked;
+  if (FAILED(sys->LockRect(&locked, nil, D3DLOCK_READONLY))) {
+    sys->Release();
+    return false;
+  }
+  const bool isFloat = desc.Format == D3DFMT_A16B16G16R16F ||
+                       desc.Format == D3DFMT_A32B32G32R32F;
+  for (uint32 y = 0; y < desc.Height; y += 8) {
+    const uint8 *row = (const uint8 *)locked.pBits + y * locked.Pitch;
+    for (uint32 x = 0; x < desc.Width; x += 8) {
+      float r = 0.0f, g = 0.0f, b = 0.0f;
+      if (isFloat && desc.Format == D3DFMT_A16B16G16R16F) {
+        // Three half floats per texel, red first.
+        const uint16 *p = (const uint16 *)(row + x * 8);
+        r = HalfToFloat(p[0]);
+        g = HalfToFloat(p[1]);
+        b = HalfToFloat(p[2]);
+      } else if (isFloat) {
+        const float *p = (const float *)(row + x * 16);
+        r = p[0];
+        g = p[1];
+        b = p[2];
+      } else {
+        const uint8 *p = row + x * 4;
+        r = p[2] / 255.0f;
+        g = p[1] / 255.0f;
+        b = p[0] / 255.0f;
+      }
+      float v = Max(r, Max(g, b));
+      if (v > *outMax) {
+        *outMax = v;
+        *outX = (int32)x;
+        *outY = (int32)y;
+      }
+      if ((int32)x == s_probeX && (int32)y == s_probeY) {
+        *outPixel = v;
+        outRgb[0] = r;
+        outRgb[1] = g;
+        outRgb[2] = b;
+      }
+    }
+  }
+  sys->UnlockRect();
+  sys->Release();
+  (void)exposure;
+  (void)bloom;
+  return true;
+}
+
 static RwIm2DVertex s_quad[4];
 static RwImVertexIndex s_quadIndices[6] = {0, 1, 2, 0, 2, 3};
 
@@ -127,30 +247,6 @@ static uint32 PickFormat(const char **name) {
   if (device == nil)
     return 0;
 
-  D3DDEVICE_CREATION_PARAMETERS creation;
-  if (FAILED(device->GetCreationParameters(&creation)))
-    return 0;
-
-  // The format the display runs at is what the device was picked for; the
-  // backbuffer is the closest thing to it the frame offers.
-  uint32 adapterFormat = D3DFMT_X8R8G8B8;
-  IDirect3DSurface9 *target = nil;
-  if (SUCCEEDED(device->GetRenderTarget(0, &target))) {
-    D3DSURFACE_DESC desc;
-    if (SUCCEEDED(target->GetDesc(&desc)))
-      adapterFormat = desc.Format;
-    target->Release();
-  }
-
-  IDirect3D9 *d3d = nil;
-  if (FAILED(device->GetDirect3D(&d3d)) || d3d == nil)
-    return 0;
-
-  // A render target that cannot be filtered cannot be sampled by the resolve,
-  // so both questions are asked, one usage at a time: the query usages are not
-  // meant to be combined with a real one.
-  static const uint32 usages[] = {D3DUSAGE_RENDERTARGET,
-                                  D3DUSAGE_QUERY_FILTER};
   static const struct {
     uint32 format;
     const char *name;
@@ -161,26 +257,30 @@ static uint32 PickFormat(const char **name) {
       {D3DFMT_A8R8G8B8, "A8R8G8B8, 8 bit"},
   };
 
-  uint32 found = 0;
+  /*
+   * Ask by *making one*, not by asking the driver.
+   *
+   * This used to be CheckDeviceFormat(D3DUSAGE_RENDERTARGET / QUERY_FILTER) and
+   * on this machine every candidate came back D3DERR_NOTAVAILABLE - including
+   * A8R8G8B8, which the frame itself renders into - so `found` stayed 0, HDR
+   * marked itself failed, and every frame took the backbuffer path while the
+   * setting said Hdr = 1. A 16x16 target answers the same question and cannot be
+   * wrong about what the device will actually accept, which is the only thing
+   * this function has to know.
+   */
   for (int32 i = 0; i < (int32)(sizeof(candidates) / sizeof(candidates[0]));
        i++) {
-    bool usable = true;
-    for (int32 u = 0; u < (int32)(sizeof(usages) / sizeof(usages[0])); u++)
-      if (FAILED(d3d->CheckDeviceFormat(creation.AdapterOrdinal,
-                                        creation.DeviceType,
-                                        (D3DFORMAT)adapterFormat, usages[u],
-                                        D3DRTYPE_TEXTURE,
-                                        (D3DFORMAT)candidates[i].format)))
-        usable = false;
-    if (usable) {
-      found = candidates[i].format;
+    rw::Raster *probe =
+        rw::d3d::rasterCreateRenderTarget(16, 16, candidates[i].format);
+    if (probe != nil) {
+      RwRasterDestroy(probe);
       *name = candidates[i].name;
-      break;
+      return candidates[i].format;
     }
+    LOGD(LOGCAT_RENDERER, "coral: %s refused by the device\n",
+         candidates[i].name);
   }
-
-  d3d->Release();
-  return found;
+  return 0;
 }
 
 // A target of a format librw's own raster formats do not have, made through
@@ -297,6 +397,16 @@ static void SetShaderConstants(float param0, float param1, float param2,
   float step[4] = {stepX, stepY, 0.0f, 0.0f};
   rw::d3d::d3ddevice->SetPixelShaderConstantF(10, params, 1);
   rw::d3d::d3ddevice->SetPixelShaderConstantF(11, step, 1);
+}
+
+// The reciprocal of each curve at the white point, for the tone pass. It is a
+// constant of the frame, so it is computed here rather than per pixel: the
+// shader has three instructions of headroom in ps_2_0 and evaluating the curve
+// at a register value in it costs more than that.
+static void SetCurveWhite(float white) {
+  float scale[4] = {1.0f / ToneCurve::AcesWhite(white),
+                    1.0f / ToneCurve::ReinhardWhite(white), 0.0f, 0.0f};
+  rw::d3d::d3ddevice->SetPixelShaderConstantF(12, scale, 1);
 }
 
 // The quad always covers the frame the camera is rendering, whatever the
@@ -516,8 +626,20 @@ void BeginScene(RwCamera *cam) {
   }
 
   rw::Raster *frame = RwCameraGetRaster(cam);
-  if (frame == nil || !EnsureReady(frame->width, frame->height))
+  if (frame == nil || !EnsureReady(frame->width, frame->height)) {
+    // A silent failure here leaves the frame on the backbuffer, so the picture
+    // looks normal and the resolve never runs. Say so, with the reason.
+    static uint32 lastLog;
+    uint32 now = CTimer::GetTimeInMilliseconds();
+    if (now - lastLog >= 2000) {
+      lastLog = now;
+      LOGW(LOGCAT_RENDERER,
+           "coral hdr: no target this frame (frame %p %dx%d, failed %d)\n",
+           (void *)frame, frame ? (int)frame->width : 0,
+           frame ? (int)frame->height : 0, s_failed ? 1 : 0);
+    }
     return;
+  }
 
   // The camera update bound the frame's own target; it is where the resolve
   // has to put the picture back.
@@ -534,10 +656,37 @@ void BeginScene(RwCamera *cam) {
   s_inScene = true;
 }
 
+void RebindScene(void) {
+  if (!s_inScene || s_scene == nil)
+    return;
+  BindTarget(s_scene, s_width, s_height);
+}
+
 void EndScene(void) {
   if (!s_inScene)
     return;
   s_inScene = false;
+
+  // What the device was drawing into at the end of the scene, before this
+  // function rebinds anything: if it is not the HDR target, something re-entered
+  // the camera inside the scene and part of the frame went to the backbuffer.
+  // The number is worth having in the log rather than in a black picture.
+  IDirect3DSurface9 *rtAtEnd = nil;
+  if (rw::d3d::d3ddevice != nil)
+    rw::d3d::d3ddevice->GetRenderTarget(0, &rtAtEnd);
+  void *sceneSurf = rw::d3d::rasterGetSurface(s_scene);
+  if (rtAtEnd != nil && sceneSurf != nil &&
+      (void *)rtAtEnd != sceneSurf) {
+    static uint32 lastWarn;
+    uint32 now = CTimer::GetTimeInMilliseconds();
+    if (now - lastWarn >= 1000) {
+      lastWarn = now;
+      LOGW(LOGCAT_RENDERER,
+           "coral hdr: the scene ended on the wrong target (%p, scene %p) - "
+           "something re-entered the camera and the frame was split\n",
+           (void *)rtAtEnd, sceneSurf);
+    }
+  }
 
   QuadsState();
 
@@ -553,12 +702,29 @@ void EndScene(void) {
   }
 
   bool bloom = Bloom > 0.0f && s_bloom[0] && s_bloom[1];
+  if (s_probe) {
+    static uint32 lastBloomLog;
+    uint32 now = CTimer::GetTimeInMilliseconds();
+    if (now - lastBloomLog >= 2000) {
+      lastBloomLog = now;
+      LOGD(LOGCAT_RENDERER,
+           "coral hdr bloom: on %d (Bloom %.2f) targets %p %p %dx%d shaders "
+           "bright %p blur %p threshold %.2f knee %.2f\n",
+           bloom ? 1 : 0, Bloom, (void *)s_bloom[0], (void *)s_bloom[1],
+           (int)s_bloomWidth, (int)s_bloomHeight, s_brightShader, s_blurShader,
+           BLOOM_THRESHOLD, BLOOM_KNEE);
+    }
+  }
   if (bloom) {
     // Downsample, threshold, then one blur axis per draw.
     BindTarget(s_bloom[0], s_bloomWidth, s_bloomHeight);
     BindSource(s_scene);
+    // The taps are on the *source* grid: this is a downsample of the full
+    // resolution target, so half a bloom texel is four source texels. Handing it
+    // the bloom texel size made every tap sample four texels away from its
+    // neighbour's, which is a blur, not a downsample.
     SetShaderConstants(BLOOM_THRESHOLD, BLOOM_KNEE, 0.0f, 0.0f,
-                       1.0f / s_bloomWidth, 1.0f / s_bloomHeight);
+                       1.0f / s_width, 1.0f / s_height);
     DrawQuad(s_brightShader);
 
     BindTarget(s_bloom[1], s_bloomWidth, s_bloomHeight);
@@ -572,8 +738,7 @@ void EndScene(void) {
     DrawQuad(s_blurShader);
   }
 
-  // The resolve itself: the whole frame, HUD and text included, onto the
-  // target the camera was using.
+  // The resolve itself: the whole frame, onto the target the camera was using.
   rw::d3d::setRenderTarget(s_frame);
   s_frame = nil;
   rw::d3d::d3ddevice->SetViewport(&s_savedViewport);
@@ -581,12 +746,43 @@ void EndScene(void) {
   BindSource(s_scene);
   BindBloom(bloom ? s_bloom[0] : nil);
   SetShaderConstants(exposure, bloom ? Bloom : 0.0f, (float)ToneMap,
-                     REINHARD_WHITE, 1.0f / s_width, 1.0f / s_height);
+                     TONE_WHITE, 1.0f / s_width, 1.0f / s_height);
+  SetCurveWhite(TONE_WHITE);
   DrawQuad(s_toneShader);
 
   BindSource(nil);
   BindBloom(nil);
   RestoreQuadsState();
+
+  // The probe last, because the source it reads is only readable once it is not
+  // the bound render target: GetRenderTargetData refuses the current one. The
+  // resolve has not touched s_scene, so the numbers are the ones the curve saw.
+  {
+    static uint32 lastProbe;
+    uint32 now = CTimer::GetTimeInMilliseconds();
+    if (now - lastProbe >= 1000) {
+      lastProbe = now;
+      if (s_probe) {
+        float peak = 0.0f, pixel = 0.0f;
+        int32 px = -1, py = -1;
+        float rgb[3];
+        bool ok = ProbeTarget(exposure, bloom, &peak, &pixel, &px, &py, rgb);
+        LOGD(LOGCAT_RENDERER,
+             "coral hdr: target max %.3f at %d %d  emitter pixel %.3f"
+             " (rgb %.3f %.3f %.3f)  exposure "
+             "%.3f  tonemap %d  bloom %.2f  scene %p sceneEnd %p%s\n",
+             peak, px, py, pixel, rgb[0], rgb[1], rgb[2], exposure, (int32)ToneMap,
+             bloom ? Bloom : 0.0f, sceneSurf, (void *)rtAtEnd,
+             ok ? "" : "  (no readback)");
+      } else {
+        LOGD(LOGCAT_RENDERER, "coral hdr: end, probe off\n");
+      }
+    }
+  }
+  if (rtAtEnd != nil)
+    rtAtEnd->Release();
+  if (sceneSurf != nil)
+    ((IDirect3DSurface9 *)sceneSurf)->Release();
 }
 
 } // namespace CoralHDR

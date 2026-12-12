@@ -247,17 +247,75 @@ static const float SPEED_UNITS = 50.0f;
 bool ReadSettingFromFile(const char *file, const char *cat, const char *key,
                          uint32 *out);
 
+// The window title is how a person tells several installs apart: the two of them
+// can be running the same build, driving the same camera, and the only thing
+// that differs on screen before the world draws is the title bar.
+#if defined _WIN32
+#include <windows.h>
+
+// The game's own window, found by process id rather than by the skel's global,
+// which is only declared when DirectInput headers happen to be in scope.
+static BOOL CALLBACK TitleWindow(HWND w, LPARAM param) {
+  DWORD pid = 0;
+  GetWindowThreadProcessId(w, &pid);
+  if (pid != GetCurrentProcessId() || !IsWindowVisible(w))
+    return TRUE;
+  if (GetWindow(w, GW_OWNER) != nil)
+    return TRUE;
+  *(HWND *)param = w;
+  return FALSE;
+}
+#endif
+
+static void SetWindowTitle(const char *text) {
+#if defined _WIN32
+  HWND window = nil;
+  EnumWindows(TitleWindow, (LPARAM)&window);
+  if (window != nil && text != nil && text[0] != '\0')
+    SetWindowTextA(window, text);
+#else
+  (void)text;
+#endif
+}
+
+// The install folder is the part that differs, and the game's own title does not
+// mention it. "reVC - agent-d12" is enough to know which window to watch.
+static void SetWindowTitleFromInstall(void) {
+  const char *root = CFileMgr::GetRootDirName();
+  if (root == nil)
+    return;
+  char folder[64];
+  size_t len = strlen(root);
+  while (len > 0 && (root[len - 1] == '\\' || root[len - 1] == '/'))
+    len--;
+  size_t start = len;
+  while (start > 0 && root[start - 1] != '\\' && root[start - 1] != '/')
+    start--;
+  size_t n = len - start;
+  if (n == 0 || n >= sizeof(folder))
+    return;
+  memcpy(folder, root + start, n);
+  folder[n] = '\0';
+  char title[96];
+  snprintf(title, sizeof(title), "reVC - %s", folder);
+  SetWindowTitle(title);
+}
+
 static void Init(void) {
   if (s_initDone)
     return;
   s_initDone = true;
-
   uint32 on = 0;
   if (ReadSettingFromFile("revc.toml", "Debug", "TestBridge", &on))
     s_enabled = on != 0;
-  if (s_enabled)
+  if (s_enabled) {
     LOGD(LOGCAT_TESTBRIDGE, "testbridge: watching for %sopencode-cmd.txt\n",
          CFileMgr::GetRootDirName());
+    // Several installs can be running at once, and the window title is the only
+    // thing that tells a person which one is which. The install's own folder
+    // name is the part that differs; the game's title does not mention it.
+    SetWindowTitleFromInstall();
+  }
 }
 
 // The key is read straight from the file by this module, so the save has to
@@ -2476,6 +2534,128 @@ static void PedCommand(const char *arg) {
 // five-level profile so the line can be read without the numbers. This is what
 // measures "does the edge crawl", "how wide is the penumbra at 5 m and at 30 m"
 // and "is there acne on open ground" the same way.
+// shadow grid x0 y0 x1 y1 step [z]
+//
+// A rectangle of ground as one picture: '#' where the sun does not reach, '.' where
+// it does, north at the top, with the fraction lit. Finding open ground used to be
+// a crawl of single shadow factor requests - hundreds of them, each one a log
+// line and a round trip - and a field of shadow is one line this way. The ground
+// height comes from the world per column unless z is given, and the samples run at
+// the end of the frame the request arrives in, so they read the map this frame's
+// camera built rather than the one before the teleport.
+static bool s_gridPending;
+static int32 s_gridDelay;
+static float s_gridX0, s_gridY0, s_gridX1, s_gridY1, s_gridStep, s_gridZ;
+static bool s_gridHaveZ;
+
+static void ShadowGridCommand(const char *arg) {
+  float x0, y0, x1, y1, step = 2.0f, z = 0.0f;
+  int got = sscanf(arg, "%f %f %f %f %f %f", &x0, &y0, &x1, &y1, &step, &z);
+  if (got < 5) {
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: shadow grid needs x0 y0 x1 y1 [step] [z]\n");
+    return;
+  }
+  if (step < 0.2f)
+    step = 0.2f;
+  int32 cols = (int32)((x1 - x0) / step) + 1;
+  int32 rows = (int32)((y1 - y0) / step) + 1;
+  if (cols < 2 || rows < 2 || cols * rows > 12000) {
+    LOGD(LOGCAT_TESTBRIDGE,
+         "testbridge: shadow grid %.1f x %.1f m at %.2f m is %d x %d samples; "
+         "cap is 12000\n",
+         x1 - x0, y1 - y0, step, cols, rows);
+    return;
+  }
+  s_gridX0 = x0;
+  s_gridY0 = y0;
+  s_gridX1 = x1;
+  s_gridY1 = y1;
+  s_gridStep = step;
+  s_gridZ = z;
+  s_gridHaveZ = got >= 6;
+  s_gridPending = true;
+  // One frame: the map is rebuilt for the pose the caller just set.
+  s_gridDelay = 1;
+  LOGD(LOGCAT_TESTBRIDGE,
+       "testbridge: shadow grid %.1f %.1f to %.1f %.1f every %.2f m (%d x %d), "
+       "reading after the next frame\n",
+       x0, y0, x1, y1, step, cols, rows);
+}
+
+// Runs after the frame, so the map is the one this frame built.
+static void RunPendingGrid(void) {
+  if (!s_gridPending)
+    return;
+  if (s_gridDelay-- > 0)
+    return;
+  s_gridPending = false;
+
+  int32 cols = (int32)((s_gridX1 - s_gridX0) / s_gridStep) + 1;
+  int32 rows = (int32)((s_gridY1 - s_gridY0) / s_gridStep) + 1;
+  static CVector points[12000];
+  static float factors[12000];
+  // The ground the samples sat on, so water and roofs can be told from a street:
+  // a grid over the sea is all lit and means nothing.
+  float zlo = 1.0e9f, zhi = -1.0e9f;
+  for (int32 r = 0; r < rows; r++) {
+    // North at the top: the last row is the far one.
+    float y = s_gridY1 - (float)r * s_gridStep;
+    for (int32 c = 0; c < cols; c++) {
+      float x = s_gridX0 + (float)c * s_gridStep;
+      float z = s_gridHaveZ ? s_gridZ : CWorld::FindGroundZForCoord(x, y);
+      points[r * cols + c] = CVector(x, y, z);
+      if (z < zlo)
+        zlo = z;
+      if (z > zhi)
+        zhi = z;
+    }
+  }
+  if (!CoralShadow::FactorsAt(points, cols * rows, factors)) {
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: shadow grid: no map for this frame\n");
+    return;
+  }
+
+  static char block[12000 + 256];
+  int32 at = 0;
+  int32 lit = 0;
+  int32 other = 0;
+  int32 worst = 0;
+  for (int32 r = 0; r < rows; r++) {
+    if (at > (int32)sizeof(block) - (cols + 2)) {
+      worst = r;
+      break;
+    }
+    for (int32 c = 0; c < cols; c++) {
+      // A point whose ground is not the level the caller asked about is marked
+      // rather than counted: a grid over the sea is all lit and means nothing,
+      // and so is one over a roof.
+      bool elsewhere = s_gridHaveZ &&
+                       Abs(points[r * cols + c].z - s_gridZ) > 1.0f;
+      if (elsewhere) {
+        other++;
+        block[at++] = '~';
+        continue;
+      }
+      bool shadowed = factors[r * cols + c] < 0.999f;
+      if (!shadowed)
+        lit++;
+      block[at++] = shadowed ? '#' : '.';
+    }
+    block[at++] = '\n';
+  }
+  block[at] = '\0';
+  int32 total = cols * rows;
+  int32 checked = total - other;
+  LOGD(LOGCAT_TESTBRIDGE,
+       "testbridge: shadow grid %.0f %.0f to %.0f %.0f, %.2f m, %d x %d = %d "
+       "samples, lit %.1f%% of %d at this level (%d elsewhere), ground z "
+       "%.1f..%.1f, maps %s (darker) %s\n%s",
+       s_gridX0, s_gridY0, s_gridX1, s_gridY1, s_gridStep, cols, rows, total,
+       checked > 0 ? 100.0f * (float)lit / (float)checked : 0.0f, checked,
+       other, zlo, zhi, CoralShadow::NearEnabled() ? "near+far" : "far",
+       worst ? " (block truncated)" : "", block);
+}
+
 static void ShadowLineCommand(const char *arg) {
   float x0, y0, z0, x1, y1, z1;
   int32 n = 64;
@@ -2847,8 +3027,11 @@ static void RunCommand(char *line) {
           LOGD(LOGCAT_TESTBRIDGE, "shadow nearfactor: no near map this frame\n");
       }
     } else if (strncmp(arg, "near", 4) == 0) {
-      // The near map, on by default: off is the same frame without the pass
-      // that draws the moving casters, so the fps difference is that pass.
+      // The near map, off unless a run asks for it: on and off are the same frame
+      // with and without the pass that draws the moving casters, so the fps
+      // difference is that pass. Turning it *off* while the game runs still kills
+      // the process (see the state declaration in CoralShadow.cpp); ask for it on
+      // at the start of a run.
       const char *state = arg + 4;
       while (*state == ' ')
         state++;
@@ -2856,6 +3039,8 @@ static void RunCommand(char *line) {
                                    strcmp(state, "0") != 0);
       LOGD(LOGCAT_TESTBRIDGE, "testbridge: shadow near %d\n",
            CoralShadow::NearEnabled() ? 1 : 0);
+    } else if (strncmp(arg, "grid", 4) == 0) {
+      ShadowGridCommand(arg + 4);
     } else if (strncmp(arg, "line", 4) == 0) {
       ShadowLineCommand(arg + 4);
     } else if (strncmp(arg, "view", 4) == 0) {
@@ -2900,6 +3085,39 @@ static void RunCommand(char *line) {
       else
         LOGD(LOGCAT_TESTBRIDGE, "shadow factor: no map for this frame\n");
     }
+  } else if (strncmp(line, "coral bloom ", 12) == 0) {
+    // The bloom dial, live: the pair that answers "does a highlight bleed into
+    // its neighbours" is one frame with it on and the same frame with it off.
+#ifdef EXTENDED_PIPELINES
+    CoralHDR::Bloom = (float)atof(line + 12);
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral bloom %.2f\n", CoralHDR::Bloom);
+#endif
+  } else if (strncmp(line, "coral exposure ", 15) == 0) {
+#ifdef EXTENDED_PIPELINES
+    CoralHDR::Exposure = (float)atof(line + 15);
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral exposure %.2f\n",
+         CoralHDR::Exposure);
+#endif
+  } else if (strncmp(line, "title ", 6) == 0) {
+    // A script's own name for this window, on top of the install's name.
+    SetWindowTitle(line + 6);
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: window title -> %s\n", line + 6);
+  } else if (strncmp(line, "hdrprobe ", 9) == 0) {
+    // The HDR target read back once a second: is anything in this frame above
+    // 1.0, and what does the emitter's own pixel hold.
+#ifdef EXTENDED_PIPELINES
+    CoralHDR::SetProbe(strcmp(line + 9, "on") == 0);
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: hdr probe %s\n",
+         CoralHDR::ProbeOn() ? "on" : "off");
+#endif
+  } else if (strncmp(line, "hdrpixel ", 9) == 0) {
+#ifdef EXTENDED_PIPELINES
+    int x, y;
+    if (sscanf(line + 9, "%d %d", &x, &y) == 2) {
+      CoralHDR::SetProbePixel(x, y);
+      LOGD(LOGCAT_TESTBRIDGE, "testbridge: hdr probe pixel %d %d\n", x, y);
+    }
+#endif
   } else if (strncmp(line, "hdr ", 4) == 0) {
     // HDR on or off in one process, so the same frame can be measured twice.
     CoralHDR::SetEnabled(strcmp(line + 4, "on") == 0);
@@ -2955,6 +3173,93 @@ static void RunCommand(char *line) {
     Coral::NormalStrength = (float)atof(line + 21);
     LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral normal strength %.2f\n",
          Coral::NormalStrength);
+#endif
+  } else if (strncmp(line, "uvband ", 7) == 0) {
+    // Where the top of a model sits in its texture: a mask for an emissive head
+    // has to be drawn in the texture's own UV space, and a model with one
+    // material for the whole post gives no other way to find the lens.
+    // Arguments: x y z radius band - the world point, how far to look, and how
+    // many metres down from the model's top count as "head".
+#ifdef EXTENDED_PIPELINES
+    float x, y, z, r, band;
+    if (sscanf(line + 7, "%f %f %f %f %f", &x, &y, &z, &r, &band) == 5) {
+      CVector eye(x, y, z);
+      int32 x0 = CWorld::GetSectorIndexX(eye.x - r);
+      int32 x1 = CWorld::GetSectorIndexX(eye.x + r);
+      int32 y0 = CWorld::GetSectorIndexY(eye.y - r);
+      int32 y1 = CWorld::GetSectorIndexY(eye.y + r);
+      for (int32 sy = y0; sy <= y1; sy++) {
+        for (int32 sx = x0; sx <= x1; sx++) {
+          CSector *sector = CWorld::FindSector(sx, sy);
+          if (sector == nil)
+            continue;
+          for (int32 list = 0; list < NUMSECTORENTITYLISTS; list += 2) {
+            for (CPtrNode *node = sector->m_lists[list].first; node != nil;
+                 node = node->next) {
+              CEntity *e = (CEntity *)node->item;
+              if (e == nil || e->m_rwObject == nil)
+                continue;
+              CVector d = e->GetPosition() - eye;
+              if (d.MagnitudeSqr() > r * r)
+                continue;
+              CBaseModelInfo *mi = CModelInfo::GetModelInfo(e->GetModelIndex());
+              if (RwObjectGetType(e->m_rwObject) != rpATOMIC)
+                continue;
+              RpAtomic *atomic = e->GetAtomic();
+              rw::Geometry *g = atomic ? atomic->geometry : nil;
+              if (g == nil || g->numVertices == 0 || g->numTexCoordSets == 0 ||
+                  g->texCoords[0] == nil || g->morphTargets == nil)
+                continue;
+              const rw::Matrix *m = atomic->getFrame()->getLTM();
+              rw::V3d *verts = g->morphTargets[0].vertices;
+              float top = -1e30f, bottom = 1e30f;
+              for (int32 v = 0; v < g->numVertices; v++) {
+                rw::V3d w;
+                rw::V3d::transformPoints(&w, &verts[v], 1, m);
+                if (w.z > top)
+                  top = w.z;
+                if (w.z < bottom)
+                  bottom = w.z;
+              }
+              float umin = 1e30f, umax = -1e30f, vmin = 1e30f, vmax = -1e30f;
+              float bumin = 1e30f, bumax = -1e30f, bvmin = 1e30f, bvmax = -1e30f;
+              int32 taken = 0, below = 0;
+              for (int32 v = 0; v < g->numVertices; v++) {
+                rw::V3d w;
+                rw::V3d::transformPoints(&w, &verts[v], 1, m);
+                rw::TexCoords t = g->texCoords[0][v];
+                if (w.z < top - band) {
+                  // The pole: if these uvs sit inside the head's, no mask can
+                  // separate them and the model needs a second material.
+                  if (t.u < bumin) bumin = t.u;
+                  if (t.u > bumax) bumax = t.u;
+                  if (t.v < bvmin) bvmin = t.v;
+                  if (t.v > bvmax) bvmax = t.v;
+                  below++;
+                  continue;
+                }
+                if (t.u < umin) umin = t.u;
+                if (t.u > umax) umax = t.u;
+                if (t.v < vmin) vmin = t.v;
+                if (t.v > vmax) vmax = t.v;
+                taken++;
+              }
+              LOGD(LOGCAT_TESTBRIDGE,
+                   "uvband: %s -> %s world z %.1f..%.1f, head %.1f m: %d verts, u "
+                   "%.3f..%.3f v %.3f..%.3f | pole %d verts, u %.3f..%.3f v "
+                   "%.3f..%.3f\n",
+                   mi ? mi->GetModelName() : "?",
+                   g->matList.numMaterials > 0 && g->matList.materials[0] &&
+                           g->matList.materials[0]->texture
+                       ? g->matList.materials[0]->texture->name
+                       : "none",
+                   bottom, top, band, taken, umin, umax, vmin, vmax, below,
+                   bumin, bumax, bvmin, bvmax);
+            }
+          }
+        }
+      }
+    }
 #endif
   } else if (strncmp(line, "coral lightprobe ", 17) == 0) {
     // What the frame's light list has at a world point, and what it does to it.
@@ -3091,6 +3396,14 @@ static void RunCommand(char *line) {
       }
       LOGD(LOGCAT_TESTBRIDGE, "texturenear: %d materials within %.1f m\n", seen, r);
     }
+#endif
+  } else if (strncmp(line, "coral emitters ", 15) == 0) {
+    // The globes' brightness, live: the acceptance pair is 4 against 0 in one
+    // run, so the glow is the only difference between the two frames.
+#ifdef EXTENDED_PIPELINES
+    CoralLights::EmitterStrength = (float)atof(line + 15);
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral emitters %.2f\n",
+         CoralLights::EmitterStrength);
 #endif
   } else if (strncmp(line, "coral lights ", 13) == 0) {
     // The light budget, live: 16 and 8 are the cost curve, 0 is lamps off and is
@@ -3522,7 +3835,12 @@ void TestBridgeProcess(void) {
 }
 
 void TestBridgeEndOfFrame(void) {
-  if (!s_enabled || s_shotName[0] == '\0')
+  if (!s_enabled)
+    return;
+  // The grid is read here, after the frame, so the map it samples is the one
+  // this frame's camera built and not the one before a teleport.
+  RunPendingGrid();
+  if (s_shotName[0] == '\0')
     return;
   RwGrabScreen(Scene.camera, s_shotName);
   LOGD(LOGCAT_TESTBRIDGE, "testbridge: %s written\n", s_shotName);

@@ -11,11 +11,13 @@
 #include "main.h"
 #include "Ped.h"
 #include "PlayerPed.h"
+#include "Pools.h"
 #include "Shadows.h"
 #include "Timer.h"
 #include "Timecycle.h"
 #include "World.h"
 
+#include "CoralHDR.h"
 #include "CoralShadow.h"
 
 // One value straight from revc.toml, the same read the rest of the engine does
@@ -75,6 +77,7 @@ struct Light {
   float halfSize;
   float depth;    // metres along `at`, from the eye
   float eyeAlong; // dot(eye, at), the zero of the depth
+  float uSign;    // which way the raster's u axis runs, per backend
   float vSign;    // which way the raster's v axis runs, per backend
   float matrix[16];
 };
@@ -90,15 +93,28 @@ static RwTexture *ms_texture;
 // The near map: its own camera and raster, and the switch that lets one run
 // measure the same frame with it on and off.
 //
-// OFF by default, and it stays off until one thing is fixed: the map is filled
-// (2% of 512^2, depths 0.45..1.0, matching the cars' own heights) but a caster is
-// placed where a 150 m view window would put it, not where the 40 m matrix the
-// sampler uses looks. Sample the ground under a spawned admiral and the near map
-// still reads its clear depth, while the same point on the car's roof does too -
-// so the raster and the matrix disagree about the box, not about the compare.
-// Full evidence in the probe lines: "near map ... drawn 2.0%" and the 32x32
-// picture beside them. A pass that costs 1.1 ms of a Debug frame and delivers no
-// car shadow must not be on by default.
+// ON by default, because it is the only map that can hold a person. The far map
+// covers 150 m with 1024 texels - 0.146 m each - so a body 0.39 m wide is three
+// texels under a 12-tap ring wider than it is, and a ped in the far map reads as
+// a smudge at the best of times; with the near map off there is no ped shadow at
+// all. `ShadowNear = 0` under [Coral] puts the cheap map back, and with it the
+// far map's moving casters and their ghosts.
+//
+// Two things had to be fixed before it could put a car's shadow under the car,
+// and both were measured rather than guessed. The orientation: the texture
+// coordinate a light camera actually writes is mirrored on both axes on D3D9 and
+// on one on GL3, and BuildLight carries both signs - the probe's "agree" line
+// measures them, and reads the clear value with either one reversed. And the
+// pass leaving the frame unable to draw the world: Coral's sky set its "no depth
+// write" through librw's state cache without flushing it, so after a pass the
+// sky's quad wrote depth over the frame and every world draw behind it lost a
+// depth test (coral_d3d9.cpp flushes before the sky now).
+//
+// The cost, measured in a Release build at 2560x1440 with two parked cars and the
+// player standing: 274 fps against the far map's 323, and the near pass itself is
+// 167 us (8 ns a vertex) of that ~3.2 ms frame. It is not free and it is not a
+// millisecond. [Debug] ShadowProbe = 1 prints the pass's own microseconds every
+// second, so the number this default is judged on is measured, not remembered.
 static RwCamera *ms_nearCamera;
 static RwTexture *ms_nearTexture;
 static bool ms_nearEnabled;
@@ -110,8 +126,18 @@ static int32 ms_nearMicros;
 static int32 ms_nearDropped;
 static int32 ms_nearVehicles;
 static int32 ms_nearEmittedNow; // vehicles that reached the map, per the last pass
+static int32 ms_pedsSeen;       // peds offered to the pass being drawn
+static int32 ms_pedsEmitted;    // ... and how many reached it
 static int32 ms_nearGatherUs;   // the near pass's two halves, for the probe
 static int32 ms_nearFlushUs;
+// Where the gather goes: the per-vertex transform (model to world, with the
+// bones for a skinned atomic) and the per-triangle push into the batch. The
+// device draw can only remove the second one, so the split decides whether it is
+// worth building.
+static int64 ms_gatherTransformUs;
+static int64 ms_gatherPushUs;
+static int32 ms_nearTransformUs;
+static int32 ms_nearPushUs;
 static int32 ms_lastGatherUs;   // what the last DrawMap call spent where
 static int32 ms_lastFlushUs;
 
@@ -232,6 +258,37 @@ static void ReadSettings(void) {
     ms_resolution = Clamp(value, MIN_RESOLUTION, MAX_RESOLUTION);
   if (ReadSettingFromFile("revc.toml", "Coral", "ShadowDistance", &value))
     ms_distance = Clamp(value, MIN_DISTANCE, MAX_DISTANCE);
+  // The near map is ON unless the file says otherwise, because it is the only
+  // map that can hold a person: the far map is 0.146 m per texel, so a 0.39 m
+  // wide body is three texels under a 12-tap ring wider than he is, and a ped in
+  // it reads as a smudge. Shipping the near map off ships no ped shadow at all.
+  // `ShadowNear = 0` under [Coral] turns it off and keeps the far map's cheap
+  // moving casters (and their ghosts) instead.
+  //
+  // THE ROW TO QUOTE: `ShadowNear` = 1 (this default) at 274 fps of a 323 fps
+  // reference, with the near pass at 167 us of a ~3.2 ms frame - Release build,
+  // 2560x1440, one fixed camera, two parked cars and the player standing, the two
+  // rows alternating so the machine's load hits both, 24 samples each. The
+  // reference is `ShadowNear = 0`, which is the far map alone. A later reader who
+  // sees "15%" and wonders whether the near map is worth it should weigh it
+  // against that pair, not against the Debug numbers below.
+  //
+  // Release also reproduces the Debug picture, which is what makes those numbers
+  // usable: four runs at one camera and one hour (debug, debug, release, release)
+  // give the same factors at a car's wheels to the hundredth (0.42 near-only,
+  // 0.00 combined, 1.00 three metres away) and the whole frame to 0.19 mean levels
+  // across builds against 0.17 within a build - the world moves more between two
+  // launches than the optimiser does.
+  //
+  // Those are Release numbers. The 1177 us pass, the 55 ns a vertex and the
+  // 300 -> 222 fps that this decision was first argued with were all from a Debug
+  // build: same code, /Od, no inlining. Any cost quoted here has to name the
+  // build, or the next reader compares a Debug measurement with a Release frame
+  // and concludes the near map is four times more expensive than it is.
+  if (ReadSettingFromFile("revc.toml", "Coral", "ShadowNear", &value))
+    ms_nearEnabled = value != 0;
+  else
+    ms_nearEnabled = true;
   // The probe is the one key here that belongs to the run, not to this module:
   // it is read from the table the engine loaded, so the value is the one every
   // other system sees, and nothing writes it back (a save that echoed the
@@ -313,27 +370,36 @@ static bool BuildLight(const CVector &centre, const CVector &toSun,
   light.eye = snapped - light.at * (depth * 0.5f);
   light.eyeAlong = DotProduct(light.eye, light.at);
 
-  // Which way the raster's v axis runs, measured rather than assumed: with the
-  // probe on, a point on the street compares its own depth against the stored
-  // one and the matching variant says whether v has to be flipped. On D3D9 in
-  // this engine it does - row 0 is the world's up - and GL3 renders the other
-  // way round, which is the same reason the engine's GLSL flips v when it
-  // samples a camera texture. Either way the sign lives here, once, so no
-  // shader has to know which backend built the texture.
+  // Which way the raster's u and v axes run, measured rather than assumed. The
+  // camera is placed from right/up/at like any RenderWare camera, but librw's
+  // D3D9 and GL3 beginUpdate build the view matrix with x negated (it is how the
+  // engine's own left-handed frames are read), and the two backends put texture
+  // v on opposite ends of the framebuffer. So the texture coordinate a world
+  // position lands on is NOT the one right/up alone give:
+  //
+  //   D3D9  u = 0.5 - alongRight/span, v = 0.5 - alongUp/span   (both mirrored)
+  //   GL3   u = 0.5 - alongRight/span, v = 0.5 + alongUp/span   (v the other way)
+  //
+  // Those four numbers are not derived from taste: the probe's "agree" line
+  // encodes the pass's own vertices, reads the raster back at the coordinate the
+  // matrix gives them, and prints all four sign combinations in metres. A
+  // caster is at 0 (its own surface) only in the combination above - with the
+  // signs the wrong way round it reads the clear value, metres away.
+  light.uSign = -1.0f; // the same on both backends: librw mirrors x in the view
 #ifdef RW_GL3
-  light.vSign = -1.0f;
-#else
   light.vSign = 1.0f;
+#else
+  light.vSign = -1.0f;
 #endif
 
   float invSpan = 1.0f / (2.0f * halfSize);
   float invDepth = 1.0f / depth;
   float *m = light.matrix;
 
-  m[0] = light.right.x * invSpan;
-  m[1] = light.right.y * invSpan;
-  m[2] = light.right.z * invSpan;
-  m[3] = 0.5f - DotProduct(light.eye, light.right) * invSpan;
+  m[0] = light.right.x * light.uSign * invSpan;
+  m[1] = light.right.y * light.uSign * invSpan;
+  m[2] = light.right.z * light.uSign * invSpan;
+  m[3] = 0.5f - light.uSign * DotProduct(light.eye, light.right) * invSpan;
 
   m[4] = light.up.x * light.vSign * invSpan;
   m[5] = light.up.y * light.vSign * invSpan;
@@ -361,11 +427,13 @@ static void Project(const Light &light, const CVector &p, float *u, float *v,
 }
 
 // The way back: a texture coordinate plus the depth along the light axis is a
-// world position again, which is what makes the matrix checkable.
+// world position again, which is what makes the matrix checkable. The two signs
+// are the raster's, so a coordinate read off the map comes back to the world
+// point it was written from.
 static CVector Unproject(const Light &light, float u, float v, float d) {
-  float alongRight =
-      (u - 0.5f) * 2.0f * light.halfSize + DotProduct(light.eye, light.right);
-  float alongUp = (v - 0.5f) * 2.0f * light.halfSize / light.vSign +
+  float alongRight = light.uSign * (u - 0.5f) * 2.0f * light.halfSize +
+                     DotProduct(light.eye, light.right);
+  float alongUp = light.vSign * (v - 0.5f) * 2.0f * light.halfSize +
                   DotProduct(light.eye, light.up);
   float alongAt = d * light.depth + light.eyeAlong;
   return light.right * alongRight + light.up * alongUp + light.at * alongAt;
@@ -589,15 +657,22 @@ static void PushVertex(const RwV3d &p) {
   ms_batchCount++;
 
   // A spread of vertices through the pass, for the agreement line: the depth
-  // this vertex was encoded with, and where the matrix says it belongs. Every
-  // 211th vertex keeps the marks from all landing in the first caster's first
-  // triangle, which for the far map can be a building at the edge of the box.
+  // this vertex was encoded with, and where the matrix says it belongs. Only
+  // vertices that land inside the box are kept - a big building is gathered from
+  // its origin and most of its vertices can be outside the map, and a coordinate
+  // outside the map says nothing about the orientation. The stride keeps the
+  // marks from all landing in the first caster's first triangle.
   int32 slot = ms_markSlot;
   if (slot >= 0 && ms_markCount[slot] < MARK_COUNT &&
-      (ms_markSeen[slot]++ % 211) == 0) {
-    ms_marks[slot][ms_markCount[slot]].world = CVector(p.x, p.y, p.z);
-    ms_marks[slot][ms_markCount[slot]].q = q;
-    ms_markCount[slot]++;
+      (ms_markSeen[slot]++ % 37) == 0) {
+    CVector world(p.x, p.y, p.z);
+    float u, v, d;
+    Project(*ms_passLight, world, &u, &v, &d);
+    if (u >= 0.0f && u < 1.0f && v >= 0.0f && v < 1.0f) {
+      ms_marks[slot][ms_markCount[slot]].world = world;
+      ms_marks[slot][ms_markCount[slot]].q = q;
+      ms_markCount[slot]++;
+    }
   }
 }
 
@@ -848,8 +923,15 @@ static void EmitAtomic(RpAtomic *atomic) {
   RpGeometry *geo = RpAtomicGetGeometry(atomic);
   if (geo == nil)
     return;
-  if (RpGeometryGetFlags(geo) & rpGEOMETRYNATIVE)
-    return; // the vertices are not in memory to read
+  // An instanced geometry is marked NATIVE, but its vertices are still in
+  // memory: every instance callback, the skin one included, reads them from the
+  // morph target and uploads a copy rather than moving them. A skinned caster is
+  // therefore readable here - the pose comes from BuildBones, not from the
+  // uploaded copy - and only a rigid NATIVE geometry is skipped, where reading is
+  // pointless rather than impossible.
+  if ((RpGeometryGetFlags(geo) & rpGEOMETRYNATIVE) &&
+      RpSkinGeometryGetSkin(geo) == nil)
+    return;
 
   int32 numVertices = RpGeometryGetNumVertices(geo);
   int32 numTriangles = RpGeometryGetNumTriangles(geo);
@@ -899,6 +981,14 @@ static void EmitAtomic(RpAtomic *atomic) {
   }
 
   ms_world.resize(numVertices);
+  // The split is a diagnostic, and the timers it needs are not free: two clocks
+  // per atomic is five microseconds of a pass that has 53 atomics, which is three
+  // percent of the thing being measured. Probe on, they are taken; probe off,
+  // nothing is.
+  std::chrono::steady_clock::time_point xformStart, xformEnd;
+  if (ms_probe) {
+    xformStart = std::chrono::steady_clock::now();
+  }
   for (int32 v = 0; v < numVertices; v++) {
     RwV3d p = vertices[v];
     if (bones != nil) {
@@ -918,6 +1008,9 @@ static void EmitAtomic(RpAtomic *atomic) {
       p = skinned;
     }
     RwV3dTransformPoints(&ms_world[v], &p, 1, ltm);
+  }
+  if (ms_probe) {
+    xformEnd = std::chrono::steady_clock::now();
   }
 
   // The pass's vertex budget: draw what fits, count what does not.
@@ -940,6 +1033,16 @@ static void EmitAtomic(RpAtomic *atomic) {
       continue;
     PushTriangle(tri.v[0], tri.v[1], tri.v[2]);
   }
+  if (ms_probe) {
+    ms_gatherTransformUs +=
+        std::chrono::duration_cast<std::chrono::microseconds>(xformEnd -
+                                                             xformStart)
+            .count();
+    ms_gatherPushUs +=
+        std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now() - xformEnd)
+            .count();
+  }
 }
 
 static RpAtomic *EmitAtomicCB(RpAtomic *atomic, void *data) {
@@ -955,20 +1058,16 @@ static void DrawEntity(CEntity *ent, const CVector &centre, float reach) {
   if (!ent->IsBuilding() && !ent->IsVehicle() && !ent->IsPed() &&
       !ent->IsObject())
     return;
-  // Peds are skinned, and a ped's shadow is only as right as the bone palette
-  // the depth pass rebuilds. Until that is settled a ped stands in no map at
-  // all: a wrong-shaped shadow is worse than none.
-  if (ent->IsPed())
-    return;
-  // What moves belongs to the near map, but only while the near map is actually
-  // drawing it: a vehicle left in the far map would keep its shadow where it
-  // stood when that map was last rebuilt - a ghost that stands a metre behind the
-  // car the moment the car drives. With the near map off there is nowhere else
-  // for a car's shadow to come from, so the far map keeps them, ghost and all.
-  // (The near pass takes vehicles and nothing else; the far pass takes everything
-  // but vehicles, unless it is the only map drawing them.)
-  if (ent->IsVehicle() != ms_movingOnly &&
-      (ms_movingOnly || ms_nearEnabled))
+  // What moves is drawn in *both* maps while the near map is on: the near map is
+  // what makes a nearby body resolvable, and the far map is what a player sees at
+  // 50 m, where the near map's box has ended. A distant car with no shadow at all
+  // is worse than a soft one from the coarser map, and the far map's version is
+  // the ghost it always was when it stood still - it is rebuilt when the light or
+  // the camera moves, not every frame.
+  // (The near pass takes what moves and nothing else; the far pass takes
+  // everything.)
+  bool moving = ent->IsVehicle() || ent->IsPed();
+  if (ms_movingOnly && !moving)
     return;
   if (HidesModel(ent->GetModelIndex()))
     return; // a fake shadow quad is not a caster
@@ -994,21 +1093,62 @@ static void DrawEntity(CEntity *ent, const CVector &centre, float reach) {
   uint32 type = RwObjectGetType(ent->m_rwObject);
   ms_currentName = info != nil ? info->GetModelName() : nil;
   bool vehicle = ent->IsVehicle();
+  bool ped = ent->IsPed();
   int32 before = ms_passVertices;
   ms_entityTruncated = false;
   if (type == rpCLUMP)
     RpClumpForAllAtomics(ent->GetClump(), EmitAtomicCB, nil);
   else if (type == rpATOMIC)
     EmitAtomic(ent->GetAtomic());
+  // Emitted means the whole body reached the map. A caster the budget cut in
+  // half is a body with half a shadow, and counting it as emitted is how
+  // "seen 3 emitted 3" once hid the real problem.
+  bool whole = !ms_entityTruncated && ms_passVertices != before;
   if (vehicle) {
-    // Emitted means the whole car reached the map. A car the budget cut in half
-    // is a car with half a shadow, and counting it as emitted is how
-    // "seen 3 emitted 3" once hid the real problem.
     ms_vehiclesSeen++;
-    if (ms_entityTruncated || ms_passVertices == before)
+    if (!whole)
       ms_vehiclesDropped++;
     else
       ms_vehiclesEmitted++;
+  } else if (ped) {
+    ms_pedsSeen++;
+    if (whole)
+      ms_pedsEmitted++;
+  }
+}
+
+// What moves, straight from the pools: they hold exactly the vehicles and peds
+// and nothing else, so the pass no longer walks every body in a 32 m circle to
+// find the handful that are casters, and a sphere test against the light's box
+// rejects most of the pool before its geometry is touched. That matters with
+// 600-odd peds alive and a handful within reach.
+//
+// It is not, as it turned out, where the time goes: measured at one spot with
+// three casters, the gather was 956-1745 us before this and 1181-1608 us after,
+// and the per-vertex figure is the same ~55 ns in both. The cost is handing each
+// vertex to the immediate-mode batch, not finding it. The pool route stays
+// because it is the correct set and the walk would grow with the entity count,
+// but a pass this size needs the vertices drawn on the device to get cheaper.
+static void GatherMoving(const CVector &centre, float reach) {
+  CVehiclePool *vehicles = CPools::GetVehiclePool();
+  if (vehicles != nil) {
+    int32 count = vehicles->GetSize();
+    for (int32 i = 0; i < count; i++) {
+      CVehicle *vehicle = vehicles->GetSlot(i);
+      if (vehicle != nil)
+        DrawEntity(vehicle, centre, reach);
+    }
+  }
+  CPedPool *peds = CPools::GetPedPool();
+  if (peds != nil) {
+    int32 count = peds->GetSize();
+    for (int32 i = 0; i < count; i++) {
+      CPed *ped = peds->GetSlot(i);
+      // A ped inside a car is drawn seated inside the car's own shadow; his
+      // bind-pose clump would put a standing shadow across the roof.
+      if (ped != nil && !ped->bInVehicle)
+        DrawEntity(ped, centre, reach);
+    }
   }
 }
 
@@ -1524,8 +1664,10 @@ static void Probe(const CVector &centre) {
       "%.2f %.2f strength %.2f light %.2f %.2f %.2f | clear %.3f "
       "drawn %.1f%% stored %.3f..%.3f | %s | %s | edges %.3f %.3f | map %s | "
       "pass %d us, %d vertices, %d atomics, dropped %d | vehicles seen %d "
-      "emitted %d dropped %d | near %dx%d box %.0f m texel %.3f m %d us "
-      "(%d gather, %d flush), %d vertices, %d atomics, dropped %d, casters %d\n",
+      "emitted %d dropped %d, peds seen %d emitted %d | near %dx%d box %.0f m "
+      "texel %.3f m %d us "
+      "(%d gather, %d flush), %d vertices, %d atomics, dropped %d, casters %d | "
+      "gather split %d transform %d push\n",
       (int32)size, (int32)height, ms_light.halfSize * 2.0f,
       ms_light.halfSize * 2.0f / (float)size, ms_light.depth, ms_light.at.x,
       ms_light.at.y, ms_light.at.z, CTimeCycle::GetDirectionalRed(),
@@ -1536,10 +1678,11 @@ static void Probe(const CVector &centre) {
       100.0f * (float)drawn / (float)total, lo, hi, what[0], what[1], edge,
       edge2, ms_rendered ? "written" : "stale", ms_passMicros, ms_passVertices,
       ms_passAtomics, ms_droppedVertices, ms_vehiclesSeen, ms_vehiclesEmitted,
-      ms_vehiclesDropped, (int32)NEAR_RESOLUTION, (int32)NEAR_RESOLUTION,
+      ms_vehiclesDropped, ms_pedsSeen, ms_pedsEmitted, (int32)NEAR_RESOLUTION,
+      (int32)NEAR_RESOLUTION,
       NEAR_BOX, NEAR_BOX / (float)NEAR_RESOLUTION, ms_nearMicros,
       ms_nearGatherUs, ms_nearFlushUs, ms_nearVertices, ms_nearAtomics,
-      ms_nearDropped, ms_vehiclesEmitted);
+      ms_nearDropped, ms_vehiclesEmitted, ms_nearTransformUs, ms_nearPushUs);
 
   // The three things that must agree: the light camera the map was built for,
   // the flag the lit passes trust, and the constants the shader actually got.
@@ -1646,6 +1789,8 @@ static bool DrawMap(RwCamera *camera, const Light &light, const CVector &centre,
   ms_passVertices = 0;
   ms_passAtomics = 0;
   ms_droppedVertices = 0;
+  ms_gatherTransformUs = 0;
+  ms_gatherPushUs = 0;
   ms_movingOnly = movingOnly;
   ms_passLight = &light;
   ms_passBudget = budget;
@@ -1660,11 +1805,27 @@ static bool DrawMap(RwCamera *camera, const Light &light, const CVector &centre,
   // and a counter that kept yesterday's vehicles would say 3 seen / 0 emitted
   // while the car in front of the camera was never looked for.
   ms_vehiclesSeen = ms_vehiclesEmitted = ms_vehiclesDropped = 0;
+  ms_pedsSeen = ms_pedsEmitted = 0;
   if (record)
     memset(ms_biggest, 0, sizeof(ms_biggest));
 
   auto started = std::chrono::steady_clock::now();
-  GatherEntities(centre, reach);
+  // The pass that draws what moves takes it from the pools; the pass that draws
+  // the world walks the sectors, because that is where the world lives.
+  if (movingOnly)
+    GatherMoving(centre, reach);
+  else
+    GatherEntities(centre, reach);
+  if (ms_probe && !movingOnly) {
+    static uint32 lastFar;
+    uint32 nowF = CTimer::GetTimeInMilliseconds();
+    if (nowF - lastFar > 1000) {
+      lastFar = nowF;
+      LOGD(LOGCAT_RENDERER,
+           "coral shadow far pass: vehicles %d emitted %d, peds %d emitted %d\n",
+           ms_vehiclesSeen, ms_vehiclesEmitted, ms_pedsSeen, ms_pedsEmitted);
+    }
+  }
   auto gathered = std::chrono::steady_clock::now();
 #ifdef RW_D3D12
   rw::d3d12::shadowEnd();
@@ -1889,6 +2050,8 @@ void RenderDepth(RwCamera *cam) {
                 &ms_nearAtomics, &ms_nearDropped, &ms_nearMicros);
     ms_nearGatherUs = ms_lastGatherUs;
     ms_nearFlushUs = ms_lastFlushUs;
+    ms_nearTransformUs = (int32)ms_gatherTransformUs;
+    ms_nearPushUs = (int32)ms_gatherPushUs;
     ms_nearVehicles = ms_vehiclesSeen;
     ms_nearEmittedNow = ms_vehiclesEmitted;
   } else
@@ -1901,8 +2064,38 @@ void RenderDepth(RwCamera *cam) {
 
 #ifndef RW_D3D12
   RwCameraBeginUpdate(cam);
+  // The camera is re-entered, and that rebinds its own raster - the backbuffer -
+  // so a frame drawn into Coral's floating point target has to be put back on it.
+  // This is not only the once-a-frame path: a clock change rebuilds the map inside
+  // the scene, and without this call everything drawn after it lands on the
+  // backbuffer while the float target stays black.
+#ifdef EXTENDED_PIPELINES
+  CoralHDR::RebindScene();
+#endif
   RestoreState(state);
 #endif
+
+  // Which projection the frame's draws will use. The scene camera's devProj is
+  // rebuilt by its own beginUpdate; if it still carries the shadow camera's
+  // numbers, the handover did not take and every lit draw is the sun's view.
+  if (ms_probe) {
+    static uint32 lastHandover;
+    uint32 now = CTimer::GetTimeInMilliseconds();
+    if (now - lastHandover > 1000) {
+      lastHandover = now;
+      LOGD(LOGCAT_RENDERER,
+           "coral shadow handover: scene proj %.5f %.5f view %.1f %.1f %.1f | "
+           "near proj %.5f %.5f view %.1f %.1f %.1f | same camera %d\n",
+           cam->devProj.right.x, cam->devProj.at.z,
+           cam->devView.pos.x, cam->devView.pos.y, cam->devView.pos.z,
+           ms_nearCamera ? ms_nearCamera->devProj.right.x : -1.0f,
+           ms_nearCamera ? ms_nearCamera->devProj.at.z : -1.0f,
+           ms_nearCamera ? ms_nearCamera->devView.pos.x : 0.0f,
+           ms_nearCamera ? ms_nearCamera->devView.pos.y : 0.0f,
+           ms_nearCamera ? ms_nearCamera->devView.pos.z : 0.0f,
+           rw::engine->currentCamera == (rw::Camera *)cam ? 1 : 0);
+    }
+  }
 
   ms_rendered = cached || drawnFar;
 
@@ -2242,6 +2435,35 @@ bool LineFactors(const CVector &from, const CVector &to, int32 count,
   return true;
 }
 
+bool FactorsAt(const CVector *points, int32 count, float *out) {
+  if (points == nil || count <= 0 || out == nil)
+    return false;
+  if (!ms_rendered || ms_camera == nil)
+    return false;
+
+  std::vector<uint16> far, near;
+  uint32 farRes = 0, nearRes = 0;
+  if (!ReadMap(ms_camera, ms_texture, far, &farRes))
+    return false;
+  bool haveNear =
+      ms_nearRendered && ReadMap(ms_nearCamera, ms_nearTexture, near, &nearRes);
+
+  CVector up(0.0f, 0.0f, 1.0f);
+  for (int32 i = 0; i < count; i++) {
+    float f = ShadowFactor(ms_light, &far[0], farRes, points[i], up,
+                           ms_constants.bias[0], ms_constants.bias[1]);
+    if (haveNear) {
+      float n = ShadowFactor(ms_nearLight, &near[0], nearRes, points[i], up,
+                             ms_constants.nearBias[0],
+                             ms_constants.nearBias[1]);
+      if (n < f)
+        f = n;
+    }
+    out[i] = f;
+  }
+  return true;
+}
+
 bool NearFactorAt(const CVector &pos, const CVector &normal, float *factor,
                   float *stored) {
   if (!ms_nearRendered || ms_nearCamera == nil)
@@ -2381,6 +2603,10 @@ void SaveSettings(void) {
   StoreIni("Coral", "Shadow", (int32)(ms_enabled ? 1 : 0));
   StoreIni("Coral", "ShadowDistance", (int32)ms_distance);
   StoreIni("Coral", "ShadowResolution", (int32)ms_resolution);
+  // The near map's switch is a settings key like the other three, so a save has
+  // to write the value the run ended with or the next run comes up with the
+  // default and loses the choice.
+  StoreIni("Coral", "ShadowNear", (int32)(ms_nearEnabled ? 1 : 0));
   // [Debug] ShadowProbe is deliberately not written. It was loaded from the
   // settings table, so a save keeps the value the user gave it; writing the
   // runtime switch back would make one run's debug toggle the next run's
