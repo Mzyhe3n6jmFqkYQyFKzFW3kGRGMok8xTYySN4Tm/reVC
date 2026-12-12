@@ -301,6 +301,21 @@ static void WriteState(void) {
   fprintf(f, "  \"frameMs\": %.1f,\n", CTimer::GetFrameDelta() * 1000.0f);
   fprintf(f, "  \"clock\": {\"hour\": %d, \"minute\": %d},\n",
           (int)CClock::GetHours(), (int)CClock::GetMinutes());
+  // The camera the frame was taken from, when the bridge aimed one. A
+  // comparison frame is only comparable with another taken from the same pose,
+  // and a pose the game's own camera is free to pull back a couple of degrees
+  // is not the same pose. A gate holds it and re-sends it before the shutter;
+  // this line is what lets someone else see what was held.
+  if (s_camOn)
+    fprintf(f,
+            "  \"camera\": {\"x\": %.3f, \"y\": %.3f, \"z\": %.3f, "
+            "\"yaw\": %.3f, \"pitch\": %.3f, \"fov\": %.1f, \"free\": %s, "
+            "\"raw\": %s},\n",
+            s_camPos.x, s_camPos.y, s_camPos.z, s_camYaw, s_camPitch,
+            s_camFovOn ? s_camFov : 0.0f, TheCamera.bFreeCam ? "true" : "false",
+            s_camRaw ? "true" : "false");
+  else
+    fprintf(f, "  \"camera\": {\"held\": false},\n");
   // The sky, because two runs a minute apart at the same clock can come out
   // with a different cloud layer and a different weather row, and a gate that
   // compares frames has to say which sky it measured.
