@@ -10,7 +10,7 @@ small - including the configuration - is a real copy, because settings are the
 thing that kept leaking between sessions.
 
     python tools/mkinstall.py --from <install> --to <new install> [--name <tag>]
-                              [--windowed 1] [--width 1280] [--height 720]
+                              [--windowed 1] [--width 1920] [--height 1080]
                               [--mcp]
 
 `--mcp` prints a JSON block to paste into an MCP client's server list, one entry
@@ -103,8 +103,8 @@ def main():
     ap.add_argument("--to", dest="dst", required=True)
     ap.add_argument("--name", default=None)
     ap.add_argument("--windowed", default=None, choices=["0", "1"])
-    ap.add_argument("--width", default=None)
-    ap.add_argument("--height", default=None)
+    ap.add_argument("--width", default="1920")
+    ap.add_argument("--height", default="1080")
     ap.add_argument("--mcp", action="store_true")
     a = ap.parse_args()
 
