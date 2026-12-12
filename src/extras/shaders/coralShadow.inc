@@ -34,7 +34,9 @@
 //                          frame's (0 when the pass did not run)
 //   coralShadowDepthRange  y: the metres of light-axis depth a stored depth of
 //                          1 covers (x is 0, the light camera's eye)
-//   coralShadowBias        x: constant metres, y: slope-scaled metres
+//   coralShadowBias        x: constant metres, y: the world size of one texel -
+//                          divided by the receiver's N.L in the shader, which is
+//                          the depth its own surface spans across that texel
 //
 // coralNearRow0..2, coralNearTexel, coralNearDepthRange and coralNearBias are
 // the near map's copies of the same records.
@@ -110,8 +112,16 @@ float CoralShadowFactorFar(vec3 worldPos, vec3 normal) {
   if (any(lessThan(sc, vec3(0.0))) || any(greaterThan(sc, vec3(1.0))))
     return 1.0;
 
+  // A texel covers texelWorld / cosSun metres along a surface tilted away from
+  // the light, and the depth spans that many metres across it, so this is what
+  // the receiver's own depth gradient needs. A wall nearly parallel to the light
+  // is the case that matters: its texel is stretched tens of times along the
+  // wall, and a fixed couple of texels of bias cannot cover it, which is the
+  // striped acne a low camera sees down a facade. Floored, because a surface
+  // edge-on to the light would ask for an unbounded offset (and is lit by the sky
+  // alone in any case).
   float cosSun = clamp(dot(normal, -coralShadowDirection.xyz), 0.0, 1.0);
-  float bias = (coralShadowBias.x + coralShadowBias.y * (1.0 - cosSun)) /
+  float bias = (coralShadowBias.x + coralShadowBias.y / max(cosSun, 0.1)) /
                coralShadowDepthRange.y;
 
   // The hour's own strength: the shadow at dusk is not the shadow at noon.
@@ -130,7 +140,7 @@ float CoralShadowFactorNear(vec3 worldPos, vec3 normal) {
     return 1.0;
 
   float cosSun = clamp(dot(normal, -coralShadowDirection.xyz), 0.0, 1.0);
-  float bias = (coralNearBias.x + coralNearBias.y * (1.0 - cosSun)) /
+  float bias = (coralNearBias.x + coralNearBias.y / max(cosSun, 0.1)) /
                coralNearDepthRange.y;
 
   return mix(1.0, CoralShadowRing(coralNearMap, sc.xy, coralNearTexel.xy,
@@ -233,7 +243,7 @@ float CoralShadowFactorFar(float3 worldPos, float3 normal) {
     return 1.0;
 
   float cosSun = saturate(dot(normal, -coralShadowDirection.xyz));
-  float bias = (coralShadowBias.x + coralShadowBias.y * (1.0 - cosSun)) /
+  float bias = (coralShadowBias.x + coralShadowBias.y / max(cosSun, 0.1)) /
                coralShadowDepthRange.y;
 
   // The hour's own strength: the shadow at dusk is not the shadow at noon.
@@ -252,7 +262,7 @@ float CoralShadowFactorNear(float3 worldPos, float3 normal) {
     return 1.0;
 
   float cosSun = saturate(dot(normal, -coralShadowDirection.xyz));
-  float bias = (coralNearBias.x + coralNearBias.y * (1.0 - cosSun)) /
+  float bias = (coralNearBias.x + coralNearBias.y / max(cosSun, 0.1)) /
                coralNearDepthRange.y;
 
   return lerp(1.0, CoralShadowRing(coralNearMap, sc.xy, coralNearTexel.xy,

@@ -587,20 +587,11 @@ static bool EnsureResources(void) {
     return true;
 
   uint32 size = RasterSize();
-#ifndef RW_D3D12
-  // The Direct3D 12 pass renders into the backend's own depth target; the
-  // cameras and the packed colour rasters the other two backends need would be
-  // dead weight (and a second depth buffer the shader never samples).
-  if (ms_camera == nil && !CreateMap(size, &ms_camera, &ms_texture)) {
-    LOGD(LOGCAT_RENDERER, "coral shadow: the far map has no camera or raster\n");
+  if (ms_camera == nil && !CreateMap(size, &ms_camera, &ms_texture))
     return false;
-  }
   if (ms_nearCamera == nil &&
-      !CreateMap(NEAR_RESOLUTION, &ms_nearCamera, &ms_nearTexture)) {
-    LOGD(LOGCAT_RENDERER, "coral shadow: the near map has no camera or raster\n");
+      !CreateMap(NEAR_RESOLUTION, &ms_nearCamera, &ms_nearTexture))
     return false;
-  }
-#endif
 
   ms_constants.texelSize[0] = 1.0f / (float)size;
   ms_constants.texelSize[1] = 1.0f / (float)size;
@@ -957,18 +948,6 @@ static void EmitAtomic(RpAtomic *atomic) {
     return;
 
   ms_passAtomics++;
-
-#ifdef RW_D3D12
-  // A real depth target instead of a CPU raster: the backend has the atomic's
-  // vertex and index buffers (it builds them for the scene draw), so the pass
-  // costs one draw per mesh and no vertex touches the CPU. The budget is
-  // checked above: an atomic either fits or is skipped whole.
-  ms_passVertices += numTriangles * 3;
-  if (ms_passRecord)
-    RecordCaster(ms_currentName, numTriangles * 3);
-  rw::d3d12::shadowDrawAtomic(atomic);
-  return;
-#endif
 
   RpSkin *skin = RpSkinGeometryGetSkin(geo);
   const RwMatrix *bones = nil;
@@ -1751,15 +1730,25 @@ static void FillMapConstants(const Light &light, uint32 res, float *rows,
   depthRange[2] = light.halfSize * 2.0f;
   depthRange[3] = 0.0f;
 
-  // The bias has to cover one texel of the map, projected along the sun: at a
-  // low sun a texel of 15 cm is 0.7 m of light-space depth on the ground, and a
-  // fixed slope term leaves acne that reads as metre-scale blocks. One texel,
-  // scaled by (1 - N.L) in the shader, is the physical number - but never more
-  // than a couple of texels: an unbounded 1/sin at a low sun lifts a thin caster
-  // (a pole, a wall edge) out of the compare entirely.
-  float sunHeight = light.at.z < 0.0f ? -light.at.z : 0.0f;
+  // The bias covers the depth a receiver's own surface spans across one map
+  // texel, because that is what a receiver compares its own depth against. A
+  // texel covers `texel` metres measured across the light axis, but on a surface
+  // tilted away from the light the same texel covers `texel / N.L` metres of that
+  // surface, and the depth across it is as many metres again: that is the slope
+  // scale, and the shader divides by the receiver's own N.L to apply it.
+  //
+  // This used to be one texel scaled by the sun's height and then capped at two
+  // texels. The cap is what striped every large surface seen at a grazing angle:
+  // a wall nearly parallel to the light needs tens of texels, not two, and a
+  // fixed cap cannot reach it. There is no cap now - the shader floors N.L at
+  // 0.1 instead, which is ten texels on the far map and about 1.5 m, and a
+  // surface closer to edge-on than that is lit by the sky alone anyway.
+  //
+  // The car keeps its contact because the ground's N.L is the sun's own height:
+  // at 12:00 that is 0.77, a bias of 0.19 m on the far map, and a 1.4 m roof
+  // shadows the wheels through 1.4 m of depth with two decimals to spare.
   bias[0] = BIAS;
-  bias[1] = Min(texel / Max(sunHeight, 0.15f), 2.0f * texel);
+  bias[1] = texel;
 }
 
 // One depth map: clear it, draw the casters the gather's filter allows, and
@@ -1771,13 +1760,6 @@ static bool DrawMap(RwCamera *camera, const Light &light, const CVector &centre,
                     int32 *micros) {
   static RwRGBA clear = {255, 255, 255, 255};
 
-#ifdef RW_D3D12
-  // Direct3D 12 renders the map as a real depth target: the backend holds a
-  // D32 texture and a depth-only pipeline, and the pass is recorded into the
-  // scene camera's command list rather than a camera of its own. The CPU raster
-  // the other two backends build is not involved at all.
-  rw::d3d12::shadowBegin((int32)RasterSize(), light.matrix);
-#else
   PlaceCamera(camera, light);
   RwCameraClear(camera, &clear, rwCAMERACLEARZ | rwCAMERACLEARIMAGE);
   if (RwCameraBeginUpdate(camera) == nil) {
@@ -1787,7 +1769,6 @@ static bool DrawMap(RwCamera *camera, const Light &light, const CVector &centre,
   RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void *)TRUE);
   RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)TRUE);
   SetPassState(movingOnly);
-#endif
 
   ms_batchCount = 0;
   ms_passVertices = 0;
@@ -1831,11 +1812,7 @@ static bool DrawMap(RwCamera *camera, const Light &light, const CVector &centre,
     }
   }
   auto gathered = std::chrono::steady_clock::now();
-#ifdef RW_D3D12
-  rw::d3d12::shadowEnd();
-#else
   FlushBatch();
-#endif
   auto flushed = std::chrono::steady_clock::now();
   ms_lastGatherUs =
       (int32)std::chrono::duration_cast<std::chrono::microseconds>(gathered -
@@ -1847,9 +1824,7 @@ static bool DrawMap(RwCamera *camera, const Light &light, const CVector &centre,
           .count();
   *micros = ms_lastGatherUs + ms_lastFlushUs;
 
-#ifndef RW_D3D12
   RwCameraEndUpdate(camera);
-#endif
   *vertices = ms_passVertices;
   *atomics = ms_passAtomics;
   *dropped = ms_droppedVertices;
@@ -1910,14 +1885,8 @@ void RenderDepth(RwCamera *cam) {
     cam = Scene.camera;
   if (cam == nil)
     return;
-  if (!EnsureResources()) {
-    static bool said;
-    if (!said) {
-      said = true;
-      LOGD(LOGCAT_RENDERER, "coral shadow: no map resources, the pass is off\n");
-    }
+  if (!EnsureResources())
     return;
-  }
   if (ms_sunDir.MagnitudeSqr() == 0.0f)
     UpdateSun(); // BeginFrame was not called; the sun is cheap to read
 
@@ -1935,13 +1904,6 @@ void RenderDepth(RwCamera *cam) {
   CVector centre(position.x, position.y, position.z);
   float depth = (float)ms_distance * 2.0f + 100.0f;
   if (!BuildLight(centre, ms_sunDir, halfSize, depth, RasterSize(), ms_light)) {
-    static bool saidLight;
-    if (!saidLight) {
-      saidLight = true;
-      LOGD(LOGCAT_RENDERER,
-           "coral shadow: BuildLight refused the sun (%f %f %f), the pass is off\n",
-           ms_sunDir.x, ms_sunDir.y, ms_sunDir.z);
-    }
     ms_rendered = false;
     return;
   }
@@ -2026,15 +1988,10 @@ void RenderDepth(RwCamera *cam) {
 
   // The frame is in the middle of its own camera's pass; the depth passes take
   // the device for a while and hand it back the way it found it, which is what
-  // the engine already does for its environment map. On Direct3D 12 the pass is
-  // recorded into that same command list - there is no second camera and no
-  // list to close - and the backend hands the frame's own render target back
-  // when the pass ends.
-#ifndef RW_D3D12
+  // the engine already does for its environment map.
   PassState state;
   SaveState(state);
   RwCameraEndUpdate(cam);
-#endif
 
   bool drawnFar = false;
   if (cached) {
@@ -2056,10 +2013,7 @@ void RenderDepth(RwCamera *cam) {
   }
 
   // The near map is drawn every frame: it is the only place a car's shadow can
-  // be, because the far map is a photograph of where the world stood. The
-  // Direct3D 12 backend carries one map in this phase, so the near pass is off
-  // here; the shader's near flag is zero and its factor is 1.
-#ifndef RW_D3D12
+  // be, because the far map is a photograph of where the world stood.
   if (hasNear) {
     ms_nearRendered =
         DrawMap(ms_nearCamera, ms_nearLight, centre, NEAR_BOX * 0.5f + 12.0f,
@@ -2071,15 +2025,12 @@ void RenderDepth(RwCamera *cam) {
     ms_nearPushUs = (int32)ms_gatherPushUs;
     ms_nearVehicles = ms_vehiclesSeen;
     ms_nearEmittedNow = ms_vehiclesEmitted;
-  } else
-#endif
-  {
+  } else {
     ms_nearRendered = false;
     ms_nearMicros = 0;
     ms_nearVertices = 0;
   }
 
-#ifndef RW_D3D12
   RwCameraBeginUpdate(cam);
   // The camera is re-entered, and that rebinds its own raster - the backbuffer -
   // so a frame drawn into Coral's floating point target has to be put back on it.
@@ -2090,7 +2041,6 @@ void RenderDepth(RwCamera *cam) {
   CoralHDR::RebindScene();
 #endif
   RestoreState(state);
-#endif
 
   // Which projection the frame's draws will use. The scene camera's devProj is
   // rebuilt by its own beginUpdate; if it still carries the shadow camera's
@@ -2146,15 +2096,7 @@ RwTexture *NearDepthTexture(void) {
   return ms_nearRendered ? ms_nearTexture : nil;
 }
 
-bool Ready(void) {
-#ifdef RW_D3D12
-  // The map is the backend's depth target, bound by the backend; the game only
-  // needs to know whether this frame's pass ran.
-  return ms_rendered;
-#else
-  return ms_rendered && ms_texture != nil;
-#endif
-}
+bool Ready(void) { return ms_rendered && ms_texture != nil; }
 
 bool ProbeEnabled(void) { return ms_probe; }
 
