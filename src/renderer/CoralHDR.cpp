@@ -235,30 +235,6 @@ static uint32 PickFormat(const char **name) {
   if (device == nil)
     return 0;
 
-  D3DDEVICE_CREATION_PARAMETERS creation;
-  if (FAILED(device->GetCreationParameters(&creation)))
-    return 0;
-
-  // The format the display runs at is what the device was picked for; the
-  // backbuffer is the closest thing to it the frame offers.
-  uint32 adapterFormat = D3DFMT_X8R8G8B8;
-  IDirect3DSurface9 *target = nil;
-  if (SUCCEEDED(device->GetRenderTarget(0, &target))) {
-    D3DSURFACE_DESC desc;
-    if (SUCCEEDED(target->GetDesc(&desc)))
-      adapterFormat = desc.Format;
-    target->Release();
-  }
-
-  IDirect3D9 *d3d = nil;
-  if (FAILED(device->GetDirect3D(&d3d)) || d3d == nil)
-    return 0;
-
-  // A render target that cannot be filtered cannot be sampled by the resolve,
-  // so both questions are asked, one usage at a time: the query usages are not
-  // meant to be combined with a real one.
-  static const uint32 usages[] = {D3DUSAGE_RENDERTARGET,
-                                  D3DUSAGE_QUERY_FILTER};
   static const struct {
     uint32 format;
     const char *name;
@@ -269,26 +245,30 @@ static uint32 PickFormat(const char **name) {
       {D3DFMT_A8R8G8B8, "A8R8G8B8, 8 bit"},
   };
 
-  uint32 found = 0;
+  /*
+   * Ask by *making one*, not by asking the driver.
+   *
+   * This used to be CheckDeviceFormat(D3DUSAGE_RENDERTARGET / QUERY_FILTER) and
+   * on this machine every candidate came back D3DERR_NOTAVAILABLE - including
+   * A8R8G8B8, which the frame itself renders into - so `found` stayed 0, HDR
+   * marked itself failed, and every frame took the backbuffer path while the
+   * setting said Hdr = 1. A 16x16 target answers the same question and cannot be
+   * wrong about what the device will actually accept, which is the only thing
+   * this function has to know.
+   */
   for (int32 i = 0; i < (int32)(sizeof(candidates) / sizeof(candidates[0]));
        i++) {
-    bool usable = true;
-    for (int32 u = 0; u < (int32)(sizeof(usages) / sizeof(usages[0])); u++)
-      if (FAILED(d3d->CheckDeviceFormat(creation.AdapterOrdinal,
-                                        creation.DeviceType,
-                                        (D3DFORMAT)adapterFormat, usages[u],
-                                        D3DRTYPE_TEXTURE,
-                                        (D3DFORMAT)candidates[i].format)))
-        usable = false;
-    if (usable) {
-      found = candidates[i].format;
+    rw::Raster *probe =
+        rw::d3d::rasterCreateRenderTarget(16, 16, candidates[i].format);
+    if (probe != nil) {
+      RwRasterDestroy(probe);
       *name = candidates[i].name;
-      break;
+      return candidates[i].format;
     }
+    LOGD(LOGCAT_RENDERER, "coral: %s refused by the device\n",
+         candidates[i].name);
   }
-
-  d3d->Release();
-  return found;
+  return 0;
 }
 
 // A target of a format librw's own raster formats do not have, made through
@@ -624,8 +604,20 @@ void BeginScene(RwCamera *cam) {
   }
 
   rw::Raster *frame = RwCameraGetRaster(cam);
-  if (frame == nil || !EnsureReady(frame->width, frame->height))
+  if (frame == nil || !EnsureReady(frame->width, frame->height)) {
+    // A silent failure here leaves the frame on the backbuffer, so the picture
+    // looks normal and the resolve never runs. Say so, with the reason.
+    static uint32 lastLog;
+    uint32 now = CTimer::GetTimeInMilliseconds();
+    if (now - lastLog >= 2000) {
+      lastLog = now;
+      LOGW(LOGCAT_RENDERER,
+           "coral hdr: no target this frame (frame %p %dx%d, failed %d)\n",
+           (void *)frame, frame ? (int)frame->width : 0,
+           frame ? (int)frame->height : 0, s_failed ? 1 : 0);
+    }
     return;
+  }
 
   // The camera update bound the frame's own target; it is where the resolve
   // has to put the picture back.
@@ -646,6 +638,14 @@ void EndScene(void) {
   if (!s_inScene)
     return;
   s_inScene = false;
+
+  // What the device was drawing into at the end of the scene, before this
+  // function rebinds anything: if it is not the HDR target, the scene never
+  // reached it and the resolve is about to blit an empty buffer over the frame.
+  IDirect3DSurface9 *rtAtEnd = nil;
+  if (rw::d3d::d3ddevice != nil)
+    rw::d3d::d3ddevice->GetRenderTarget(0, &rtAtEnd);
+  void *sceneSurf = rw::d3d::rasterGetSurface(s_scene);
 
   QuadsState();
 
@@ -710,14 +710,18 @@ void EndScene(void) {
         bool ok = ProbeTarget(exposure, bloom, &peak, &pixel, &px, &py);
         LOGD(LOGCAT_RENDERER,
              "coral hdr: target max %.3f at %d %d  emitter pixel %.3f  exposure "
-             "%.3f  tonemap %d  bloom %.2f%s\n",
+             "%.3f  tonemap %d  bloom %.2f  scene %p sceneEnd %p%s\n",
              peak, px, py, pixel, exposure, (int32)ToneMap, bloom ? Bloom : 0.0f,
-             ok ? "" : "  (no readback)");
+             sceneSurf, (void *)rtAtEnd, ok ? "" : "  (no readback)");
       } else {
         LOGD(LOGCAT_RENDERER, "coral hdr: end, probe off\n");
       }
     }
   }
+  if (rtAtEnd != nil)
+    rtAtEnd->Release();
+  if (sceneSurf != nil)
+    ((IDirect3DSurface9 *)sceneSurf)->Release();
 }
 
 } // namespace CoralHDR
