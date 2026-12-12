@@ -70,3 +70,32 @@ D3D9 contract.
   possible: the layouts are right by induction rather than by tracking.
 * Everything else is per-frame or fenced, and the counters agree: 0 validation
   errors and 0 ring resets across 8617 traced frames.
+
+## The harness's own pins, audited
+
+The missing HUD was not the renderer: `neoshot.py` pinned `[Display] ShowHud = 0`
+so comparison frames had no HUD pixels, the game saved it, and every later run
+started with the top-right HUD gated off. It cost the user hours of asking for
+it. Every other pin was read the same way, and two more were doing the same kind
+of damage:
+
+| pin | what it turns off | does a test frame need it off? |
+| :--- | :--- | :--- |
+| `Display.ShowHud`, `ShowLegends` | the whole top-right HUD | **No.** Flipped to 1: a test frame shows every element on purpose, because an element that is silently off is an element never tested. |
+| `Coral.Enabled=0` | **the renderer under test** | **No.** Pinned whenever the key existed, so every frame those scripts took was measured with Coral disabled. |
+| `Display.PedDensity=0`, `CarDensity=0` | every ped and car in the world | **No.** A frame with no peds and no cars can never show a ped's or a car's shadow, which is exactly what has been asked for repeatedly. |
+| `Rendering.NewRenderer=0` | the Neo renderer | Only for Coral frames; it means a "Coral" test frame never exercises Neo. |
+| `Debug.DebugWindow=0` | the debug overlay | Yes - it covers the picture. |
+| `VideoMode.Width/Height` | nothing, but **each change is a swap chain recreate** | **No.** The size now lives in the config; a run that writes it recreates the swap chain for no reason. |
+
+## The sky alternation, measured
+
+With the config at 1920x1080 and no resize in the run, one small view turn
+followed by **24 consecutive rendered frames** (`shot burst 24`) gave a top-third
+mean of **32.7 on every frame**, even 32.7 and odd 32.7, and **0 frames with a
+black sky**. The one bad frame in 8617 traced frames was at `extent 640x480`,
+the small window every install used to open at, which is also the size in the
+user's photograph: the alternation is the early small-window frames, and the
+config size is the cure. Row 13 stays as the reason those frames were black at
+all - a frame that opens no pass presents an image nobody wrote.
+
