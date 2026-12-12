@@ -83,6 +83,13 @@ bool RwGrabScreen(RwCamera *camera, RwChar *filename);
 static bool s_enabled;
 static bool s_initDone;
 static char s_shotName[64];
+// A burst of consecutive frames: "shot burst N" writes N frames from inside the
+// frame loop, one per rendered frame. A shot a second cannot see an alternation
+// of two frames in flight - the sample lands on the same slot every time - and a
+// screen recording cannot be counted. This is the only honest instrument for
+// "every other frame is wrong".
+static int32 s_burstRemaining;
+static int32 s_burstIndex;
 static bool s_vehicleTrace;
 
 // The optional test field of coronas (`coronas field <n>`): how many, where the
@@ -2796,8 +2803,23 @@ static void RunCommand(char *line) {
   } else if (strcmp(line, "trace") == 0) {
     CScriptThreads::Trace();
   } else if (strncmp(line, "shot", 4) == 0) {
-    strncpy(s_shotName, "opencode-shot.png", sizeof(s_shotName) - 1);
-    s_shotName[sizeof(s_shotName) - 1] = '\0';
+    if (strncmp(line, "shot burst ", 11) == 0) {
+      // N consecutive rendered frames, from inside the frame loop. A shot a
+      // second samples the same in-flight slot every time and cannot see an
+      // alternation of two frames.
+      int n = atoi(line + 11);
+      if (n > 0 && n <= 600) {
+        s_burstRemaining = n;
+        s_burstIndex = 0;
+        s_shotName[0] = '\0';
+        LOGD(LOGCAT_TESTBRIDGE, "testbridge: burst of %d frames\n", n);
+      } else {
+        LOGD(LOGCAT_TESTBRIDGE, "testbridge: shot burst needs 1..600\n");
+      }
+    } else {
+      strncpy(s_shotName, "opencode-shot.png", sizeof(s_shotName) - 1);
+      s_shotName[sizeof(s_shotName) - 1] = '\0';
+    }
   } else if (strncmp(line, "reload ", 7) == 0) {
     const char *what = line + 7;
     if (strcmp(what, "level") == 0) {
@@ -3890,11 +3912,21 @@ void TestBridgeEndOfFrame(void) {
   // The grid is read here, after the frame, so the map it samples is the one
   // this frame's camera built and not the one before a teleport.
   RunPendingGrid();
+  // A burst names its own files, one per rendered frame, so "every other frame
+  // is wrong" can be counted rather than watched.
+  if (s_shotName[0] == '\0' && s_burstRemaining > 0) {
+    snprintf(s_shotName, sizeof(s_shotName), "opencode-burst%03d.png",
+             s_burstIndex);
+  }
   if (s_shotName[0] == '\0')
     return;
   RwGrabScreen(Scene.camera, s_shotName);
   LOGD(LOGCAT_TESTBRIDGE, "testbridge: %s written\n", s_shotName);
   s_shotName[0] = '\0';
+  if (s_burstRemaining > 0) {
+    s_burstIndex++;
+    s_burstRemaining--;
+  }
 }
 
 #endif
