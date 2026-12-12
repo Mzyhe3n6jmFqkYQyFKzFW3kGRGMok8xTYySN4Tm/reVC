@@ -1747,15 +1747,18 @@ static void FillMapConstants(const Light &light, uint32 res, float *rows,
   depthRange[2] = light.halfSize * 2.0f;
   depthRange[3] = 0.0f;
 
-  // The bias has to cover one texel of the map, projected along the sun: at a
-  // low sun a texel of 15 cm is 0.7 m of light-space depth on the ground, and a
-  // fixed slope term leaves acne that reads as metre-scale blocks. One texel,
-  // scaled by (1 - N.L) in the shader, is the physical number - but never more
-  // than a couple of texels: an unbounded 1/sin at a low sun lifts a thin caster
-  // (a pole, a wall edge) out of the compare entirely.
-  float sunHeight = light.at.z < 0.0f ? -light.at.z : 0.0f;
+  // The bias has to cover the receiver's own depth gradient: one map texel is
+  // `texel` metres across in the world, and along a surface tilted away from the
+  // light that is `texel / N.L` metres of light-axis depth. Writing the texel
+  // here and dividing by N.L in the shader is what lets a facade nearly parallel
+  // to the sun - ten to twenty texels of gradient - stop self-shadowing instead
+  // of striping; a fixed couple of texels cannot reach it. The floor in the
+  // shader (N.L 0.1) bounds it at ten texels, so a thin caster is not lifted out
+  // of the compare entirely. Ground at noon: N.L 0.77, the same 0.19 m the
+  // ground plane's own gradient needs, which is why the car's contact does not
+  // move when this changes.
   bias[0] = BIAS;
-  bias[1] = Min(texel / Max(sunHeight, 0.15f), 2.0f * texel);
+  bias[1] = texel;
 }
 
 // One depth map: clear it, draw the casters the gather's filter allows, and
