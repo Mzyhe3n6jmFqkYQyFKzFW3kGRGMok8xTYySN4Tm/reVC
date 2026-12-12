@@ -142,6 +142,10 @@ def main():
         # movie - which is how a broken file turns into "please skip the video".
         changed += patch_bool(toml, "General", "NoMovies", 1)
         changed += patch_bool(toml, "Display", "PauseOnFocusLoss", 0)
+        # Without this key the bridge is off: no commands, no state, no window
+        # title. It looks exactly like a game that ignores you, and it has cost
+        # two of the four sessions a debugging session each.
+        changed += patch_bool(toml, "Debug", "TestBridge", 1)
         print("revc.toml: " + (", ".join(changed) if changed else "unchanged"))
         try:
             import tomllib
