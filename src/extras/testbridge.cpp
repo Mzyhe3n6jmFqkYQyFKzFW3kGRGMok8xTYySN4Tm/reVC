@@ -2935,6 +2935,8 @@ static void RunCommand(char *line) {
     } else if (strcmp(arg, "off") == 0) {
       CoralShadow::SetEnabled(false);
       LOGD(LOGCAT_TESTBRIDGE, "testbridge: shadow off\n");
+    } else if (strncmp(arg, "skip ", 5) == 0) {
+      CoralShadow::SetSkipName(arg + 5);
     } else if (strncmp(arg, "probe", 5) == 0) {
       // "shadow probe" on its own is a question. The test here used to be
       // `strcmp(arg + 5, " 0") != 0`, so anything but the exact text " 0" -

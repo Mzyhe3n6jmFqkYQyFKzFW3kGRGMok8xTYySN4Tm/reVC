@@ -232,6 +232,8 @@ enum CasterClass { CASTER_MOVING = 0, CASTER_BUILDING, CASTER_PROP, NUM_CASTER_C
 static int32 ms_currentClass = CASTER_PROP;
 static int32 ms_droppedByClass[NUM_CASTER_CLASSES];
 static int32 ms_oversizeCulled;
+static char ms_skipName[40];   // one model left out of the map, by name
+static int32 ms_skipped;       // entities that skip removed this pass
 static int32 ms_vehiclesSeen, ms_vehiclesEmitted, ms_vehiclesDropped;
 // What the pass being drawn takes: the gather's filter (the near map takes only
 // what moves), its vertex budget, and whether its biggest casters are recorded
@@ -1102,6 +1104,17 @@ static void DrawEntity(CEntity *ent, const CVector &centre, float reach) {
     return;
   if (HidesModel(ent->GetModelIndex()))
     return; // a fake shadow quad is not a caster
+  // A one-name skip for naming a culprit: `shadow skip <model>` takes that model
+  // out of the map and nothing else. Without it the only way to ask "is this
+  // building the caster over that paving" is to edit and rebuild.
+  if (ms_skipName[0] != '\0') {
+    CBaseModelInfo *skipInfo = CModelInfo::GetModelInfo(ent->GetModelIndex());
+    if (skipInfo != nil && skipInfo->GetModelName() != nil &&
+        strcmp(skipInfo->GetModelName(), ms_skipName) == 0) {
+      ms_skipped++;
+      return;
+    }
+  }
 
   // The map only covers `reach` around the camera, and a model's own size is
   // the margin that decides whether it can reach into it.
@@ -2315,6 +2328,17 @@ void NoteVehicleShadowStore(int32 modelIndex, float dist, int32 strength,
   probe.stored = 0;
   probe.nearestCount = 0;
 }
+
+void SetSkipName(const char *name) {
+  memset(ms_skipName, 0, sizeof(ms_skipName));
+  if (name != nil && name[0] != '\0')
+    strncpy(ms_skipName, name, sizeof(ms_skipName) - 1);
+  ms_cached = false; // the map the cache holds has the skipped model in it
+  LOGD(LOGCAT_RENDERER, "coral shadow: skip \"%s\"\n",
+       ms_skipName[0] != '\0' ? ms_skipName : "(none)");
+}
+
+int32 SkippedCount(void) { return ms_skipped; }
 
 void SetNearEnabled(bool on) {
   ReadSettings();

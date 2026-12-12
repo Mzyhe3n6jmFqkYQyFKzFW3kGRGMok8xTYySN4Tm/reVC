@@ -118,6 +118,10 @@ void SetProbe(bool on);
 // because it is not delivering a car's shadow yet (see the state declaration for
 // the measured reason). Turning it on is the frame's own A/B.
 void SetNearEnabled(bool on);
+// One model left out of the shadow map by name, for naming a culprit without a
+// rebuild. Empty string clears it. False clears the cached map with it.
+void SetSkipName(const char *name);
+int32 SkippedCount(void);
 bool NearEnabled(void);
 
 // True when [Debug] ShadowProbe is on: cheap diagnostics elsewhere ask before
