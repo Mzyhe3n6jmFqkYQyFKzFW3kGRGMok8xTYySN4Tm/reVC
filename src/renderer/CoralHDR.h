@@ -63,6 +63,17 @@ bool Enabled();
 void BeginScene(RwCamera *cam);
 void EndScene();
 
+/*
+ * The probe: once a second, the peak of the resolve's own source and the value at
+ * one chosen pixel, logged with the exposure, the tone map and the bloom amount.
+ * A picture cannot answer "is anything in this frame above 1.0", and that is the
+ * question the tone curve and the bloom both turn on. Off by default; the test
+ * bridge turns it on.
+ */
+void SetProbe(bool on);
+bool ProbeOn(void);
+void SetProbePixel(int32 x, int32 y);
+
 // The curve the resolve shader applies to one channel, in the same expression,
 // so the maths can be checked without a device.
 namespace ToneCurve {

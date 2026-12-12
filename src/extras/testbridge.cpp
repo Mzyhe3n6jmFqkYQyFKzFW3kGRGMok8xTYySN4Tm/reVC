@@ -2833,6 +2833,22 @@ static void RunCommand(char *line) {
       else
         LOGD(LOGCAT_TESTBRIDGE, "shadow factor: no map for this frame\n");
     }
+  } else if (strncmp(line, "hdrprobe ", 9) == 0) {
+    // The HDR target read back once a second: is anything in this frame above
+    // 1.0, and what does the emitter's own pixel hold.
+#ifdef EXTENDED_PIPELINES
+    CoralHDR::SetProbe(strcmp(line + 9, "on") == 0);
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: hdr probe %s\n",
+         CoralHDR::ProbeOn() ? "on" : "off");
+#endif
+  } else if (strncmp(line, "hdrpixel ", 9) == 0) {
+#ifdef EXTENDED_PIPELINES
+    int x, y;
+    if (sscanf(line + 9, "%d %d", &x, &y) == 2) {
+      CoralHDR::SetProbePixel(x, y);
+      LOGD(LOGCAT_TESTBRIDGE, "testbridge: hdr probe pixel %d %d\n", x, y);
+    }
+#endif
   } else if (strncmp(line, "hdr ", 4) == 0) {
     // HDR on or off in one process, so the same frame can be measured twice.
     CoralHDR::SetEnabled(strcmp(line + 4, "on") == 0);

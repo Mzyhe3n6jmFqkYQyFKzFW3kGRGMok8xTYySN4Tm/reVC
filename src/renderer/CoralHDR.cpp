@@ -9,6 +9,7 @@
 #include "common.h"
 
 #include "CoralHDR.h"
+#include "Timer.h"
 
 // [Coral] is read straight from the file, like the other settings a system
 // needs before the menu has loaded revc.toml.
@@ -115,6 +116,113 @@ static rw::Raster *s_frame;
 static D3DVIEWPORT9 s_savedViewport;
 static bool s_inScene;
 static float s_adapted = 1.0f;
+
+// The probe: off unless the test bridge turns it on. It reads the resolve's own
+// source back once a second, which answers the one question a picture cannot -
+// whether anything in the frame is actually above 1.0 before the tone curve.
+static bool s_probe;
+static int32 s_probeX = -1, s_probeY = -1;
+
+void SetProbe(bool on) {
+  s_probe = on;
+  LOGD(LOGCAT_RENDERER, "coral hdr: probe %d\n", on ? 1 : 0);
+}
+bool ProbeOn(void) { return s_probe; }
+void SetProbePixel(int32 x, int32 y) {
+  s_probeX = x;
+  s_probeY = y;
+}
+
+// A half float, for reading the A16B16G16R16F target back. Subnormals and
+// infinities are not interesting here; what matters is that a value above one
+// comes back above one.
+static float HalfToFloat(uint16 h) {
+  uint32 sign = (h >> 15) & 1;
+  uint32 exp = (h >> 10) & 0x1F;
+  uint32 man = h & 0x3FF;
+  float v;
+  if (exp == 0)
+    v = man * (1.0f / 16777216.0f);
+  else if (exp == 31)
+    v = man ? 0.0f : 65504.0f;
+  else
+    v = ldexpf(1.0f + man / 1024.0f, (int)exp - 15);
+  return sign ? -v : v;
+}
+
+// The brightest value in the target and the value at a chosen pixel. Every eighth
+// texel of every eighth row: this runs on a live frame, and the question is
+// "what is the peak", not "what is every texel". False when it could not read the
+// target back at all, which is a different answer from "the peak is 0".
+static bool ProbeTarget(float exposure, bool bloom, float *outMax,
+                        float *outPixel, int32 *outX, int32 *outY) {
+  *outMax = 0.0f;
+  *outPixel = 0.0f;
+  if (s_scene == nil || rw::d3d::d3ddevice == nil)
+    return false;
+  void *surface = rw::d3d::rasterGetSurface(s_scene);
+  if (surface == nil)
+    return false;
+  IDirect3DSurface9 *src = (IDirect3DSurface9 *)surface;
+  D3DSURFACE_DESC desc;
+  src->GetDesc(&desc);
+  IDirect3DSurface9 *sys = nil;
+  if (FAILED(rw::d3d::d3ddevice->CreateOffscreenPlainSurface(
+          desc.Width, desc.Height, desc.Format, D3DPOOL_SYSTEMMEM, &sys, nil)) ||
+      sys == nil) {
+    src->Release();
+    return false;
+  }
+  HRESULT hr = rw::d3d::d3ddevice->GetRenderTargetData(src, sys);
+  src->Release();
+  if (FAILED(hr)) {
+    sys->Release();
+    return false;
+  }
+  D3DLOCKED_RECT locked;
+  if (FAILED(sys->LockRect(&locked, nil, D3DLOCK_READONLY))) {
+    sys->Release();
+    return false;
+  }
+  const bool isFloat = desc.Format == D3DFMT_A16B16G16R16F ||
+                       desc.Format == D3DFMT_A32B32G32R32F;
+  for (uint32 y = 0; y < desc.Height; y += 8) {
+    const uint8 *row = (const uint8 *)locked.pBits + y * locked.Pitch;
+    for (uint32 x = 0; x < desc.Width; x += 8) {
+      float r = 0.0f, g = 0.0f, b = 0.0f;
+      if (isFloat && desc.Format == D3DFMT_A16B16G16R16F) {
+        // Three half floats per texel, red first.
+        const uint16 *p = (const uint16 *)(row + x * 8);
+        r = HalfToFloat(p[0]);
+        g = HalfToFloat(p[1]);
+        b = HalfToFloat(p[2]);
+      } else if (isFloat) {
+        const float *p = (const float *)(row + x * 16);
+        r = p[0];
+        g = p[1];
+        b = p[2];
+      } else {
+        const uint8 *p = row + x * 4;
+        r = p[2] / 255.0f;
+        g = p[1] / 255.0f;
+        b = p[0] / 255.0f;
+      }
+      float v = Max(r, Max(g, b));
+      if (v > *outMax) {
+        *outMax = v;
+        *outX = (int32)x;
+        *outY = (int32)y;
+      }
+      if ((int32)x == s_probeX && (int32)y == s_probeY)
+        *outPixel = v;
+    }
+  }
+  sys->UnlockRect();
+  sys->Release();
+  (void)exposure;
+  (void)bloom;
+  return true;
+}
 
 static RwIm2DVertex s_quad[4];
 static RwImVertexIndex s_quadIndices[6] = {0, 1, 2, 0, 2, 3};
@@ -587,6 +695,29 @@ void EndScene(void) {
   BindSource(nil);
   BindBloom(nil);
   RestoreQuadsState();
+
+  // The probe last, because the source it reads is only readable once it is not
+  // the bound render target: GetRenderTargetData refuses the current one. The
+  // resolve has not touched s_scene, so the numbers are the ones the curve saw.
+  {
+    static uint32 lastProbe;
+    uint32 now = CTimer::GetTimeInMilliseconds();
+    if (now - lastProbe >= 1000) {
+      lastProbe = now;
+      if (s_probe) {
+        float peak = 0.0f, pixel = 0.0f;
+        int32 px = -1, py = -1;
+        bool ok = ProbeTarget(exposure, bloom, &peak, &pixel, &px, &py);
+        LOGD(LOGCAT_RENDERER,
+             "coral hdr: target max %.3f at %d %d  emitter pixel %.3f  exposure "
+             "%.3f  tonemap %d  bloom %.2f%s\n",
+             peak, px, py, pixel, exposure, (int32)ToneMap, bloom ? Bloom : 0.0f,
+             ok ? "" : "  (no readback)");
+      } else {
+        LOGD(LOGCAT_RENDERER, "coral hdr: end, probe off\n");
+      }
+    }
+  }
 }
 
 } // namespace CoralHDR

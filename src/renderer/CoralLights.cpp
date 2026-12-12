@@ -582,6 +582,18 @@ void RenderEmitters(void) {
   const int32 passes = 8;
   int32 n = 0;
   int32 lightsDrawn = 0;
+  {
+    // Once a second, why the frame has as many emitters as it has: a lamp that is
+    // selected and does not glow has to be answered with a number, not a guess.
+    static uint32 lastLog;
+    uint32 now = CTimer::GetTimeInMilliseconds();
+    if (now - lastLog >= 1000) {
+      lastLog = now;
+      LOGD(LOGCAT_RENDERER,
+           "coral emitters: strength %.2f, %d records selected, wants %d\n",
+           EmitterStrength, selCount, Coral::WantsWorld() ? 1 : 0);
+    }
+  }
   for (int32 i = 0; i < selCount && lightsDrawn < MAX_LIGHTS; i++) {
     const Record *r = &sel[i];
     if (r->type != TYPE_POINT && r->type != TYPE_SPOT)
