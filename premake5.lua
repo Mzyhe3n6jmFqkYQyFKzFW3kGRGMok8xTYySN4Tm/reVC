@@ -35,6 +35,29 @@ newoption {
 	description = "Don't print full paths into binary"
 }
 
+newoption {
+	trigger     = "vulkandir",
+	value       = "PATH",
+	description = "Root of the Vulkan SDK (default: $VULKAN_SDK, then the scoop layout under the user profile)",
+}
+
+-- Where the Vulkan SDK is. The installer sets VULKAN_SDK; a package manager may
+-- put the same SDK under the user profile and set nothing, so the variable is
+-- the first answer and that layout is the second. Nothing here names a machine
+-- path: another machine finds its own SDK through its own variable.
+function vulkansdkdir()
+	local dir = _OPTIONS["vulkandir"]
+	if dir and #dir > 0 then return dir end
+	dir = os.getenv("VULKAN_SDK")
+	if dir and #dir > 0 then return dir end
+	local home = os.getenv("USERPROFILE") or os.getenv("HOME")
+	if home then
+		local scoop = path.join(home, "scoop/apps/vulkan/current")
+		if os.isdir(scoop) then return scoop end
+	end
+	return nil
+end
+
 require("autoconf")
 
 Vendor = "vendor"
@@ -222,6 +245,7 @@ workspace "reVC"
 			"win-amd64-librw_d3d9-oal",
 			"win-amd64-librw_gl3_glfw-oal",
 			"win-amd64-librw_d3d12-oal",
+			"win-amd64-librw_vulkan-oal",
 		}
 
 	filter { "system:linux" }
@@ -309,6 +333,12 @@ workspace "reVC"
 			libdirs { path.join(Librw, "lib/win-%{getarch(cfg.architecture)}-d3d12/%{cfg.buildcfg}") }
 		end
 
+	filter { "platforms:*librw_vulkan*" }
+		defines { "RW_VULKAN" }
+		if(not _OPTIONS["with-librw"]) then
+			libdirs { path.join(Librw, "lib/win-%{getarch(cfg.architecture)}-vulkan/%{cfg.buildcfg}") }
+		end
+
 	filter "platforms:*amd64-librw_gl3_glfw*"
 		includedirs { path.join(_OPTIONS["glfwdir64"], "include") }
 
@@ -366,6 +396,18 @@ project "librw"
 	filter "platforms:bsd*"
 		includedirs { "/usr/local/include" }
 		libdirs { "/usr/local/lib" }
+
+	-- The Vulkan backend's headers and import library. The SDK is wherever
+	-- VULKAN_SDK or the scoop layout says it is; a machine with neither gets a
+	-- compile-time sentence from vk/vkimpl.h rather than a missing header path.
+	filter "platforms:*vulkan*"
+		local vkdir = vulkansdkdir()
+		if vkdir then
+			includedirs { path.join(vkdir, "Include") }
+			libdirs { path.join(vkdir, "Lib") }
+		else
+			defines { "RW_VULKAN_NO_SDK" }
+		end
 
 	-- Support MacPorts and Homebrew
 	filter "platforms:macosx-arm64-*"
@@ -702,6 +744,13 @@ project "reVC"
 		-- picked by RW_D3D12 in librw, not by this define.
 		defines { "USE_D3D12" }
 		links { "d3d12", "dxgi", "d3dcompiler" }
+
+	filter "platforms:*vulkan*"
+		-- The same Windows host, presenting through VK_KHR_win32_surface into
+		-- the window that host created. Only the import library is needed here:
+		-- vulkan.h is librw's business, not the game's.
+		libdirs { path.join(vulkansdkdir() or "", "Lib") }
+		links { "vulkan-1" }
 
 	-- The crash handler calls into dbghelp, and it is part of every Windows
 	-- platform: the Direct3D9 filter used to be the only one that linked it,

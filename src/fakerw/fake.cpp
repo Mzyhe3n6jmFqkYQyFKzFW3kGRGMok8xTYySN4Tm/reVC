@@ -940,7 +940,7 @@ RwBool RwEngineOpen(RwEngineOpenParams *initParams) {
   static EngineOpenParams openParams;
 #if defined(RW_D3D9)
   openParams.window = (HWND)initParams->displayID;
-#elif defined(RW_D3D12)
+#elif defined(RW_D3D12) || defined(RW_VULKAN)
   openParams.window = initParams->displayID;
 #else
   openParams = *(EngineOpenParams *)initParams->displayID;

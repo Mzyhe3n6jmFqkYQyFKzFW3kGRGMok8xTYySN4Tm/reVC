@@ -562,7 +562,7 @@ static void UpdateCursor(void) {
   // cursor can still be read from the window the skeleton owns and used for the
   // UI. Which window that is depends on the backend, so each one asks its own
   // library; PSGLOBAL(window) is only an HWND on Win32.
-#if defined(RW_D3D9) || defined(RW_D3D12) || defined(RWLIBS)
+#if defined(RW_D3D9) || defined(RW_D3D12) || defined(RW_VULKAN) || defined(RWLIBS)
   POINT pt;
   if (GetCursorPos(&pt)) {
     HWND wnd = (HWND)PSGLOBAL(window);

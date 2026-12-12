@@ -357,7 +357,7 @@ void CControllerConfigManager::InitDefaultControlConfigJoyPad(uint32 buttons) {
       return;
 
   // Now we use SDL Game Controller DB
-#if defined RW_D3D9 || defined RW_D3D12 || defined RWLIBS
+#if defined RW_D3D9 || defined RW_D3D12 || defined RW_VULKAN || defined RWLIBS
   if (AllValidWinJoys.m_aJoys[JOYSTICK1].m_nVendorID == 0x3427 &&
       AllValidWinJoys.m_aJoys[JOYSTICK1].m_nProductID == 0x1190)
 #else
@@ -575,7 +575,7 @@ void CControllerConfigManager::UpdateJoyInConfigMenus_ButtonDown(
       }
 
       // Now we use SDL Game Controller DB
-#if defined RW_D3D9 || defined RW_D3D12 || defined RWLIBS
+#if defined RW_D3D9 || defined RW_D3D12 || defined RW_VULKAN || defined RWLIBS
       if (AllValidWinJoys.m_aJoys[JOYSTICK1].m_nVendorID == 0x3427 &&
           AllValidWinJoys.m_aJoys[JOYSTICK1].m_nProductID == 0x1190)
 #else
@@ -999,7 +999,7 @@ void CControllerConfigManager::UpdateJoyInConfigMenus_ButtonUp(
       }
 
       // Now we use SDL Game Controller DB
-#if defined RW_D3D9 || defined RW_D3D12 || defined RWLIBS
+#if defined RW_D3D9 || defined RW_D3D12 || defined RW_VULKAN || defined RWLIBS
       if (AllValidWinJoys.m_aJoys[JOYSTICK1].m_nVendorID == 0x3427 &&
           AllValidWinJoys.m_aJoys[JOYSTICK1].m_nProductID == 0x1190)
 #else
