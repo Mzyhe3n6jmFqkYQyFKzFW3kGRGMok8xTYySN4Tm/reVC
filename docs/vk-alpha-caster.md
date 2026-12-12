@@ -124,3 +124,29 @@ nor the exclusions remove is something else in the pass, and the vertical profil
 The same flag is the colour pass's alpha test, and the alpha-tested **depth
 write** goes with it - a leaf quad writing depth punches out everything behind it.
 One commit, two crops: the shadow map's lid and the foliage's black edges.
+
+
+## Where the pass runs, and why the sprite family is impossible
+
+`CoralShadow::RenderDepth()` is called from `Coral::PrepareFrame` (coral.cpp), at
+scene begin, **before the world draws**. The game's sprite passes come later, and
+under Coral they do not run at all: `RenderScene_new` draws `CClouds::Render()`
+only `if(!Coral::SkyOwned())`, and on this backend Coral owns the sky. So the
+moon, the clouds, the coronas and the horizon pass cannot be in the caster batch,
+and the lid - big, smooth, ~40 to 70 m above the yard, and removed by neither the
+alpha gate nor a name exclusion - is **world geometry from a sector or
+big-building list**.
+
+## The general shape of this bug, for the next person
+
+**A depth-only pass ignores every render state the colour pass used to hide a
+quad.** `ZTEST` off, `ZWRITE` off, blending, a camera anchor, a sprite group - all
+of them are invisible to a pass that only cares about geometry, so anything the
+frame arranges not to show can still cast. The corollaries are sprites, coronas,
+sky, clouds and screen-space quads, and the rule is that a caster gather takes
+**world geometry only**, selected by whatever predicate the game itself uses to
+put something in the world rather than in the 2D or sprite group.
+
+For this pass that predicate is now `Coral::SkyOwned()` + the scene-begin
+position + the sector and big-building lists, which is why the search for the
+remaining lid belongs in those two lists and not in the frame's sprites.
