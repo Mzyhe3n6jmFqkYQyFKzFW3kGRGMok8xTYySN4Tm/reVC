@@ -110,9 +110,11 @@ static RwTexture *ms_texture;
 // sky's quad wrote depth over the frame and every world draw behind it lost a
 // depth test (coral_d3d9.cpp flushes before the sky now).
 //
-// The cost is a millisecond of caster gather per frame on top of the second
-// shadow sample - 300 -> 222 fps at 2560x1440 with three casters - and that
-// number is what decides whether it stays the default.
+// The cost, measured in a Release build at 2560x1440 with two parked cars and the
+// player standing: 274 fps against the far map's 323, and the near pass itself is
+// 167 us (8 ns a vertex) of that ~3.2 ms frame. It is not free and it is not a
+// millisecond. [Debug] ShadowProbe = 1 prints the pass's own microseconds every
+// second, so the number this default is judged on is measured, not remembered.
 static RwCamera *ms_nearCamera;
 static RwTexture *ms_nearTexture;
 static bool ms_nearEnabled;
@@ -262,6 +264,20 @@ static void ReadSettings(void) {
   // it reads as a smudge. Shipping the near map off ships no ped shadow at all.
   // `ShadowNear = 0` under [Coral] turns it off and keeps the far map's cheap
   // moving casters (and their ghosts) instead.
+  //
+  // What that default costs, in the build a player gets, one fixed camera with
+  // two parked cars and the player standing, 2560x1440: 274 fps against 323 with
+  // `ShadowNear = 0` (alternating rows, 24 samples each) - so the reference is
+  // the far map alone and the near map is 15% of the frame. The near pass itself
+  // is 167 us of that ~3.2 ms frame (19 transform + 104 push + 5 flush, 20811
+  // vertices, 8 ns a vertex); the rest of the 15% is the second shadow sample in
+  // the lit shader and the per-frame camera, which the pass does not own.
+  //
+  // Those are Release numbers. The 1177 us pass, the 55 ns a vertex and the
+  // 300 -> 222 fps that this decision was first argued with were all from a Debug
+  // build: same code, /Od, no inlining. Any cost quoted here has to name the
+  // build, or the next reader compares a Debug measurement with a Release frame
+  // and concludes the near map is four times more expensive than it is.
   if (ReadSettingFromFile("revc.toml", "Coral", "ShadowNear", &value))
     ms_nearEnabled = value != 0;
   else
