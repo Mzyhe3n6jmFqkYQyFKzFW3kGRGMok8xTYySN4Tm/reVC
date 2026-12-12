@@ -12,8 +12,9 @@ struct RwCamera;
 
 // Coral's HDR half: the scene is drawn into a floating point target and that
 // target is resolved onto the backbuffer with an exposure, a tone curve and an
-// optional bloom, at the end of the frame - so the sprites, the text and the
-// HUD that are drawn after the world go through the same curve.
+// optional bloom, as soon as the world is finished and *before* the display
+// space 2D - so the radar, the fonts, the frontend and the fade are drawn onto
+// the backbuffer and never through the curve.
 //
 // Everything is off until [Coral] Hdr is on: with Hdr = 0 there is no target,
 // no shader and no pass, and the frame is the frame the game always drew.
@@ -22,9 +23,10 @@ struct RwCamera;
 //
 //     DoRWStuffStartOfFrame_Horizon(...)     // clear + RsCameraBeginUpdate
 //     CoralHDR::BeginScene(Scene.camera);    // the game's clear has already
-//     ... world, effects, sprites, HUD ...   // gone to the backbuffer, so the
+//     ... world, effects, blur ...           // gone to the backbuffer, so the
 //     CoralHDR::EndScene();                  // target starts black and the
-//     DoRWStuffEndOfFrame();                 // sky/background paints it
+//     ... HUD, radar, menus, fade ...        // sky/background paints it
+//     DoRWStuffEndOfFrame();
 //
 // BeginScene must come after the camera update (that is what binds the
 // backbuffer) and EndScene before RwCameraEndUpdate, or the resolve lands after
