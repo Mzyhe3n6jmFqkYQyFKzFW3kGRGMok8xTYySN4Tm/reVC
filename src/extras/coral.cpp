@@ -768,6 +768,11 @@ void PrepareFrame(void) {
     if (pDirect)
       pDirect->color.red = pDirect->color.green = pDirect->color.blue = 0.0f;
   }
+  // Read the hour's sun before the pass. BeginFrame had no caller, so the sun
+  // was read once - on the first frame, when its cached direction was still
+  // zero - and the map kept that light for the whole session: at 15:00 and
+  // 18:00 it still cast noon's shadow while the shading followed the clock.
+  CoralShadow::BeginFrame();
   CoralShadow::RenderDepth();
   CoralShadow::BindForShading();
   UpdateLighting();

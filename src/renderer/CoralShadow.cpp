@@ -1903,6 +1903,10 @@ void BeginFrame(void) {
 }
 
 void RenderDepth(RwCamera *cam) {
+  // The flag the shading reads (is this map this frame's) is cleared here, not
+  // only in BeginFrame: a caller that forgets BeginFrame must lose the shadow
+  // for a frame, not silently sample the last one as if it were fresh.
+  ms_rendered = false;
   if (!Enabled())
     return;
   if (cam == nil)
