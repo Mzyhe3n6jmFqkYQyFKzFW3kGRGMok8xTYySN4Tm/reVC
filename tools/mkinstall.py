@@ -72,6 +72,31 @@ def patch_video_mode(toml_path, windowed, width, height):
     return changed
 
 
+def patch_bool(toml_path, cat, key, value):
+    """Set `cat.key = value` (0 or 1), adding the table when it is missing."""
+    import re
+    with open(toml_path, encoding="utf-8", errors="replace") as f:
+        text = f.read()
+    head_marker = "[%s]" % cat
+    if head_marker not in text:
+        text = text.rstrip("\n") + "\n\n%s\n%s = %d\n" % (head_marker, key, value)
+        with open(toml_path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        return ["%s.%s=%d" % (cat, key, value)]
+    head, sep, tail = text.partition(head_marker)
+    # the tail belongs to this table up to the next table header
+    nxt = re.search(r"(?m)^\[[^\]]+\]", tail)
+    body, rest = (tail, "") if nxt is None else (tail[:nxt.start()], tail[nxt.start():])
+    pattern = re.compile(r"(?m)^(\s*%s\s*=\s*)([^\r\n#]*)" % key)
+    body_new, n = pattern.subn(lambda m: m.group(1) + str(value), body, count=1)
+    if n == 0:
+        body_new = body.rstrip("\n") + "\n%s = %d\n" % (key, value)
+    text = head + sep + body_new + rest
+    with open(toml_path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    return ["%s.%s=%d" % (cat, key, value)]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--from", dest="src", required=True)
@@ -111,7 +136,21 @@ def main():
     toml = os.path.join(dst, "revc.toml")
     if os.path.isfile(toml):
         changed = patch_video_mode(toml, a.windowed, a.width, a.height)
+        # the two keys every automated install needs, and the reason they are set
+        # here rather than left to whoever copies a file: an unparsable config
+        # makes the game fall back to defaults, and the first default is the intro
+        # movie - which is how a broken file turns into "please skip the video".
+        changed += patch_bool(toml, "General", "NoMovies", 1)
+        changed += patch_bool(toml, "Display", "PauseOnFocusLoss", 0)
         print("revc.toml: " + (", ".join(changed) if changed else "unchanged"))
+        try:
+            import tomllib
+            with open(toml, "rb") as f:
+                tomllib.load(f)
+            print("revc.toml parses")
+        except Exception as e:
+            sys.exit("the copy's revc.toml does not parse (%s) - the game would "
+                     "silently use defaults" % e)
     else:
         print("warning: no revc.toml in the source - the copy will start with defaults")
 
