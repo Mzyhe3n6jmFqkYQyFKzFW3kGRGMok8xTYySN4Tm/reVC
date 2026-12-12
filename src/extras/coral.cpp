@@ -844,10 +844,6 @@ void PrepareFrame(void) {
 }
 
 void FinishFrame(void) {
-#ifdef RW_VULKAN
-  // The world is drawn; the HUD is not. AO reads this frame's depth next frame.
-  rw::vulkan::captureDepthSnapshot();
-#endif
   if (!Enabled)
     return;
   CoralShadow::ReleaseAfterShading();
