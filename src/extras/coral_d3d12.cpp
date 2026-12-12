@@ -256,7 +256,7 @@ static void SetMaterialConstants(rw::Material *material, int flags) {
  * then each mesh brings its own material and textures.
  */
 static bool BeginAtomic(rw::Atomic *atomic, int flags, bool skinned) {
-  (void)skinned; // no palette pipe on this backend yet
+  (void)skinned; // the palette is applied in the vertex ring, not in a shader
   if (!WantsWorld() && flags == CORAL_DRAW_WORLD)
     return false;
   if (!Enabled || atomic == nil || atomic->geometry == nil)
@@ -293,6 +293,39 @@ static void ShadedRender(rw::Atomic *atomic,
   rw::d3d12::objEndAtomic();
 }
 
+/*
+ * The skinned version of the same draw. A skinned ped keeps the stock skin
+ * pipeline on the Direct3D 9 backend - a second vertex layout and a palette of
+ * vertex constants - but this backend has no palette program: the backend
+ * deforms the mesh on the CPU into the frame's vertex ring and this draws those
+ * vertices through Coral's own state, so the ped gets the same shading as the
+ * street. Without a skin or a hierarchy the mesh is drawn as it stands, which
+ * is the bind pose the backend can always reach.
+ */
+static void ShadedRenderSkinned(rw::Atomic *atomic,
+                                rw::d3d12::InstanceDataHeader *header,
+                                int flags) {
+  if (!WantsWorld() || !rw::d3d12::skinBeginAtomic(atomic, header)) {
+    rw::d3d12::skinRenderCB(atomic, header);
+    return;
+  }
+  if (!BeginAtomic(atomic, flags, true))
+    return;
+
+  rw::d3d12::InstanceMesh *mesh = header->meshes;
+  for (uint32 i = 0; i < header->numMeshes; i++, mesh++) {
+    rw::Material *material = mesh->material;
+    if (material == nil)
+      continue;
+    uint32 offset;
+    if (!rw::d3d12::skinUploadMesh(mesh, &offset))
+      continue;
+    SetMaterialConstants(material, flags);
+    rw::d3d12::objDrawMeshAt(header, mesh, offset);
+  }
+  rw::d3d12::objEndAtomic();
+}
+
 static void vehicleRenderCB(rw::Atomic *atomic,
                             rw::d3d12::InstanceDataHeader *header) {
   if (!Enabled) {
@@ -317,6 +350,11 @@ static void pedRenderCB(rw::Atomic *atomic,
   ShadedRender(atomic, header, CORAL_DRAW_PED);
 }
 
+static void pedSkinRenderCB(rw::Atomic *atomic,
+                            rw::d3d12::InstanceDataHeader *header) {
+  ShadedRenderSkinned(atomic, header, CORAL_DRAW_PED);
+}
+
 static rw::d3d12::ObjPipeline *CreatePipe(
     void (*renderCB)(rw::Atomic *, rw::d3d12::InstanceDataHeader *)) {
   rw::d3d12::ObjPipeline *pipe = rw::d3d12::ObjPipeline::create();
@@ -331,9 +369,14 @@ void CreatePipes(void) {
   worldPipe = CreatePipe(worldRenderCB);
   propPipe = CreatePipe(propRenderCB);
   pedPipe = CreatePipe(pedRenderCB);
-  // A skinned ped keeps the stock skin pipeline: this backend has no palette
-  // variant of the shaded pipe yet.
-  pedSkinPipe = nil;
+  // A skinned ped rides Coral's shading too, on vertices the backend deforms on
+  // the CPU: there is no palette program here, so the pose is applied where the
+  // ring is filled rather than in a vertex shader. The instancing is the stock
+  // one, so the vertex buffer, index buffer and mesh ranges are the same as the
+  // rest of the world.
+  pedSkinPipe = CreatePipe(pedSkinRenderCB);
+  pedSkinPipe->pluginID = rw::ID_SKIN;
+  pedSkinPipe->pluginData = 1;
 }
 
 void DestroyPipes(void) {
