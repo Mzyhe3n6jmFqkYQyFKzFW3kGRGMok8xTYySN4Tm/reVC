@@ -870,10 +870,13 @@ void AttachRimPipe(rw::Atomic *atomic) {
   if (atomic->geometry != nil &&
       RpSkinGeometryGetSkin(atomic->geometry) != nil) {
     // A skinned ped only takes Coral's palette pipe where the backend has one;
-    // otherwise it keeps the stock skin pipeline rather than a pipe whose
-    // instancing would not match its geometry.
-    if (pedSkinPipe != nil)
-      atomic->pipeline = pedSkinPipe;
+    // otherwise it takes Coral's ordinary ped pipe. Leaving it on the stock
+    // skin pipeline is what made "peds N (0 shaded)" true on this backend: the
+    // ped is then drawn by a renderer that is not Coral at all, or by nothing.
+    // The pose is bind pose until the palette pipe exists, but a ped that is in
+    // the frame and shaded beats a ped that is invisible - and the coverage
+    // line is only honest if it counts what can be seen.
+    atomic->pipeline = pedSkinPipe != nil ? pedSkinPipe : pedPipe;
   } else
     atomic->pipeline = pedPipe;
 }
