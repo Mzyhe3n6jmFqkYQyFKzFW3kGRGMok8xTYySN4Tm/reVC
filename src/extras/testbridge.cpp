@@ -3801,7 +3801,14 @@ void TestBridgeEndOfFrame(void) {
   if (s_shotName[0] == '\0')
     return;
   RwGrabScreen(Scene.camera, s_shotName);
+#ifdef RW_D3D12
+  // The number that says whether there was a world to photograph: a mean cannot
+  // tell a lit street from a sky, and zero shaded atomics is a missing world.
+  LOGD(LOGCAT_TESTBRIDGE, "testbridge: %s written, shaded atomics %u\n",
+       s_shotName, rw::d3d12::WorldDrawsThisFrame());
+#else
   LOGD(LOGCAT_TESTBRIDGE, "testbridge: %s written\n", s_shotName);
+#endif
   s_shotName[0] = '\0';
 }
 
