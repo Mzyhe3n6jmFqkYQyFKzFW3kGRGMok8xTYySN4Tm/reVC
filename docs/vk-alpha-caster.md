@@ -223,3 +223,30 @@ do it - `shadow on` / `shadow off` at runtime gives the same frame with and
 without the map - so "how many levels is the map eating" is one run instead of
 two. The reference frame the user took is also a different launch, so its 75.4
 has to be read with that in mind.
+
+
+## A rebuild is a no-op: the invariant holds
+
+Four rebuilds in one launch, unchanged pose, hour pinned, nothing set between
+them (shadow skip with no argument clears the list and forces a rebuild):
+
+    b0 29.3   b1 29.7   b2 29.3   b3 30.1     spread 0.8 levels
+
+No drift, no alternation, no settle, so a rebuild is idempotent and the earlier
+41.3 -> 30.0 reading was a first-shot transient - that claim is withdrawn. The
+invariant to quote with every shadow report: **a rebuild must be a no-op on an
+unchanged pose, and here it is within 0.8 of a level.**
+
+## What the map costs, in one launch
+
+    map on (steady)   29.3 / 28.4 / 23.6
+    map off           95.7 / 90.8 / 78.2
+    on, one frame later 87.9 / 83.0 / 70.4
+
+The third row is the frame immediately after the toggle, published strength 0
+because the pass had not drawn yet - not a measurement of the map, and a reminder
+that a switch needs a settle before its frame is read.
+
+So the map eats **66 levels** of this courtyard, against a D3D9 reference that
+keeps 69-75 *with its map on*. The room for a lid is large, and no exclusion
+tested so far has moved it by more than a level.
