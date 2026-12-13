@@ -3836,6 +3836,13 @@ void TestBridgeEndOfFrame(void) {
   const float sunX = Coral::Lighting.sunDir[0];
   const float sunY = Coral::Lighting.sunDir[1];
   const float sunZ = Coral::Lighting.sunDir[2];
+  // The settings that decide what the table is allowed to do, in the line and
+  // not in a memory of the config: the reference's `NormalMaps = 0` was found
+  // after a whole decomposition had been read as "the reference has no normal
+  // map", which is a stale key and not a renderer.
+  const int normalOn = Coral::NormalMaps ? 1 : 0;
+  const int mapsOn = Coral::MaterialMaps ? 1 : 0;
+  const float materialAO = Coral::MaterialAO;
 #ifdef RW_D3D12
   // A client area that is not the swap chain is a frame with a strip that was
   // never drawn: the window moved after the swap chain was created, and what
@@ -3862,9 +3869,11 @@ void TestBridgeEndOfFrame(void) {
   // across that is a measurement of the clock.
   LOGD(LOGCAT_TESTBRIDGE,
        "testbridge: %s written, shaded atomics %u | client %dx%d | swapchain "
-       "%dx%d | clock %d:%02d | sun %.4f %.4f %.4f\n",
+       "%dx%d | clock %d:%02d | sun %.4f %.4f %.4f | settings normal %d maps %d "
+       "ao %.2f\n",
        s_shotName, rw::d3d12::WorldDrawsThisFrame(), clientW, clientH, swapW,
-       swapH, clockHour, clockMinute, sunX, sunY, sunZ);
+       swapH, clockHour, clockMinute, sunX, sunY, sunZ, normalOn, mapsOn,
+       materialAO);
 #else
   RwGrabScreen(Scene.camera, s_shotName);
   // The same provenance the Direct3D 12 branch prints, because a frame that
@@ -3873,8 +3882,10 @@ void TestBridgeEndOfFrame(void) {
   // without it every reference number, including the quoted facade row, is a
   // measurement of an unknown state.
   LOGD(LOGCAT_TESTBRIDGE,
-       "testbridge: %s written | clock %d:%02d | sun %.4f %.4f %.4f", s_shotName,
-       clockHour, clockMinute, sunX, sunY, sunZ);
+       "testbridge: %s written | clock %d:%02d | sun %.4f %.4f %.4f | settings "
+       "normal %d maps %d ao %.2f",
+       s_shotName, clockHour, clockMinute, sunX, sunY, sunZ, normalOn, mapsOn,
+       materialAO);
 #ifdef EXTENDED_PIPELINES
   LOGD(LOGCAT_TESTBRIDGE,
        " | materials entries %d albedo %d packed %d emissive %d\n",
