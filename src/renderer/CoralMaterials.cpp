@@ -1349,6 +1349,105 @@ Coverage TakeCoverage(void) {
 }
 
 /*
+ * Per-texture coverage (see the header). A dense view of this map draws several
+ * hundred distinct textures and most of them appear once or twice per frame, so
+ * the bucket count has to be large enough that the surface being asked about is
+ * not one of the ones that fell off the end: at 32 buckets this pose reported
+ * "32 distinct, 53978 over the bucket limit" and the wall's own textures were in
+ * that tail. 512 buckets is 40 KiB and one probe run's cost.
+ */
+struct DrawBucket {
+  char texture[32];
+  char entry[32]; // "" when the table does not name the texture
+  int maps;       // TEXMAP_* of every draw that made this bucket
+  int atomics;
+};
+#define MAX_DRAW_BUCKETS 512
+static DrawBucket s_draws[MAX_DRAW_BUCKETS];
+static int s_numDrawBuckets;
+static int s_otherDraws;
+static bool s_trackDraws;
+
+void TrackDraws(bool on) {
+  s_trackDraws = on;
+  if (!on) {
+    s_numDrawBuckets = 0;
+    s_otherDraws = 0;
+  }
+}
+
+bool TrackingDraws(void) { return s_trackDraws; }
+
+void NoteDraw(const char *texture, const char *entry, int maps) {
+  if (!s_trackDraws || texture == nil || texture[0] == '\0')
+    return;
+  for (int i = 0; i < s_numDrawBuckets; i++) {
+    if (strcmp(s_draws[i].texture, texture) != 0)
+      continue;
+    s_draws[i].atomics++;
+    s_draws[i].maps |= maps;
+    return;
+  }
+  if (s_numDrawBuckets >= MAX_DRAW_BUCKETS) {
+    s_otherDraws++;
+    return;
+  }
+  DrawBucket *b = &s_draws[s_numDrawBuckets++];
+  CopyString(b->texture, sizeof(b->texture), texture);
+  CopyString(b->entry, sizeof(b->entry), entry ? entry : "");
+  b->maps = maps;
+  b->atomics = 1;
+}
+
+static void MapsName(int maps, char *out, size_t size) {
+  out[0] = '\0';
+  static const struct {
+    int bit;
+    const char *name;
+  } names[] = {{TEXMAP_ALBEDO, "albedo"},   {TEXMAP_NORMAL, "normal"},
+               {TEXMAP_PACKED, "packed"},   {TEXMAP_GLOSS, "gloss"},
+               {TEXMAP_EMISSIVE, "emissive"}};
+  for (int i = 0; i < (int)(sizeof(names) / sizeof(names[0])); i++) {
+    if (!(maps & names[i].bit))
+      continue;
+    if (out[0] != '\0')
+      strncat(out, " ", size - strlen(out) - 1);
+    strncat(out, names[i].name, size - strlen(out) - 1);
+  }
+  if (out[0] == '\0')
+    strncat(out, "none", size - strlen(out) - 1);
+}
+
+int ReportDraws(int count) {
+  if (!s_trackDraws)
+    return 0;
+  LOGD(LOGCAT_DEFAULT, "coral textures: %d distinct, %d over the bucket limit\n",
+       s_numDrawBuckets, s_otherDraws);
+  int printed = 0;
+  for (; count <= 0 || printed < count; printed++) {
+    int best = -1;
+    for (int i = 0; i < s_numDrawBuckets; i++) {
+      if (s_draws[i].atomics <= 0)
+        continue;
+      if (best < 0 || s_draws[i].atomics > s_draws[best].atomics)
+        best = i;
+    }
+    if (best < 0)
+      break;
+    char maps[64];
+    MapsName(s_draws[best].maps, maps, sizeof(maps));
+    LOGD(LOGCAT_DEFAULT, "coral texture: %s -> %s (%s), atomics %d\n",
+         s_draws[best].texture,
+         s_draws[best].entry[0] ? s_draws[best].entry : "no entry", maps,
+         s_draws[best].atomics);
+    s_draws[best].atomics = 0;
+  }
+  s_numDrawBuckets = 0;
+  s_otherDraws = 0;
+  return printed;
+}
+
+/*
  * The replacement pixels for a material's texture, decoded the first time that
  * surface is drawn in this generation and then shared, because the entry is
  * keyed by texture name and every material using that texture wants the same

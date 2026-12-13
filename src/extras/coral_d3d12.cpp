@@ -244,14 +244,34 @@ static int BindMaterialConstants(rw::Material *material, int flags) {
   rw::d3d12::objSetMaterial(&m);
 
   rw::Texture *albedo = CoralMaterials::Albedo(material);
-  int coverage = CoralMaterials::Find(material) != nil ? COV_MATCHED : 0;
-  if (albedo != nil)
+  const CoralMaterials::Entry *entry = CoralMaterials::Find(material);
+  int coverage = entry != nil ? COV_MATCHED : 0;
+  int bound = 0;
+  if (albedo != nil) {
     coverage |= COV_ALBEDO;
-  if (normal != nil || maps.packed != nil || maps.emissive != nil ||
-      albedo != nil)
+    bound |= CoralMaterials::TEXMAP_ALBEDO;
+  }
+  if (normal != nil) {
     coverage |= COV_MAPS;
-  if (maps.packed != nil)
-    coverage |= COV_PACKED;
+    bound |= CoralMaterials::TEXMAP_NORMAL;
+  }
+  if (maps.packed != nil) {
+    coverage |= COV_MAPS | COV_PACKED;
+    bound |= CoralMaterials::TEXMAP_PACKED;
+  }
+  if (maps.emissive != nil) {
+    coverage |= COV_MAPS;
+    bound |= CoralMaterials::TEXMAP_EMISSIVE;
+  }
+  if (gloss != nil && entry != nil && entry->hasGloss) {
+    coverage |= COV_MAPS;
+    bound |= CoralMaterials::TEXMAP_GLOSS;
+  }
+  // Only when the probe is on: one name compare per draw otherwise, and the
+  // frame's cost is not worth paying for a question nobody is asking.
+  if (CoralMaterials::TrackingDraws())
+    CoralMaterials::NoteDraw(material->texture ? material->texture->name : nil,
+                             entry ? entry->name : nil, bound);
   if (albedo == nil)
     albedo = material->texture;
   rw::d3d12::objSetTexture(rw::d3d12::OBJTEX_ALBEDO,

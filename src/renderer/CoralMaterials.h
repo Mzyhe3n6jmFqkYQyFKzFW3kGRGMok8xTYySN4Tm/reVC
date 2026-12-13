@@ -277,6 +277,37 @@ struct Coverage {
 // Reads the counters and clears them, so a caller reports per interval.
 Coverage TakeCoverage(void);
 
+/*
+ * Which textures the frame actually drew, and which table entry answered each -
+ * the per-surface version of the counter above, for the question "does the table
+ * name the texture this wall is made of".
+ *
+ * Off by default: the accounting is a name compare per draw, and the frame's
+ * cost is not worth paying for a probe. `coral textures on` turns it on, and
+ * `ReportDraws` prints the interval's top `count` textures by atomics and
+ * clears them, so one command at one pose answers the question and the next
+ * command starts a fresh interval.
+ *
+ * `maps` is a bit set of what the entry bound for that draw (see MAPS_*), so the
+ * line says a texture is covered *and* whether the coverage is only a normal map
+ * or the full five.
+ */
+enum {
+  TEXMAP_ALBEDO = 1,
+  TEXMAP_NORMAL = 2,
+  TEXMAP_PACKED = 4,
+  TEXMAP_GLOSS = 8,
+  TEXMAP_EMISSIVE = 16,
+};
+void TrackDraws(bool on);
+bool TrackingDraws(void);
+// One material's draw: the texture's name, the entry that answered it (or nil)
+// and the maps that were bound for it (TEXMAP_*).
+void NoteDraw(const char *texture, const char *entry, int maps);
+// Prints the top `count` textures by atomics and clears the interval. Returns
+// how many were printed.
+int ReportDraws(int count);
+
 } // namespace CoralMaterials
 
 #endif

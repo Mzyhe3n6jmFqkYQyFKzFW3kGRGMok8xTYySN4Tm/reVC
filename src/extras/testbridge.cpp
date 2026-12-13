@@ -3388,6 +3388,31 @@ static void RunCommand(char *line) {
          entries, CoralMaterials::TextureCount(), CoralMaterials::AlbedoCount(),
          CoralMaterials::PackedCount(), CoralMaterials::EmissiveMapCount());
 #endif
+  } else if (strcmp(line, "coral textures") == 0) {
+    // Which textures the frame actually draws and which table entry answers
+    // each. A wall the table does not name has no way to look like the table's
+    // work, and this says so with the texture's own name instead of leaving it
+    // to be inferred from a delta that does not move.
+#ifdef EXTENDED_PIPELINES
+    CoralMaterials::TrackDraws(!CoralMaterials::TrackingDraws());
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral textures %s\n",
+         CoralMaterials::TrackingDraws() ? "on" : "off");
+#endif
+  } else if (strcmp(line, "coral textures dump") == 0) {
+#ifdef EXTENDED_PIPELINES
+    int printed = CoralMaterials::ReportDraws(16);
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral textures dumped, %d of 16\n",
+         printed);
+#endif
+  } else if (strcmp(line, "coral textures dump all") == 0) {
+    // Every name the interval drew, because the surface being asked about is
+    // usually not the one drawn most often: a wall is one atomic and a lawn is
+    // two thousand, and the top of a list is the lawn.
+#ifdef EXTENDED_PIPELINES
+    int printed = CoralMaterials::ReportDraws(0);
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral textures dumped, all %d\n",
+         printed);
+#endif
   } else if (strncmp(line, "weather ", 8) == 0) {
     CWeather::ForceWeatherNow((int16)atoi(line + 8));
   } else if (strncmp(line, "clouds ", 7) == 0) {
