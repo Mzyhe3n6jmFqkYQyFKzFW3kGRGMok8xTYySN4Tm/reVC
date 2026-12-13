@@ -4158,6 +4158,8 @@ void TestBridgeEndOfFrame(void) {
   // camera's own eye and forward, so a frame's pose is provable after the fact.
   float camX = 0.0f, camY = 0.0f, camZ = 0.0f, fwdX = 0.0f, fwdY = 0.0f,
         fwdZ = 0.0f;
+  int32 casterBatches = 0, casterVerts = 0;
+  CoralShadow::CasterStats(&casterBatches, &casterVerts);
   uint64 passes = 0, frames = 0, withoutPass = 0, clearsAfterDraw = 0;
 #if defined RW_VULKAN
   rw::vulkan::frameStats(&passes, &frames, &withoutPass, &clearsAfterDraw);
@@ -4184,7 +4186,8 @@ void TestBridgeEndOfFrame(void) {
        "retries flat %d edge %d extent %d | "
        "extent client %dx%d raster %dx%d swapchain %dx%d fails %d | passes %llu "
        "frames %llu without pass %llu clears after draw %llu | textured %llu "
-       "untextured %llu albedo nil %u | table gen %u entries %d normal %d\n",
+       "untextured %llu albedo nil %u | table gen %u entries %d normal %d | "
+       "casters %d verts %d\n",
        s_shotName, Coral::NumDrawn[Coral::CORAL_CLASS_WORLD],
        Coral::NumShaded[Coral::CORAL_CLASS_WORLD], Coral::NumDrawn[Coral::CORAL_CLASS_VEHICLE],
        Coral::NumShaded[Coral::CORAL_CLASS_VEHICLE], Coral::NumDrawn[Coral::CORAL_CLASS_PED],
@@ -4200,7 +4203,8 @@ void TestBridgeEndOfFrame(void) {
        (unsigned long long)withoutPass, (unsigned long long)clearsAfterDraw,
        (unsigned long long)s_grabTextured, (unsigned long long)s_grabUntextured,
        s_grabAlbedoNil, CoralMaterials::Generation(),
-       CoralMaterials::EntryCount(), CoralMaterials::NormalCount());
+       CoralMaterials::EntryCount(), CoralMaterials::NormalCount(),
+       casterBatches, casterVerts);
   s_shotName[0] = '\0';
   if (s_burstRemaining > 0) {
     s_burstIndex++;

@@ -190,6 +190,11 @@ bool HidesAtomic(RpAtomic *atomic, int32 modelIndex);
 
 void QuadModelCounts(int32 *hidden, int32 *pending, int32 *rejected);
 
+// The caster set of the last pass: batches and vertices. Two shots whose caster
+// signature differs were drawn from different scenes, and a delta between them is
+// a delta of two worlds - the same reason the shadow map needed a settle.
+void CasterStats(int32 *batches, int32 *vertices);
+
 // Projects a world point through the light matrix and back, and checks the
 // shadow factor over a flat surface with the sun overhead and under a blocker
 // box it builds itself. Runs no render pass and needs no device: [Debug]

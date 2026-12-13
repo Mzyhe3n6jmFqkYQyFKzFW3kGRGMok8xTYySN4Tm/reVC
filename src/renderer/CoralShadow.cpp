@@ -1126,6 +1126,14 @@ static void RecordCaster(const char *name, int32 vertices) {
 static RpMaterial *ms_batchMaterial;
 static int32 ms_alphaAtomics; // atomics whose batch carried a texture
 static int32 ms_batchDraws;   // batches this pass (the flush's own count)
+
+// The caster set of the last pass, for the shutter line: two shots whose counts
+// differ were drawn from different scenes, and a delta between them is a delta of
+// two worlds.
+void CasterStats(int32 *batches, int32 *vertices) {
+  if (batches) *batches = ms_batchDraws;
+  if (vertices) *vertices = ms_passVertices;
+}
 static int32 ms_alphaLogs;    // the first few batches, printed once
 
 static void UseCasterMaterial(RpMaterial *material) {
