@@ -698,7 +698,7 @@ void UpdateLighting(void) {
            ambMean, sunMean, sunShare * 100.0f, groundShare * 100.0f,
            Lighting.params[0], AmbientShare);
       LOGD(LOGCAT_DEFAULT,
-           "coral light: sun %.2f %.2f %.2f dir %.1f %.1f %.1f pd %.2f %.2f %.2f "
+           "coral light: sun %.4f %.4f %.4f dir %.1f %.1f %.1f pd %.2f %.2f %.2f "
            "colour %.2f %.2f %.2f sky %.2f %.2f %.2f amb %.2f %.2f %.2f "
            "lights %d\n",
            Lighting.sunDir[0], Lighting.sunDir[1], Lighting.sunDir[2],
