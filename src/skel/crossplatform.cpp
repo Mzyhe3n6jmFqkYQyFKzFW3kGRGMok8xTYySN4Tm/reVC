@@ -1,7 +1,9 @@
 #include "common.h"
 #include "crossplatform.h"
 #include "FileMgr.h"
+#include "PathCase.h"
 
+#include <stdarg.h>
 #include <string>
 
 #ifdef __APPLE__
@@ -646,134 +648,61 @@ int _caserename(const char *old_filename, const char *new_filename)
     return result;
 }
 
+// Where the case walk reports a component it could not find.
+static void PathCaseLogToGame(const char *format, ...) {
+  char message[512];
+  va_list args;
+  va_start(args, format);
+  vsnprintf(message, sizeof(message), format, args);
+  va_end(args);
+  debug("%s", message);
+}
+
 // Case-insensitivity on linux (from https://github.com/OneSadCookie/fcaseopen)
+//
+// The walk itself lives in PathCase.cpp, so it can be built and run without the
+// engine; this says only where the walk starts and what its answer looks like.
 // Returned string should freed manually (if exists)
-char* casepath(char const* path, bool checkPathFirst)
-{
-    if (checkPathFirst && access(path, F_OK) != -1) {
-        // File path is correct
-        return nil;
-    }
+char *casepath(char const *path, bool checkPathFirst) {
+  static bool logHooked;
+  if (!logHooked) {
+    PathCaseLog = PathCaseLogToGame;
+    logHooked = true;
+  }
 
-    size_t l = strlen(path);
-    char* p = (char*)alloca(l + 1);
-    char* out = (char*)malloc(l + 3); // for extra ./
-    strcpy(p, path);
+  const char *startDir = ".";
+  const char *prefix = ".";
 
-    // my addon: linux doesn't handle filenames with spaces at the end nicely
-    p = trim(p);
-
-    size_t rl = 0;
-
-    DIR* d;
-    char* c;
-
-    #if defined(__SWITCH__) || defined(PSP2)
-    if( (c = strstr(p, ":/")) != NULL) // scheme used by some environments, eg. switch, vita
-    {
-        size_t deviceNameOffset = c - p + 3;
-        char* deviceNamePath = (char*)alloca(deviceNameOffset + 1);
-        strlcpy(deviceNamePath, p, deviceNameOffset);
-        deviceNamePath[deviceNameOffset] = 0;
-        d = opendir(deviceNamePath);
-        p = c + 1;
-    }
-    else
-    #endif
-#if defined(ANDROID) // TODO: Android is fuck!!!
-    char cwd[MAX_PATH];
-    getcwd(cwd, sizeof(cwd));
-
-    char* pos = strstr(p, CFileMgr::GetRootDirName());
-    if (pos != NULL) {
-        pos += strlen(CFileMgr::GetRootDirName());
-        p = pos;
-    }
-    d = opendir(cwd);
-    out[0] = '.';
-    out[1] = 0;
-    rl = 1;
-#else
-    if (p[0] == '/' || p[0] == '\\')
-    {
-        d = opendir("/");
-    }
-    else
-    {
-        d = opendir(".");
-        out[0] = '.';
-        out[1] = 0;
-        rl = 1;
-    }
+#if defined(__SWITCH__) || defined(PSP2)
+  // scheme used by some environments, eg. switch, vita
+  const char *scheme = strstr(path, ":/");
+  if (scheme != nil) {
+    size_t deviceNameOffset = scheme - path + 3;
+    char *deviceName = (char *)malloc(deviceNameOffset + 1);
+    strlcpy(deviceName, path, deviceNameOffset + 1);
+    deviceName[deviceNameOffset] = '\0';
+    char *resolved =
+        PathCaseResolve(scheme + 1, deviceName, "", checkPathFirst);
+    free(deviceName);
+    return resolved;
+  }
+#elif defined(ANDROID)
+  // The game folder is the current directory on Android, and the paths handed
+  // in may still name it.
+  char cwd[MAX_PATH];
+  getcwd(cwd, sizeof(cwd));
+  const char *pos = strstr(path, CFileMgr::GetRootDirName());
+  if (pos != nil)
+    path = pos + strlen(CFileMgr::GetRootDirName());
+  return PathCaseResolve(path, cwd, prefix, checkPathFirst);
 #endif
 
-    bool cantProceed = false; // just convert slashes in what's left in string, don't correct case of letters(because we can't)
-    bool mayBeTrailingSlash = false;
+  if (path[0] == '/' || path[0] == '\\') {
+    startDir = "/";
+    prefix = "";
+  }
 
-    while (c = strsep(&p, "/\\"))
-    {
-        // May be trailing slash(allow), slash at the start(avoid), or multiple slashes(avoid)
-        if (*c == '\0')
-        {
-            mayBeTrailingSlash = true;
-            continue;
-        } else {
-            mayBeTrailingSlash = false;
-        }
-
-        out[rl] = '/';
-        rl += 1;
-        out[rl] = 0;
-
-        if (cantProceed)
-        {
-            strcpy(out + rl, c);
-            rl += strlen(c);
-            continue;
-        }
-
-        struct dirent* e;
-        while (e = readdir(d))
-        {
-            if (strcasecmp(c, e->d_name) == 0)
-            {
-                strcpy(out + rl, e->d_name);
-                int reportedLen = (int)strlen(e->d_name);
-                rl += reportedLen;
-                assert(reportedLen == strlen(c) && "casepath: This is not good at all");
-
-                closedir(d);
-                d = opendir(out);
-
-                // Either it wasn't a folder, or permission error, I/O error etc.
-                if (!d) {
-                    cantProceed = true;
-                }
-
-                break;
-            }
-        }
-
-        if (!e)
-        {
-            debug("casepath couldn't find dir/file \"%s\", full path was %s\n", c, path);
-            // No match, add original name and continue converting further slashes.
-            strcpy(out + rl, c);
-            rl += strlen(c);
-            cantProceed = true;
-        }
-    }
-
-    if (d) closedir(d);
-    if (mayBeTrailingSlash) {
-        out[rl] = '/';  rl += 1;
-        out[rl] = '\0';
-    }
-
-    if (rl > l + 2) {
-        debug("\n\ncasepath: Corrected path length is longer then original+2:\n\tOriginal: %s (%zu chars)\n\tCorrected: %s (%zu chars)\n\n", path, l, out, rl);
-    }
-    return out;
+  return PathCaseResolve(path, startDir, prefix, checkPathFirst);
 }
 #endif
 
