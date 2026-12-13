@@ -129,3 +129,17 @@ Rules this file exists to keep:
   above 200 in >= 90 % of its pixels**, checked with `coral debug view 10` before
   any delta. A pose is sunlit or it is not, and the debug view says which without
   a picture.
+
+## Correction: the sun-term reading was the HUD, not the scene
+
+- 13 Dec, P1's pose, clock swept 12:00 -> 15:00 in `coral debug view 10`:
+  **>200 in exactly 1.03 % of the frame and >128 in exactly 1.7 %, at every hour**,
+  while the frame's own mean rose from 16.7 to 28.5. A constant mask is the HUD.
+- so **the debug view does not reach the world surfaces in this build**: the debug
+  branch is in Coral's shaded shader, and this view's world is drawn by the
+  LodGen "world" pipe, which carries a different shader. The earlier claim "P1's
+  view is in shade" is **withdrawn** - the instrument was not reading the scene.
+- consequence: ">90 % sunlit" cannot be checked with `coral debug view 10` until the
+  world pipe's shader carries the same debug branch. Until then the only sunlit
+  evidence is the frame's own response to the hour (16.7 at 12:00 -> 28.5 at 15:00
+  at this pose), which says the view does receive the sun but not where.
