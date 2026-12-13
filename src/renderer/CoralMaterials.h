@@ -244,6 +244,39 @@ int EmissiveMapCount(void);
 // against the value it saw last and restores that binding when it moved.
 int LoadAttempts(void);
 
+/*
+ * What the table answered for the atomics a frame drew, as opposed to what a
+ * generation loaded.
+ *
+ * The load line says how many entries and maps exist; it cannot say whether one
+ * surface ever asked. This counter can: a backend notes one atomic after it has
+ * resolved that atomic's materials, so the number is atomics and can be read
+ * beside the draw counts.
+ *
+ *   matched   any of the atomic's materials found a table entry by name
+ *   withMaps  any of them bound a map the entry names (albedo, normal, packed,
+ *             emissive or gloss), so the entry changed the draw and not only a
+ *             scalar
+ *   packed    the four-channel packed set (R ao, G rough, B metal, A height) was
+ *             bound for it, which is the sampler whose use is otherwise invisible
+ *   albedo    the table's albedo replaced the texture's own pixels
+ *
+ * An atomic the table does not describe is counted with `matched` false: a zero
+ * is the answer this counter exists to make visible, and it is only honest if
+ * the atomics that produced it are counted too.
+ */
+void NoteAtomic(bool matched, bool withMaps, bool packed, bool albedo);
+
+struct Coverage {
+  int atomics;
+  int matched;
+  int withMaps;
+  int packed;
+  int albedo;
+};
+// Reads the counters and clears them, so a caller reports per interval.
+Coverage TakeCoverage(void);
+
 } // namespace CoralMaterials
 
 #endif

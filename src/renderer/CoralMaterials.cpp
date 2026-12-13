@@ -1323,6 +1323,32 @@ int PackedCount(void) { return s_packedCount; }
 int EmissiveMapCount(void) { return s_emissiveCount; }
 
 /*
+ * The per-atomic coverage counters (see the header). Four ints and a note per
+ * atomic: this is a number that has to be cheap enough to leave in, because the
+ * question it answers - does the world consult the table at all - is asked of a
+ * live frame and not of a report.
+ */
+static Coverage s_coverage;
+
+void NoteAtomic(bool matched, bool withMaps, bool packed, bool albedo) {
+  s_coverage.atomics++;
+  if (matched)
+    s_coverage.matched++;
+  if (withMaps)
+    s_coverage.withMaps++;
+  if (packed)
+    s_coverage.packed++;
+  if (albedo)
+    s_coverage.albedo++;
+}
+
+Coverage TakeCoverage(void) {
+  Coverage out = s_coverage;
+  memset(&s_coverage, 0, sizeof(s_coverage));
+  return out;
+}
+
+/*
  * The replacement pixels for a material's texture, decoded the first time that
  * surface is drawn in this generation and then shared, because the entry is
  * keyed by texture name and every material using that texture wants the same

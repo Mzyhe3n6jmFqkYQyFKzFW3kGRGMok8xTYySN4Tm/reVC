@@ -135,11 +135,27 @@ static void UploadFrameLighting(void) {
 }
 
 /*
+ * What one material's draw found in the table, accumulated per atomic by
+ * ShadedRender. The bits are the fields CoralMaterials::NoteAtomic takes; they
+ * are tested together once the atomic has drawn, so an atomic counts once.
+ */
+enum {
+  COV_MATCHED = 1,
+  COV_MAPS = 2,
+  COV_PACKED = 4,
+  COV_ALBEDO = 8,
+};
+
+/*
  * One material, in the layout the backend's shader declares as its b2: c40..c59
  * of the Direct3D 9 pipeline. Every value comes from the same getters that
  * backend uses, so a table entry means the same thing on both.
+ *
+ * Returns which table answers this material took (COV_*), because a value the
+ * shader cannot show is a value nobody can count: the coverage line is what says
+ * the world reaches this function at all.
  */
-static void SetMaterialConstants(rw::Material *material, int flags) {
+static int BindMaterialConstants(rw::Material *material, int flags) {
   rw::d3d12::ObjMaterial m;
   memset(&m, 0, sizeof(m));
 
@@ -228,6 +244,14 @@ static void SetMaterialConstants(rw::Material *material, int flags) {
   rw::d3d12::objSetMaterial(&m);
 
   rw::Texture *albedo = CoralMaterials::Albedo(material);
+  int coverage = CoralMaterials::Find(material) != nil ? COV_MATCHED : 0;
+  if (albedo != nil)
+    coverage |= COV_ALBEDO;
+  if (normal != nil || maps.packed != nil || maps.emissive != nil ||
+      albedo != nil)
+    coverage |= COV_MAPS;
+  if (maps.packed != nil)
+    coverage |= COV_PACKED;
   if (albedo == nil)
     albedo = material->texture;
   rw::d3d12::objSetTexture(rw::d3d12::OBJTEX_ALBEDO,
@@ -248,6 +272,87 @@ static void SetMaterialConstants(rw::Material *material, int flags) {
                            maps.packed ? maps.packed->raster : nil);
   rw::d3d12::objSetTexture(rw::d3d12::OBJTEX_EMISSIVE,
                            maps.emissive ? maps.emissive->raster : nil);
+  return coverage;
+}
+
+/*
+ * The material coverage line: one line a second, and the only number that says
+ * whether the atomics a frame drew ever asked the material table anything.
+ *
+ * The populations are Coral's own draw classes, because on this backend an
+ * atomic's class is the pipeline it was attached to and that is what decides
+ * which materials it presents: a building is a simple model and takes the prop
+ * pipe, only a generated LOD takes the world pipe, and a class that is drawn
+ * through a path that never calls the material set-up would otherwise be
+ * invisible.
+ *
+ * `matched` counts the atomics whose material found a table entry by name,
+ * `maps` those that bound at least one of the entry's maps. `packed` and
+ * `albedo` come from CoralMaterials' own counters and cover every class: they
+ * say whether the packed sampler and the albedo override - the two paths that
+ * can change a surface's look - are exercised at all.
+ *
+ * A class at zero is printed: a zero is the answer this line exists to make
+ * visible, and a line that hid it would read as a healthy one.
+ */
+struct MaterialCoverage {
+  int atomics[4];
+  int matched[4];
+  int maps[4];
+};
+static MaterialCoverage s_materialCoverage;
+static uint32 s_materialCoverageLast;
+
+// CORAL_DRAW_* is a bit, one per draw, in the order the line prints them.
+static int CoverageSlot(int flags) {
+  switch (flags) {
+  case CORAL_DRAW_WORLD:
+    return 0;
+  case CORAL_DRAW_VEHICLE:
+    return 1;
+  case CORAL_DRAW_PED:
+    return 2;
+  case CORAL_DRAW_PROP:
+    return 3;
+  }
+  return -1;
+}
+
+static void ReportMaterialCoverage(bool force) {
+  uint32 now = CTimer::GetTimeInMilliseconds();
+  if (!force && now - s_materialCoverageLast < 1000)
+    return;
+  s_materialCoverageLast = now;
+  CoralMaterials::Coverage mats = CoralMaterials::TakeCoverage();
+  LOGD(LOGCAT_DEFAULT,
+       "coral coverage: world %d (match %d, maps %d) vehicle %d (match %d, "
+       "maps %d) ped %d (match %d, maps %d) prop %d (match %d, maps %d) | "
+       "packed %d, albedo %d\n",
+       s_materialCoverage.atomics[0], s_materialCoverage.matched[0],
+       s_materialCoverage.maps[0], s_materialCoverage.atomics[1],
+       s_materialCoverage.matched[1], s_materialCoverage.maps[1],
+       s_materialCoverage.atomics[2], s_materialCoverage.matched[2],
+       s_materialCoverage.maps[2], s_materialCoverage.atomics[3],
+       s_materialCoverage.matched[3], s_materialCoverage.maps[3], mats.packed,
+       mats.albedo);
+  memset(&s_materialCoverage, 0, sizeof(s_materialCoverage));
+}
+
+// One atomic, after its meshes have been resolved: the class it was drawn as and
+// the table answers its materials gave (see the COV_* bits).
+static void CountMaterialCoverage(int flags, int coverage) {
+  int slot = CoverageSlot(flags);
+  if (slot >= 0) {
+    s_materialCoverage.atomics[slot]++;
+    if (coverage & COV_MATCHED)
+      s_materialCoverage.matched[slot]++;
+    if (coverage & COV_MAPS)
+      s_materialCoverage.maps[slot]++;
+  }
+  CoralMaterials::NoteAtomic((coverage & COV_MATCHED) != 0,
+                             (coverage & COV_MAPS) != 0,
+                             (coverage & COV_PACKED) != 0,
+                             (coverage & COV_ALBEDO) != 0);
 }
 
 /*
@@ -283,14 +388,17 @@ static void ShadedRender(rw::Atomic *atomic,
     return;
 
   rw::d3d12::InstanceMesh *mesh = header->meshes;
+  int coverage = 0;
   for (uint32 i = 0; i < header->numMeshes; i++, mesh++) {
     rw::Material *material = mesh->material;
     if (material == nil)
       continue;
-    SetMaterialConstants(material, flags);
+    coverage |= BindMaterialConstants(material, flags);
     rw::d3d12::objDrawMesh(header, mesh);
   }
   rw::d3d12::objEndAtomic();
+  CountMaterialCoverage(flags, coverage);
+  ReportMaterialCoverage(false);
 }
 
 /*
@@ -313,6 +421,7 @@ static void ShadedRenderSkinned(rw::Atomic *atomic,
     return;
 
   rw::d3d12::InstanceMesh *mesh = header->meshes;
+  int coverage = 0;
   for (uint32 i = 0; i < header->numMeshes; i++, mesh++) {
     rw::Material *material = mesh->material;
     if (material == nil)
@@ -320,10 +429,12 @@ static void ShadedRenderSkinned(rw::Atomic *atomic,
     uint32 offset;
     if (!rw::d3d12::skinUploadMesh(mesh, &offset))
       continue;
-    SetMaterialConstants(material, flags);
+    coverage |= BindMaterialConstants(material, flags);
     rw::d3d12::objDrawMeshAt(header, mesh, offset);
   }
   rw::d3d12::objEndAtomic();
+  CountMaterialCoverage(flags, coverage);
+  ReportMaterialCoverage(false);
 }
 
 static void vehicleRenderCB(rw::Atomic *atomic,
@@ -396,6 +507,9 @@ void DestroyPipes(void) {
  * off, so whatever the world draws later wins.
  */
 bool RenderSky(void) {
+  // Keeps the coverage line ticking on a frame that drew no atomic at all: a
+  // zero has to be printed to be seen, and a silent line reads as a healthy one.
+  ReportMaterialCoverage(false);
   if (!Enabled)
     return false;
 
