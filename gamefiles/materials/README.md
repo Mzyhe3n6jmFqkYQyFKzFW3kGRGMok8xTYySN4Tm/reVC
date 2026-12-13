@@ -561,3 +561,16 @@ number that says it holds:
   `coral debug view N` does not exist, and the frame comes back looking ordinary).
   `view 30` paints magenta for exactly this reason, and it is the first thing to
   take in any new debug-view measurement.
+
+### What a frame-level delta is not
+
+A material table's effect over a frame is `|light x (texture_override -
+texture_plain)|`. The material factor was measured **identical** on two backends
+(override/plain 0.42 / 0.38 / 0.32 for the texture sample and 0.60 / 0.56 / 0.45
+for the product, to two decimals on both), while the same frame pair's level
+delta read **11.90 against 8.99**. The 30 % was **in the light**, not in the
+table: the two backends' ambient bands matched to 0.01 levels and their **sun
+terms differed by a factor of sixty** (0.04 / 0.02 / 0.00 against 2.34 / 1.77 /
+1.50) - one frame's pavement was in shadow and the other's was not. So a
+material row is only a material row once the terms have been compared; the level
+delta alone will happily name the table for something the shadows did.
