@@ -191,3 +191,38 @@ Rules this file exists to keep:
   different pictures on alternate frames: **the sun/shadow term flips between
   shaded and sunlit per frame**. That is a new and sharp entry, and it is why no
   pair on a sunlit surface has held still yet.
+
+## R1 - the material row (13 Dec, one run, every proof passed)
+
+| proof | result |
+| :--- | ---: |
+| settle (whole frame, budget 90 s) | 13.39 -> **0.38** |
+| gate (b), consecutive, on the rect | **0.13** |
+| gate (a), 10 s apart, clock pinned | **0.80** |
+| reload proof (same table, forced reload) | **0.39** |
+| sun elevation over the states | 36.06 .. 36.26, **spread 0.19** |
+| control: plain vs plain2 | **0.09** |
+
+| stage | levels | %>16 | %>32 |
+| :--- | ---: | ---: | ---: |
+| albedo override vs plain | **0.46** | 0.00 | 0.00 |
+| five maps vs albedo+normal (packed) | **7.07** | 13.06 | 3.14 |
+| full vs plain | **7.01** | 12.61 | 2.95 |
+| restored full vs full | 7.01 | 12.64 | 2.95 |
+
+Beside the other two lines at their matched poses:
+
+| stage | Vulkan | D3D12 | reference |
+| :--- | ---: | ---: | ---: |
+| full vs plain | **7.01** | 7.28 | 4.52 |
+| packed | **7.07** | 7.24 | 7.37 |
+| albedo | **0.46** | 11.90 | 8.99 |
+
+**The row answers the question it was for**: the **packed stage is identical within 2 %**
+on all three lines (7.07 / 7.24 / 7.37), so the table is read the same way everywhere;
+the totals differ **only** in the albedo stage, where Vulkan moves **0.46 levels** against
+8.99 and 11.90 - i.e. **the albedo replacement is not reaching the surface on this
+backend**, and that is now a named defect with a number rather than an impression.
+
+The %>16 share differs from the other lines because the crop and pose differ; the
+level deltas are the comparable quantity, and they agree where the mechanism does.
