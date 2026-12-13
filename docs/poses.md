@@ -240,3 +240,15 @@ level deltas are the comparable quantity, and they agree where the mechanism doe
   `road2_256` going flat confirmed the road is not what moves the rect either.
 - so the row's next rect is **x 1476..1919, y 545..1016** - chosen by the albedo
   delta itself, the instrument naming the pixels.
+
+## The alternation had a cause: `weather 0` in every shot restarts the blend
+
+- every shot in the settle/gate chain carried `time h m` **and `weather 0`** in its own
+  command file. `ForceWeatherNow` starts a transition, so a pin repeated once a
+  second restarts the blend once a second: the scene can never settle and a pair ten
+  seconds apart measures the blend.
+- that is what 55.87 levels between two "consecutive" frames, 13.39 in a settle pair
+  and the transient 72.04 were - not a per-frame resource.
+- the rule: **pin the weather once at setup and pin only the clock in the shot's own
+  file.** The clock needs to travel with the shot because it advances a minute a
+  second; the weather must not travel with it because it is a transition.
