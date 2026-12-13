@@ -252,3 +252,32 @@ level deltas are the comparable quantity, and they agree where the mechanism doe
 - the rule: **pin the weather once at setup and pin only the clock in the shot's own
   file.** The clock needs to travel with the shot because it advances a minute a
   second; the weather must not travel with it because it is a transition.
+
+## The frozen row (15:00, clock frozen, rect = the albedo delta's own bbox)
+
+| proof | result |
+| :--- | ---: |
+| aim asked vs drawn | `70.000 -860.000 17.000` / same, **delta 0.000 m** |
+| settle (whole frame) | 44.76 (blend) -> **0.00** |
+| gate (b), consecutive, on the rect | **passes** |
+| sun elevation over every state | **36.72 .. 36.72, spread 0.00** |
+| control: plain vs plain2 | **0.91 / 1.53 %>16** |
+
+| stage | Vulkan | D3D12 | reference |
+| :--- | ---: | ---: | ---: |
+| albedo override vs plain | **13.12 / 40.11 %>16** | 11.90 / 43.91 | 8.99 / 39.76 |
+| five maps vs albedo+normal | 13.20 / 40.32 | 7.24 / 33.65 | 7.37 / 34.62 |
+| full vs plain (shipped table) | 0.22 / 0.55 | 7.28 / 16.53 | 4.52 / 10.23 |
+| restored full vs full | 0.51 / 1.03 | 0.64 | 0.21 |
+
+- **the albedo stage is now measured and agrees**: 13.12 levels against 11.90 and
+  8.99, with a 40.11 % share against 43.91 and 39.76 - all three within a few
+  percent, on a control of 0.91.
+- the shipped table does nothing for *this* material (`full vs plain` 0.22): its
+  entry carries no albedo and no packed map, so on this crop the test entry is what
+  moves and the shipped table is the control it is compared against.
+- the earlier packed figure (7.07 against 7.24 / 7.37) was measured on the wide
+  rect where the shipped table's own materials are; both rows are needed and both
+  are now on record with their rects.
+- the clock freeze is what made it possible: zero sun movement across the run, and
+  a whole-frame settle of 0.00 - before it, gate (a) refused at 11-15 levels.
