@@ -523,3 +523,21 @@ With all of those, the five-map set's contribution measures **7.24 levels /
   difference image another time. Turn it off for measurement shots
   (`Debug.DebugWindow = 0`, and `ShowHud`/`ShowLegends` with it) or mask it out;
   with it off, two shots of one state read **0.00 levels**.
+
+### The settle chain
+
+Before a pair is a measurement, three conditions, in this order, each with a
+number that says it holds:
+
+1. **the scene is still** - the player out of the frame (his idle animation was
+   4.09 levels, all in two cells) and the UI off (the debug window prints the
+   frame rate; two shots of one state differed there by saturated amounts until
+   it was turned off, after which they read 0.00).
+2. **the shadows are still** - `casters N sum HHHHHHHH`, printed per second and
+   per shot. Two shots must carry the same pair: a caster set that is merely not
+   changing right now is not the same as the set the other shot was built from,
+   and one pose moved 173 -> 178 -> 177 over forty seconds.
+3. **the light is still** - the sun's elevation, settled to 0.05 degrees and
+   checked against the hour (12:00 50.3, 15:00 36.1, 18:00 7.5). The hour is
+   re-sent in the shot's own command file, and the shutter line is the record of
+   what the frame was actually drawn under.
