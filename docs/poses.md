@@ -143,3 +143,18 @@ Rules this file exists to keep:
   world pipe's shader carries the same debug branch. Until then the only sunlit
   evidence is the frame's own response to the hour (16.7 at 12:00 -> 28.5 at 15:00
   at this pose), which says the view does receive the sun but not where.
+
+## The world permutation already has the debug branch - so the question moves
+
+- `coral.hlsl` carries the debug branch inside the `derived > 0.5` (world) path, and
+  this view's coverage line says `world 41616 (41616 shaded)` - every world atomic
+  goes through Coral's shaded path. So the constant 1.03 % mask is **not** a missing
+  shader branch.
+- what this build lacks is the **instrumentation**, not the branch: its coverage line
+  has no `match M, maps K` and no `packed P, albedo A`, and there is no
+  `coral textures dump all`. The Direct3D 12 checkout has both.
+- so the next probe is one line: print `misc[3]` (the value the shader reads as
+  `debugView`) in the shutter, and send `coral debug view 10` - if the record says 0,
+  the bridge sets `Coral::DebugView` but the frame record is written from another
+  value, which is a two-line fix; if it says 10, the shader's branch is being taken
+  and the mask is telling the truth about a scene whose sun term really is ~1 %.
