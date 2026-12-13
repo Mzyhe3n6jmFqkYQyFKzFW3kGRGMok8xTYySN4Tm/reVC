@@ -4061,6 +4061,7 @@ void TestBridgeEndOfFrame(void) {
     extern void *gGrabPixels;
     extern float gGrabEdgeDark;
     extern int32 gGrabColours;
+    extern float gGrabSky;
     int32 worldDrawn = Coral::NumDrawn[Coral::CORAL_CLASS_WORLD];
     RwGrabScreen(Scene.camera, s_shotName);
 #if defined RW_VULKAN
@@ -4171,6 +4172,7 @@ void TestBridgeEndOfFrame(void) {
 #if defined RW_VULKAN
   rw::vulkan::frameStats(&passes, &frames, &withoutPass, &clearsAfterDraw);
 #endif
+  extern float gGrabSky;
   int32 rasterW = 0, rasterH = 0;
   if (Scene.camera != nil && RwCameraGetRaster(Scene.camera) != nil) {
     rasterW = RwRasterGetWidth(RwCameraGetRaster(Scene.camera));
@@ -4194,7 +4196,7 @@ void TestBridgeEndOfFrame(void) {
        "extent client %dx%d raster %dx%d swapchain %dx%d fails %d | passes %llu "
        "frames %llu without pass %llu clears after draw %llu | textured %llu "
        "untextured %llu albedo nil %u | table gen %u entries %d normal %d | "
-       "casters %d verts %d\n",
+       "casters %d verts %d | sky %.1f %%\n",
        s_shotName, Coral::NumDrawn[Coral::CORAL_CLASS_WORLD],
        Coral::NumShaded[Coral::CORAL_CLASS_WORLD], Coral::NumDrawn[Coral::CORAL_CLASS_VEHICLE],
        Coral::NumShaded[Coral::CORAL_CLASS_VEHICLE], Coral::NumDrawn[Coral::CORAL_CLASS_PED],
@@ -4212,7 +4214,7 @@ void TestBridgeEndOfFrame(void) {
        (unsigned long long)s_grabTextured, (unsigned long long)s_grabUntextured,
        s_grabAlbedoNil, CoralMaterials::Generation(),
        CoralMaterials::EntryCount(), CoralMaterials::NormalCount(),
-       casterBatches, casterVerts);
+       casterBatches, casterVerts, 100.0f * gGrabSky);
   s_shotName[0] = '\0';
   if (s_burstRemaining > 0) {
     s_burstIndex++;

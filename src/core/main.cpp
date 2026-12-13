@@ -341,6 +341,10 @@ float gGrabMean, gGrabStd;
 int32 gGrabWidth, gGrabHeight, gGrabDepth, gGrabStride;
 uint32 gGrabChecksum; // a cheap hash over ~1024 samples of the encoded buffer
 float gGrabEdgeDark; // fraction of the last 8 columns that is black
+// Sky, by colour rather than by position: blue above red by 20 and bright.
+// It is the entry condition for a foliage crop - leaves against sky are the
+// case a cut-out fringe shows in, and a frame without sky cannot show one.
+float gGrabSky;
 int32 gGrabColours;  // distinct colours up to 8: a flat frame has 1 or 2
 void *gGrabPixels;    // the buffer itself, so "same pointer" is seen, not inferred
 
@@ -415,6 +419,7 @@ RwGrabScreen(RwCamera *camera, RwChar *filename)
 		// nor an empty frame.
 		gGrabEdgeDark = 0.0f;
 		gGrabColours = 0;
+		gGrabSky = 0.0f;
 		if (bytes == 4 && pImage->width > 16) {
 			long dark = 0, total = 0;
 			for (int y = 0; y < pImage->height; y++) {
@@ -433,6 +438,21 @@ RwGrabScreen(RwCamera *camera, RwChar *filename)
 		// How many distinct colours the frame holds, up to eight: a frame with one
 		// or two is flat - a default clear plus an undrawn region, or a pass that
 		// never ran - and its mean and spread look perfectly healthy.
+		if (bytes == 4) {
+			long sky = 0, seen = 0;
+			for (int y = 0; y < pImage->height; y += 4) {
+				const uint8 *row = pImage->pixels + (size_t)y * stride;
+				for (int x = 0; x < pImage->width; x += 4) {
+					int r = row[x * 4 + 0], g = row[x * 4 + 1], b = row[x * 4 + 2];
+					double v = 0.299 * r + 0.587 * g + 0.114 * b;
+					if (b > r + 20 && v > 80.0)
+						sky++;
+					seen++;
+				}
+			}
+			if (seen > 0)
+				gGrabSky = (float)((double)sky / (double)seen);
+		}
 		if (bytes == 4) {
 			uint32 found[9];
 			int nfound = 0;
