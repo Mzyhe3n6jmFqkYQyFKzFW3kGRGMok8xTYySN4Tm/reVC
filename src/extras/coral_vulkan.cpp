@@ -246,19 +246,25 @@ static void SetMaterialConstants(rw::Material *material, int flags) {
   // loaded, counted and never used - which is what 0.46 levels looks like.
   {
     static const void *seen[64];
-    static char seenName[64][64];
+    static const void *seenBound[64];
     static int numSeen;
     const char *name = owned && owned->name ? owned->name : "(none)";
     int i;
     for (i = 0; i < numSeen; i++)
       if (seen[i] == (const void *)material)
         break;
+    const void *bound = albedo ? (const void *)albedo->raster : nil;
     if (i == numSeen && numSeen < 64) {
       seen[numSeen] = (const void *)material;
-      strncpy(seenName[numSeen], name, 63);
-      seenName[numSeen][63] = '\0';
+      seenBound[numSeen] = bound;
       numSeen++;
-      rw::vulkan::objLogAlbedoBinding(name, albedo ? albedo->raster : nil,
+      rw::vulkan::objLogAlbedoBinding(name, (void *)bound,
+                                      owned ? owned->raster : nil);
+    } else if (i < numSeen && seenBound[i] != bound) {
+      // The binding changed on a reload: that is the line to watch after a table
+      // edit, because a state that binds the same raster changed nothing.
+      seenBound[i] = bound;
+      rw::vulkan::objLogAlbedoBinding(name, (void *)bound,
                                       owned ? owned->raster : nil);
     }
   }
