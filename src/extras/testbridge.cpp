@@ -390,6 +390,21 @@ static void WriteState(void) {
             s_camRaw ? "true" : "false");
   else
     fprintf(f, "  \"camera\": {\"held\": false},\n");
+  // The size the frame is drawn into against the size it is presented in. A
+  // client narrower than the swap chain leaves an undrawn strip - the user's
+  // original "flicker" - and it is asserted per shot. The harness reads this to
+  // *verify* a resize before it takes a frame.
+  {
+    int32 cw = RsGlobal.maximumWidth, ch = RsGlobal.maximumHeight;
+    uint32 sw = 0, sh = 0;
+#if defined RW_VULKAN
+    rw::vulkan::windowExtent(&sw, &sh);
+#endif
+    fprintf(f,
+            "  \"extent\": {\"cw\": %d, \"ch\": %d, \"sw\": %u, \"sh\": %u, "
+            "\"agree\": %s},\n", cw, ch, sw, sh,
+            (sw != 0 && cw == (int32)sw && ch == (int32)sh) ? "true" : "false");
+  }
   // The camera the frame was actually *drawn* from. `camera` above is the pose
   // that was asked for; the free camera glides, the matrix override follows an
   // aim call a frame late, and a pose can sit inside geometry - all three have
