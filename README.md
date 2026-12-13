@@ -9,7 +9,7 @@ It is not a drop-in replacement for upstream reVC.
 ## Requirements
 
 - Original Vice City game files (the build does not ship them).
-- Windows 10/11, 64-bit, Direct3D 9.
+- Windows 10/11, 64-bit, a Direct3D 12 or Vulkan capable GPU.
 - `OpenAL32.dll`, `libsndfile-1.dll` and `libmpg123-0.dll` next to the exe.
 
 The installation is lowercase (`audio/`, `data/`, `models/`, `text/`, ...).
@@ -21,16 +21,20 @@ for anything that still prints to `stdout`) and `revc.toml`.
 
     .\build.bat
     .\build.bat Release
-    .\build.bat Debug gl3
+    .\build.bat Release vulkan
+    .\build.bat Release all      # also the deprecated d3d9 and gl3
 
 `build.bat` finds MSBuild through `vswhere`, generates the project files with
-premake, writes `src/extras/GitSHA1.cpp` if it is missing, and builds one or
-both renderer platforms. Debug by default. The long form is:
+premake, writes `src/extras/GitSHA1.cpp` if it is missing, and builds the
+renderer platforms asked for. With no platform it builds **Direct3D 12 and
+Vulkan**, the two this fork ships; Debug by default. Direct3D 9 and OpenGL are
+deprecated: they still build (`d3d9`, `gl3`, `all`) but nothing is tested
+against them and no release carries them. The long form is:
 
     $env:VSLANG='1033'
     .\premake5.exe vs2022 --with-librw
     msbuild build\reVC.sln /p:Configuration=Release `
-        /p:Platform=win-amd64-librw_d3d9-oal /p:PlatformToolset=v145 /m
+        /p:Platform=win-amd64-librw_d3d12-oal /p:PlatformToolset=v145 /m
 
 - **Visual Studio 2026 is what the projects target.** `premake-vs2022.cmd` and
   `premake-vs2026.cmd` both exist; the 2022 action is the one to use for now: it
@@ -50,11 +54,12 @@ both renderer platforms. Debug by default. The long form is:
   The strict conformance mode (`/permissive-`) comes with the standard and is
   what the code is expected to build under.
 
-Output: `bin\win-amd64-librw_d3d9-oal\Release\reVC.exe`.
+Output: `bin\win-amd64-librw_d3d12-oal\Release\reVC.exe` (or the
+`win-amd64-librw_vulkan-oal` directory for the Vulkan build).
 
 CMake builds the same target from the same sources:
 
-    cmake -S . -B build-cmake -G "Visual Studio 18 2026" -A x64 -DLIBRW_PLATFORM=D3D9
+    cmake -S . -B build-cmake -G "Visual Studio 18 2026" -A x64 -DLIBRW_PLATFORM=D3D12
     cmake --build build-cmake --config Release
 
 It links the vendored OpenAL, mpg123, Lua and ImGui when a system copy is not

@@ -241,11 +241,15 @@ workspace "reVC"
 	end
 
 	filter { "system:windows" }
+		-- Direct3D 12 first: Visual Studio opens a solution on its first
+		-- configuration, so this is what makes the default build the default
+		-- renderer. Vulkan is the other supported one; d3d9 and gl3 are
+		-- deprecated - they still build, and no release ships them.
 		platforms {
-			"win-amd64-librw_d3d9-oal",
-			"win-amd64-librw_gl3_glfw-oal",
 			"win-amd64-librw_d3d12-oal",
 			"win-amd64-librw_vulkan-oal",
+			"win-amd64-librw_d3d9-oal",
+			"win-amd64-librw_gl3_glfw-oal",
 		}
 
 	filter { "system:linux" }

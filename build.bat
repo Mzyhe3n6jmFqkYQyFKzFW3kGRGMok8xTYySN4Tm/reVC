@@ -1,12 +1,16 @@
 @echo off
 REM Build reVC with the Visual Studio that is installed on this machine.
 REM
-REM   build.bat                 Debug, both renderer platforms
-REM   build.bat Release         Release, both platforms
-REM   build.bat Debug d3d9      one platform
-REM   build.bat Release gl3
+REM   build.bat                 Debug, d3d12 + vulkan (the supported pair)
+REM   build.bat Release         Release, d3d12 + vulkan
+REM   build.bat Release d3d12   one platform
 REM   build.bat Debug vulkan
+REM   build.bat Debug all       also the deprecated d3d9 and gl3
 REM   build.bat Debug both --no-premake    reuse the existing project files
+REM
+REM Direct3D 12 and Vulkan are the renderers this fork is built for. Direct3D 9
+REM and OpenGL are deprecated: they still build, but nothing is tested against
+REM them and no release ships them.
 REM
 REM The project files are generated, not edited: premake rewrites build\reVC.sln
 REM from premake5.lua, so a file added under src\ is compiled only after this
@@ -37,7 +41,8 @@ if /i "%ARG%"=="all"     ( set "PLATFORM=all"   & shift & goto parse )
 if /i "%ARG%"=="both"    ( set "PLATFORM=both"  & shift & goto parse )
 if /i "%ARG%"=="--no-premake" ( set "RUNPREMAKE=0" & shift & goto parse )
 echo unknown argument: %ARG%
-echo usage: build.bat [Debug^|Release] [d3d9^|gl3^|d3d12^|vulkan^|both^|all] [--no-premake]
+echo usage: build.bat [Debug^|Release] [d3d12^|vulkan^|both^|all^|d3d9^|gl3] [--no-premake]
+echo   both (default) is d3d12 + vulkan; d3d9 and gl3 are deprecated
 exit /b 2
 :parsed
 
@@ -109,6 +114,8 @@ if "%PLATFORM%"=="all"  goto all
 goto both
 
 :all
+REM The deprecated pair first, so a run that fails on them still builds the two
+REM that ship.
 call :build win-amd64-librw_d3d9-oal || set FAILED=1
 call :build win-amd64-librw_gl3_glfw-oal || set FAILED=1
 call :build win-amd64-librw_d3d12-oal || set FAILED=1
@@ -116,15 +123,18 @@ call :build win-amd64-librw_vulkan-oal || set FAILED=1
 goto done
 
 :both
-call :build win-amd64-librw_d3d9-oal || set FAILED=1
-call :build win-amd64-librw_gl3_glfw-oal || set FAILED=1
+REM The supported pair: Direct3D 12 is the default renderer, Vulkan the other.
+call :build win-amd64-librw_d3d12-oal || set FAILED=1
+call :build win-amd64-librw_vulkan-oal || set FAILED=1
 goto done
 
 :d3d9
+echo note: d3d9 is deprecated, use d3d12 (the default) or vulkan
 call :build win-amd64-librw_d3d9-oal || set FAILED=1
 goto done
 
 :gl3
+echo note: gl3 is deprecated, use d3d12 (the default) or vulkan
 call :build win-amd64-librw_gl3_glfw-oal || set FAILED=1
 goto done
 

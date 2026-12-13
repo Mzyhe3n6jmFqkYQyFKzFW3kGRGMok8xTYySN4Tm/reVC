@@ -42,9 +42,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # The two renderers this fork ships. Direct3D 9 and OpenGL still build
+        # (build.bat all) but are deprecated and no release carries them.
         platform:
-          - win-amd64-librw_d3d9-oal
-          - win-amd64-librw_gl3_glfw-oal
+          - win-amd64-librw_d3d12-oal
+          - win-amd64-librw_vulkan-oal
         buildtype: [Debug, Release]
     steps:
       - name: Checkout repository
