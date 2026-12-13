@@ -22,6 +22,18 @@
 #include "Weather.h"
 #include "World.h"
 #include "coral.h"
+
+#ifdef RW_VULKAN
+// The backend's own refusal count. Declared here the way this tree declares
+// backend entry points: the header that owns it is librw's, and this file is
+// compiled for every platform.
+namespace rw {
+namespace vulkan {
+uint64 coralRefusedDraws(void);
+uint64 casterRingOverflows(void);
+}
+} // namespace rw
+#endif
 #include "pipes.h"
 #include "main.h"
 
@@ -37,6 +49,9 @@ bool ReadSettingStringFromFile(const char *file, const char *cat,
 namespace Coral {
 
 bool Enabled;
+// Whether this backend draws a sky of its own. Vulkan does not yet: the object
+// pass is what landed first, so the engine keeps its horizon and clouds.
+bool SkyPassAvailable = true;
 bool UsePbr;
 float VehicleMetalness = 0.6f;
 float VehicleRoughness = 0.25f;
@@ -354,6 +369,30 @@ static float LinearFromByte(float v) {
  */
 int NumDrawn[NUM_CORAL_CLASSES];
 int NumShaded[NUM_CORAL_CLASSES];
+// When the counters above were last reset: the shot line quotes them, and a
+// number without the age of its window is a number that can mean "one frame ago"
+// or "four seconds ago" and be read as either.
+static uint32 ms_coverageSince;
+
+uint32 CoverageWindowMs(void) {
+  return CTimer::GetTimeInMilliseconds() - ms_coverageSince;
+}
+
+int RefusedDraws(void) {
+#ifdef RW_VULKAN
+  return (int)rw::vulkan::coralRefusedDraws();
+#else
+  return 0;
+#endif
+}
+
+int RingOverflows(void) {
+#ifdef RW_VULKAN
+  return (int)rw::vulkan::casterRingOverflows();
+#else
+  return 0;
+#endif
+}
 
 static bool IsCoralPipeline(rw::Atomic *atomic) {
   if (atomic == nil)
@@ -361,6 +400,21 @@ static bool IsCoralPipeline(rw::Atomic *atomic) {
   rw::ObjPipeline *pipe = (rw::ObjPipeline *)atomic->pipeline;
   return pipe == vehiclePipe || pipe == worldPipe || pipe == propPipe ||
          pipe == pedPipe || pipe == pedSkinPipe;
+}
+
+// Whether this backend will draw the atomic at all. A pipeline object exists
+// for every platform slot whether or not a backend filled it: the plugin's
+// dummy pipeline has a render trampoline like any other, and the trampoline
+// finds no callback and draws nothing. So the test is the slot, not the
+// pointer: an atomic still on a dummy pipeline is one nobody installed, and it
+// is silently skipped.
+static bool WillDraw(rw::Atomic *atomic) {
+  if (atomic == nil || atomic->pipeline == nil)
+    return false;
+  rw::ObjPipeline *pipe = (rw::ObjPipeline *)atomic->pipeline;
+  if (pipe == rw::matFXGlobals.dummypipe || pipe == rw::skinGlobals.dummypipe)
+    return false;
+  return pipe->impl.render != nil;
 }
 
 void CountDrawnEntity(CEntity *e) {
@@ -381,16 +435,51 @@ void CountDrawnEntity(CEntity *e) {
   if (RwObjectGetType(e->m_rwObject) == rpATOMIC) {
     rw::Atomic *atomic = (rw::Atomic *)e->m_rwObject;
     NumDrawn[c]++;
-    if (IsCoralPipeline(atomic))
+    if (WillDraw(atomic))
       NumShaded[c]++;
     return;
   }
   FORLIST(lnk, ((RpClump *)e->m_rwObject)->atomics) {
     rw::Atomic *atomic = rw::Atomic::fromClump(lnk);
     NumDrawn[c]++;
-    if (IsCoralPipeline(atomic))
+    if (WillDraw(atomic))
       NumShaded[c]++;
   }
+}
+
+/*
+ * The coverage line for a frame that is not Coral's.
+ *
+ * `peds N (M shaded)` is the one number that says whether a class is drawn or
+ * silently skipped: the entity asked to be rendered N times, and M of those
+ * atomics were handed to a pipeline that has a render callback. With Coral on,
+ * "shaded" means Coral's own pass; with it off - the stock picture every other
+ * backend is compared against - it means any pipeline a backend actually
+ * installed, so a class on a pipeline nobody built shows up as M < N instead of
+ * as an empty street nobody notices.
+ *
+ * It prints from Coral::RenderSky, which main.cpp calls every frame whatever
+ * the pipeline is, and the counters are reset whether or not it printed: a
+ * frame's numbers must not leak into the next one's.
+ */
+void ReportStockCoverage(void) {
+  static uint32 lastReport;
+  uint32 now = CTimer::GetTimeInMilliseconds();
+  if (now - lastReport < 4000)
+    return;
+  lastReport = now;
+  LOGD(LOGCAT_DEFAULT,
+       "coverage: world %d (%d shaded) vehicles %d (%d shaded) peds %d "
+       "(%d shaded) props %d (%d shaded)\n",
+       NumDrawn[CORAL_CLASS_WORLD], NumShaded[CORAL_CLASS_WORLD],
+       NumDrawn[CORAL_CLASS_VEHICLE], NumShaded[CORAL_CLASS_VEHICLE],
+       NumDrawn[CORAL_CLASS_PED], NumShaded[CORAL_CLASS_PED],
+       NumDrawn[CORAL_CLASS_PROP], NumShaded[CORAL_CLASS_PROP]);
+  for (int i = 0; i < NUM_CORAL_CLASSES; i++) {
+    NumDrawn[i] = 0;
+    NumShaded[i] = 0;
+  }
+  ms_coverageSince = now;
 }
 
 static uint8 DisplayByte(float linear) {
@@ -716,17 +805,18 @@ void UpdateLighting(void) {
       LOGD(LOGCAT_DEFAULT,
            "coral coverage: world %d (%d shaded) vehicles %d (%d shaded) "
            "peds %d (%d shaded) props %d (%d shaded) sky %d (%d shaded) | "
-           "lights %d daylight %.2f\n",
+           "lights %d daylight %.2f | refused %d\n",
            NumDrawn[CORAL_CLASS_WORLD], NumShaded[CORAL_CLASS_WORLD],
            NumDrawn[CORAL_CLASS_VEHICLE], NumShaded[CORAL_CLASS_VEHICLE],
            NumDrawn[CORAL_CLASS_PED], NumShaded[CORAL_CLASS_PED],
            NumDrawn[CORAL_CLASS_PROP], NumShaded[CORAL_CLASS_PROP],
            NumDrawn[CORAL_CLASS_SKY], NumShaded[CORAL_CLASS_SKY],
-           Lighting.lightCount, daylight);
+           Lighting.lightCount, daylight, RefusedDraws());
       for (int i = 0; i < NUM_CORAL_CLASSES; i++) {
         NumDrawn[i] = 0;
         NumShaded[i] = 0;
       }
+      ms_coverageSince = now;
     }
   }
 }
@@ -737,7 +827,7 @@ void UpdateLighting(void) {
  * street it lights. Called before the frame's clear; a false answer means Coral
  * is not selected and the caller keeps the timecycle's colours.
  */
-bool SkyOwned(void) { return WantsWorld(); }
+bool SkyOwned(void) { return WantsWorld() && SkyPassAvailable; }
 
 bool SkyColours(int16 *top, int16 *bottom) {
   if (!WantsWorld())
@@ -758,6 +848,24 @@ bool SkyColours(int16 *top, int16 *bottom) {
  * and publishes the matrix and the map that the lit passes sample.
  */
 void PrepareFrame(void) {
+#ifdef RW_VULKAN
+  // The world's atomics are not attached to Coral by the game (only LODGen
+  // attaches), so on this backend the shaded pipe has to *be* the default one.
+  // It is set here rather than at CreatePipes because the driver opens after
+  // that call and its default pipeline replaces anything set before.
+  if (worldPipe != nil && rw::engine != nil &&
+      rw::engine->driver[rw::PLATFORM_VULKAN] != nil)
+    rw::engine->driver[rw::PLATFORM_VULKAN]->defaultPipeline = worldPipe;
+#endif
+  {
+    static bool once;
+    if (!once) {
+      once = true;
+      LOGD(LOGCAT_RENDERER,
+           "coral: prepare ran (coral %d, shadow %d, camera %p)\n",
+           (int)Enabled, (int)CoralShadow::Enabled(), (void *)Scene.camera);
+    }
+  }
   if (!Enabled)
     return;
   if (DebugZeroLights) {

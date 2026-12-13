@@ -827,6 +827,16 @@ void SetEnabled(bool on) { Hdr = on ? 1 : 0; }
 bool Enabled(void) { return false; }
 void BeginScene(RwCamera *cam) { (void)cam; }
 void EndScene(void) {}
+// The frame is not drawn into a target of ours, so there is nothing to rebind
+// after another pass, and nothing to probe: the switches still read and write,
+// which is what the menu and the bridge need.
+void RebindScene(void) {}
+void SetProbe(bool on) { (void)on; }
+bool ProbeOn(void) { return false; }
+void SetProbePixel(int32 x, int32 y) {
+  (void)x;
+  (void)y;
+}
 
 } // namespace CoralHDR
 

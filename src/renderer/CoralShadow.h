@@ -105,6 +105,23 @@ void *ShaderConstants(void);
 RwTexture *DepthTexture(void);
 RwTexture *NearDepthTexture(void);
 
+// The map as an image file, 16-bit greyscale PGM, so the depth pass can be
+// looked at instead of only measured: is there geometry in it, is it a
+// silhouette, which way up is it, and what is the caster that covers a whole
+// street. Writes the far map unless `near` asks for the other one. False when
+// there is no map for this frame or the file cannot be written.
+bool WriteMapImage(const char *path, bool near);
+
+// Four texels of the map's depth attachment, read back from the GPU after this
+// frame: the resource the shader samples, not the colour image the probes read.
+// A backend that cannot read it logs that instead.
+void RequestDepthReadback(void);
+
+// The whole depth attachment as a 16-bit PGM, the image the shader samples. The
+// probes read the colour copy, and "the map says lit but the frame is dark" is a
+// question about which of the two is the map; this is the other one as a picture.
+bool RequestDepthImage(const char *path);
+
 // True when this frame's map was rendered and can be sampled.
 bool Ready(void);
 
@@ -113,6 +130,10 @@ bool Ready(void);
 // same world.
 void SetEnabled(bool on);
 void SetProbe(bool on);
+
+// The [Debug] ShadowSkip list, at runtime: two shots in one launch are the only
+// way to compare an exclusion, because the scene differs between launches.
+void SetSkipList(const char *list);
 
 // The near map's own switch: on when a session is measuring it, off by default
 // because it is not delivering a car's shadow yet (see the state declaration for
@@ -169,6 +190,11 @@ bool HidesAtomic(RpAtomic *atomic, int32 modelIndex);
 
 void QuadModelCounts(int32 *hidden, int32 *pending, int32 *rejected);
 
+// The caster set of the last pass: batches and vertices. Two shots whose caster
+// signature differs were drawn from different scenes, and a delta between them is
+// a delta of two worlds - the same reason the shadow map needed a settle.
+void CasterStats(int32 *batches, int32 *vertices);
+
 // Projects a world point through the light matrix and back, and checks the
 // shadow factor over a flat surface with the sun overhead and under a blocker
 // box it builds itself. Runs no render pass and needs no device: [Debug]
@@ -214,6 +240,23 @@ bool FactorsAt(const CVector *points, int32 count, float *out);
  */
 bool NearFactorAt(const CVector &pos, const CVector &normal, float *factor,
                   float *stored);
+
+/*
+ * The two-map cross, as four numbers: for one world point, the texture
+ * coordinate and depth each map's matrix gives it, and the depth stored in each
+ * image at both of those coordinates. Two matrices and two images, read against
+ * each other - the only shape that distinguishes "each map's matrix and its own
+ * image describe one box" from "a near matrix was crossed with a far texture".
+ * The mirrors of the far coordinate are printed beside the published one, and so
+ * is the point's distance to the far box's edge, because a point outside the box
+ * clamps to an edge texel and an edge reads as a constant, not as a shadow.
+ *
+ * On a backend whose shaded pass samples the depth attachment rather than the
+ * packed colour, the same coordinates are also sent to the device for a readback
+ * of the image the shader actually samples: the probe lines that follow say what
+ * that image holds at them.
+ */
+bool CrossAt(const CVector &pos, const CVector &normal);
 
 } // namespace CoralShadow
 

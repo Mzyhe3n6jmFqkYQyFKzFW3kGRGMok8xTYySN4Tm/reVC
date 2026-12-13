@@ -330,6 +330,24 @@ DoFade(void)
 	}
 }
 
+// What the last grab actually held, so the shutter can refuse a blank one: the
+// swapchain grab has produced a uniform black image (374 bytes of PNG) while the
+// frame's own coverage line said the world was drawn, four times in twelve
+// cycles. A silent wrong measurement is worse than a failed shot, so the numbers
+// are kept here and checked by the caller. The geometry is kept beside them: an
+// image whose stride and depth do not describe its buffer is a truncated image,
+// and the encoder then writes nearly nothing.
+float gGrabMean, gGrabStd;
+int32 gGrabWidth, gGrabHeight, gGrabDepth, gGrabStride;
+uint32 gGrabChecksum; // a cheap hash over ~1024 samples of the encoded buffer
+float gGrabEdgeDark; // fraction of the last 8 columns that is black
+// Sky, by colour rather than by position: blue above red by 20 and bright.
+// It is the entry condition for a foliage crop - leaves against sky are the
+// case a cut-out fringe shows in, and a frame without sky cannot show one.
+float gGrabSky;
+int32 gGrabColours;  // distinct colours up to 8: a flat frame has 1 or 2
+void *gGrabPixels;    // the buffer itself, so "same pointer" is seen, not inferred
+
 bool
 RwGrabScreen(RwCamera *camera, RwChar *filename)
 {
@@ -339,6 +357,121 @@ RwGrabScreen(RwCamera *camera, RwChar *filename)
 
 	if (pImage == nil)
 		return false;
+
+	// The mean and the spread, over every channel sample: a blank grab has both
+	// near zero, whatever the image's depth.
+	{
+		gGrabWidth = pImage->width;
+		gGrabHeight = pImage->height;
+		gGrabDepth = pImage->depth;
+		gGrabStride = pImage->stride;
+		gGrabPixels = pImage->pixels;
+		// A checksum over ~1024 samples of the whole buffer: a rotating camera
+		// must change it every shot, so a repeat means the buffer is not the one
+		// the last frame filled.
+		{
+			uint32 n = (uint32)(pImage->stride * pImage->height);
+			uint32 step = n / 1024;
+			if (step < 1)
+				step = 1;
+			uint32 h = 2166136261u;
+			for (uint32 i = 0; i < n; i += step)
+				h = (h ^ pImage->pixels[i]) * 16777619u;
+			gGrabChecksum = h;
+		}
+		double sum = 0.0, sumSq = 0.0;
+		long n = 0;
+		int stride = pImage->stride;
+		int bytes = pImage->depth <= 8 ? 1 : (pImage->depth <= 16 ? 2 : 4);
+		// The statistic is the pixel's own luminance, not the byte histogram: a
+		// frame that presented only the clear colour is uniform in RGB but its
+		// alpha byte is a constant 255, which inflates a byte-wise spread to 85
+		// and hid four such frames in one stress run (identical checksum across
+		// different views was the tell).
+		for (int y = 0; y < pImage->height; y++) {
+			const uint8 *row = pImage->pixels + (size_t)y * stride;
+			for (int x = 0; x < pImage->width; x++) {
+				double v;
+				if (bytes == 4)
+					v = 0.299 * row[x * 4 + 0] + 0.587 * row[x * 4 + 1] +
+					    0.114 * row[x * 4 + 2];
+				else if (bytes == 2)
+					v = (double)row[x * 2];
+				else
+					v = (double)row[x];
+				sum += v;
+				sumSq += v * v;
+				n++;
+			}
+		}
+		if (n > 0) {
+			double mean = sum / (double)n;
+			double var = sumSq / (double)n - mean * mean;
+			gGrabMean = (float)mean;
+			gGrabStd = (float)(var > 0.0 ? sqrt(var) : 0.0);
+		} else {
+			gGrabMean = gGrabStd = 0.0f;
+		}
+		// An extent mismatch: the frame drawn into a raster narrower than the
+		// swap chain leaves a black strip on the right. That is what the "blank"
+		// files of the first stress runs were - a 1132-wide client in a 1280-wide
+		// swap chain, 148 columns never drawn - and it is neither a grab defect
+		// nor an empty frame.
+		gGrabEdgeDark = 0.0f;
+		gGrabColours = 0;
+		gGrabSky = 0.0f;
+		if (bytes == 4 && pImage->width > 16) {
+			long dark = 0, total = 0;
+			for (int y = 0; y < pImage->height; y++) {
+				const uint8 *row = pImage->pixels + (size_t)y * stride;
+				for (int x = pImage->width - 8; x < pImage->width; x++) {
+					double v = 0.299 * row[x * 4 + 0] + 0.587 * row[x * 4 + 1] +
+					           0.114 * row[x * 4 + 2];
+					if (v < 4.0)
+						dark++;
+					total++;
+				}
+			}
+			if (total > 0)
+				gGrabEdgeDark = (float)((double)dark / (double)total);
+		}
+		// How many distinct colours the frame holds, up to eight: a frame with one
+		// or two is flat - a default clear plus an undrawn region, or a pass that
+		// never ran - and its mean and spread look perfectly healthy.
+		if (bytes == 4) {
+			long sky = 0, seen = 0;
+			for (int y = 0; y < pImage->height; y += 4) {
+				const uint8 *row = pImage->pixels + (size_t)y * stride;
+				for (int x = 0; x < pImage->width; x += 4) {
+					int r = row[x * 4 + 0], g = row[x * 4 + 1], b = row[x * 4 + 2];
+					double v = 0.299 * r + 0.587 * g + 0.114 * b;
+					if (b > r + 20 && v > 80.0)
+						sky++;
+					seen++;
+				}
+			}
+			if (seen > 0)
+				gGrabSky = (float)((double)sky / (double)seen);
+		}
+		if (bytes == 4) {
+			uint32 found[9];
+			int nfound = 0;
+			for (int y = 0; y < pImage->height && nfound < 9; y += 4) {
+				const uint8 *row = pImage->pixels + (size_t)y * stride;
+				for (int x = 0; x < pImage->width && nfound < 9; x += 4) {
+					uint32 c = (uint32)row[x * 4] | ((uint32)row[x * 4 + 1] << 8) |
+					           ((uint32)row[x * 4 + 2] << 16);
+					int i;
+					for (i = 0; i < nfound; i++)
+						if (found[i] == c)
+							break;
+					if (i == nfound)
+						found[nfound++] = c;
+				}
+			}
+			gGrabColours = nfound;
+		}
+	}
 
 	strcpy(temp, CFileMgr::GetRootDirName());
 	strcat(temp, filename);
@@ -995,6 +1128,7 @@ RenderScene_new(void)
 	CoralHDR::RebindScene();
 #endif
 	Coral::RenderSky();
+	Coral::ReportStockCoverage();
 	// When Coral owns the frame it just painted the whole sky: the engine's
 	// cloud sprites and horizon pass are not drawn at all.
 	if(!Coral::SkyOwned()){
@@ -1096,6 +1230,7 @@ RenderScene(void)
 	CoralHDR::RebindScene();
 #endif
 	Coral::RenderSky();
+	Coral::ReportStockCoverage();
 	// When Coral owns the frame it just painted the whole sky: the engine's
 	// cloud sprites and horizon pass are not drawn at all.
 	if(!Coral::SkyOwned()){

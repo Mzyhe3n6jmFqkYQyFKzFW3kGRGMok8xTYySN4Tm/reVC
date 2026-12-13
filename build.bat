@@ -5,6 +5,7 @@ REM   build.bat                 Debug, both renderer platforms
 REM   build.bat Release         Release, both platforms
 REM   build.bat Debug d3d9      one platform
 REM   build.bat Release gl3
+REM   build.bat Debug vulkan
 REM   build.bat Debug both --no-premake    reuse the existing project files
 REM
 REM The project files are generated, not edited: premake rewrites build\reVC.sln
@@ -30,10 +31,13 @@ if /i "%ARG%"=="debug"   ( set "CONFIG=Debug"   & shift & goto parse )
 if /i "%ARG%"=="release" ( set "CONFIG=Release" & shift & goto parse )
 if /i "%ARG%"=="d3d9"    ( set "PLATFORM=d3d9"  & shift & goto parse )
 if /i "%ARG%"=="gl3"     ( set "PLATFORM=gl3"   & shift & goto parse )
+if /i "%ARG%"=="d3d12"   ( set "PLATFORM=d3d12" & shift & goto parse )
+if /i "%ARG%"=="vulkan"  ( set "PLATFORM=vulkan" & shift & goto parse )
+if /i "%ARG%"=="all"     ( set "PLATFORM=all"   & shift & goto parse )
 if /i "%ARG%"=="both"    ( set "PLATFORM=both"  & shift & goto parse )
 if /i "%ARG%"=="--no-premake" ( set "RUNPREMAKE=0" & shift & goto parse )
 echo unknown argument: %ARG%
-echo usage: build.bat [Debug^|Release] [d3d9^|gl3^|both] [--no-premake]
+echo usage: build.bat [Debug^|Release] [d3d9^|gl3^|d3d12^|vulkan^|both^|all] [--no-premake]
 exit /b 2
 :parsed
 
@@ -99,7 +103,17 @@ set FAILED=0
 
 if "%PLATFORM%"=="d3d9" goto d3d9
 if "%PLATFORM%"=="gl3"  goto gl3
+if "%PLATFORM%"=="d3d12" goto d3d12
+if "%PLATFORM%"=="vulkan" goto vulkan
+if "%PLATFORM%"=="all"  goto all
 goto both
+
+:all
+call :build win-amd64-librw_d3d9-oal || set FAILED=1
+call :build win-amd64-librw_gl3_glfw-oal || set FAILED=1
+call :build win-amd64-librw_d3d12-oal || set FAILED=1
+call :build win-amd64-librw_vulkan-oal || set FAILED=1
+goto done
 
 :both
 call :build win-amd64-librw_d3d9-oal || set FAILED=1
@@ -112,6 +126,14 @@ goto done
 
 :gl3
 call :build win-amd64-librw_gl3_glfw-oal || set FAILED=1
+goto done
+
+:d3d12
+call :build win-amd64-librw_d3d12-oal || set FAILED=1
+goto done
+
+:vulkan
+call :build win-amd64-librw_vulkan-oal || set FAILED=1
 goto done
 
 :done

@@ -44,7 +44,23 @@ void CPostFX::InitOnce(void) {
 #endif
 }
 
+// The chain needs a front buffer the frame is blitted into and sampled back
+// from. That is RwRasterRenderFast plus a raster render target, and the D3D12
+// backend has neither yet, so the whole effect is skipped rather than asserting
+// on a buffer that cannot exist.
+static bool
+PostFXAvailable(void)
+{
+#ifdef RW_D3D12
+  return false;
+#else
+  return true;
+#endif
+}
+
 void CPostFX::Open(RwCamera *cam) {
+  if (!PostFXAvailable())
+    return;
   if (pFrontBuffer)
     Close();
 
@@ -210,6 +226,8 @@ void CPostFX::Close(void) {
 
 void CPostFX::RenderOverlayBlur(RwCamera *cam, int32 r, int32 g, int32 b,
                                 int32 a) {
+  if (!PostFXAvailable())
+    return;
   RwRenderStateSet(rwRENDERSTATETEXTURERASTER, pFrontBuffer);
   RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)TRUE);
 
@@ -247,6 +265,8 @@ void CPostFX::RenderOverlayBlur(RwCamera *cam, int32 r, int32 g, int32 b,
 
 void CPostFX::RenderOverlaySniper(RwCamera *cam, int32 r, int32 g, int32 b,
                                   int32 a) {
+  if (!PostFXAvailable())
+    return;
   RwRenderStateSet(rwRENDERSTATETEXTURERASTER, pFrontBuffer);
   RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)TRUE);
 
@@ -264,6 +284,8 @@ float CPostFX::Intensity = 1.0f;
 
 void CPostFX::RenderOverlayShader(RwCamera *cam, int32 r, int32 g, int32 b,
                                   int32 a) {
+  if (!PostFXAvailable())
+    return;
   RwRenderStateSet(rwRENDERSTATETEXTURERASTER, pBackBuffer);
 
   if (EffectSwitch == POSTFX_MOBILE) {
@@ -313,6 +335,8 @@ void CPostFX::RenderOverlayShader(RwCamera *cam, int32 r, int32 g, int32 b,
 }
 
 void CPostFX::RenderMotionBlur(RwCamera *cam, uint32 blur) {
+  if (!PostFXAvailable())
+    return;
   if (blur == 0)
     return;
 
@@ -371,6 +395,8 @@ bool CPostFX::NeedFrontBuffer(int32 type) {
 }
 
 void CPostFX::GetBackBuffer(RwCamera *cam) {
+  if (!PostFXAvailable() || pBackBuffer == nil)
+    return;
   RwRasterPushContext(pBackBuffer);
   RwRasterRenderFast(RwCameraGetRaster(cam), 0, 0);
   RwRasterPopContext();
@@ -378,6 +404,8 @@ void CPostFX::GetBackBuffer(RwCamera *cam) {
 
 void CPostFX::Render(RwCamera *cam, uint32 red, uint32 green, uint32 blue,
                      uint32 blur, int32 type, uint32 bluralpha) {
+  if (!PostFXAvailable())
+    return;
   PUSH_RENDERGROUP("CPostFX::Render");
 
   if (pFrontBuffer == nil)

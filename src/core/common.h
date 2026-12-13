@@ -30,7 +30,7 @@
                // even this is enough, but still catches most ifdefs
 #endif
 
-#if !defined RW_D3D9 && defined LIBRW
+#if !defined RW_D3D9 && !defined RW_D3D12 && !defined RW_VULKAN && defined LIBRW
 #undef WITHD3D
 #undef WITHDINPUT
 #endif

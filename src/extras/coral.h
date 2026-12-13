@@ -18,6 +18,7 @@ class CEntity;
 namespace Coral {
 
 extern bool Enabled;
+extern bool SkyPassAvailable;
 extern bool UsePbr;
 
 // How much of a material's specular value becomes metalness, and the roughness
@@ -146,6 +147,12 @@ void UpdateLighting(void);
  */
 bool SkyOwned(void);
 bool RenderSky(void);
+// The coverage line for a frame that is not Coral's: how many entities per class
+// the renderer was asked for and how many of their atomics reached a pipeline
+// that will actually draw them. It prints from Coral::RenderSky, which runs
+// whether or not Coral is enabled, and reports what the frames since the last
+// report drew.
+void ReportStockCoverage(void);
 // The colours the caller should clear the frame with, as 8-bit display values.
 bool SkyColours(int16 *top, int16 *bottom);
 
@@ -192,6 +199,22 @@ enum { CORAL_CLASS_WORLD, CORAL_CLASS_VEHICLE, CORAL_CLASS_PED, CORAL_CLASS_PROP
 extern int NumDrawn[NUM_CORAL_CLASSES];
 extern int NumShaded[NUM_CORAL_CLASSES];
 void CountDrawnEntity(CEntity *e);
+
+/*
+ * The coverage counters as a screenshot reports them. The numbers accumulate
+ * since the last four-second report rather than over one frame, so the age of
+ * that window is part of the answer: a shutter line that said "world 0" would
+ * otherwise read as an empty frame even when the last report reset the counters
+ * one millisecond earlier. `RefusedDraws` counts the draws the shaded pass
+ * could not start at all, which is a different failure from "not Coral".
+ */
+uint32 CoverageWindowMs(void);
+int RefusedDraws(void);
+// The shadow caster pass's vertex ring, as the backend counts it: a pass whose
+// vertices did not fit is a map drawn from the frame's geometry, not from the
+// gather, and the shutter line says so beside the coverage.
+int RingOverflows(void);
+
 bool BeginAtomic(rw::Atomic *atomic, int flags, bool skinned = false);
 void SetMaterialConstants(rw::Material *material, int flags);
 void EndAtomic(void);

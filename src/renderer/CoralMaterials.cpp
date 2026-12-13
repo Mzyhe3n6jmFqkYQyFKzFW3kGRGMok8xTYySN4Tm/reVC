@@ -62,6 +62,8 @@ static int s_loadAttempts; // textures that reached the backend, for the caller
  */
 static int s_albedoEntries[MAX_ENTRIES];
 static int s_numAlbedo;
+// Entries that name a normal map: the stage the table's normal pair is quoted with.
+static int s_numNormal;
 static rw::Texture *s_albedoTextures[MAX_ENTRIES];
 static bool s_albedoTried[MAX_ENTRIES];
 
@@ -1349,6 +1351,7 @@ rw::Texture *Albedo(const rw::Material *mat) {
 }
 
 int AlbedoCount(void) { return s_numAlbedo; }
+int NormalCount(void) { return s_numNormal; }
 
 /*
  * Remember what one map file is stored as. The first table to name a file
@@ -1379,6 +1382,7 @@ int Scan(void) {
   s_numEntries = 0;
   s_numAlbedo = 0;
   s_packedCount = 0;
+  s_numNormal = 0;
   s_emissiveCount = 0;
 
   // Alphabetical order is what makes a collision in two dictionaries
@@ -1421,10 +1425,12 @@ int Scan(void) {
     // `colour-*` values are about the albedo: compressing a normal map as colour
     // throws away the two channels it is made of, and a two channel albedo has
     // no meaning, so each value only applies to the map it describes.
-    if (entry->hasNormal)
+    if (entry->hasNormal) {
+      s_numNormal++;
       RegisterFormat(entry->normal,
                      entry->format == TEXFMT_NORMAL ? TEXFMT_NORMAL
                                                     : TEXFMT_COLOUR);
+    }
     if (entry->hasAlbedo)
       RegisterFormat(entry->albedo,
                      entry->format == TEXFMT_COLOUR_BC1 ||

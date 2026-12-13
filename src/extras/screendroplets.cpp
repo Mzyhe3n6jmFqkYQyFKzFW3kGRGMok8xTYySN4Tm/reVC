@@ -783,4 +783,15 @@ void RenderIndexedPrimitive_UV2(RwPrimitiveType primType,
 }
 #endif
 
+#if !defined RW_D3D9 && !defined RW_GL3
+// Rain on the lens is a Direct3D 9 and GL3 effect. A backend that does not
+// have it keeps the class, so the engine's calls stay valid, and draws
+// nothing: the droplets are an effect on the picture, not part of the game.
+void openim2d_uv2(void) {}
+void closeim2d_uv2(void) {}
+
+static void RenderIndexedPrimitive_UV2(RwPrimitiveType, Im2DVertexUV2 *,
+                                       RwInt32, RwImVertexIndex *, RwInt32) {}
+#endif
+
 #endif

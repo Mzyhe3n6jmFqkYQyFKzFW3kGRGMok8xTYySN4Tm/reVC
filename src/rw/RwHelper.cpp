@@ -455,6 +455,14 @@ void CameraSize(RwCamera *camera, RwRect *rect, RwReal viewWindow,
       if (raster && zRaster) {
         RwCameraSetRaster(camera, raster);
         RwCameraSetZRaster(camera, zRaster);
+        // The size the rest of the game believes it is drawing at. Without this
+        // a resized window leaves RsGlobal at the old size - the client and the
+        // swap chain then disagree with the game's own numbers, and a capture
+        // taken through it is a corrupted frame by construction.
+        RsGlobal.maximumWidth = rect->w;
+        RsGlobal.maximumHeight = rect->h;
+        RsGlobal.width = rect->w;
+        RsGlobal.height = rect->h;
       } else {
         if (raster) {
           RwRasterDestroy(raster);

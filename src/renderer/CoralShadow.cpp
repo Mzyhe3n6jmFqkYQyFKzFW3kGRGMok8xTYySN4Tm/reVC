@@ -20,6 +20,36 @@
 #include "CoralHDR.h"
 #include "CoralShadow.h"
 
+#ifdef RW_VULKAN
+// Declared here the way the Vulkan half of Coral declares its entry points: the
+// header that owns it is the backend's, and this file is compiled for all of
+// them. The depth readback is the one diagnostic that reads the image the
+// shader samples rather than the colour copy the probes read.
+namespace rw {
+namespace vulkan {
+void requestDepthReadback(Raster *cameraTexture);
+// The same readback at named texture coordinates instead of four fixed places,
+// so the probe's own uv can be looked up in the image the shader samples.
+void requestDepthSamples(Raster *cameraTexture, const float *uvs, int32 count,
+                         const char *tag);
+// The whole image the shaded pass samples, written as a PGM.
+void requestDepthImage(Raster *cameraTexture, const char *path);
+// The caster pass's own vertex ring: see the comment in rwvulkan.h.
+void casterVertexPass(bool32 on);
+uint64 casterRingBytes(void);
+uint64 casterRingCapacity(void);
+uint64 casterRingOverflows(void);
+void objSetCasterAlpha(int32 func, uint32 ref);
+bool32 objCasterHasAlpha(Raster *raster);
+}
+} // namespace rw
+#endif
+
+// The name-list reader, declared where it is used: the same shape luaconsole.cpp
+// uses, because the engine owns the settings table and this file only reads it.
+extern bool ReadIniIfExists(const char *cat, const char *key, char *out,
+                            int size);
+
 // One value straight from revc.toml, the same read the rest of the engine does
 // for a setting it needs before the menu has loaded its table.
 bool ReadSettingFromFile(const char *file, const char *cat, const char *key,
@@ -142,8 +172,105 @@ static int32 ms_lastGatherUs;   // what the last DrawMap call spent where
 static int32 ms_lastFlushUs;
 
 static bool ms_rendered;   // the depth pass ran for this frame
+static int32 ms_bigLogged; // big casters logged this pass
+
+// The ten casters whose own vertices reach highest in world space. A model's
+// sphere says nothing about where its vertices are - cdseabed03 is 136 m below
+// ground with a 352 m radius - so the lid has to be found by transforming the
+// geometry, which this pass already does for every vertex it draws.
+struct WorldBound {
+  const char *name;
+  int32 serial;
+  int32 vertices;
+  float mn[3], mx[3];
+};
+static WorldBound ms_bounds[10];
+static int32 ms_boundCount;
+// The same measurement without the square: the six casters whose own vertices
+// reach highest anywhere in the map. The square filter answers "what is over
+// this point", which is the right question once the lid is known; this answers
+// "what is in the map at all, and how high", which is the question before it.
+static WorldBound ms_tallest[6];
+static int32 ms_tallestCount;
+// The square the table is about: a mesh 100 m east can be the highest thing in
+// the map and shade only its neighbour, so the table is filtered to casters
+// whose own x/y box contains this point.
+static float ms_boundX = 76.0f;
+static float ms_boundY = -858.0f;
+
+static void RecordWorldBound(const char *name, int32 serial, int32 vertices,
+                             const float mn[3], const float mx[3]) {
+  if (name == nil)
+    return;
+  // The unfiltered list first: it is what names a lid that spans the map.
+  {
+    int32 at = ms_tallestCount;
+    for (int32 i = 0; i < ms_tallestCount; i++)
+      if (mx[2] > ms_tallest[i].mx[2]) {
+        at = i;
+        break;
+      }
+    if (at < 6) {
+      for (int32 j = 5; j > at; j--)
+        ms_tallest[j] = ms_tallest[j - 1];
+      ms_tallest[at].name = name;
+      ms_tallest[at].serial = serial;
+      ms_tallest[at].vertices = vertices;
+      for (int32 k = 0; k < 3; k++) {
+        ms_tallest[at].mn[k] = mn[k];
+        ms_tallest[at].mx[k] = mx[k];
+      }
+      if (ms_tallestCount < 6)
+        ms_tallestCount++;
+    }
+  }
+  if (mx[0] < ms_boundX || mn[0] > ms_boundX || mx[1] < ms_boundY ||
+      mn[1] > ms_boundY)
+    return; // not over the square being asked about
+  int32 at = ms_boundCount;
+  for (int32 i = 0; i < ms_boundCount; i++)
+    if (mx[2] > ms_bounds[i].mx[2]) {
+      at = i;
+      break;
+    }
+  if (at >= 10)
+    return;
+  for (int32 j = 9; j > at; j--)
+    ms_bounds[j] = ms_bounds[j - 1];
+  ms_bounds[at].name = name;
+  ms_bounds[at].serial = serial;
+  ms_bounds[at].vertices = vertices;
+  for (int32 k = 0; k < 3; k++) {
+    ms_bounds[at].mn[k] = mn[k];
+    ms_bounds[at].mx[k] = mx[k];
+  }
+  if (ms_boundCount < 10)
+    ms_boundCount++;
+}
+
+static void LogWorldBounds(void) {
+  for (int32 i = 0; i < ms_tallestCount; i++) {
+    const WorldBound &b = ms_tallest[i];
+    LOGD(LOGCAT_RENDERER,
+         "coral shadow tall %d: %s serial %d verts %d | x %.1f..%.1f "
+         "y %.1f..%.1f z %.1f..%.1f\n",
+         i, b.name, b.serial, b.vertices, b.mn[0], b.mx[0], b.mn[1], b.mx[1],
+         b.mn[2], b.mx[2]);
+  }
+  ms_tallestCount = 0;
+  for (int32 i = 0; i < ms_boundCount; i++) {
+    const WorldBound &b = ms_bounds[i];
+    LOGD(LOGCAT_RENDERER,
+         "coral shadow bound %d: %s serial %d verts %d | x %.1f..%.1f "
+         "y %.1f..%.1f z %.1f..%.1f\n",
+         i, b.name, b.serial, b.vertices, b.mn[0], b.mx[0], b.mn[1], b.mx[1],
+         b.mn[2], b.mx[2]);
+  }
+  ms_boundCount = 0;
+}
 static bool ms_probe;      // [Debug] ShadowProbe: log what reached the map
 static float ms_boundFlag; // texelSize[3] as the last bind published it
+static uint64 ms_ringOverflowsSeen; // the backend's counter, as last printed
 static Constants ms_constants;
 
 // A few vertices of a depth pass, kept as world position plus the depth the
@@ -200,8 +327,19 @@ static int32 ms_cachedVertices; // vertices the cached map was built from
 
 // The batch the pass draws through and the scratch the transform needs. Static
 // because the pass is single threaded and runs once a frame.
+//
+// The class of defect these batches are exposed to, because it cost a night: a
+// draw is *recorded* into the frame's command buffer and reads its vertices when
+// the frame is submitted, not when it is encoded. Any vertex data that shares a
+// ring with the frame's own draws is therefore overwritten before it is read,
+// and the draw silently renders the *later* geometry - here, the scene's, which
+// re-projected through the light became a lid 60..200 m up that no gather had
+// put there. A pass that uploads more than its slot is not slow; it is wrong.
+// The pass now uploads to its own ring (rw::vulkan::casterVertexPass) and DrawMap
+// asserts the ring's use against its capacity after every pass.
 static RwIm3DVertex ms_batch[MAX_BATCH];
 static int32 ms_batchCount;
+static bool ms_batchSaid; // the pass's camera line was printed once
 static std::vector<RwV3d> ms_world; // one atomic's vertices, in world space
 static std::vector<RwMatrix> ms_bones;
 
@@ -241,6 +379,53 @@ struct BigCaster {
   int32 vertices;
 };
 static BigCaster ms_biggest[6];
+
+// [Debug] ShadowSkip: comma-separated substrings of model names the depth pass
+// must not draw. A caster that is not one is the whole "everything is shadowed"
+// family: a vegetation billboard, a cloud plane or a water plate drawn into the
+// map without the alpha test that makes it look like leaves or haze in the
+// picture becomes a solid lid over every street under it. The list is a test
+// hook first - it says which model is the lid - and a setting after that.
+static char ms_skip[128];
+
+static bool SkippedModel(const char *name) {
+  if (name == nil)
+    return false;
+  // LODGen's impostors are far geometry: hundreds of metres wide, smooth, and in
+  // a pass that ignores every render state the colour pass used to fade them, a
+  // lid over whole streets. Casters are near geometry, so the family goes -
+  // by its own name prefix, which is what LodGen builds them with.
+  if (tolower((unsigned char)name[0]) == 'l' &&
+      tolower((unsigned char)name[1]) == 'o' &&
+      tolower((unsigned char)name[2]) == 'd')
+    return true;
+  if (ms_skip[0] == '\0')
+    return false;
+  const char *p = ms_skip;
+  while (*p) {
+    const char *start = p;
+    while (*p && *p != ',')
+      p++;
+    int32 n = (int32)(p - start);
+    if (n > 0) {
+      // A substring, case-insensitive: model names are not uniform in case and
+      // "veg" has to match "washpshoutveg" wherever it sits in the name.
+      int32 hits = 0;
+      for (const char *s = name; *s; s++) {
+        hits = 0;
+        while (hits < n && s[hits] &&
+               tolower((unsigned char)s[hits]) ==
+                   tolower((unsigned char)start[hits]))
+          hits++;
+        if (hits == n)
+          return true;
+      }
+    }
+    if (*p == ',')
+      p++;
+  }
+  return false;
+}
 
 //
 // Settings
@@ -297,6 +482,7 @@ static void ReadSettings(void) {
   bool probe = false;
   if (ReadIniIfExists("Debug", "ShadowProbe", &probe))
     ms_probe = probe;
+  ReadIniIfExists("Debug", "ShadowSkip", ms_skip, sizeof(ms_skip));
 
   if (ms_probe)
     LOGD(LOGCAT_RENDERER,
@@ -618,6 +804,28 @@ static bool EnsureResources(void) {
 static void FlushBatch(void) {
   if (ms_batchCount == 0)
     return;
+  // The immediate-mode path projects through `engine->currentCamera`. The pass
+  // begins the light's camera before it draws, so that pointer is the map's
+  // camera - unless the begin did not take, in which case every caster is
+  // projected by the *scene* camera into the light's raster: a map of the
+  // street in perspective, which reads as a lid over everything under the sun.
+  // One line per map, because this is the one matrix the pass cannot check by
+  // arithmetic.
+  {
+    static bool &saidThisPass = ms_batchSaid;
+    if (!saidThisPass) {
+      saidThisPass = true;
+      rw::Camera *now = (rw::Camera *)rw::engine->currentCamera;
+      LOGD(LOGCAT_RENDERER,
+           "coral shadow batch: current camera %p shadow %p scene %p | proj "
+           "%.6f %.6f view %.1f %.1f %.1f | light eye %.1f %.1f %.1f\n",
+           (void *)now, (void *)ms_camera, (void *)Scene.camera,
+           now ? now->devProj.right.x : 0.0f, now ? now->devProj.at.z : 0.0f,
+           now ? now->devView.pos.x : 0.0f, now ? now->devView.pos.y : 0.0f,
+           now ? now->devView.pos.z : 0.0f, ms_passLight->eye.x,
+           ms_passLight->eye.y, ms_passLight->eye.z);
+    }
+  }
   if (RwIm3DTransform(ms_batch, ms_batchCount, nil,
                       rwIM3D_VERTEXXYZ | rwIM3D_VERTEXRGBA) != nil) {
     // Indexed, because the compatibility layer declares the plain primitive
@@ -910,6 +1118,58 @@ static void RecordCaster(const char *name, int32 vertices) {
   }
 }
 
+// The batch's material. One batch carries one texture and one alpha reference, so
+// a change of material has to be a draw: a leaf billboard's quad must be tested
+// against its own texture's alpha, or the whole rectangle casts a lid. Opaque
+// materials take the same path - their alpha is 255, so the test discards
+// nothing - which keeps one code path for both.
+static RpMaterial *ms_batchMaterial;
+static int32 ms_alphaAtomics; // atomics whose batch carried a texture
+static int32 ms_batchDraws;   // batches this pass (the flush's own count)
+
+// The caster set of the last pass, for the shutter line: two shots whose counts
+// differ were drawn from different scenes, and a delta between them is a delta of
+// two worlds.
+void CasterStats(int32 *batches, int32 *vertices) {
+  if (batches) *batches = ms_batchDraws;
+  if (vertices) *vertices = ms_passVertices;
+}
+static int32 ms_alphaLogs;    // the first few batches, printed once
+
+static void UseCasterMaterial(RpMaterial *material) {
+  if (material == ms_batchMaterial)
+    return;
+  FlushBatch();
+  ms_batchMaterial = material;
+  ms_batchDraws++;
+  RwRaster *raster = material != nil && material->texture != nil
+                         ? material->texture->raster
+                         : nil;
+  RwRenderStateSet(rwRENDERSTATETEXTURERASTER, raster);
+#ifdef RW_VULKAN
+  // The test applies only where the raster has an alpha channel, from the
+  // backend's own record - the same answer covers a compressed texture, whose
+  // mask is not in its format bits. An opaque raster takes func = 0 and behaves
+  // exactly as it does in the colour pass. The reference is the engine's own
+  // 0x80 and is not tuned to a pose.
+  bool alpha = raster != nil && rw::vulkan::objCasterHasAlpha(raster) != 0;
+  rw::vulkan::objSetCasterAlpha(alpha ? 1 : 0, alpha ? 0x80 : 0);
+  if (alpha)
+    ms_alphaAtomics++;
+  // The quadruple, for the first three batches: material, func, ref and the
+  // raster. A key that matches nothing and an effect that does nothing are
+  // indistinguishable without it.
+  if (ms_probe && ms_alphaLogs < 3) {
+    ms_alphaLogs++;
+    LOGD(LOGCAT_RENDERER,
+         "coral shadow batch %d: material %p func %d ref %d raster %p "
+         "hasAlpha %d\n",
+         ms_alphaLogs, (void *)material, alpha ? 1 : 0, alpha ? 0x80 : 0,
+         (void *)raster, alpha ? 1 : 0);
+  }
+#endif
+}
+
 static void EmitAtomic(RpAtomic *atomic) {
   if (atomic == nil)
     return;
@@ -993,6 +1253,22 @@ static void EmitAtomic(RpAtomic *atomic) {
     RwV3dTransformPoints(&ms_world[v], &p, 1, ltm);
   }
   if (ms_probe) {
+    float mn[3] = {1.0e9f, 1.0e9f, 1.0e9f};
+    float mx[3] = {-1.0e9f, -1.0e9f, -1.0e9f};
+    for (int32 v = 0; v < numVertices; v++) {
+      const RwV3d &w = ms_world[v];
+      if (w.x < mn[0]) mn[0] = w.x;
+      if (w.y < mn[1]) mn[1] = w.y;
+      if (w.z < mn[2]) mn[2] = w.z;
+      if (w.x > mx[0]) mx[0] = w.x;
+      if (w.y > mx[1]) mx[1] = w.y;
+      if (w.z > mx[2]) mx[2] = w.z;
+    }
+    RecordWorldBound(ms_currentName,
+                     geo->meshHeader != nil ? geo->meshHeader->serialNum : 0,
+                     numVertices, mn, mx);
+  }
+  if (ms_probe) {
     xformEnd = std::chrono::steady_clock::now();
   }
 
@@ -1014,6 +1290,13 @@ static void EmitAtomic(RpAtomic *atomic) {
     if (tri.v[0] >= numVertices || tri.v[1] >= numVertices ||
         tri.v[2] >= numVertices)
       continue;
+    // Mid-atomic: a geometry can carry several materials, and the leaf and the
+    // trunk of one palm are two of them.
+    RpMaterial *material = nil;
+    if (geo->matList.numMaterials > 0 && geo->matList.materials != nil &&
+        tri.matId < geo->matList.numMaterials)
+      material = geo->matList.materials[tri.matId];
+    UseCasterMaterial(material);
     PushTriangle(tri.v[0], tri.v[1], tri.v[2]);
   }
   if (ms_probe) {
@@ -1040,8 +1323,7 @@ static void DrawEntity(CEntity *ent, const CVector &centre, float reach) {
     return;
   if (!ent->IsBuilding() && !ent->IsVehicle() && !ent->IsPed() &&
       !ent->IsObject())
-    return;
-  // What moves is drawn in *both* maps while the near map is on: the near map is
+    return;  // What moves is drawn in *both* maps while the near map is on: the near map is
   // what makes a nearby body resolvable, and the far map is what a player sees at
   // 50 m, where the near map's box has ended. A distant car with no shadow at all
   // is worse than a soft one from the coarser map, and the far map's version is
@@ -1054,6 +1336,11 @@ static void DrawEntity(CEntity *ent, const CVector &centre, float reach) {
     return;
   if (HidesModel(ent->GetModelIndex()))
     return; // a fake shadow quad is not a caster
+  if (SkippedModel(CModelInfo::GetModelInfo(ent->GetModelIndex()) != nil
+                       ? CModelInfo::GetModelInfo(ent->GetModelIndex())
+                             ->GetModelName()
+                       : nil))
+    return; // [Debug] ShadowSkip: a billboard is not a lid
 
   // The map only covers `reach` around the camera, and a model's own size is
   // the margin that decides whether it can reach into it.
@@ -1087,6 +1374,17 @@ static void DrawEntity(CEntity *ent, const CVector &centre, float reach) {
   // half is a body with half a shadow, and counting it as emitted is how
   // "seen 3 emitted 3" once hid the real problem.
   bool whole = !ms_entityTruncated && ms_passVertices != before;
+  // A caster far bigger than the map is the shape that hides a whole court:
+  // log the ones that could be a lid, by name and size, once per pass.
+  if (whole && info != nil && ms_bigLogged < 24 &&
+      (radius > 15.0f || ent->bIsBIGBuilding)) {
+    ms_bigLogged++;
+    LOGD(LOGCAT_RENDERER,
+         "coral shadow: big caster %s radius %.1f pos %.1f %.1f %.1f big %d\n",
+         info->GetModelName(), radius, ent->GetPosition().x,
+         ent->GetPosition().y, ent->GetPosition().z,
+         ent->bIsBIGBuilding ? 1 : 0);
+  }
   if (vehicle) {
     ms_vehiclesSeen++;
     if (!whole)
@@ -1262,6 +1560,13 @@ static void RestoreState(const PassState &state) {
 }
 
 static void SetPassState(bool movingOnly) {
+  // A new pass starts with no material bound: the pass's own state set the
+  // texture to nil, so the first material has to be bound rather than assumed.
+  ms_batchMaterial = nil;
+  ms_alphaAtomics = 0;
+  ms_batchDraws = 0;
+  ms_alphaLogs = 0;
+  ms_batchSaid = false;
   // No texture, no blending, no fog: the only thing that reaches the raster is
   // the vertex colour, which carries the depth, and the z-test decides which
   // surface's depth that is.
@@ -1730,15 +2035,25 @@ static void FillMapConstants(const Light &light, uint32 res, float *rows,
   depthRange[2] = light.halfSize * 2.0f;
   depthRange[3] = 0.0f;
 
-  // The bias has to cover one texel of the map, projected along the sun: at a
-  // low sun a texel of 15 cm is 0.7 m of light-space depth on the ground, and a
-  // fixed slope term leaves acne that reads as metre-scale blocks. One texel,
-  // scaled by (1 - N.L) in the shader, is the physical number - but never more
-  // than a couple of texels: an unbounded 1/sin at a low sun lifts a thin caster
-  // (a pole, a wall edge) out of the compare entirely.
-  float sunHeight = light.at.z < 0.0f ? -light.at.z : 0.0f;
+  // The bias covers the depth a receiver's own surface spans across one map
+  // texel, because that is what a receiver compares its own depth against. A
+  // texel covers `texel` metres measured across the light axis, but on a surface
+  // tilted away from the light the same texel covers `texel / N.L` metres of that
+  // surface, and the depth across it is as many metres again: that is the slope
+  // scale, and the shader divides by the receiver's own N.L to apply it.
+  //
+  // This used to be one texel scaled by the sun's height and then capped at two
+  // texels. The cap is what striped every large surface seen at a grazing angle:
+  // a wall nearly parallel to the light needs tens of texels, not two, and a
+  // fixed cap cannot reach it. There is no cap now - the shader floors N.L at
+  // 0.1 instead, which is ten texels on the far map and about 1.5 m, and a
+  // surface closer to edge-on than that is lit by the sky alone anyway.
+  //
+  // The car keeps its contact because the ground's N.L is the sun's own height:
+  // at 12:00 that is 0.77, a bias of 0.19 m on the far map, and a 1.4 m roof
+  // shadows the wheels through 1.4 m of depth with two decimals to spare.
   bias[0] = BIAS;
-  bias[1] = Min(texel / Max(sunHeight, 0.15f), 2.0f * texel);
+  bias[1] = texel;
 }
 
 // One depth map: clear it, draw the casters the gather's filter allows, and
@@ -1759,6 +2074,12 @@ static bool DrawMap(RwCamera *camera, const Light &light, const CVector &centre,
   RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void *)TRUE);
   RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)TRUE);
   SetPassState(movingOnly);
+#ifdef RW_VULKAN
+  // This pass' vertices must outlive the frame's own draws: see
+  // casterVertexPass. Set before the first batch is encoded, cleared before the
+  // camera is handed back.
+  rw::vulkan::casterVertexPass(1);
+#endif
 
   ms_batchCount = 0;
   ms_passVertices = 0;
@@ -1780,6 +2101,7 @@ static bool DrawMap(RwCamera *camera, const Light &light, const CVector &centre,
   // and a counter that kept yesterday's vehicles would say 3 seen / 0 emitted
   // while the car in front of the camera was never looked for.
   ms_vehiclesSeen = ms_vehiclesEmitted = ms_vehiclesDropped = 0;
+  ms_bigLogged = 0;
   ms_pedsSeen = ms_pedsEmitted = 0;
   if (record)
     memset(ms_biggest, 0, sizeof(ms_biggest));
@@ -1803,6 +2125,37 @@ static bool DrawMap(RwCamera *camera, const Light &light, const CVector &centre,
   }
   auto gathered = std::chrono::steady_clock::now();
   FlushBatch();
+#ifdef RW_VULKAN
+  // The ring's budget, checked once per pass against what the pass actually
+  // uploaded. A deferred draw recorded into the frame's buffer reads whatever
+  // the ring holds at submit time, so a pass that uploads more than its slot is
+  // not slow, it is wrong - and the picture it makes is a plausible one (the
+  // frame's own geometry, re-projected). This line is the assertion that keeps
+  // a budget change from silently reintroducing that.
+  {
+    uint64 used = rw::vulkan::casterRingBytes();
+    uint64 capacity = rw::vulkan::casterRingCapacity();
+    uint64 overflows = rw::vulkan::casterRingOverflows();
+    if (ms_probe || overflows != ms_ringOverflowsSeen) {
+      ms_ringOverflowsSeen = overflows;
+      LOGD(LOGCAT_RENDERER,
+           "coral shadow ring: %s pass %d vertices, ring %llu of %llu bytes "
+           "(%llu spare), overflows %llu%s\n",
+           movingOnly ? "near" : "far", ms_passVertices,
+           (unsigned long long)used, (unsigned long long)capacity,
+           (unsigned long long)(capacity > used ? capacity - used : 0),
+           (unsigned long long)overflows,
+           used > capacity ? " - OVERFLOW: this map is not the gather's" : "");
+    }
+  }
+#endif
+  if (ms_probe)
+    LogWorldBounds();
+  if (ms_probe)
+    LOGD(LOGCAT_RENDERER,
+         "coral shadow alpha path: %d atomics textured, %d batches, %d "
+         "vertices\n",
+         ms_alphaAtomics, ms_batchDraws, ms_passVertices);
   auto flushed = std::chrono::steady_clock::now();
   ms_lastGatherUs =
       (int32)std::chrono::duration_cast<std::chrono::microseconds>(gathered -
@@ -1814,6 +2167,9 @@ static bool DrawMap(RwCamera *camera, const Light &light, const CVector &centre,
           .count();
   *micros = ms_lastGatherUs + ms_lastFlushUs;
 
+#ifdef RW_VULKAN
+  rw::vulkan::casterVertexPass(0);
+#endif
   RwCameraEndUpdate(camera);
   *vertices = ms_passVertices;
   *atomics = ms_passAtomics;
@@ -2090,6 +2446,19 @@ bool Ready(void) { return ms_rendered && ms_texture != nil; }
 
 bool ProbeEnabled(void) { return ms_probe; }
 
+void SetSkipList(const char *list) {
+  if (list == nil) {
+    ms_skip[0] = '\0';
+    return;
+  }
+  strncpy(ms_skip, list, sizeof(ms_skip) - 1);
+  ms_skip[sizeof(ms_skip) - 1] = '\0';
+  // A change of list is a change of map: the cache must not keep the old one.
+  DestroyResources();
+  ms_cached = false;
+  LOGD(LOGCAT_RENDERER, "coral shadow: skip list '%s'\n", ms_skip);
+}
+
 void SetProbe(bool on) {
   ms_probe = on;
   // A switch thrown mid-run starts its own window: whatever the last second
@@ -2275,8 +2644,88 @@ static bool Check(bool condition, const char *what, float got, float expected) {
   return false;
 }
 
-// One raster, decoded into the packed depths the compare works on. False when
-// the map is not this frame's or the device will not let it be read.
+// The map as a file, so it can be looked at rather than only measured: a
+// 16-bit greyscale PGM whose value is the depth the pass stored, 0 nearest the
+// light and 65535 at the far end. One look answers "is there geometry in it",
+// "is it a silhouette", "is it the right way up" and "what is the caster that
+// covers a whole street", which no summary line can.
+bool WriteMapImage(const char *path, bool near) {
+  RwCamera *camera = near ? ms_nearCamera : ms_camera;
+  RwTexture *texture = near ? ms_nearTexture : ms_texture;
+  if (path == nil || camera == nil || texture == nil)
+    return false;
+  if (near ? !ms_nearRendered : !ms_rendered)
+    return false;
+  RwRaster *raster = RwCameraGetRaster(camera);
+  if (raster == nil)
+    return false;
+  uint32 res = (uint32)RwRasterGetWidth(raster);
+  if ((int32)res <= 0)
+    return false;
+  uint8 *pixels = RwRasterLock(raster, 0, rwRASTERLOCKREAD);
+  if (pixels == nil)
+    return false;
+
+  FILE *f = fopen(path, "wb");
+  if (f == nil) {
+    RwRasterUnlock(raster);
+    return false;
+  }
+  fprintf(f, "P5\n%u %u\n65535\n", res, res);
+  int32 stride = raster->stride;
+  if (stride < (int32)res * 4)
+    stride = res * 4;
+  for (uint32 y = 0; y < res; y++) {
+    for (uint32 x = 0; x < res; x++) {
+      uint8 *p = pixels + y * stride + x * 4;
+#ifdef RW_GL3
+      uint32 r = p[0];
+      uint32 g = p[1];
+#else
+      uint32 r = p[2]; // D3D9 A8R8G8B8 lays a pixel out B, G, R, A
+      uint32 g = p[1];
+#endif
+      uint16 depth = (uint16)(r * 256 + g);
+      // PGM is big endian.
+      uint8 out[2] = {(uint8)(depth >> 8), (uint8)(depth & 0xFF)};
+      fwrite(out, 1, 2, f);
+    }
+  }
+  fclose(f);
+  RwRasterUnlock(raster);
+  return true;
+}
+
+// The depth attachment the shader actually samples. Asked for by the bridge and
+// performed by the backend after the frame, because the image belongs to the
+// device and cannot be locked the way a colour raster can.
+void RequestDepthReadback(void) {
+  if (!ms_rendered || ms_texture == nil)
+    return;
+#ifdef RW_VULKAN
+  rw::vulkan::requestDepthReadback(ms_texture->raster);
+#else
+  LOGD(LOGCAT_RENDERER,
+       "coral shadow: this backend has no device-side depth readback\n");
+#endif
+}
+
+// The whole depth attachment, as a PGM. The probe's map is the colour copy,
+// which the CPU can lock; this is the image the shader samples, and "the map
+// says lit but the frame is dark" is a question about which of the two is the
+// map. False when there is no map for this frame.
+bool RequestDepthImage(const char *path) {
+  if (!ms_rendered || ms_texture == nil || path == nil)
+    return false;
+#ifdef RW_VULKAN
+  rw::vulkan::requestDepthImage(ms_texture->raster, path);
+  return true;
+#else
+  (void)path;
+  return false;
+#endif
+}
+
 static bool ReadMap(RwCamera *camera, RwTexture *texture, std::vector<uint16> &map,
                     uint32 *resolution) {
   if (camera == nil || texture == nil)
@@ -2435,6 +2884,159 @@ bool NearFactorAt(const CVector &pos, const CVector &normal, float *factor,
   int32 tx = Clamp((int32)(u * nearRes), 0, (int32)nearRes - 1);
   int32 ty = Clamp((int32)(v * nearRes), 0, (int32)nearRes - 1);
   *stored = DecodeDepth(near[ty * nearRes + tx]) * ms_nearLight.depth;
+  return true;
+}
+
+// One texel of a read map, as a fraction of the light's depth, or -1 when the
+// coordinate is outside the image: the shader returns "lit" there, and a number
+// that hid that case would turn "outside the box" into a plausible depth.
+static float MapAt(const std::vector<uint16> &map, uint32 res, float u,
+                   float v) {
+  if (map.empty() || u < 0.0f || u >= 1.0f || v < 0.0f || v >= 1.0f)
+    return -1.0f;
+  int32 tx = Clamp((int32)(u * (float)res), 0, (int32)res - 1);
+  int32 ty = Clamp((int32)(v * (float)res), 0, (int32)res - 1);
+  return DecodeDepth(map[(size_t)ty * res + tx]);
+}
+
+bool CrossAt(const CVector &pos, const CVector &normal) {
+  if (!ms_rendered || ms_camera == nil)
+    return false;
+
+  std::vector<uint16> far, near;
+  uint32 farRes = 0, nearRes = 0;
+  if (!ReadMap(ms_camera, ms_texture, far, &farRes))
+    return false;
+  bool haveNear =
+      ms_nearRendered && ReadMap(ms_nearCamera, ms_nearTexture, near, &nearRes);
+
+  // The two matrices, on the same point: this pair is the "cross" the probe is
+  // for. Both are read even when the near map is off, because a near matrix
+  // whose uv lands near the receiver while the far map's does not is exactly
+  // the shape of the bug this line exists to catch.
+  float uf, vf, df, un, vn, dn;
+  Project(ms_light, pos, &uf, &vf, &df);
+  un = vn = dn = -1.0f;
+  if (haveNear)
+    Project(ms_nearLight, pos, &un, &vn, &dn);
+
+  // The same uv out of the rows the shader was handed. When this differs from
+  // the far projection above, the frame's constants and the probe's light are
+  // not the same light, and no pixel measurement of the map means anything.
+  const float *rows = ms_constants.worldToShadow;
+  float pubU = rows[0] * pos.x + rows[1] * pos.y + rows[2] * pos.z + rows[3];
+  float pubV = rows[4] * pos.x + rows[5] * pos.y + rows[6] * pos.z + rows[7];
+  float pubD = rows[8] * pos.x + rows[9] * pos.y + rows[10] * pos.z + rows[11];
+
+  // How far the point sits from the far box's own edges, in metres, along the
+  // light's image axes. Outside the box nothing is known and the shader returns
+  // lit; inside but near an edge the sample is the edge texel, which is a
+  // constant, so the number that matters is the margin, not the uv.
+  CVector rel = pos - ms_light.eye;
+  float alongRight = DotProduct(rel, ms_light.right);
+  float alongUp = DotProduct(rel, ms_light.up);
+  float alongAt = DotProduct(rel, ms_light.at);
+  float edgeRight = ms_light.halfSize - Abs(alongRight);
+  float edgeUp = ms_light.halfSize - Abs(alongUp);
+  float edgeAt = Min(alongAt, ms_light.depth - alongAt);
+
+  float farAtFar = MapAt(far, farRes, uf, vf);
+  float farAtNear = MapAt(far, farRes, un, vn);
+  float nearAtFar = MapAt(near, nearRes, uf, vf);
+  float nearAtNear = MapAt(near, nearRes, un, vn);
+  float mirrorU = MapAt(far, farRes, 1.0f - uf, vf);
+  float mirrorV = MapAt(far, farRes, uf, 1.0f - vf);
+  float mirrorUV = MapAt(far, farRes, 1.0f - uf, 1.0f - vf);
+
+  CVector up(0.0f, 0.0f, 1.0f);
+  float farFactor = ShadowFactor(ms_light, &far[0], farRes, pos, up,
+                                 ms_constants.bias[0], ms_constants.bias[1]);
+  float nearFactor = near.empty()
+                         ? -1.0f
+                         : ShadowFactor(ms_nearLight, &near[0], nearRes, pos,
+                                        up, ms_constants.nearBias[0],
+                                        ms_constants.nearBias[1]);
+
+  // A texel read of -1 is outside the image; print it as "outside" rather than
+  // as a depth, or a missed box looks like a surface at the eye.
+  char farFarText[24], farNearText[24], nearFarText[24], nearNearText[24];
+  char nearText[48];
+  auto cell = [](char *out, size_t size, float q, float scale) {
+    if (q < 0.0f)
+      snprintf(out, size, "outside");
+    else
+      snprintf(out, size, "%.1f", q * scale);
+  };
+  cell(farFarText, sizeof(farFarText), farAtFar, ms_light.depth);
+  cell(farNearText, sizeof(farNearText), farAtNear, ms_light.depth);
+  cell(nearFarText, sizeof(nearFarText), nearAtFar, ms_nearLight.depth);
+  cell(nearNearText, sizeof(nearNearText), nearAtNear, ms_nearLight.depth);
+  // A near map that was not built has no resolution and no texel: printing a
+  // division by zero there reads as a measurement, so it says "none".
+  if (near.empty())
+    snprintf(nearText, sizeof(nearText), "near none");
+  else
+    snprintf(nearText, sizeof(nearText), "near %dx%d texel %.3f m", (int32)nearRes,
+             2.0f * ms_nearLight.halfSize / (float)nearRes);
+
+  LOGD(LOGCAT_RENDERER,
+       "coral shadow cross: p %.2f %.2f %.2f n %.2f %.2f %.2f | far uv %.4f "
+       "%.4f d %.4f own %.1f m | near uv %.4f %.4f d %.4f own %.1f m | far "
+       "map @far %s @near %s | near map @far %s @near %s | far reach right "
+       "%.1f m up %.1f m depth %.1f of %.1f m | far mirrors Mu %.1f Mv %.1f MM "
+       "%.1f m | constants uv %.4f %.4f d %.4f (%s) | factor far %.2f near "
+       "%.2f | far %d texels of %.3f m | %s\n",
+       pos.x, pos.y, pos.z, normal.x, normal.y, normal.z, uf, vf, df,
+       df * ms_light.depth, un, vn, dn, dn * ms_nearLight.depth, farFarText,
+       farNearText, nearFarText, nearNearText, edgeRight, edgeUp, alongAt,
+       ms_light.depth,
+       mirrorU < 0.0f ? -1.0f : mirrorU * ms_light.depth,
+       mirrorV < 0.0f ? -1.0f : mirrorV * ms_light.depth,
+       mirrorUV < 0.0f ? -1.0f : mirrorUV * ms_light.depth, pubU, pubV, pubD,
+       Abs(pubU - uf) < 1e-4f && Abs(pubV - vf) < 1e-4f ? "same light" : "DIFFERENT",
+       farFactor, nearFactor, (int32)farRes,
+       2.0f * ms_light.halfSize / (float)farRes, nearText);
+
+#ifdef RW_VULKAN
+  // The image the shaded pass samples, at the same four coordinates: the colour
+  // reader above is the CPU's copy of the map, and this is the depth attachment
+  // the shader's texel comes from. Two reads of one map, so a disagreement
+  // between the probe and the picture is a number rather than a guess.
+  {
+    float uvs[4] = {uf, vf, un, vn};
+    rw::vulkan::requestDepthSamples(ms_texture ? ms_texture->raster : nil, uvs, 2,
+                                    "far");
+    if (haveNear && ms_nearTexture != nil)
+      rw::vulkan::requestDepthSamples(ms_nearTexture->raster, uvs, 2, "near");
+  }
+#endif
+  // What the light camera *is*, as opposed to what PlaceCamera asked for: the
+  // map's own view and projection. A map whose matrix and image disagree is
+  // either a wrong box or a camera that was not moved, and these four numbers
+  // say which without another frame.
+  {
+    RwFrame *frame = ms_camera ? RwCameraGetFrame(ms_camera) : nil;
+    const RwV3d *pos = frame ? &RwFrameGetLTM(frame)->pos : nil;
+    RwV2d window = {0.0f, 0.0f};
+    if (ms_camera) {
+      const RwV2d *asked = RwCameraGetViewWindow(ms_camera);
+      if (asked != nil)
+        window = *asked;
+    }
+    LOGD(LOGCAT_RENDERER,
+         "coral shadow camera: eye %.1f %.1f %.1f (asked %.1f %.1f %.1f) "
+         "window %.1f %.1f (asked %.1f) near %.2f far %.1f | devProj %.6f "
+         "%.6f | devView %.1f %.1f %.1f\n",
+         pos ? pos->x : 0.0f, pos ? pos->y : 0.0f, pos ? pos->z : 0.0f,
+         ms_light.eye.x, ms_light.eye.y, ms_light.eye.z, window.x, window.y,
+         ms_light.halfSize, ms_camera ? ms_camera->nearPlane : 0.0f,
+         ms_camera ? ms_camera->farPlane : 0.0f,
+         ms_camera ? ms_camera->devProj.right.x : 0.0f,
+         ms_camera ? ms_camera->devProj.at.z : 0.0f,
+         ms_camera ? ms_camera->devView.pos.x : 0.0f,
+         ms_camera ? ms_camera->devView.pos.y : 0.0f,
+         ms_camera ? ms_camera->devView.pos.z : 0.0f);
+  }
   return true;
 }
 

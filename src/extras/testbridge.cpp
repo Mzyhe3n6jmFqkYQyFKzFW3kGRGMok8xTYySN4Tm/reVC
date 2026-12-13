@@ -56,6 +56,7 @@
 #include "LodGen.h"
 #include "LodGenRustShim.h"
 #include "Clouds.h"
+#include "rpmatfx.h"
 
 #include "testbridge.h"
 #include "debugmenu.h"
@@ -82,6 +83,28 @@ bool RwGrabScreen(RwCamera *camera, RwChar *filename);
 static bool s_enabled;
 static bool s_initDone;
 static char s_shotName[64];
+// The grab guard's own counters: a burst of retries and a named failure are the
+// only outcomes that make a missing frame visible in the record.
+static int32 s_shotRetries;
+static int32 s_grabsRetried;
+static int32 s_grabsFailed;
+static int32 s_extentFailed; // shots whose client and swap chain disagreed
+// What the frame that was grabbed held: meshes with an albedo view and
+// without one. A flat frame that kept a magenta quad lost the textured path.
+static uint64 s_grabTextured, s_grabUntextured;
+static uint32 s_grabAlbedoNil;
+// Why a shot was retried, counted apart: a guard that retries a third of
+// the frames is either catching a common defect or rejecting good frames,
+// and the headline count cannot tell those apart.
+static int32 s_retriesFlat, s_retriesEdge, s_retriesExtent;
+static int32 s_grabClientW, s_grabClientH, s_grabSwapW, s_grabSwapH;
+// A burst of consecutive frames: "shot burst N" writes N frames from inside the
+// frame loop, one per rendered frame. A shot a second cannot see an alternation
+// of two frames in flight - the sample lands on the same slot every time - and a
+// screen recording cannot be counted. This is the only honest instrument for
+// "every other frame is wrong".
+static int32 s_burstRemaining;
+static int32 s_burstIndex;
 static bool s_vehicleTrace;
 
 // The optional test field of coronas (`coronas field <n>`): how many, where the
@@ -341,6 +364,8 @@ static void BridgePath(char *out, size_t size, const char *name) {
   CPHostPath(joined, out, size);
 }
 
+static float BridgeHeadingFromForward(const CVector &f);
+
 static void WriteState(void) {
   char path[FILEMGR_PATH_SIZE];
   BridgePath(path, sizeof(path), "opencode-state.json");
@@ -358,6 +383,71 @@ static void WriteState(void) {
   fprintf(f, "  \"frameMs\": %.1f,\n", CTimer::GetFrameDelta() * 1000.0f);
   fprintf(f, "  \"clock\": {\"hour\": %d, \"minute\": %d},\n",
           (int)CClock::GetHours(), (int)CClock::GetMinutes());
+  // The camera the frame was taken from, when the bridge aimed one. A
+  // comparison frame is only comparable with another taken from the same pose,
+  // and a pose the game's own camera is free to pull back a couple of degrees
+  // is not the same pose. A gate holds it and re-sends it before the shutter;
+  // this line is what lets someone else see what was held.
+  if (s_camOn)
+    fprintf(f,
+            "  \"camera\": {\"x\": %.3f, \"y\": %.3f, \"z\": %.3f, "
+            "\"yaw\": %.3f, \"pitch\": %.3f, \"fov\": %.1f, \"free\": %s, "
+            "\"raw\": %s},\n",
+            s_camPos.x, s_camPos.y, s_camPos.z, s_camYaw, s_camPitch,
+            s_camFovOn ? s_camFov : 0.0f, TheCamera.bFreeCam ? "true" : "false",
+            s_camRaw ? "true" : "false");
+  else
+    fprintf(f, "  \"camera\": {\"held\": false},\n");
+  // The size the frame is drawn into against the size it is presented in. A
+  // client narrower than the swap chain leaves an undrawn strip - the user's
+  // original "flicker" - and it is asserted per shot. The harness reads this to
+  // *verify* a resize before it takes a frame.
+  {
+    int32 cw = RsGlobal.maximumWidth, ch = RsGlobal.maximumHeight;
+    int32 rw2 = 0, rh2 = 0;
+    if (Scene.camera != nil && RwCameraGetRaster(Scene.camera) != nil) {
+      rw2 = RwRasterGetWidth(RwCameraGetRaster(Scene.camera));
+      rh2 = RwRasterGetHeight(RwCameraGetRaster(Scene.camera));
+    }
+    uint32 sw = 0, sh = 0;
+#if defined RW_VULKAN
+    rw::vulkan::windowExtent(&sw, &sh);
+#endif
+    fprintf(f,
+            "  \"extent\": {\"cw\": %d, \"ch\": %d, \"rw\": %d, \"rh\": %d, "
+            "\"sw\": %u, \"sh\": %u, \"agree\": %s},\n", cw, ch, rw2, rh2, sw, sh,
+            (sw != 0 && cw == (int32)sw && ch == (int32)sh && rw2 == (int32)sw &&
+             rh2 == (int32)sh) ? "true" : "false");
+  }
+  // The camera the frame was actually *drawn* from. `camera` above is the pose
+  // that was asked for; the free camera glides, the matrix override follows an
+  // aim call a frame late, and a pose can sit inside geometry - all three have
+  // produced wrong measurements tonight, and this is the line that makes a frame
+  // checkable after the fact.
+  {
+    float rx = 0.0f, ry = 0.0f, rz = 0.0f, ax = 0.0f, ay = 0.0f, az = 0.0f;
+    if (Scene.camera != nil && RwCameraGetFrame(Scene.camera) != nil) {
+      const RwMatrix *ltm = RwFrameGetLTM(RwCameraGetFrame(Scene.camera));
+      rx = ltm->pos.x;
+      ry = ltm->pos.y;
+      rz = ltm->pos.z;
+      ax = ltm->at.x;
+      ay = ltm->at.y;
+      az = ltm->at.z;
+    }
+    fprintf(f,
+            "  \"render\": {\"x\": %.3f, \"y\": %.3f, \"z\": %.3f, "
+            "\"atx\": %.4f, \"aty\": %.4f, \"atz\": %.4f},\n", rx, ry, rz, ax, ay, az);
+  }
+  // The sky, because two runs a minute apart at the same clock can come out
+  // with a different cloud layer and a different weather row, and a gate that
+  // compares frames has to say which sky it measured.
+  fprintf(f,
+          "  \"weather\": {\"old\": %d, \"new\": %d, \"forced\": %d, "
+          "\"interp\": %.2f, \"clouds\": %.2f, \"extraSunny\": %.2f},\n",
+          (int)CWeather::OldWeatherType, (int)CWeather::NewWeatherType,
+          (int)CWeather::ForcedWeatherType, CWeather::InterpolationValue,
+          CWeather::CloudCoverage, CWeather::ExtraSunnyness);
   fprintf(f, "  \"paused\": %s,\n", CTimer::GetIsPaused() ? "true" : "false");
   fprintf(f, "  \"menu\": %s,\n",
           FrontEndMenuManager.m_bMenuActive ? "true" : "false");
@@ -611,6 +701,25 @@ static void WriteState(void) {
         "\"blendedBones\": %d},\n",
         Interp::Bones ? "true" : "false", Interp::Cull, entities, slots,
         slotsMax, bones);
+  }
+
+  // The player, so a sequence test can aim at him and say whether he stayed
+  // where it put him: an image cannot tell "the animation froze" from "he
+  // walked out of the crop".
+  {
+    CPed *pp = FindPlayerPed();
+    if (pp == nil) {
+      fprintf(f, "  \"player\": null,\n");
+    } else {
+      CVector pos = pp->GetPosition();
+      fprintf(f,
+              "  \"player\": {\"x\": %.2f, \"y\": %.2f, \"z\": %.2f, "
+              "\"inVehicle\": %s, \"pedState\": %d, \"moveState\": %d, "
+              "\"heading\": %.1f, \"health\": %.0f},\n",
+              pos.x, pos.y, pos.z, pp->bInVehicle ? "true" : "false",
+              (int)pp->GetPedState(), (int)pp->m_nMoveState,
+              BridgeHeadingFromForward(pp->GetForward()), pp->m_fHealth);
+    }
   }
 
   {
@@ -2750,8 +2859,23 @@ static void RunCommand(char *line) {
   } else if (strcmp(line, "trace") == 0) {
     CScriptThreads::Trace();
   } else if (strncmp(line, "shot", 4) == 0) {
-    strncpy(s_shotName, "opencode-shot.png", sizeof(s_shotName) - 1);
-    s_shotName[sizeof(s_shotName) - 1] = '\0';
+    if (strncmp(line, "shot burst ", 11) == 0) {
+      // N consecutive rendered frames, from inside the frame loop. A shot a
+      // second samples the same in-flight slot every time and cannot see an
+      // alternation of two frames.
+      int n = atoi(line + 11);
+      if (n > 0 && n <= 600) {
+        s_burstRemaining = n;
+        s_burstIndex = 0;
+        s_shotName[0] = '\0';
+        LOGD(LOGCAT_TESTBRIDGE, "testbridge: burst of %d frames\n", n);
+      } else {
+        LOGD(LOGCAT_TESTBRIDGE, "testbridge: shot burst needs 1..600\n");
+      }
+    } else {
+      strncpy(s_shotName, "opencode-shot.png", sizeof(s_shotName) - 1);
+      s_shotName[sizeof(s_shotName) - 1] = '\0';
+    }
   } else if (strncmp(line, "reload ", 7) == 0) {
     const char *what = line + 7;
     if (strcmp(what, "level") == 0) {
@@ -2909,6 +3033,98 @@ static void RunCommand(char *line) {
     int h, m;
     if (sscanf(line + 5, "%d %d", &h, &m) == 2)
       CClock::SetGameClock((uint8)h, (uint8)m);
+  } else if (strncmp(line, "weather", 7) == 0) {
+    // The row the sky is drawn from. A comparison frame is only the same frame
+    // if the weather matches, and the row drifts between runs on its own, so a
+    // gate pins it here and the state line reports what it actually got.
+    const char *arg = line[7] == '\0' ? "" : line + 8;
+    if (*arg == '\0') {
+      LOGD(LOGCAT_TESTBRIDGE,
+           "testbridge: weather row %d -> %d (forced %d, interp %.2f, clouds "
+           "%.2f, extra sunny %.2f)\n",
+           (int)CWeather::OldWeatherType, (int)CWeather::NewWeatherType,
+           (int)CWeather::ForcedWeatherType, CWeather::InterpolationValue,
+           CWeather::CloudCoverage, CWeather::ExtraSunnyness);
+    } else if (strcmp(arg, "random") == 0) {
+      CWeather::ForceWeather(WEATHER_RANDOM);
+      LOGD(LOGCAT_TESTBRIDGE, "testbridge: weather released (forced %d)\n",
+           (int)CWeather::ForcedWeatherType);
+    } else {
+      int row = atoi(arg);
+      if (row >= 0 && row < WEATHER_TOTAL) {
+        CWeather::ForceWeatherNow((int16)row);
+        LOGD(LOGCAT_TESTBRIDGE, "testbridge: weather forced to row %d\n", row);
+      } else
+        LOGD(LOGCAT_TESTBRIDGE, "testbridge: weather row 0..%d\n",
+             WEATHER_TOTAL - 1);
+    }
+  } else if (strncmp(line, "matfx", 5) == 0) {
+    // The environment map's switches, for the pair a comparison run takes
+    // without moving the camera: with the light applied the reflection carries
+    // the lit colour and falls in the shade, without it the reflection is the
+    // effect's own constant.
+    const char *arg = line[5] == '\0' ? "" : line + 6;
+    if (strncmp(arg, "applylight ", 11) == 0) {
+      rw::MatFX::envMapApplyLight = strcmp(arg + 11, "on") == 0;
+      LOGD(LOGCAT_TESTBRIDGE, "testbridge: matfx apply light %d\n",
+           rw::MatFX::envMapApplyLight ? 1 : 0);
+    } else if (strncmp(arg, "flipu ", 6) == 0) {
+      rw::MatFX::envMapFlipU = strcmp(arg + 6, "on") == 0;
+      LOGD(LOGCAT_TESTBRIDGE, "testbridge: matfx flip u %d\n",
+           rw::MatFX::envMapFlipU ? 1 : 0);
+    } else {
+      LOGD(LOGCAT_TESTBRIDGE,
+           "testbridge: matfx applylight on|off | matfx flipu on|off (apply "
+           "light %d, flip u %d)\n",
+           rw::MatFX::envMapApplyLight ? 1 : 0, rw::MatFX::envMapFlipU ? 1 : 0);
+    }
+  } else if (strncmp(line, "shadow depth image ", 19) == 0) {
+    // The image the shader samples, as a file: the probe's map is the colour
+    // copy, and when their numbers disagree only the picture says which one the
+    // frame is built from.
+    const char *arg = line + 19;
+    while (*arg == ' ')
+      arg++;
+    if (CoralShadow::RequestDepthImage(arg))
+      LOGD(LOGCAT_TESTBRIDGE, "testbridge: shadow depth image %s requested\n",
+           arg);
+    else
+      LOGD(LOGCAT_TESTBRIDGE,
+           "testbridge: shadow depth image: no map for this frame\n");
+  } else if (strncmp(line, "shadow depth", 12) == 0) {
+    // The device's own depth attachment, four texels of it. The probes read the
+    // colour image, which the CPU can lock; this is the resource the shader
+    // samples, and a lit surface where a shadow belongs is a question about this
+    // image and no other.
+    CoralShadow::RequestDepthReadback();
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: shadow depth readback requested\n");
+  } else if (strncmp(line, "shadow skip", 11) == 0) {
+    // An exclusion A/B in one launch: the scene differs between launches, so two
+    // shots from one run are the only comparable pair.
+    const char *arg = line[11] == '\0' ? "" : line + 12;
+    CoralShadow::SetSkipList(arg);
+  } else if (strncmp(line, "shadow image ", 13) == 0) {
+    // The map itself, as a file. "There is no shadow on screen" is either a map
+    // with nothing in it, a map full of something it should not have, or a map
+    // the shaded pass is not reading - and the picture of the map says which in
+    // one look, where a summary line has not.
+    const char *arg = line + 13;
+    while (*arg == ' ')
+      arg++;
+    bool nearMap = false;
+    if (strncmp(arg, "near ", 5) == 0) {
+      nearMap = true;
+      arg += 5;
+      while (*arg == ' ')
+        arg++;
+    }
+    if (CoralShadow::WriteMapImage(arg, nearMap))
+      LOGD(LOGCAT_TESTBRIDGE, "testbridge: shadow image %s written (%s map)\n",
+           arg, nearMap ? "near" : "far");
+    else
+      LOGD(LOGCAT_TESTBRIDGE,
+           "testbridge: shadow image: no %s map for this frame\n",
+           nearMap ? "near" : "far");
   } else if (strncmp(line, "shadow", 6) == 0) {
     // Runtime switch for the sun map, so one run can take the same frame with
     // it off and on: the world does not change between two launches, and a
@@ -2994,11 +3210,28 @@ static void RunCommand(char *line) {
         else
           LOGD(LOGCAT_TESTBRIDGE, "shadow factor: no map for this frame\n");
       }
+    } else if (strncmp(arg, "cross", 5) == 0) {
+      // The two-map cross: both matrices on one point, both images at both of
+      // the coordinates they give. A convention bug shows as a uv that reads
+      // far away while its mirror reads the receiver; a crossed pair shows as
+      // a near coordinate finding the receiver in one image and a far one in
+      // the other. Four numbers, two matrices, two images.
+      float x, y, z;
+      if (sscanf(arg + 5, "%f %f %f", &x, &y, &z) == 3) {
+        CVector up(0.0f, 0.0f, 1.0f);
+        if (CoralShadow::CrossAt(CVector(x, y, z), up))
+          LOGD(LOGCAT_TESTBRIDGE, "testbridge: shadow cross at %.1f %.1f %.1f\n",
+               x, y, z);
+        else
+          LOGD(LOGCAT_TESTBRIDGE, "shadow cross: no map for this frame\n");
+      } else {
+        LOGD(LOGCAT_TESTBRIDGE, "testbridge: shadow cross needs x y z\n");
+      }
     } else {
       LOGD(LOGCAT_TESTBRIDGE,
            "testbridge: shadow on|off | shadow near on|off | shadow probe 0|1 | "
-           "shadow view <n> | shadow factor <x> <y> <z> | shadow line x0 y0 z0 "
-           "x1 y1 z1 [n]\n");
+           "shadow view <n> | shadow factor <x> <y> <z> | shadow cross <x> <y> "
+           "<z> | shadow line x0 y0 z0 x1 y1 z1 [n]\n");
     }
   } else if (strncmp(line, "shadow factor ", 14) == 0) {
     // The factor a receiver at a world point gets from this frame's map, so a
@@ -3015,6 +3248,36 @@ static void RunCommand(char *line) {
       else
         LOGD(LOGCAT_TESTBRIDGE, "shadow factor: no map for this frame\n");
     }
+  } else if (strncmp(line, "coral alpha", 11) == 0) {
+    // The colour pass's alpha test, live: a leaf card's cut-out on and off in
+    // the same frame's terms, which is the only pair that isolates the test.
+#ifdef RW_VULKAN
+    const char *arg = line + 11;
+    while (*arg == ' ')
+      arg++;
+    if (strncmp(arg, "mips ", 5) == 0) {
+      const char *state = arg + 5;
+      bool on = strcmp(state, "on") == 0 || strcmp(state, "1") == 0;
+      bool off = strcmp(state, "off") == 0 || strcmp(state, "0") == 0;
+      if (on || off) {
+        rw::vulkan::objSetAlphaMips(on);
+        LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral alpha mips %d\n", on ? 1 : 0);
+      } else
+        LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral alpha mips %d (on|off)\n",
+             rw::vulkan::objAlphaMipsEnabled() ? 1 : 0);
+      return;
+    }
+    bool on = strcmp(arg, "on") == 0 || strcmp(arg, "1") == 0;
+    bool off = strcmp(arg, "off") == 0 || strcmp(arg, "0") == 0;
+    if (on || off) {
+      rw::vulkan::objSetAlphaCut(on);
+      LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral alpha cut %d\n", on ? 1 : 0);
+    } else
+      LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral alpha cut %d (on|off)\n",
+           rw::vulkan::objAlphaCutEnabled() ? 1 : 0);
+#else
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: this backend has no alpha cut switch\n");
+#endif
   } else if (strncmp(line, "coral bloom ", 12) == 0) {
     // The bloom dial, live: the pair that answers "does a highlight bleed into
     // its neighbours" is one frame with it on and the same frame with it off.
@@ -3371,6 +3634,13 @@ static void RunCommand(char *line) {
          entries, CoralMaterials::TextureCount(), CoralMaterials::AlbedoCount(),
          CoralMaterials::PackedCount(), CoralMaterials::EmissiveMapCount());
 #endif
+  } else if (strncmp(line, "clock freeze ", 13) == 0) {
+    // A pin that is re-sent is not a pin: the hour is a value the game keeps
+    // advancing, so a pair ten seconds apart is ten game-minutes of sun. Frozen,
+    // the same pair means "nothing is moving".
+    const bool on = strcmp(line + 13, "on") == 0;
+    CClock::Freeze(on);
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: clock %s\n", on ? "frozen" : "running");
   } else if (strncmp(line, "weather ", 8) == 0) {
     CWeather::ForceWeatherNow((int16)atoi(line + 8));
   } else if (strcmp(line, "void") == 0 || strncmp(line, "void ", 5) == 0) {
@@ -3832,11 +4102,187 @@ void TestBridgeEndOfFrame(void) {
   // this frame's camera built and not the one before a teleport.
   RunPendingGrid();
   CoverageLine();
+
+  // A burst names its own files, one per rendered frame, so "every other frame
+  // is wrong" can be counted rather than watched.
+  if (s_shotName[0] == '\0' && s_burstRemaining > 0) {
+    snprintf(s_shotName, sizeof(s_shotName), "opencode-burst%03d.png",
+             s_burstIndex);
+  }
   if (s_shotName[0] == '\0')
     return;
-  RwGrabScreen(Scene.camera, s_shotName);
-  LOGD(LOGCAT_TESTBRIDGE, "testbridge: %s written\n", s_shotName);
+  {
+    // The grab guard: a blank grab while the frame drew a world is a wrong
+    // measurement, not a picture. The *file* is what is trusted, because a blank
+    // 1280x720 PNG is under a kilobyte and a real one is hundreds: the grabbed
+    // image's own statistics came back healthy on all 18 blank files of the first
+    // stress run, so the loss is after the grab, in the write. Retry a few frames,
+    // then fail the shot by name, and count both in every shutter line.
+    extern float gGrabMean, gGrabStd;
+    extern int32 gGrabWidth, gGrabHeight, gGrabDepth, gGrabStride;
+    extern uint32 gGrabChecksum;
+    extern void *gGrabPixels;
+    extern float gGrabEdgeDark;
+    extern int32 gGrabColours;
+    extern float gGrabSky;
+    int32 worldDrawn = Coral::NumDrawn[Coral::CORAL_CLASS_WORLD];
+    RwGrabScreen(Scene.camera, s_shotName);
+#if defined RW_VULKAN
+    rw::vulkan::textureStats(&s_grabTextured, &s_grabUntextured, &s_grabAlbedoNil);
+#endif
+    char full[FILEMGR_PATH_SIZE + 255];
+    strcpy(full, CFileMgr::GetRootDirName());
+    strcat(full, s_shotName);
+    long fileSize = 0;
+    {
+      FILE *f = fopen(full, "rb");
+      if (f) {
+        fseek(f, 0, SEEK_END);
+        fileSize = ftell(f);
+        fclose(f);
+      }
+    }
+    // The edge test is reported, not asserted: 112 of the 500-frame run's 123
+    // retries were it rejecting frames that were fine, and the undrawn strip it
+    // was written for is what the extent assertion catches now.
+    bool blank = (gGrabMean < 2.0f || gGrabStd < 1.0f ||
+                  (gGrabColours > 0 && gGrabColours < 9));
+    // The size the frame was drawn into against the size it is presented in. A
+    // client narrower than the swap chain leaves an undrawn strip, which is the
+    // user's "flicker" and every "blank" file of the first stress runs; it is
+    // asserted here, per shot, so it can never be measured through again.
+    int32 clientW = RsGlobal.maximumWidth;
+    int32 clientH = RsGlobal.maximumHeight;
+    int32 swapW = 0, swapH = 0;
+#if defined RW_VULKAN
+    {
+      uint32 w = 0, h = 0;
+      rw::vulkan::windowExtent(&w, &h);
+      swapW = (int32)w;
+      swapH = (int32)h;
+    }
+#endif
+    bool extentOk = (swapW == 0) || (clientW == swapW && clientH == swapH);
+    if (!extentOk) {
+      s_extentFailed++;
+      LOGD(LOGCAT_TESTBRIDGE,
+           "testbridge: extent mismatch: client %dx%d, swapchain %dx%d: %s "
+           "FAILED\n", clientW, clientH, swapW, swapH, s_shotName);
+    }
+    // Every shot states what the grab handed the encoder and what the file holds:
+    // the two must agree, and when they do not the geometry says why.
+    LOGD(LOGCAT_TESTBRIDGE,
+         "testbridge: grab %dx%d depth %d stride %d mean %.1f std %.1f edge %.2f "
+         "colours %d sum %08x pixels %p file %ld bytes | %s\n", gGrabWidth,
+         gGrabHeight, gGrabDepth, gGrabStride, gGrabMean, gGrabStd,
+         gGrabEdgeDark, gGrabColours, gGrabChecksum, gGrabPixels, fileSize,
+         s_shotName);
+    if (worldDrawn > 0 && (blank || !extentOk)) {
+      s_grabsRetried++;
+      // The geometry of what the encoder was handed, once per blank: a pitch or a
+      // depth that does not match the buffer is a truncated image, and a
+      // truncated image is a nearly empty file.
+      static bool saidGeometry;
+      if (!saidGeometry) {
+        saidGeometry = true;
+        LOGD(LOGCAT_TESTBRIDGE,
+             "testbridge: grab geometry %dx%d depth %d stride %d\n",
+             gGrabWidth, gGrabHeight, gGrabDepth, gGrabStride);
+      }
+      if (s_shotRetries < 3) {
+        s_shotRetries++;
+        // Classified by the test that actually fired, in the order the guard
+        // asks them: a dark right edge is reported but no longer retried, and a
+        // frame can be both dark-edged and flat without being an edge retry.
+        if (!extentOk)
+          s_retriesExtent++;
+        else if (gGrabMean < 2.0f || gGrabStd < 1.0f ||
+                 (gGrabColours > 0 && gGrabColours < 9))
+          s_retriesFlat++;
+        else if (gGrabEdgeDark > 0.9f)
+          s_retriesEdge++;
+        else
+          s_retriesFlat++;
+        LOGD(LOGCAT_TESTBRIDGE,
+             "testbridge: grab blank while world drawn (%d atomics, %ld bytes, "
+             "mean %.2f std %.2f, edge %.2f, colours %d, extent %d); retry %d\n",
+             worldDrawn, fileSize, gGrabMean, gGrabStd, gGrabEdgeDark,
+             gGrabColours, extentOk ? 1 : 0, s_shotRetries);
+        return; // keep the name: the next frame takes the shot again
+      }
+      s_grabsFailed++;
+      LOGD(LOGCAT_TESTBRIDGE,
+           "testbridge: grab blank while world drawn (%d atomics, %ld bytes, mean "
+           "%.2f std %.2f): %s FAILED\n", worldDrawn, fileSize, gGrabMean,
+           gGrabStd, s_shotName);
+    }
+    s_shotRetries = 0;
+    s_grabClientW = clientW;
+    s_grabClientH = clientH;
+    s_grabSwapW = swapW;
+    s_grabSwapH = swapH;
+  }
+  // The camera the frame was actually drawn from, not the one that was asked
+  // for: this bridge's pose goes through the free camera or the matrix override,
+  // both of which can lag an aim call, and two of tonight's "pairs" turned out to
+  // be two different views. The shutter line therefore states the render
+  // camera's own eye and forward, so a frame's pose is provable after the fact.
+  float camX = 0.0f, camY = 0.0f, camZ = 0.0f, fwdX = 0.0f, fwdY = 0.0f,
+        fwdZ = 0.0f;
+  int32 casterBatches = 0, casterVerts = 0;
+  CoralShadow::CasterStats(&casterBatches, &casterVerts);
+  uint64 passes = 0, frames = 0, withoutPass = 0, clearsAfterDraw = 0;
+#if defined RW_VULKAN
+  rw::vulkan::frameStats(&passes, &frames, &withoutPass, &clearsAfterDraw);
+#endif
+  extern float gGrabSky;
+  int32 rasterW = 0, rasterH = 0;
+  if (Scene.camera != nil && RwCameraGetRaster(Scene.camera) != nil) {
+    rasterW = RwRasterGetWidth(RwCameraGetRaster(Scene.camera));
+    rasterH = RwRasterGetHeight(RwCameraGetRaster(Scene.camera));
+  }
+  if (Scene.camera != nil && RwCameraGetFrame(Scene.camera) != nil) {
+    const RwMatrix *ltm = RwFrameGetLTM(RwCameraGetFrame(Scene.camera));
+    camX = ltm->pos.x;
+    camY = ltm->pos.y;
+    camZ = ltm->pos.z;
+    fwdX = ltm->at.x;
+    fwdY = ltm->at.y;
+    fwdZ = ltm->at.z;
+  }
+  LOGD(LOGCAT_TESTBRIDGE,
+       "testbridge: %s written | world %d (%d shaded) vehicles %d (%d shaded) "
+       "peds %d (%d shaded) props %d (%d shaded) over %.1f s | refused %d | "
+       "ring overflows %d | time %d:%02d%s weather %d | debug view %d | "
+       "cam %.2f %.2f %.2f at %.3f %.3f %.3f | grabs retried %d / failed %d | "
+       "retries flat %d edge %d extent %d | "
+       "extent client %dx%d raster %dx%d swapchain %dx%d fails %d | passes %llu "
+       "frames %llu without pass %llu clears after draw %llu | textured %llu "
+       "untextured %llu albedo nil %u | table gen %u entries %d normal %d | "
+       "casters %d verts %d | sky %.1f %%\n",
+       s_shotName, Coral::NumDrawn[Coral::CORAL_CLASS_WORLD],
+       Coral::NumShaded[Coral::CORAL_CLASS_WORLD], Coral::NumDrawn[Coral::CORAL_CLASS_VEHICLE],
+       Coral::NumShaded[Coral::CORAL_CLASS_VEHICLE], Coral::NumDrawn[Coral::CORAL_CLASS_PED],
+       Coral::NumShaded[Coral::CORAL_CLASS_PED], Coral::NumDrawn[Coral::CORAL_CLASS_PROP],
+       Coral::NumShaded[Coral::CORAL_CLASS_PROP],
+       (double)Coral::CoverageWindowMs() / 1000.0, Coral::RefusedDraws(),
+       Coral::RingOverflows(), (int)CClock::GetHours(), (int)CClock::GetMinutes(),
+       CClock::Frozen() ? " frozen" : "",
+       (int)CWeather::ForcedWeatherType, (int)Coral::DebugView,
+       camX, camY, camZ, fwdX, fwdY, fwdZ, s_grabsRetried, s_grabsFailed,
+       s_retriesFlat, s_retriesEdge, s_retriesExtent,
+       s_grabClientW, s_grabClientH, rasterW, rasterH, s_grabSwapW, s_grabSwapH,
+       s_extentFailed, (unsigned long long)passes, (unsigned long long)frames,
+       (unsigned long long)withoutPass, (unsigned long long)clearsAfterDraw,
+       (unsigned long long)s_grabTextured, (unsigned long long)s_grabUntextured,
+       s_grabAlbedoNil, CoralMaterials::Generation(),
+       CoralMaterials::EntryCount(), CoralMaterials::NormalCount(),
+       casterBatches, casterVerts, 100.0f * gGrabSky);
   s_shotName[0] = '\0';
+  if (s_burstRemaining > 0) {
+    s_burstIndex++;
+    s_burstRemaining--;
+  }
 }
 
 #endif
