@@ -508,6 +508,14 @@ without a keyboard:
   memory, the camera, the vehicles, the mods.
 - `<game>/opencode-shot.png`: written by `shot`, straight from the back buffer.
 
+Everything the bridge reads and writes lives next to the exe, and so do the
+settings, the logs and the saves, so a copy of the game directory is a second,
+independent install: two of them run at once, each with its own `revc.toml` and
+its own window. `tools/mkinstall.py` builds one (junctions for the assets, real
+copies of the settings). A run whose independent variable is time still wants the
+GPU otherwise idle, because a second game on the same GPU inflates frame
+duration; looking at frames does not.
+
 The install keeps its own history: it is a git repository, so a snapshot is a
 commit, not a copy of the exe. `python tools/test_snapshot.py --dir <install>`
 stages everything the install's `.gitignore` allows and commits it with a
