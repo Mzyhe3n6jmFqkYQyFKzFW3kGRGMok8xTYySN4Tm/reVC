@@ -24,8 +24,8 @@ cSampleManager SampleManager;
 uint32 BankStartOffset[MAX_SFX_BANKS];
 ///////////////////////////////////////////////////////////////
 
-char SampleBankDescFilename[] = "AUDIO\\SFX.SDT";
-char SampleBankDataFilename[] = "AUDIO\\SFX.RAW";
+char SampleBankDescFilename[] = "audio\\sfx.sdt";
+char SampleBankDataFilename[] = "audio\\sfx.raw";
 
 FILE *fpSampleDescHandle;
 FILE *fpSampleDataHandle;

@@ -1146,9 +1146,9 @@ static void ReloadModData(void) {
   CWeaponInfo::LoadWeaponData();
   CPedType::ReloadPedData();
   CPedStats::LoadPedStats();
-  CObjectData::Initialise("DATA\\OBJECT.DAT");
+  CObjectData::Initialise("data\\object.dat");
   CPed::LoadFightData();
-  CSurfaceTable::Initialise("DATA\\SURFACE.DAT");
+  CSurfaceTable::Initialise("data\\surface.dat");
   mod_ParticleSystemManager.LoadParticleData();
 
   // the radar grid and its pictures: a mod's data/radar.toml comes and goes

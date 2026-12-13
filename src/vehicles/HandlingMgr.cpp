@@ -145,13 +145,13 @@ void cHandlingDataMgr::LoadHandlingData(void) {
   // how a mod used to replace the whole handling table with its three lines.
   size_t used = 0;
   std::string base =
-      std::string(CFileMgr::GetRootDirName()) + "DATA\\HANDLING.CFG";
-  const char *replaced = CModLoader::GetOverrideFile("DATA\\HANDLING.CFG");
+      std::string(CFileMgr::GetRootDirName()) + "data\\handling.cfg";
+  const char *replaced = CModLoader::GetOverrideFile("data\\handling.cfg");
   used = AppendHandlingFile(replaced ? replaced : base.c_str(), used);
   if (replaced)
     debug("handling: the game's table is replaced by %s\n", replaced);
 
-  const char *relative = "DATA\\HANDLING.CFG";
+  const char *relative = "data\\handling.cfg";
   int modFiles = CModLoader::GetProvidedFileCount(relative);
   for (int i = 0; i < modFiles; i++) {
     const char *path = CModLoader::GetProvidedFile(relative, i);

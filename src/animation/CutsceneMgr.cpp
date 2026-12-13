@@ -163,7 +163,7 @@ void CCutsceneMgr::Initialise(void) {
   ms_cutsceneProcessing = false;
 
   ms_pCutsceneDir = new CDirectory(CUTSCENEDIRSIZE);
-  ms_pCutsceneDir->ReadDirFile("ANIM\\CUTS.DIR");
+  ms_pCutsceneDir->ReadDirFile("anim\\cuts.dir");
 
   numUncompressedAnims = 0;
   uncompressedAnims[0][0] = '\0';
@@ -184,7 +184,7 @@ void CCutsceneMgr::LoadCutsceneData(const char *szCutsceneName) {
     CStreaming::RemoveCurrentZonesModels();
 
   ms_pCutsceneDir->numEntries = 0;
-  ms_pCutsceneDir->ReadDirFile("ANIM\\CUTS.DIR");
+  ms_pCutsceneDir->ReadDirFile("anim\\cuts.dir");
 
   CStreaming::RemoveUnusedModelsInLoadedList();
   CGame::DrasticTidyUpMemory(true);
@@ -192,7 +192,7 @@ void CCutsceneMgr::LoadCutsceneData(const char *szCutsceneName) {
   strcpy(ms_cutsceneName, szCutsceneName);
 
   RwStream *stream;
-  stream = RwStreamOpen(rwSTREAMFILENAME, rwSTREAMREAD, "ANIM\\CUTS.IMG");
+  stream = RwStreamOpen(rwSTREAMFILENAME, rwSTREAMREAD, "anim\\cuts.img");
   assert(stream);
 
   // Load animations
@@ -211,7 +211,7 @@ void CCutsceneMgr::LoadCutsceneData(const char *szCutsceneName) {
   RwStreamClose(stream, nil);
 
   // Load camera data
-  file = CFileMgr::OpenFile("ANIM\\CUTS.IMG", "rb");
+  file = CFileMgr::OpenFile("anim\\cuts.img", "rb");
   sprintf(gString, "%s.DAT", szCutsceneName);
   if (ms_pCutsceneDir->FindItem(gString, offset, size)) {
     CStreaming::ImGonnaUseStreamingMemory();

@@ -22,7 +22,7 @@ void cParticleSystemMgr::LoadParticleData() {
   std::string merged;
   std::string root = CFileMgr::GetRootDirName();
   if (!CModLoader::MergeDataFile("data\\particle.cfg",
-                                 (root + "DATA\\PARTICLE.CFG").c_str(), ";",
+                                 (root + "data\\particle.cfg").c_str(), ";",
                                  nil, true, merged)) {
     debug("particle: the game file is missing\n");
     return;

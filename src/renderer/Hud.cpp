@@ -1768,7 +1768,7 @@ void CHud::ReloadTXD() {
   debug("Reloading HUD.TXD...\n");
 
   HudTXD = CTxdStore::AddTxdSlot("hud");
-  CTxdStore::LoadTxd(HudTXD, "MODELS/HUD.TXD");
+  CTxdStore::LoadTxd(HudTXD, "models/hud.txd");
   CTxdStore::AddRef(HudTXD);
   CTxdStore::PopCurrentTxd();
   CTxdStore::SetCurrentTxd(HudTXD);
@@ -1784,7 +1784,7 @@ void CHud::Initialise() {
   m_Wants_To_Draw_3dMarkers = true;
 
   int HudTXD = CTxdStore::AddTxdSlot("hud");
-  CTxdStore::LoadTxd(HudTXD, "MODELS/HUD.TXD");
+  CTxdStore::LoadTxd(HudTXD, "models/hud.txd");
   CTxdStore::AddRef(HudTXD);
   CTxdStore::PopCurrentTxd();
   CTxdStore::SetCurrentTxd(HudTXD);

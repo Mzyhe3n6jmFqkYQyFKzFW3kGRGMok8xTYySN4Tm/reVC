@@ -198,7 +198,7 @@ static void GetGPUcaps(GPUcaps *caps) {
 void ReadVideoCardCapsFile(GPUcaps *caps) {
   memset(caps, 0, sizeof(GPUcaps));
 
-  int32 file = CFileMgr::OpenFile("DATA\\CAPS.DAT", "rb");
+  int32 file = CFileMgr::OpenFile("data\\caps.dat", "rb");
   if (file != 0) {
     CFileMgr::Read(file, (char *)&caps->version, 4);
     CFileMgr::Read(file, (char *)&caps->platform, 4);
@@ -220,7 +220,7 @@ bool CheckVideoCardCaps(void) {
 void WriteVideoCardCapsFile(void) {
   GPUcaps caps;
   GetGPUcaps(&caps);
-  int32 file = CFileMgr::OpenFile("DATA\\CAPS.DAT", "wb");
+  int32 file = CFileMgr::OpenFile("data\\caps.dat", "wb");
   if (file != 0) {
     CFileMgr::Write(file, (char *)&caps.version, 4);
     CFileMgr::Write(file, (char *)&caps.platform, 4);
@@ -241,7 +241,7 @@ void ReadVideoCardCapsFile(uint32 &cap32, uint32 &cap24, uint32 &cap16,
   cap16 = UINT32_MAX;
   cap8 = UINT32_MAX;
 
-  int32 file = CFileMgr::OpenFile("DATA\\CAPS.DAT", "rb");
+  int32 file = CFileMgr::OpenFile("data\\caps.dat", "rb");
   if (file != 0) {
     CFileMgr::Read(file, (char *)&cap32, 4);
     CFileMgr::Read(file, (char *)&cap24, 4);
@@ -274,7 +274,7 @@ void WriteVideoCardCapsFile(void) {
       _rwD3D8FindCorrectRasterFormat(rwRASTERTYPETEXTURE, rwRASTERFORMAT1555);
   uint32 cap8 = _rwD3D8FindCorrectRasterFormat(
       rwRASTERTYPETEXTURE, rwRASTERFORMATPAL8 | rwRASTERFORMAT8888);
-  int32 file = CFileMgr::OpenFile("DATA\\CAPS.DAT", "wb");
+  int32 file = CFileMgr::OpenFile("data\\caps.dat", "wb");
   if (file != 0) {
     CFileMgr::Write(file, (char *)&cap32, 4);
     CFileMgr::Write(file, (char *)&cap24, 4);

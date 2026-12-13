@@ -3636,7 +3636,7 @@ void CMenuManager::LoadAllTextures() {
     frontendTxdSlot1 = CTxdStore::AddTxdSlot("frontend1");
 
   printf("LOAD frontend1\n");
-  CTxdStore::LoadTxd(frontendTxdSlot1, "MODELS/FRONTEN1.TXD");
+  CTxdStore::LoadTxd(frontendTxdSlot1, "models/fronten1.txd");
   CTxdStore::AddRef(frontendTxdSlot1);
   CTxdStore::SetCurrentTxd(frontendTxdSlot1);
 
@@ -3661,7 +3661,7 @@ void CMenuManager::LoadAllTextures() {
       frontendTxdSlot2 = CTxdStore::AddTxdSlot("frontend2");
 
     printf("LOAD frontend2\n");
-    CTxdStore::LoadTxd(frontendTxdSlot2, "MODELS/FRONTEN2.TXD");
+    CTxdStore::LoadTxd(frontendTxdSlot2, "models/fronten2.txd");
     CTxdStore::AddRef(frontendTxdSlot2);
     CTxdStore::SetCurrentTxd(frontendTxdSlot2);
 
@@ -6645,9 +6645,9 @@ uint8 CMenuManager::GetNumberOfMenuOptions()
 
 #ifdef GAMEPAD_MENU
 const char *controllerTypesPaths[] = {
-    "MODELS/FRONTEND_DS2.TXD",  "MODELS/FRONTEND_DS3.TXD",
-    "MODELS/FRONTEND_DS4.TXD",  "MODELS/FRONTEND_X360.TXD",
-    "MODELS/FRONTEND_XONE.TXD", "MODELS/FRONTEND_NSW.TXD",
+    "models/frontend_ds2.txd",  "models/frontend_ds3.txd",
+    "models/frontend_ds4.txd",  "models/frontend_x360.txd",
+    "models/frontend_xone.txd", "models/frontend_nsw.txd",
 };
 
 void CMenuManager::PrintController(void) {
@@ -7539,13 +7539,13 @@ void CMenuManager::LoadController(int8 type) {
   case CONTROLLER_DUALSHOCK2:
   case CONTROLLER_DUALSHOCK3:
   case CONTROLLER_DUALSHOCK4:
-    CFont::LoadButtons("MODELS/PS3BTNS.TXD");
+    CFont::LoadButtons("models/ps3btns.txd");
     break;
   case CONTROLLER_NINTENDO_SWITCH:
-    CFont::LoadButtons("MODELS/NSWBTNS.TXD");
+    CFont::LoadButtons("models/nswbtns.txd");
     break;
   default:
-    CFont::LoadButtons("MODELS/X360BTNS.TXD");
+    CFont::LoadButtons("models/x360btns.txd");
     break;
   }
 

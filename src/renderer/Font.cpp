@@ -495,12 +495,12 @@ struct FontLanguage {
 static FontLanguage FontLanguageFor(uint8 set) {
   switch (set) {
   case FONT_LANGSET_RUSSIAN:
-    return {"MODELS/FONTS_R.TXD"};
+    return {"models/fonts_r.txd"};
   case FONT_LANGSET_POLISH:
-    return {"MODELS/FONTS_P.TXD"};
+    return {"models/fonts_p.txd"};
   case FONT_LANGSET_EFIGS:
   default:
-    return {"MODELS/FONTS.TXD"};
+    return {"models/fonts.txd"};
   }
 }
 
@@ -538,7 +538,7 @@ static void SetFontSprites(bool japanese) {
 // tables are deleted by the converter, so the language is only worth offering
 // when this answers yes.
 bool CFont::JapaneseFontAvailable(void) {
-  const char *paths[] = {"MODELS/FONTS_J.TXD", "MODELS/FONTS.TXD"};
+  const char *paths[] = {"models/fonts_j.txd", "models/fonts.txd"};
   char buffer[8192];
   const char name[] = "fontJAP";
   const size_t nameLen = sizeof(name) - 1;
@@ -584,8 +584,8 @@ bool CFont::JapaneseFontAvailable(void) {
 // one and out of the models/fonts.txd the converter patches otherwise. Returns
 // false when neither has a fontJAP texture in it.
 static bool LoadJapaneseAtlas(int slot) {
-  const char *path = FontFileExists("MODELS/FONTS_J.TXD") ? "MODELS/FONTS_J.TXD"
-                                                          : "MODELS/FONTS.TXD";
+  const char *path = FontFileExists("models/fonts_j.txd") ? "models/fonts_j.txd"
+                                                          : "models/fonts.txd";
   if (!FontFileExists(path))
     return false;
 
@@ -693,7 +693,7 @@ void CFont::Initialise(void) {
     INFO("fonts: the Japanese atlas is loaded, %d by %d glyph cells",
          JP_FONT_CELLS_X, JP_FONT_CELLS_Y);
 #else
-  CTxdStore::LoadTxd(slot, "MODELS/FONTS.TXD");
+  CTxdStore::LoadTxd(slot, "models/fonts.txd");
   CTxdStore::AddRef(slot);
   CTxdStore::PushCurrentTxd();
   CTxdStore::SetCurrentTxd(slot);
@@ -726,8 +726,8 @@ void CFont::Initialise(void) {
   // the same picture in every language, and no language's atlas can stand in
   // for it.
   HudSlot = CTxdStore::AddTxdSlot("hudfonts");
-  if (FontFileExists("MODELS/FONTS.TXD")) {
-    CTxdStore::LoadTxd(HudSlot, "MODELS/FONTS.TXD");
+  if (FontFileExists("models/fonts.txd")) {
+    CTxdStore::LoadTxd(HudSlot, "models/fonts.txd");
     CTxdStore::AddRef(HudSlot);
     CTxdStore::PushCurrentTxd();
     CTxdStore::SetCurrentTxd(HudSlot);
@@ -743,7 +743,7 @@ void CFont::Initialise(void) {
 
 #if !defined(GAMEPAD_MENU) && defined(BUTTON_ICONS)
   // loaded in CMenuManager with GAMEPAD_MENU defined
-  LoadButtons("MODELS/X360BTNS.TXD");
+  LoadButtons("models/x360btns.txd");
 #endif
 }
 

@@ -88,8 +88,8 @@ struct
 int defaultProvider;
 
 
-char SampleBankDescFilename[] = "audio/sfx.SDT";
-char SampleBankDataFilename[] = "audio/sfx.RAW";
+char SampleBankDescFilename[] = "audio/sfx.sdt";
+char SampleBankDataFilename[] = "audio/sfx.raw";
 
 FILE *fpSampleDescHandle;
 #ifdef OPUS_SFX

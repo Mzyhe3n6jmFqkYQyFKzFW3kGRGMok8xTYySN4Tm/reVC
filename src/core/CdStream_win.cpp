@@ -130,7 +130,7 @@ void CdStreamInit(int32 numChannels) {
 
   debug("%s: read info %p\n", "cdvd_stream", gpReadInfo);
 
-  CdStreamAddImage("MODELS\\GTA3.IMG");
+  CdStreamAddImage("models\\gta3.img");
 
   int32 nStatus = CdStreamRead(0, pBuffer, 0, 1);
 

@@ -1280,7 +1280,7 @@ CAnimBlendAssociation *CAnimManager::BlendAnimation(RpClump *clump,
 }
 
 void CAnimManager::LoadAnimFiles(void) {
-  LoadAnimFile("ANIM\\PED.IFP");
+  LoadAnimFile("anim\\ped.ifp");
   ms_aAnimAssocGroups = new CAnimBlendAssocGroup[NUM_ANIM_ASSOC_GROUPS];
   CreateAnimAssocGroups();
 }

@@ -200,7 +200,7 @@ ScanLooseDirectories(void)
 	uint32 biggest = CModLoader::GetLargestLooseFileSectors() * 2;
 
 	CFileMgr::SetDir("");
-	fd = CFileMgr::OpenFile("DATA\\GTA_VC.DAT", "r");
+	fd = CFileMgr::OpenFile("data\\gta_vc.dat", "r");
 	if(fd <= 0)
 		return (int32)biggest;
 
@@ -464,17 +464,17 @@ CStreaming::Init(void)
 	});
 #ifdef USE_TXD_CDIMAGE
 	if(!CanVideoCardDoDXT()){
-		int txdHandle = CFileMgr::OpenFile("MODELS\\TXD.IMG", "r");
+		int txdHandle = CFileMgr::OpenFile("models\\txd.img", "r");
 		if (txdHandle)
 			CFileMgr::CloseFile(txdHandle);
 		if (!CheckVideoCardCaps() && txdHandle) {
-			CdStreamAddImage("MODELS\\TXD.IMG");
+			CdStreamAddImage("models\\txd.img");
 			CStreaming::Init2();
 		} else {
 			CStreaming::Init2();
 			if (CreateTxdImageForVideoCard()) {
 				CStreaming::Shutdown();
-				CdStreamAddImage("MODELS\\TXD.IMG");
+				CdStreamAddImage("models\\txd.img");
 				CStreaming::Init2();
 			}
 		}

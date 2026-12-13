@@ -61,13 +61,13 @@ void CAnimViewer::Initialise(void) {
 
   // we need messages, messages needs hud, hud needs those
   int hudSlot = CTxdStore::AddTxdSlot("hud");
-  CTxdStore::LoadTxd(hudSlot, "MODELS/HUD.TXD");
+  CTxdStore::LoadTxd(hudSlot, "models/hud.txd");
   CHud::m_Wants_To_Draw_Hud = false;
 
   animTxdSlot = CTxdStore::AddTxdSlot("generic");
   CTxdStore::Create(animTxdSlot);
   int particleSlot = CTxdStore::AddTxdSlot("particle");
-  CTxdStore::LoadTxd(particleSlot, "MODELS/PARTICLE.TXD");
+  CTxdStore::LoadTxd(particleSlot, "models/particle.txd");
   CTxdStore::SetCurrentTxd(animTxdSlot);
   CPools::Initialise();
   CReferences::Init();
@@ -86,9 +86,9 @@ void CAnimViewer::Initialise(void) {
   CCarCtrl::Init();
   CPedStats::Initialise();
   CMessages::Init();
-  CdStreamAddImage("MODELS\\GTA3.IMG");
-  CFileLoader::LoadLevel("DATA\\DEFAULT.DAT");
-  CFileLoader::LoadLevel("DATA\\ANIMVIEWER.DAT");
+  CdStreamAddImage("models\\gta3.img");
+  CFileLoader::LoadLevel("data\\default.dat");
+  CFileLoader::LoadLevel("data\\animviewer.dat");
   CStreaming::Init();
   for (int i = 0; i < MODELINFOSIZE; i++)
     if (CModelInfo::GetModelInfo(i))
@@ -115,7 +115,7 @@ void CAnimViewer::Initialise(void) {
   CDraw::SetFOV(120.0f);
   CDraw::ms_fLODDistance = 500.0f;
 
-  int fd = CFileMgr::OpenFile("DATA\\SPECIAL.TXT", "r");
+  int fd = CFileMgr::OpenFile("data\\special.txt", "r");
   char animGroup[32], modelName[32];
   if (fd) {
     for (int lineId = 0; lineId < NUM_OF_SPECIAL_CHARS; lineId++) {

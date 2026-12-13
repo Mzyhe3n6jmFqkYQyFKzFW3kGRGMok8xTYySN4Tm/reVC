@@ -314,7 +314,7 @@ bool CGame::InitialiseOnceAfterRW(void) {
   CTimer::Initialise();
   CTempColModels::Initialise();
   mod_HandlingManager.Initialise();
-  CSurfaceTable::Initialise("DATA\\SURFACE.DAT");
+  CSurfaceTable::Initialise("data\\surface.dat");
   CPedStats::Initialise();
   CTimeCycle::Initialise();
   DMAudio.Initialise();
@@ -389,7 +389,7 @@ bool CGame::Initialise(const char *datFile) {
 
   LoadingScreen("Loading the Game", "Loading particles", nil);
   int particleTxdSlot = CTxdStore::AddTxdSlot("particle");
-  CTxdStore::LoadTxd(particleTxdSlot, "MODELS/PARTICLE.TXD");
+  CTxdStore::LoadTxd(particleTxdSlot, "models/particle.txd");
   CTxdStore::AddRef(particleTxdSlot);
   CTxdStore::SetCurrentTxd(gameTxdSlot);
   LoadingScreen("Loading the Game", "Setup game variables", nil);
@@ -443,12 +443,12 @@ bool CGame::Initialise(const char *datFile) {
   CPickups::Init();
   CTheCarGenerators::Init();
 
-  CdStreamAddImage("MODELS\\GTA3.IMG");
+  CdStreamAddImage("models\\gta3.img");
   CModLoader::AddImages();
 
   LoadPhase("models");
 
-  CFileLoader::LoadLevel("DATA\\DEFAULT.DAT");
+  CFileLoader::LoadLevel("data\\default.dat");
   LoadPhase("default.dat");
   CFileLoader::LoadLevel(datFile);
   LoadPhase("gta_vc.dat");

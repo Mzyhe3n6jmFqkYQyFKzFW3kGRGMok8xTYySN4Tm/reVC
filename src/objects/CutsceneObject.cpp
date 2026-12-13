@@ -256,7 +256,7 @@ void CCutsceneHead::PlayAnimation(const char *animName) {
   }
 
   RwStream *stream =
-      RwStreamOpen(rwSTREAMFILENAME, rwSTREAMREAD, "ANIM\\CUTS.IMG");
+      RwStreamOpen(rwSTREAMFILENAME, rwSTREAMREAD, "anim\\cuts.img");
   if (stream == nil) {
     debug("Cutscene head: cannot open ANIM\\CUTS.IMG\n");
     return;

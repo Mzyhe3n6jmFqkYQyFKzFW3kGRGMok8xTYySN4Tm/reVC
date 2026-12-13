@@ -2606,7 +2606,7 @@ void CPed::LoadFightData(void) {
   std::string merged;
   std::string root = CFileMgr::GetRootDirName();
   if (!CModLoader::MergeDataFile("data\\fistfite.dat",
-                                 (root + "DATA\\fistfite.dat").c_str(), "#",
+                                 (root + "data\\fistfite.dat").c_str(), "#",
                                  "ENDWEAPONDATA", true, merged)) {
     debug("fistfite: the game file is missing\n");
     return;

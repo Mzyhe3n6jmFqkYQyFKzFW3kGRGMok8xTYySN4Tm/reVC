@@ -638,7 +638,7 @@ LoadSplash(const char *name)
 	// if texture is found, splash was already set up below
 
 	if(tex == nil){
-		CFileMgr::SetDir("TXD\\");
+		CFileMgr::SetDir("txd\\");
 		sprintf(filename, "%s.txd", name);
 
 		// Drop the sprite reference instead of destroying the texture. It
@@ -1690,7 +1690,7 @@ void
 InitialiseGame(void)
 {
 	LoadingScreen(nil, nil, "loadsc0");
-	CGame::Initialise("DATA\\GTA_VC.DAT");
+	CGame::Initialise("data\\gta_vc.dat");
 }
 
 RsEventStatus
