@@ -88,6 +88,8 @@ static char s_shotName[64];
 static int32 s_shotRetries;
 static int32 s_grabsRetried;
 static int32 s_grabsFailed;
+static int32 s_extentFailed; // shots whose client and swap chain disagreed
+static int32 s_grabClientW, s_grabClientH, s_grabSwapW, s_grabSwapH;
 // A burst of consecutive frames: "shot burst N" writes N frames from inside the
 // frame loop, one per rendered frame. A shot a second cannot see an alternation
 // of two frames in flight - the sample lands on the same slot every time - and a
@@ -4037,6 +4039,27 @@ void TestBridgeEndOfFrame(void) {
       }
     }
     bool blank = (gGrabMean < 2.0f || gGrabStd < 1.0f || gGrabEdgeDark > 0.9f);
+    // The size the frame was drawn into against the size it is presented in. A
+    // client narrower than the swap chain leaves an undrawn strip, which is the
+    // user's "flicker" and every "blank" file of the first stress runs; it is
+    // asserted here, per shot, so it can never be measured through again.
+    int32 clientW = RsGlobal.maximumWidth;
+    int32 clientH = RsGlobal.maximumHeight;    int32 swapW = 0, swapH = 0;
+#if defined RW_VULKAN
+    {
+      uint32 w = 0, h = 0;
+      rw::vulkan::windowExtent(&w, &h);
+      swapW = (int32)w;
+      swapH = (int32)h;
+    }
+#endif
+    bool extentOk = (swapW == 0) || (clientW == swapW && clientH == swapH);
+    if (!extentOk) {
+      s_extentFailed++;
+      LOGD(LOGCAT_TESTBRIDGE,
+           "testbridge: extent mismatch: client %dx%d, swapchain %dx%d: %s "
+           "FAILED\n", clientW, clientH, swapW, swapH, s_shotName);
+    }
     // Every shot states what the grab handed the encoder and what the file holds:
     // the two must agree, and when they do not the geometry says why.
     LOGD(LOGCAT_TESTBRIDGE,
@@ -4071,6 +4094,10 @@ void TestBridgeEndOfFrame(void) {
            gGrabStd, s_shotName);
     }
     s_shotRetries = 0;
+    s_grabClientW = clientW;
+    s_grabClientH = clientH;
+    s_grabSwapW = swapW;
+    s_grabSwapH = swapH;
   }
   // The camera the frame was actually drawn from, not the one that was asked
   // for: this bridge's pose goes through the free camera or the matrix override,
@@ -4092,7 +4119,8 @@ void TestBridgeEndOfFrame(void) {
        "testbridge: %s written | world %d (%d shaded) vehicles %d (%d shaded) "
        "peds %d (%d shaded) props %d (%d shaded) over %.1f s | refused %d | "
        "ring overflows %d | time %d:%02d weather %d | debug view %d | "
-       "cam %.2f %.2f %.2f at %.3f %.3f %.3f | grabs retried %d / failed %d\n",
+       "cam %.2f %.2f %.2f at %.3f %.3f %.3f | grabs retried %d / failed %d | "
+       "extent client %dx%d swapchain %dx%d fails %d\n",
        s_shotName, Coral::NumDrawn[Coral::CORAL_CLASS_WORLD],
        Coral::NumShaded[Coral::CORAL_CLASS_WORLD], Coral::NumDrawn[Coral::CORAL_CLASS_VEHICLE],
        Coral::NumShaded[Coral::CORAL_CLASS_VEHICLE], Coral::NumDrawn[Coral::CORAL_CLASS_PED],
@@ -4101,7 +4129,8 @@ void TestBridgeEndOfFrame(void) {
        (double)Coral::CoverageWindowMs() / 1000.0, Coral::RefusedDraws(),
        Coral::RingOverflows(), (int)CClock::GetHours(), (int)CClock::GetMinutes(),
        (int)CWeather::ForcedWeatherType, (int)Coral::DebugView,
-       camX, camY, camZ, fwdX, fwdY, fwdZ, s_grabsRetried, s_grabsFailed);
+       camX, camY, camZ, fwdX, fwdY, fwdZ, s_grabsRetried, s_grabsFailed,
+       s_grabClientW, s_grabClientH, s_grabSwapW, s_grabSwapH, s_extentFailed);
   s_shotName[0] = '\0';
   if (s_burstRemaining > 0) {
     s_burstIndex++;
