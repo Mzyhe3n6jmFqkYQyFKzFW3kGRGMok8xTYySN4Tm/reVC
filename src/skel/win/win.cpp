@@ -1426,6 +1426,22 @@ RwBool psSelectDevice() {
   if (FrontEndMenuManager.m_nPrefsWindowed)
     GcurSelVM = bestWndMode;
 
+#if defined RW_D3D12 || defined RW_VULKAN
+  // These two backends are windowed only, and the mode they report is a
+  // placeholder - the frame's size is the window's size, and the settings are
+  // what ask for it. Taking the mode's numbers here is what dropped every
+  // Vulkan launch to the placeholder's 640x480, marked the game windowed, and
+  // then saved that back to revc.toml on exit: a config that asked for
+  // 2560x1440 came back as 640x480 after one run.
+  if (FrontEndMenuManager.m_nPrefsWidth > 0 &&
+      FrontEndMenuManager.m_nPrefsHeight > 0) {
+    vm.width = FrontEndMenuManager.m_nPrefsWidth;
+    vm.height = FrontEndMenuManager.m_nPrefsHeight;
+    if (vm.depth <= 0)
+      vm.depth = 32;
+  }
+#endif
+
   // Now GcurSelVM is 0 but vm has sizes(and fullscreen flag) of the video mode
   // we want, that's why we changed the rwVIDEOMODEEXCLUSIVE conditions below
   FrontEndMenuManager.m_nPrefsWidth = vm.width;
