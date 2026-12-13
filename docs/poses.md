@@ -158,3 +158,16 @@ Rules this file exists to keep:
   the bridge sets `Coral::DebugView` but the frame record is written from another
   value, which is a two-line fix; if it says 10, the shader's branch is being taken
   and the mask is telling the truth about a scene whose sun term really is ~1 %.
+
+## The debug view is inert on the world: two frames, one with `debug view 12`, identical
+
+- 13 Dec, one pose, one clock, four seconds apart: plain **15.9 / 19.7 / 14.2**,
+  `coral debug view 12` **15.9 / 19.7 / 14.2**, difference **0.00 levels / 0.0 %>16**.
+- the shader branch exists (inside the world path of `coral.hlsl`) and the frame
+  record is written with `frame.misc[3] = (float)DebugView` per frame, so the break
+  is between that record and what the shader reads as `misc.w` - the world's lighting
+  record is uploaded somewhere else, or `coral debug view` sets a different variable
+  from the one the record uses.
+- until that is found, **no debug view can decide a pose** on this build, and the
+  sunlit criterion waits for the porting notes on `match/maps` and
+  `coral textures dump all` from the Direct3D 12 line.
