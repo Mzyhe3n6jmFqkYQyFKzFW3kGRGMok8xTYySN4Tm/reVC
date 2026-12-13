@@ -97,11 +97,30 @@ static void UploadFrameLighting(void) {
   // CoralAO's sky visibility is the previous frame's buffer on this backend, as
   // it is on Direct3D 9; the ambient band is what it multiplies. The passes
   // themselves run at the end of the frame, in the backend, on the frame depth.
-  frame.occlusion[0] = CoralAO::OcclusionStrength();
-  rw::d3d12::aoSetParams(CoralAO::Enabled() ? CoralAO::AOStrength : 0.0f,
-                         CoralAO::AORadius, CoralAO::AOSkyRadius,
-                         CoralAO::AOSamples,
-                         CoralAO::Enabled() ? CoralAO::AOSkyStrength : 0.0f);
+  // The occlusion is computed in the shaded program from this frame's depth,
+  // multiplied into the ambient band; the old AO pass and its targets are not
+  // used at all (see the backend's SkyVisibility).
+  frame.occlusion[0] = CoralAO::Enabled() ? CoralAO::AOStrength : 0.0f;
+  // y: the taps' radius in pixels. zw: one texel, so the program can turn the
+  // pixel position into a uv - the field a test can see is written, not assumed.
+  frame.occlusion[1] = 18.0f;
+  {
+    int32 w = 1280, h = 720;
+    if (rw::engine->currentCamera != nil &&
+        rw::engine->currentCamera->frameBuffer != nil) {
+      if (rw::engine->currentCamera->frameBuffer->width > 0)
+        w = rw::engine->currentCamera->frameBuffer->width;
+      if (rw::engine->currentCamera->frameBuffer->height > 0)
+        h = rw::engine->currentCamera->frameBuffer->height;
+    }
+    frame.occlusion[2] = 1.0f / (float)w;
+    frame.occlusion[3] = 1.0f / (float)h;
+  }
+  // The old path is switched off rather than left running: its pass allocates
+  // targets and moves the depth's state, and none of that is needed by the
+  // program now that it does the work itself.
+  rw::d3d12::aoSetParams(0.0f, CoralAO::AORadius, CoralAO::AOSkyRadius,
+                         CoralAO::AOSamples, 0.0f);
 
   CoralShadow::Constants *shadow =
       (CoralShadow::Constants *)CoralShadow::ShaderConstants();
