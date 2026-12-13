@@ -89,6 +89,14 @@ static int32 s_shotRetries;
 static int32 s_grabsRetried;
 static int32 s_grabsFailed;
 static int32 s_extentFailed; // shots whose client and swap chain disagreed
+// What the frame that was grabbed held: meshes with an albedo view and
+// without one. A flat frame that kept a magenta quad lost the textured path.
+static uint64 s_grabTextured, s_grabUntextured;
+static uint32 s_grabAlbedoNil;
+// Why a shot was retried, counted apart: a guard that retries a third of
+// the frames is either catching a common defect or rejecting good frames,
+// and the headline count cannot tell those apart.
+static int32 s_retriesFlat, s_retriesEdge, s_retriesExtent;
 static int32 s_grabClientW, s_grabClientH, s_grabSwapW, s_grabSwapH;
 // A burst of consecutive frames: "shot burst N" writes N frames from inside the
 // frame loop, one per rendered frame. A shot a second cannot see an alternation
@@ -4048,6 +4056,9 @@ void TestBridgeEndOfFrame(void) {
     extern int32 gGrabColours;
     int32 worldDrawn = Coral::NumDrawn[Coral::CORAL_CLASS_WORLD];
     RwGrabScreen(Scene.camera, s_shotName);
+#if defined RW_VULKAN
+    rw::vulkan::textureStats(&s_grabTextured, &s_grabUntextured, &s_grabAlbedoNil);
+#endif
     char full[FILEMGR_PATH_SIZE + 255];
     strcpy(full, CFileMgr::GetRootDirName());
     strcat(full, s_shotName);
@@ -4060,14 +4071,18 @@ void TestBridgeEndOfFrame(void) {
         fclose(f);
       }
     }
-    bool blank = (gGrabMean < 2.0f || gGrabStd < 1.0f || gGrabEdgeDark > 0.9f ||
+    // The edge test is reported, not asserted: 112 of the 500-frame run's 123
+    // retries were it rejecting frames that were fine, and the undrawn strip it
+    // was written for is what the extent assertion catches now.
+    bool blank = (gGrabMean < 2.0f || gGrabStd < 1.0f ||
                   (gGrabColours > 0 && gGrabColours < 9));
     // The size the frame was drawn into against the size it is presented in. A
     // client narrower than the swap chain leaves an undrawn strip, which is the
     // user's "flicker" and every "blank" file of the first stress runs; it is
     // asserted here, per shot, so it can never be measured through again.
     int32 clientW = RsGlobal.maximumWidth;
-    int32 clientH = RsGlobal.maximumHeight;    int32 swapW = 0, swapH = 0;
+    int32 clientH = RsGlobal.maximumHeight;
+    int32 swapW = 0, swapH = 0;
 #if defined RW_VULKAN
     {
       uint32 w = 0, h = 0;
@@ -4091,7 +4106,7 @@ void TestBridgeEndOfFrame(void) {
          gGrabHeight, gGrabDepth, gGrabStride, gGrabMean, gGrabStd,
          gGrabEdgeDark, gGrabColours, gGrabChecksum, gGrabPixels, fileSize,
          s_shotName);
-    if (worldDrawn > 0 && blank) {
+    if (worldDrawn > 0 && (blank || !extentOk)) {
       s_grabsRetried++;
       // The geometry of what the encoder was handed, once per blank: a pitch or a
       // depth that does not match the buffer is a truncated image, and a
@@ -4105,10 +4120,23 @@ void TestBridgeEndOfFrame(void) {
       }
       if (s_shotRetries < 3) {
         s_shotRetries++;
+        // Classified by the test that actually fired, in the order the guard
+        // asks them: a dark right edge is reported but no longer retried, and a
+        // frame can be both dark-edged and flat without being an edge retry.
+        if (!extentOk)
+          s_retriesExtent++;
+        else if (gGrabMean < 2.0f || gGrabStd < 1.0f ||
+                 (gGrabColours > 0 && gGrabColours < 9))
+          s_retriesFlat++;
+        else if (gGrabEdgeDark > 0.9f)
+          s_retriesEdge++;
+        else
+          s_retriesFlat++;
         LOGD(LOGCAT_TESTBRIDGE,
              "testbridge: grab blank while world drawn (%d atomics, %ld bytes, "
-             "mean %.2f std %.2f); retry %d\n", worldDrawn, fileSize, gGrabMean,
-             gGrabStd, s_shotRetries);
+             "mean %.2f std %.2f, edge %.2f, colours %d, extent %d); retry %d\n",
+             worldDrawn, fileSize, gGrabMean, gGrabStd, gGrabEdgeDark,
+             gGrabColours, extentOk ? 1 : 0, s_shotRetries);
         return; // keep the name: the next frame takes the shot again
       }
       s_grabsFailed++;
@@ -4130,10 +4158,15 @@ void TestBridgeEndOfFrame(void) {
   // camera's own eye and forward, so a frame's pose is provable after the fact.
   float camX = 0.0f, camY = 0.0f, camZ = 0.0f, fwdX = 0.0f, fwdY = 0.0f,
         fwdZ = 0.0f;
-  uint64 passes = 0, frames = 0;
+  uint64 passes = 0, frames = 0, withoutPass = 0, clearsAfterDraw = 0;
 #if defined RW_VULKAN
-  rw::vulkan::frameStats(&passes, &frames);
+  rw::vulkan::frameStats(&passes, &frames, &withoutPass, &clearsAfterDraw);
 #endif
+  int32 rasterW = 0, rasterH = 0;
+  if (Scene.camera != nil && RwCameraGetRaster(Scene.camera) != nil) {
+    rasterW = RwRasterGetWidth(RwCameraGetRaster(Scene.camera));
+    rasterH = RwRasterGetHeight(RwCameraGetRaster(Scene.camera));
+  }
   if (Scene.camera != nil && RwCameraGetFrame(Scene.camera) != nil) {
     const RwMatrix *ltm = RwFrameGetLTM(RwCameraGetFrame(Scene.camera));
     camX = ltm->pos.x;
@@ -4148,7 +4181,10 @@ void TestBridgeEndOfFrame(void) {
        "peds %d (%d shaded) props %d (%d shaded) over %.1f s | refused %d | "
        "ring overflows %d | time %d:%02d weather %d | debug view %d | "
        "cam %.2f %.2f %.2f at %.3f %.3f %.3f | grabs retried %d / failed %d | "
-       "extent client %dx%d swapchain %dx%d fails %d | frames without pass %llu\n",
+       "retries flat %d edge %d extent %d | "
+       "extent client %dx%d raster %dx%d swapchain %dx%d fails %d | passes %llu "
+       "frames %llu without pass %llu clears after draw %llu | textured %llu "
+       "untextured %llu albedo nil %u\n",
        s_shotName, Coral::NumDrawn[Coral::CORAL_CLASS_WORLD],
        Coral::NumShaded[Coral::CORAL_CLASS_WORLD], Coral::NumDrawn[Coral::CORAL_CLASS_VEHICLE],
        Coral::NumShaded[Coral::CORAL_CLASS_VEHICLE], Coral::NumDrawn[Coral::CORAL_CLASS_PED],
@@ -4158,8 +4194,12 @@ void TestBridgeEndOfFrame(void) {
        Coral::RingOverflows(), (int)CClock::GetHours(), (int)CClock::GetMinutes(),
        (int)CWeather::ForcedWeatherType, (int)Coral::DebugView,
        camX, camY, camZ, fwdX, fwdY, fwdZ, s_grabsRetried, s_grabsFailed,
-       s_grabClientW, s_grabClientH, s_grabSwapW, s_grabSwapH, s_extentFailed,
-       (unsigned long long)passes, (unsigned long long)frames);
+       s_retriesFlat, s_retriesEdge, s_retriesExtent,
+       s_grabClientW, s_grabClientH, rasterW, rasterH, s_grabSwapW, s_grabSwapH,
+       s_extentFailed, (unsigned long long)passes, (unsigned long long)frames,
+       (unsigned long long)withoutPass, (unsigned long long)clearsAfterDraw,
+       (unsigned long long)s_grabTextured, (unsigned long long)s_grabUntextured,
+       s_grabAlbedoNil);
   s_shotName[0] = '\0';
   if (s_burstRemaining > 0) {
     s_burstIndex++;
