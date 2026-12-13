@@ -4184,7 +4184,7 @@ void TestBridgeEndOfFrame(void) {
        "retries flat %d edge %d extent %d | "
        "extent client %dx%d raster %dx%d swapchain %dx%d fails %d | passes %llu "
        "frames %llu without pass %llu clears after draw %llu | textured %llu "
-       "untextured %llu albedo nil %u\n",
+       "untextured %llu albedo nil %u | table gen %u entries %d normal %d\n",
        s_shotName, Coral::NumDrawn[Coral::CORAL_CLASS_WORLD],
        Coral::NumShaded[Coral::CORAL_CLASS_WORLD], Coral::NumDrawn[Coral::CORAL_CLASS_VEHICLE],
        Coral::NumShaded[Coral::CORAL_CLASS_VEHICLE], Coral::NumDrawn[Coral::CORAL_CLASS_PED],
@@ -4199,7 +4199,8 @@ void TestBridgeEndOfFrame(void) {
        s_extentFailed, (unsigned long long)passes, (unsigned long long)frames,
        (unsigned long long)withoutPass, (unsigned long long)clearsAfterDraw,
        (unsigned long long)s_grabTextured, (unsigned long long)s_grabUntextured,
-       s_grabAlbedoNil);
+       s_grabAlbedoNil, CoralMaterials::Generation(),
+       CoralMaterials::EntryCount(), CoralMaterials::NormalCount());
   s_shotName[0] = '\0';
   if (s_burstRemaining > 0) {
     s_burstIndex++;

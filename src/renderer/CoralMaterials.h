@@ -236,6 +236,8 @@ int EntryCount(void);
 int TextureCount(void);
 // How many of the entries replace their texture's pixels.
 int AlbedoCount(void);
+// How many entries name a normal map.
+int NormalCount(void);
 // How many entries carry a packed map, and how many name an emissive map.
 int PackedCount(void);
 int EmissiveMapCount(void);
