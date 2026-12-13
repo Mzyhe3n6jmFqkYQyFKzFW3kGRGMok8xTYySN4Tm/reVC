@@ -127,13 +127,10 @@ void CClock::RestoreClock(void) {
 }
 
 void CClock::Freeze(bool on) {
-  if (on) {
-    if (ms_nMillisecondsPerGameMinute != 0)
-      ms_nRateRunning = ms_nMillisecondsPerGameMinute;
-    ms_nMillisecondsPerGameMinute = 0;
-  } else if (ms_nMillisecondsPerGameMinute == 0 && ms_nRateRunning != 0) {
-    ms_nMillisecondsPerGameMinute = ms_nRateRunning;
-  }
+  // Not by setting the rate to zero: Update() divides by it, and the division by
+  // zero is what hung the game the first time this was tried. The engine's own
+  // freeze holds the tick instead, which is the same thing without the arithmetic.
+  gbFreezeTime = on;
 }
 
-bool CClock::Frozen(void) { return ms_nMillisecondsPerGameMinute == 0; }
+bool CClock::Frozen(void) { return gbFreezeTime; }
