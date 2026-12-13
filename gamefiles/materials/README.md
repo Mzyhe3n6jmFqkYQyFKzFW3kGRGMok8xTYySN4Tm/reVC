@@ -541,3 +541,23 @@ number that says it holds:
    checked against the hour (12:00 50.3, 15:00 36.1, 18:00 7.5). The hour is
    re-sent in the shot's own command file, and the shutter line is the record of
    what the frame was actually drawn under.
+
+* **a shader that cannot hold its own instrumentation.** `coralPbr_PS.hlsl`
+  (the Direct3D 9 pixel shader) is at `ps_3_0`'s 32 temp registers with the debug
+  chain in it: adding the three albedo views gives
+  `error X4505: maximum temp register index exceeded`, twice, for a full block
+  and for a compact one. The probe that worked dropped the terms chain and spent
+  its registers on one view per build. Any future work on that path - a new map,
+  a better BRDF - has to buy registers first.
+* **the Direct3D 9 shader is a compiled `.inc`, not the `.hlsl`.** The source is
+  `src/extras/shaders/coralPbr_PS.hlsl`; what runs is
+  `src/extras/shaders/obj/coralPbr_PS.inc`, a checked-in byte-code blob that only
+  `python utils/hlslc/hlslc.py <source> ps_3_0 <out.inc>` regenerates. Editing the
+  `.hlsl` alone changes nothing in the module - the same false negative as the
+  embedded-versus-mirror case on the other backend, from the other direction.
+* **a debug view is trusted only after a marker.** A view in the source and not in
+  the module reads as "the scene is dark", and so does a view whose *command* name
+  is wrong: on this install `shadow view N` sets the debug channel (the bridge's
+  `coral debug view N` does not exist, and the frame comes back looking ordinary).
+  `view 30` paints magenta for exactly this reason, and it is the first thing to
+  take in any new debug-view measurement.
