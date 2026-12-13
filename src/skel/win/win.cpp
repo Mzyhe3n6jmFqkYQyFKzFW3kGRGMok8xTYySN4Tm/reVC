@@ -774,6 +774,77 @@ RwChar **_psGetVideoModeList() {
  * at the chosen size, which is what a fullscreen game looks like on a backend
  * whose only fullscreen is a window without a border.
  */
+// The rectangle of the monitor the window is on. "Fullscreen" on a backend with
+// no exclusive mode is the whole monitor: covering a 2560x1440 panel with a
+// 1920x1080 picture is not fullscreen, and there is no mode switch to make it
+// one.
+static RECT psMonitorRect(void) {
+  RECT rect;
+
+  rect.left = 0;
+  rect.top = 0;
+  rect.right = GetSystemMetrics(SM_CXSCREEN);
+  rect.bottom = GetSystemMetrics(SM_CYSCREEN);
+
+  HMONITOR monitor =
+      MonitorFromWindow(PSGLOBAL(window), MONITOR_DEFAULTTOPRIMARY);
+  MONITORINFO info;
+  memset(&info, 0, sizeof(info));
+  info.cbSize = sizeof(info);
+  if (monitor != nil && GetMonitorInfoA(monitor, &info))
+    rect = info.rcMonitor;
+
+  return rect;
+}
+
+// Place the window for the mode the settings hold:
+//   0  fullscreen  - the monitor, borderless and on top
+//   1  windowed    - a frame, at the size given
+//   2  borderless  - no frame, at the size given, not on top
+// One place, because the menu and the startup path must agree: they did not
+// when the windowed case read a separate Borderless key and the fullscreen case
+// ignored the size.
+static void psPlaceWindow(RwInt32 width, RwInt32 height) {
+  const RwInt32 mode = FrontEndMenuManager.m_nPrefsWindowed;
+
+  if (mode == 0) {
+    const RECT monitor = psMonitorRect();
+
+    width = monitor.right - monitor.left;
+    height = monitor.bottom - monitor.top;
+    SetWindowLong(PSGLOBAL(window), GWL_STYLE, WS_VISIBLE | WS_POPUP);
+    SetWindowPos(PSGLOBAL(window), HWND_TOPMOST, monitor.left, monitor.top,
+                 width, height, SWP_SHOWWINDOW);
+    PSGLOBAL(fullScreen) = TRUE;
+    return;
+  }
+
+  if (mode == 2) {
+    const int x = (GetSystemMetrics(SM_CXSCREEN) - width) / 2;
+    const int y = (GetSystemMetrics(SM_CYSCREEN) - height) / 2;
+
+    SetWindowLong(PSGLOBAL(window), GWL_STYLE, WS_VISIBLE | WS_POPUP);
+    SetWindowPos(PSGLOBAL(window), HWND_NOTOPMOST, x > 0 ? x : 0,
+                 y > 0 ? y : 0, width, height, SWP_SHOWWINDOW);
+    PSGLOBAL(fullScreen) = FALSE;
+    return;
+  }
+
+  RECT rect;
+  rect.left = rect.top = 0;
+  rect.right = width;
+  rect.bottom = height;
+  AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
+
+  const int spaceX = GetSystemMetrics(SM_CXSCREEN) - (rect.right - rect.left);
+  const int spaceY = GetSystemMetrics(SM_CYSCREEN) - (rect.bottom - rect.top);
+
+  SetWindowLong(PSGLOBAL(window), GWL_STYLE, WS_VISIBLE | WS_OVERLAPPEDWINDOW);
+  SetWindowPos(PSGLOBAL(window), HWND_NOTOPMOST, spaceX / 2, spaceY / 2,
+               rect.right - rect.left, rect.bottom - rect.top, SWP_SHOWWINDOW);
+  PSGLOBAL(fullScreen) = FALSE;
+}
+
 static RwBool psApplyWindowMode(RwInt32 videoMode) {
   RwVideoMode vm;
 
@@ -795,48 +866,24 @@ static RwBool psApplyWindowMode(RwInt32 videoMode) {
   FrontEndMenuManager.m_nPrefsHeight = height;
   FrontEndMenuManager.m_nPrefsDepth = depth;
 
-  if (!FrontEndMenuManager.m_nPrefsWindowed) {
-    SetWindowLong(PSGLOBAL(window), GWL_STYLE, WS_VISIBLE | WS_POPUP);
-    SetWindowPos(PSGLOBAL(window), HWND_TOPMOST, 0, 0, width, height,
-                 SWP_SHOWWINDOW);
-    PSGLOBAL(fullScreen) = TRUE;
-  } else {
-    uint32 borderless = 0;
-    ReadSettingFromFile("revc.toml", "VideoMode", "Borderless", &borderless);
+  psPlaceWindow(width, height);
 
-    RECT rect;
-    rect.left = rect.top = 0;
-    rect.right = width;
-    rect.bottom = height;
-
-    if (borderless) {
-      SetWindowLong(PSGLOBAL(window), GWL_STYLE, WS_VISIBLE | WS_POPUP);
-      SetWindowPos(PSGLOBAL(window), HWND_NOTOPMOST, 0, 0, width, height,
-                   SWP_SHOWWINDOW);
-    } else {
-      AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
-
-      // centered, as the windowed path of psSelectDevice does
-      const int spaceX = GetSystemMetrics(SM_CXSCREEN) - (rect.right - rect.left);
-      const int spaceY = GetSystemMetrics(SM_CYSCREEN) - (rect.bottom - rect.top);
-
-      SetWindowLong(PSGLOBAL(window), GWL_STYLE,
-                    WS_VISIBLE | WS_OVERLAPPEDWINDOW);
-      SetWindowPos(PSGLOBAL(window), HWND_NOTOPMOST, spaceX / 2, spaceY / 2,
-                   rect.right - rect.left, rect.bottom - rect.top,
-                   SWP_SHOWWINDOW);
-    }
-    PSGLOBAL(fullScreen) = FALSE;
-  }
-
-  // What the window actually got, not what was asked for: a framed window at
-  // the desktop's height is taller than the monitor and Windows clamps it.
+  // What the window actually got, not what was asked for: fullscreen is the
+  // monitor's own size, and a framed window at the desktop's height is taller
+  // than the monitor, so Windows clamps it.
   RECT client;
   GetClientRect(PSGLOBAL(window), &client);
   RsGlobal.maximumWidth = client.right - client.left;
   RsGlobal.maximumHeight = client.bottom - client.top;
   RsGlobal.width = RsGlobal.maximumWidth;
   RsGlobal.height = RsGlobal.maximumHeight;
+
+  // Fullscreen runs at the monitor's size, and the settings record what the game
+  // runs at; the resolution row must not claim a size the frame does not have.
+  if (FrontEndMenuManager.m_nPrefsWindowed == 0) {
+    FrontEndMenuManager.m_nPrefsWidth = RsGlobal.width;
+    FrontEndMenuManager.m_nPrefsHeight = RsGlobal.height;
+  }
 
   RwRect r;
   r.x = 0;
@@ -1622,6 +1669,26 @@ RwBool psSelectDevice() {
     }
   }
 
+#if defined RW_D3D12 || defined RW_VULKAN
+  // Neither backend has an exclusive mode, so the setting decides the
+  // placement and fullscreen is the monitor's own rectangle - the same call the
+  // menu makes, so a mode that looks right from the menu also looks right on the
+  // next launch.
+  psPlaceWindow(vm.width, vm.height);
+  {
+    RECT client;
+    GetClientRect(PSGLOBAL(window), &client);
+    RsGlobal.maximumWidth = client.right - client.left;
+    RsGlobal.maximumHeight = client.bottom - client.top;
+    RsGlobal.width = RsGlobal.maximumWidth;
+    RsGlobal.height = RsGlobal.maximumHeight;
+
+    if (FrontEndMenuManager.m_nPrefsWindowed == 0) {
+      FrontEndMenuManager.m_nPrefsWidth = RsGlobal.width;
+      FrontEndMenuManager.m_nPrefsHeight = RsGlobal.height;
+    }
+  }
+#else
 #ifdef IMPROVED_VIDEOMODE
   if (!FrontEndMenuManager.m_nPrefsWindowed)
 #else
@@ -1654,12 +1721,11 @@ RwBool psSelectDevice() {
     SetWindowPos(PSGLOBAL(window), HWND_TOP, 0, 0, vm.width, vm.height,
                  SWP_SHOWWINDOW);
   } else {
-    // "Borderless" is the Unity kind of fullscreen: a windowed display
-    // with no frame, at the screen size, on top. The device stays a normal
-    // window's, so losing the focus does not lose the device, and the game
-    // stays on screen while another program is being used.
-    uint32 borderless = 0;
-    ReadSettingFromFile("revc.toml", "VideoMode", "Borderless", &borderless);
+    // "Borderless" is the Unity kind of fullscreen: a windowed display with no
+    // frame. The device stays a normal window's, so losing the focus does not
+    // lose the device, and the game stays on screen while another program is
+    // being used. It is the menu's third state, not a separate key.
+    const bool borderless = FrontEndMenuManager.m_nPrefsWindowed == 2;
 
     RECT rect;
     rect.left = rect.top = 0;
@@ -1695,6 +1761,8 @@ RwBool psSelectDevice() {
     PSGLOBAL(fullScreen) = FALSE;
 #endif
   }
+#endif
+
 #ifdef MULTISAMPLING
   RwD3D8EngineSetMultiSamplingLevels(1
                                      << FrontEndMenuManager.m_nPrefsMSAALevel);

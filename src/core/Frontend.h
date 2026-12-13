@@ -867,6 +867,8 @@ public:
   int32 m_nPrefsWidth;
   int32 m_nPrefsHeight;
   int32 m_nPrefsDepth;
+  // 0 fullscreen, 1 windowed, 2 borderless. The name is the file's key
+  // (`Windowed`), which is older than the third state.
   int32 m_nPrefsWindowed;
   int32 m_nPrefsSubsystem;
   int32 m_nSelectedScreenMode;

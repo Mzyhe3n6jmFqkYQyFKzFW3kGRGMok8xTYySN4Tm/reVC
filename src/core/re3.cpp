@@ -930,6 +930,20 @@ bool LoadINISettings() {
       }
     }
   }
+
+  // A file written before the menu had three states carries a separate
+  // Borderless switch. It is folded into the mode and removed, so that choosing
+  // Windowed afterwards means windowed and does not turn borderless again on
+  // the next launch.
+  if (FrontEndMenuManager.m_nPrefsWindowed == 1) {
+    uint32 borderless = 0;
+    if (ReadIniIfExists("VideoMode", "Borderless", &borderless) && borderless) {
+      FrontEndMenuManager.m_nPrefsWindowed = 2;
+      if (toml::node *section = cfg.get("VideoMode");
+          section != nil && section->is_table())
+        section->as_table()->erase("Borderless");
+    }
+  }
 #endif
 
   // Fetched in above block, but needs evaluation

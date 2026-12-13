@@ -51,7 +51,7 @@
 #define VIDEOMODE_SELECTOR                                                     \
   MENUACTION_CFO_SELECT, "FEM_SCF",                                            \
       {new CCFOSelect((int8 *)&FrontEndMenuManager.m_nPrefsWindowed,           \
-                      "VideoMode", "Windowed", screenModes, 2, true,           \
+                      "VideoMode", "Windowed", screenModes, 3, true,           \
                       ScreenModeAfterChange, true)},                           \
       0, 0, MENUALIGN_LEFT,
 #else
@@ -439,7 +439,10 @@ wchar *MultiSamplingDraw(bool *disabled, bool userHovering) {
 #endif
 
 #ifdef IMPROVED_VIDEOMODE
-const char *screenModes[] = {"FED_FLS", "FED_WND"};
+// Three states, because Direct3D 12 and Vulkan have no exclusive mode to switch
+// to: 0 is the borderless popup that covers the monitor (the only fullscreen
+// there is), 1 a window with a frame, 2 a window without one.
+const char *screenModes[] = {"FED_FLS", "FED_WND", "FED_BDR"};
 void ScreenModeAfterChange(int8 before, int8 after) {
   _psSelectScreenVM(
       FrontEndMenuManager.m_nPrefsVideoMode); // apply same resolution

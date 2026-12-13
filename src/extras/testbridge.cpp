@@ -885,23 +885,26 @@ static void AimFreeCamera(void) {
   TheCamera.AimFreeCam(s_camPos, s_camYaw, s_camPitch, s_camFovOn, s_camFov);
 }
 
-// `video <width> <height> [windowed|fullscreen]`: the same call the Graphics
-// Setup screen makes when a resolution or the screen format is chosen. The mode
-// is found by its size, so the command says 1920 1080 rather than an index that
-// only means something on the machine the list came from.
+// `video <width> <height> [fullscreen|windowed|borderless]`: the same call the
+// Graphics Setup screen makes when a resolution or the screen format is chosen.
+// The mode is found by its size, so the command says 1920 1080 rather than an
+// index that only means something on the machine the list came from.
 static void VideoCommand(const char *arg) {
   int width = 0, height = 0;
   char format[16] = "";
 
   if (sscanf(arg, "%d %d %15s", &width, &height, format) < 2) {
     LOGD(LOGCAT_TESTBRIDGE,
-         "testbridge: video needs <width> <height> [windowed|fullscreen]\n");
+         "testbridge: video needs <width> <height> "
+         "[fullscreen|windowed|borderless]\n");
     return;
   }
 
   if (format[0] != '\0')
     FrontEndMenuManager.m_nPrefsWindowed =
-        strcmp(format, "fullscreen") == 0 ? 0 : 1;
+        strcmp(format, "fullscreen") == 0 ? 0
+        : strcmp(format, "borderless") == 0 ? 2
+                                            : 1;
 
   int mode = -1;
   for (int i = 0; i < RwEngineGetNumVideoModes(); i++) {
