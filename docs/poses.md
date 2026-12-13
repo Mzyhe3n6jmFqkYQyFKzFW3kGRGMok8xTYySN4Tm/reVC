@@ -86,3 +86,18 @@ Rules this file exists to keep:
   a blue-grey field, a thin light shaft, and a maroon slab at the bottom. At 17.5 m
   the same x,y is above the roof and shows the sea; at 13.4 m it is inside.
 - not for: materials. `aim` is not the problem here - the coordinates are.
+
+## P1-rect - the cobble corner of the beach pose (a region, not a view)
+
+- pose: P1 (`aim`, camera `70.700 -852.200 17.500`, target `82.000 -862.000 9.500`)
+- rect: **x 0..384, y 270..1080** - the left column of the frame, which the cell
+  scan put at 2.58-3.39 levels between two frames ten seconds apart while the
+  top-centre cell (the horizon) moved by 42.78.
+- 13 Dec: the frame at this pose is **dark** (whole-frame means 15.9-37.6 across
+  runs at the same clock and sun), and its brightness moved **37.6 -> 30.0 between
+  two consecutive frames** in one run and **0.04** in another. So the scene is not
+  settled when the gates run: the sky/weather blend is still moving several
+  seconds after the launch, and it dominates everything a material delta would be.
+- status: rect chosen, gates not yet passed. The next attempt waits for the sky to
+  settle (two frames of the same state agreeing first), then runs the gates **on the
+  rect**, then the four stages.
