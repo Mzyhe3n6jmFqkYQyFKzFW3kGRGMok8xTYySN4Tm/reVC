@@ -238,8 +238,30 @@ static void SetMaterialConstants(rw::Material *material, int flags) {
   rw::vulkan::objSetMaterial(&m);
 
   rw::Texture *albedo = CoralMaterials::Albedo(material);
+  rw::Texture *owned = material->texture;
   if (albedo == nil)
     albedo = material->texture;
+  // Which raster the draw actually binds: a table that names an albedo and a
+  // binding that still gets the material's own raster is an override that is
+  // loaded, counted and never used - which is what 0.46 levels looks like.
+  {
+    static const void *seen[64];
+    static char seenName[64][64];
+    static int numSeen;
+    const char *name = owned && owned->name ? owned->name : "(none)";
+    int i;
+    for (i = 0; i < numSeen; i++)
+      if (seen[i] == (const void *)material)
+        break;
+    if (i == numSeen && numSeen < 64) {
+      seen[numSeen] = (const void *)material;
+      strncpy(seenName[numSeen], name, 63);
+      seenName[numSeen][63] = '\0';
+      numSeen++;
+      rw::vulkan::objLogAlbedoBinding(name, albedo ? albedo->raster : nil,
+                                      owned ? owned->raster : nil);
+    }
+  }
   rw::vulkan::objSetTexture(rw::vulkan::OBJTEX_ALBEDO,
                            albedo ? albedo->raster : nil);
   rw::Texture *dual = nil;
