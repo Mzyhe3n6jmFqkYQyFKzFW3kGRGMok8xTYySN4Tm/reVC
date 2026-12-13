@@ -101,3 +101,17 @@ Rules this file exists to keep:
 - status: rect chosen, gates not yet passed. The next attempt waits for the sky to
   settle (two frames of the same state agreeing first), then runs the gates **on the
   rect**, then the four stages.
+
+## P1-rect, first measured row (no material effect - the rect is not the covered surface)
+
+- 13 Dec, all proofs passed in one run: scene settled on the whole frame
+  (1.11 then **0.79** levels, budget 90 s), gate (b) on the rect **0.07**, gate (a)
+  on the rect **1.34 / 0.00 %>16**, reload proof **0.31**, sun elevation
+  **50.18 .. 50.18 (spread 0.00)**, table generation moved on every state.
+- the four stages over the rect came out **flat**: albedo 0.93, five maps 0.08,
+  full vs plain **0.96**, restored full vs full 0.96 - while the **control pair is
+  3.91**, i.e. bigger than every delta.
+- so the rect is not the surface the table covers, or it is in shadow: the frame is
+  dark (whole-frame means 15.9-21.1). The instrument is complete; the region is
+  wrong. Next: choose the rect from the **coverage line** (which atomics matched the
+  table) or after porting `coral textures dump all`, and prefer a sunlit patch.
