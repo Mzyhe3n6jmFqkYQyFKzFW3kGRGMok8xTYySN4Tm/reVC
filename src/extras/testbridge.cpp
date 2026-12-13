@@ -3634,6 +3634,13 @@ static void RunCommand(char *line) {
          entries, CoralMaterials::TextureCount(), CoralMaterials::AlbedoCount(),
          CoralMaterials::PackedCount(), CoralMaterials::EmissiveMapCount());
 #endif
+  } else if (strncmp(line, "clock freeze ", 13) == 0) {
+    // A pin that is re-sent is not a pin: the hour is a value the game keeps
+    // advancing, so a pair ten seconds apart is ten game-minutes of sun. Frozen,
+    // the same pair means "nothing is moving".
+    const bool on = strcmp(line + 13, "on") == 0;
+    CClock::Freeze(on);
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: clock %s\n", on ? "frozen" : "running");
   } else if (strncmp(line, "weather ", 8) == 0) {
     CWeather::ForceWeatherNow((int16)atoi(line + 8));
   } else if (strcmp(line, "void") == 0 || strncmp(line, "void ", 5) == 0) {
@@ -4181,7 +4188,7 @@ void TestBridgeEndOfFrame(void) {
   LOGD(LOGCAT_TESTBRIDGE,
        "testbridge: %s written | world %d (%d shaded) vehicles %d (%d shaded) "
        "peds %d (%d shaded) props %d (%d shaded) over %.1f s | refused %d | "
-       "ring overflows %d | time %d:%02d weather %d | debug view %d | "
+       "ring overflows %d | time %d:%02d%s weather %d | debug view %d | "
        "cam %.2f %.2f %.2f at %.3f %.3f %.3f | grabs retried %d / failed %d | "
        "retries flat %d edge %d extent %d | "
        "extent client %dx%d raster %dx%d swapchain %dx%d fails %d | passes %llu "
@@ -4195,6 +4202,7 @@ void TestBridgeEndOfFrame(void) {
        Coral::NumShaded[Coral::CORAL_CLASS_PROP],
        (double)Coral::CoverageWindowMs() / 1000.0, Coral::RefusedDraws(),
        Coral::RingOverflows(), (int)CClock::GetHours(), (int)CClock::GetMinutes(),
+       CClock::Frozen() ? " frozen" : "",
        (int)CWeather::ForcedWeatherType, (int)Coral::DebugView,
        camX, camY, camZ, fwdX, fwdY, fwdZ, s_grabsRetried, s_grabsFailed,
        s_retriesFlat, s_retriesEdge, s_retriesExtent,

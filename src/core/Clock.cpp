@@ -16,6 +16,9 @@ uint8 CClock::ms_Stored_nGameClockHours;
 uint8 CClock::ms_Stored_nGameClockMinutes;
 uint16 CClock::ms_Stored_nGameClockSeconds;
 uint32 CClock::ms_nMillisecondsPerGameMinute;
+// The rate a thaw restores: the value the game was advancing at when the
+// clock was frozen, so freezing and thawing is not a change of pace.
+uint32 CClock::ms_nRateRunning;
 uint32 CClock::ms_nLastClockTick;
 bool CClock::ms_bClockHasBeenStored;
 
@@ -29,6 +32,8 @@ void CClock::Initialise(uint32 scale) {
   ms_nGameClockMinutes = 0;
   ms_nGameClockSeconds = 0;
   ms_nMillisecondsPerGameMinute = scale;
+  if (scale != 0)
+    CClock::ms_nRateRunning = scale;
   ms_nLastClockTick = CTimer::GetTimeInMilliseconds();
   ms_bClockHasBeenStored = false;
   debug("CClock ready\n");
@@ -120,3 +125,15 @@ void CClock::RestoreClock(void) {
   ms_nGameClockMinutes = ms_Stored_nGameClockMinutes;
   ms_nGameClockSeconds = ms_Stored_nGameClockSeconds;
 }
+
+void CClock::Freeze(bool on) {
+  if (on) {
+    if (ms_nMillisecondsPerGameMinute != 0)
+      ms_nRateRunning = ms_nMillisecondsPerGameMinute;
+    ms_nMillisecondsPerGameMinute = 0;
+  } else if (ms_nMillisecondsPerGameMinute == 0 && ms_nRateRunning != 0) {
+    ms_nMillisecondsPerGameMinute = ms_nRateRunning;
+  }
+}
+
+bool CClock::Frozen(void) { return ms_nMillisecondsPerGameMinute == 0; }
