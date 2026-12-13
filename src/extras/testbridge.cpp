@@ -396,14 +396,20 @@ static void WriteState(void) {
   // *verify* a resize before it takes a frame.
   {
     int32 cw = RsGlobal.maximumWidth, ch = RsGlobal.maximumHeight;
+    int32 rw2 = 0, rh2 = 0;
+    if (Scene.camera != nil && RwCameraGetRaster(Scene.camera) != nil) {
+      rw2 = RwRasterGetWidth(RwCameraGetRaster(Scene.camera));
+      rh2 = RwRasterGetHeight(RwCameraGetRaster(Scene.camera));
+    }
     uint32 sw = 0, sh = 0;
 #if defined RW_VULKAN
     rw::vulkan::windowExtent(&sw, &sh);
 #endif
     fprintf(f,
-            "  \"extent\": {\"cw\": %d, \"ch\": %d, \"sw\": %u, \"sh\": %u, "
-            "\"agree\": %s},\n", cw, ch, sw, sh,
-            (sw != 0 && cw == (int32)sw && ch == (int32)sh) ? "true" : "false");
+            "  \"extent\": {\"cw\": %d, \"ch\": %d, \"rw\": %d, \"rh\": %d, "
+            "\"sw\": %u, \"sh\": %u, \"agree\": %s},\n", cw, ch, rw2, rh2, sw, sh,
+            (sw != 0 && cw == (int32)sw && ch == (int32)sh && rw2 == (int32)sw &&
+             rh2 == (int32)sh) ? "true" : "false");
   }
   // The camera the frame was actually *drawn* from. `camera` above is the pose
   // that was asked for; the free camera glides, the matrix override follows an
