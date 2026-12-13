@@ -3847,11 +3847,17 @@ void TestBridgeEndOfFrame(void) {
   // The number that says whether there was a world to photograph: a mean cannot
   // tell a lit street from a sky, and zero shaded atomics is a missing world.
   // The two sizes are printed with it so the frame's geometry is in the line.
+  // The clock and the sun are printed because the clock runs a minute a second
+  // and the frame's brightness follows the *clock*, not only the sun vector: two
+  // frames a few seconds apart are two minutes apart, and a table A/B measured
+  // across that is a measurement of the clock.
   LOGD(LOGCAT_TESTBRIDGE,
        "testbridge: %s written, shaded atomics %u | client %dx%d | swapchain "
-       "%dx%d\n",
+       "%dx%d | clock %d:%02d | sun %.4f %.4f %.4f\n",
        s_shotName, rw::d3d12::WorldDrawsThisFrame(), clientW, clientH, swapW,
-       swapH);
+       swapH, (int)CClock::ms_nGameClockHours, (int)CClock::ms_nGameClockMinutes,
+       Coral::Lighting.sunDir[0], Coral::Lighting.sunDir[1],
+       Coral::Lighting.sunDir[2]);
 #else
   RwGrabScreen(Scene.camera, s_shotName);
   LOGD(LOGCAT_TESTBRIDGE, "testbridge: %s written\n", s_shotName);
