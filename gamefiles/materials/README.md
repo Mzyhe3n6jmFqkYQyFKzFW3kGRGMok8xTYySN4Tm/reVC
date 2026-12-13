@@ -483,3 +483,35 @@ coral materials: [kbpavement_testconc] packed 4 maps into one 512x512 RGBA (R ao
 1.4-1.8 ms for the table, and about 90 ms once on the next draw for the six
 PNGs it names (four of them packed into the one texture) - decoding, packing
 and upload, once, not per frame.
+
+### Taking a comparable measurement
+
+A table's effect is a number only if the frame is pinned, because each of these
+was measured to move the same surface by more than most table changes do:
+
+* **the clock and the sun.** The game clock runs a game-minute a second, so the
+  hour must be re-sent **in the same command file as the shot** - a pin written
+  in one file and the shutter in the next was shot four game-minutes late. The
+  sun is a filtered function of the clock: wait until its printed elevation has
+  settled (both backends settle at 50.19 deg for a 12:00 clock) and **check that
+  the pair shares the elevation**, not just that each shot moved little.
+* **the light in frame.** The same table moves the same pavement **19.89 levels
+  when the courtyard is sunlit and 7.28 when it is shadowed** (12:18 against
+  12:00). A shaded surface has little range for a map to move; a lit one has
+  plenty. Two rows taken at different hours are different measurements.
+* **the cloud layer.** Pinning it (`clouds 0 0`, or the bridge's `clouds x y`)
+  took a control pair from **32.25 levels to 5.41** - larger than the material's
+  own share.
+* **the player.** Put him *behind* the camera, not far from it: at the camera his
+  idle animation was the whole residual (4.09 levels, all in the two central
+  cells), and 48 m away he changed the *drawn* view.
+* **the settings.** `NormalMaps`, `MaterialMaps` and `MaterialAO` decide what the
+  table is allowed to do, and a run with `NormalMaps = 0` read as "this backend
+  does not apply normal maps" for a whole afternoon. Print them with the frame.
+* **what the surface is called.** A building can be drawn from its LOD shells
+  (`lod_*`, `*LOD`): 139 of the 218 textures in one facade frame were LOD-named,
+  so a table of full-detail names does not touch it.
+
+With all of those, the five-map set's contribution measures **7.24 levels /
+33.65 % of pixels** on one backend and **7.37 / 34.62 %** on another - within
+2 %, which is what a comparable pair looks like.
