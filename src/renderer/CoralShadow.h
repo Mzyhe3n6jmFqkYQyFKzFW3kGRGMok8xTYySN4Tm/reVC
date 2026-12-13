@@ -173,6 +173,17 @@ bool HidesAtomic(RpAtomic *atomic, int32 modelIndex);
 
 void QuadModelCounts(int32 *hidden, int32 *pending, int32 *rejected);
 
+/*
+ * The identity of the caster set the cached far map was built from: how many
+ * atomics cast into it and a checksum of their model names.
+ *
+ * The count alone cannot tell a rebuild that added a caster from one that did
+ * not, and a shadow that grows on a static scene is exactly that: the streamer
+ * handing the gather more of the world while the camera stands still. Two shots
+ * of one pose may compare this pair, and they must match.
+ */
+void CasterSignature(int32 *count, uint32 *sum);
+
 // Projects a world point through the light matrix and back, and checks the
 // shadow factor over a flat surface with the sun overhead and under a blocker
 // box it builds itself. Runs no render pass and needs no device: [Debug]

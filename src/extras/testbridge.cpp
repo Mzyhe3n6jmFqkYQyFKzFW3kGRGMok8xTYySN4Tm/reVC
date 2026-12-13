@@ -3850,6 +3850,12 @@ void TestBridgeEndOfFrame(void) {
   const int normalOn = Coral::NormalMaps ? 1 : 0;
   const int mapsOn = Coral::MaterialMaps ? 1 : 0;
   const float materialAO = Coral::MaterialAO;
+  // The caster set the shadow map was built from, so two shots of one pose can be
+  // compared for the one thing a still camera cannot excuse: the streamer handing
+  // the gather more of the world between them.
+  int32 casterCount = 0;
+  uint32 casterSum = 0;
+  CoralShadow::CasterSignature(&casterCount, &casterSum);
 #ifdef RW_D3D12
   // A client area that is not the swap chain is a frame with a strip that was
   // never drawn: the window moved after the swap chain was created, and what
@@ -3877,10 +3883,10 @@ void TestBridgeEndOfFrame(void) {
   LOGD(LOGCAT_TESTBRIDGE,
        "testbridge: %s written, shaded atomics %u | client %dx%d | swapchain "
        "%dx%d | clock %d:%02d | sun %.4f %.4f %.4f | settings normal %d maps %d "
-       "ao %.2f\n",
+       "ao %.2f | casters %d %08x\n",
        s_shotName, rw::d3d12::WorldDrawsThisFrame(), clientW, clientH, swapW,
        swapH, clockHour, clockMinute, sunX, sunY, sunZ, normalOn, mapsOn,
-       materialAO);
+       materialAO, casterCount, (unsigned)casterSum);
 #else
   RwGrabScreen(Scene.camera, s_shotName);
   // The same provenance the Direct3D 12 branch prints, because a frame that

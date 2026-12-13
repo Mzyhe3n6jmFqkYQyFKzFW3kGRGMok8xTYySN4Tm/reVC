@@ -213,6 +213,11 @@ static bool ms_haveCell;
 static int32 ms_framesInCell;   // ms since the cell changed (the settle window)
 static uint32 ms_settleStart;   // when that window opened
 static int32 ms_cachedAtomics;  // casters the cached map was built from
+// A checksum of the casters' identities, beside their count: two builds with the
+// same count and a different sum are a different set, and that is what a shadow
+// that grows on a static scene looks like from the inside.
+static uint32 ms_passCasterSum;
+static uint32 ms_cachedCasterSum;
 static int32 ms_cachedVertices; // vertices the cached map was built from
 
 // The batch the pass draws through and the scratch the transform needs. Static
@@ -925,6 +930,13 @@ bool HidesModel(int32 modelIndex) { return HidesAtomic(nil, modelIndex); }
 
 // How many models the geometry test hid, still waits for its geometry, and
 // rejected: the audit line's numbers.
+void CasterSignature(int32 *count, uint32 *sum) {
+  if (count)
+    *count = ms_cachedAtomics;
+  if (sum)
+    *sum = ms_cachedCasterSum;
+}
+
 void QuadModelCounts(int32 *hidden, int32 *pending, int32 *rejected) {
   *hidden = *pending = *rejected = 0;
   for (size_t i = 0; i < ms_modelState.size(); i++) {
@@ -991,6 +1003,16 @@ static void EmitAtomic(RpAtomic *atomic) {
     return;
 
   ms_passAtomics++;
+  // The identity, not only the count: a name hashed and summed is a signature a
+  // shutter line can compare between two shots, and it is what says whether the
+  // streamer added a caster while nothing in the picture moved.
+  {
+    uint32 h = 2166136261u;
+    const char *name = ms_currentName ? ms_currentName : "?";
+    for (const char *c = name; *c; c++)
+      h = (h ^ (uint8)*c) * 16777619u;
+    ms_passCasterSum = (ms_passCasterSum ^ h) * 16777619u;
+  }
 
 #ifdef RW_D3D12
   // A real depth target instead of a CPU raster: the backend has the atomic's
@@ -1866,6 +1888,7 @@ static bool DrawMap(RwCamera *camera, const Light &light, const CVector &centre,
   ms_batchCount = 0;
   ms_passVertices = 0;
   ms_passAtomics = 0;
+  ms_passCasterSum = 2166136261u;
   ms_droppedVertices = 0;
   ms_gatherTransformUs = 0;
   ms_gatherPushUs = 0;
@@ -2099,12 +2122,12 @@ void RenderDepth(RwCamera *cam) {
         }
     }
     LOGD(LOGCAT_RENDERER,
-         "coral shadow: cache hit %d / miss %d (cell frames %d, casters %d, "
-         "vertices %d, centre %.2f %.2f %.2f cell %.1f %.1f, lightdiff %d of "
+         "coral shadow: cache hit %d / miss %d (cell frames %d, casters %d sum "
+         "%08x, vertices %d, centre %.2f %.2f %.2f cell %.1f %.1f, lightdiff %d of "
          "%d, top %s %d | %s %d | %s %d, dropped prop %d building %d, "
          "oversize %d) | near %d us, %d vertices, %d vehicles of %d\n",
          ms_cacheHits, ms_cacheMisses, ms_framesInCell, ms_cachedAtomics,
-         ms_cachedVertices, centre.x, centre.y, centre.z, cellX, cellY,
+         ms_cachedCasterSum, ms_cachedVertices, centre.x, centre.y, centre.z, cellX, cellY,
          lightDiff, (int32)sizeof(Light),
          ms_biggest[0].name ? ms_biggest[0].name : "-", ms_biggest[0].vertices,
          ms_biggest[1].name ? ms_biggest[1].name : "-", ms_biggest[1].vertices,
@@ -2147,6 +2170,7 @@ void RenderDepth(RwCamera *cam) {
       ms_cached = true;
       ms_lastBuild = now;
       ms_cachedAtomics = ms_passAtomics;
+      ms_cachedCasterSum = ms_passCasterSum;
       ms_cachedVertices = ms_passVertices;
     }
   }
