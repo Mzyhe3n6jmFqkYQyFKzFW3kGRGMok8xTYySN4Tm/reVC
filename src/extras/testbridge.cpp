@@ -3827,6 +3827,15 @@ void TestBridgeEndOfFrame(void) {
   RunPendingGrid();
   if (s_shotName[0] == '\0')
     return;
+  // The light is read *before* the grab, because the grab is slow on some
+  // backends and the clock runs a minute a second: a clock read after a ten
+  // second readback states a time ten minutes later than the frame it describes,
+  // which is a provenance line that lies about the only thing it exists for.
+  const int clockHour = (int)CClock::ms_nGameClockHours;
+  const int clockMinute = (int)CClock::ms_nGameClockMinutes;
+  const float sunX = Coral::Lighting.sunDir[0];
+  const float sunY = Coral::Lighting.sunDir[1];
+  const float sunZ = Coral::Lighting.sunDir[2];
 #ifdef RW_D3D12
   // A client area that is not the swap chain is a frame with a strip that was
   // never drawn: the window moved after the swap chain was created, and what
@@ -3855,12 +3864,25 @@ void TestBridgeEndOfFrame(void) {
        "testbridge: %s written, shaded atomics %u | client %dx%d | swapchain "
        "%dx%d | clock %d:%02d | sun %.4f %.4f %.4f\n",
        s_shotName, rw::d3d12::WorldDrawsThisFrame(), clientW, clientH, swapW,
-       swapH, (int)CClock::ms_nGameClockHours, (int)CClock::ms_nGameClockMinutes,
-       Coral::Lighting.sunDir[0], Coral::Lighting.sunDir[1],
-       Coral::Lighting.sunDir[2]);
+       swapH, clockHour, clockMinute, sunX, sunY, sunZ);
 #else
   RwGrabScreen(Scene.camera, s_shotName);
-  LOGD(LOGCAT_TESTBRIDGE, "testbridge: %s written\n", s_shotName);
+  // The same provenance the Direct3D 12 branch prints, because a frame that
+  // cannot state its clock, sun and table state is not a measurement of
+  // anything - and this is the branch the *reference* binary is built from, so
+  // without it every reference number, including the quoted facade row, is a
+  // measurement of an unknown state.
+  LOGD(LOGCAT_TESTBRIDGE,
+       "testbridge: %s written | clock %d:%02d | sun %.4f %.4f %.4f", s_shotName,
+       clockHour, clockMinute, sunX, sunY, sunZ);
+#ifdef EXTENDED_PIPELINES
+  LOGD(LOGCAT_TESTBRIDGE,
+       " | materials entries %d albedo %d packed %d emissive %d\n",
+       CoralMaterials::EntryCount(), CoralMaterials::AlbedoCount(),
+       CoralMaterials::PackedCount(), CoralMaterials::EmissiveMapCount());
+#else
+  LOGD(LOGCAT_TESTBRIDGE, "\n");
+#endif
 #endif
   s_shotName[0] = '\0';
 }
