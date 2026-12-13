@@ -341,6 +341,7 @@ float gGrabMean, gGrabStd;
 int32 gGrabWidth, gGrabHeight, gGrabDepth, gGrabStride;
 uint32 gGrabChecksum; // a cheap hash over ~1024 samples of the encoded buffer
 float gGrabEdgeDark; // fraction of the last 8 columns that is black
+int32 gGrabColours;  // distinct colours up to 8: a flat frame has 1 or 2
 void *gGrabPixels;    // the buffer itself, so "same pointer" is seen, not inferred
 
 bool
@@ -413,6 +414,7 @@ RwGrabScreen(RwCamera *camera, RwChar *filename)
 		// swap chain, 148 columns never drawn - and it is neither a grab defect
 		// nor an empty frame.
 		gGrabEdgeDark = 0.0f;
+		gGrabColours = 0;
 		if (bytes == 4 && pImage->width > 16) {
 			long dark = 0, total = 0;
 			for (int y = 0; y < pImage->height; y++) {
@@ -427,6 +429,27 @@ RwGrabScreen(RwCamera *camera, RwChar *filename)
 			}
 			if (total > 0)
 				gGrabEdgeDark = (float)((double)dark / (double)total);
+		}
+		// How many distinct colours the frame holds, up to eight: a frame with one
+		// or two is flat - a default clear plus an undrawn region, or a pass that
+		// never ran - and its mean and spread look perfectly healthy.
+		if (bytes == 4) {
+			uint32 found[9];
+			int nfound = 0;
+			for (int y = 0; y < pImage->height && nfound < 9; y += 4) {
+				const uint8 *row = pImage->pixels + (size_t)y * stride;
+				for (int x = 0; x < pImage->width && nfound < 9; x += 4) {
+					uint32 c = (uint32)row[x * 4] | ((uint32)row[x * 4 + 1] << 8) |
+					           ((uint32)row[x * 4 + 2] << 16);
+					int i;
+					for (i = 0; i < nfound; i++)
+						if (found[i] == c)
+							break;
+					if (i == nfound)
+						found[nfound++] = c;
+				}
+			}
+			gGrabColours = nfound;
 		}
 	}
 

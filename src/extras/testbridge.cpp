@@ -4024,6 +4024,7 @@ void TestBridgeEndOfFrame(void) {
     extern uint32 gGrabChecksum;
     extern void *gGrabPixels;
     extern float gGrabEdgeDark;
+    extern int32 gGrabColours;
     int32 worldDrawn = Coral::NumDrawn[Coral::CORAL_CLASS_WORLD];
     RwGrabScreen(Scene.camera, s_shotName);
     char full[FILEMGR_PATH_SIZE + 255];
@@ -4038,7 +4039,8 @@ void TestBridgeEndOfFrame(void) {
         fclose(f);
       }
     }
-    bool blank = (gGrabMean < 2.0f || gGrabStd < 1.0f || gGrabEdgeDark > 0.9f);
+    bool blank = (gGrabMean < 2.0f || gGrabStd < 1.0f || gGrabEdgeDark > 0.9f ||
+                  (gGrabColours > 0 && gGrabColours < 9));
     // The size the frame was drawn into against the size it is presented in. A
     // client narrower than the swap chain leaves an undrawn strip, which is the
     // user's "flicker" and every "blank" file of the first stress runs; it is
@@ -4064,9 +4066,10 @@ void TestBridgeEndOfFrame(void) {
     // the two must agree, and when they do not the geometry says why.
     LOGD(LOGCAT_TESTBRIDGE,
          "testbridge: grab %dx%d depth %d stride %d mean %.1f std %.1f edge %.2f "
-         "sum %08x pixels %p file %ld bytes | %s\n", gGrabWidth, gGrabHeight,
-         gGrabDepth, gGrabStride, gGrabMean, gGrabStd, gGrabEdgeDark,
-         gGrabChecksum, gGrabPixels, fileSize, s_shotName);
+         "colours %d sum %08x pixels %p file %ld bytes | %s\n", gGrabWidth,
+         gGrabHeight, gGrabDepth, gGrabStride, gGrabMean, gGrabStd,
+         gGrabEdgeDark, gGrabColours, gGrabChecksum, gGrabPixels, fileSize,
+         s_shotName);
     if (worldDrawn > 0 && blank) {
       s_grabsRetried++;
       // The geometry of what the encoder was handed, once per blank: a pitch or a
@@ -4106,6 +4109,10 @@ void TestBridgeEndOfFrame(void) {
   // camera's own eye and forward, so a frame's pose is provable after the fact.
   float camX = 0.0f, camY = 0.0f, camZ = 0.0f, fwdX = 0.0f, fwdY = 0.0f,
         fwdZ = 0.0f;
+  uint64 passes = 0, frames = 0;
+#if defined RW_VULKAN
+  rw::vulkan::frameStats(&passes, &frames);
+#endif
   if (Scene.camera != nil && RwCameraGetFrame(Scene.camera) != nil) {
     const RwMatrix *ltm = RwFrameGetLTM(RwCameraGetFrame(Scene.camera));
     camX = ltm->pos.x;
@@ -4120,7 +4127,7 @@ void TestBridgeEndOfFrame(void) {
        "peds %d (%d shaded) props %d (%d shaded) over %.1f s | refused %d | "
        "ring overflows %d | time %d:%02d weather %d | debug view %d | "
        "cam %.2f %.2f %.2f at %.3f %.3f %.3f | grabs retried %d / failed %d | "
-       "extent client %dx%d swapchain %dx%d fails %d\n",
+       "extent client %dx%d swapchain %dx%d fails %d | frames without pass %llu\n",
        s_shotName, Coral::NumDrawn[Coral::CORAL_CLASS_WORLD],
        Coral::NumShaded[Coral::CORAL_CLASS_WORLD], Coral::NumDrawn[Coral::CORAL_CLASS_VEHICLE],
        Coral::NumShaded[Coral::CORAL_CLASS_VEHICLE], Coral::NumDrawn[Coral::CORAL_CLASS_PED],
@@ -4130,7 +4137,8 @@ void TestBridgeEndOfFrame(void) {
        Coral::RingOverflows(), (int)CClock::GetHours(), (int)CClock::GetMinutes(),
        (int)CWeather::ForcedWeatherType, (int)Coral::DebugView,
        camX, camY, camZ, fwdX, fwdY, fwdZ, s_grabsRetried, s_grabsFailed,
-       s_grabClientW, s_grabClientH, s_grabSwapW, s_grabSwapH, s_extentFailed);
+       s_grabClientW, s_grabClientH, s_grabSwapW, s_grabSwapH, s_extentFailed,
+       (unsigned long long)passes, (unsigned long long)frames);
   s_shotName[0] = '\0';
   if (s_burstRemaining > 0) {
     s_burstIndex++;
