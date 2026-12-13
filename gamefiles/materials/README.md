@@ -515,3 +515,11 @@ was measured to move the same surface by more than most table changes do:
 With all of those, the five-map set's contribution measures **7.24 levels /
 33.65 % of pixels** on one backend and **7.37 / 34.62 %** on another - within
 2 %, which is what a comparable pair looks like.
+
+* **the UI.** A rect that overlaps the HUD measures the HUD. The debug window
+  sits at x 22-395, y 266-942 and prints the frame rate, which changes every
+  frame - so two shots of an identical state differ there by saturated amounts.
+  It was the "brightest pixel" once and the "full-height strip" of a control
+  difference image another time. Turn it off for measurement shots
+  (`Debug.DebugWindow = 0`, and `ShowHud`/`ShowLegends` with it) or mask it out;
+  with it off, two shots of one state read **0.00 levels**.
