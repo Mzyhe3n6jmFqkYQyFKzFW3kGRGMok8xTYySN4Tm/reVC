@@ -8,9 +8,12 @@ described.
 Rules this file exists to keep:
 
 - **state the convention**: `hold` is `cam pos` + `cam angle` through the free
-  camera's own orbit; `aim` is a camera target point through the matrix override.
-  The two are not interchangeable, and a coordinate copied from the other line is
-  not the same view until it is described on this one.
+  camera's own orbit; `aim` is `cam raw on` + `cam pos` + `cam look` through the
+  matrix override. **`hold` obeys the game's camera collision and lands where the
+  game allows, not where it was asked; `aim` writes the matrix after the game has
+  processed its own camera and lands where it is asked** - proved by the shutter's
+  `cam 70.70 -852.20 13.40 at ...` on 13 Dec. A registry entry that does not say
+  which path took the frame is recording half a pose.
 - **state what the frame shows**, in one line, with the date it was opened.
 - **state the disqualifiers**: water, foliage, a moving ped, a shadow over the
   measured surface - anything that makes a delta unreadable.
@@ -74,3 +77,12 @@ Rules this file exists to keep:
   this build does not have the command (the Direct3D 12 checkout does). Until it is
   ported, a crop is qualified by its description and the coverage line
   (`coral coverage: world N (match M, maps K) | packed P, albedo A`), not by name.
+
+## P5 - beach front, eye height, aim (disqualified: inside the building)
+
+- convention: `aim`; camera `70.700 -852.200 13.400`, target `80.000 -857.000 12.600`
+- 13 Dec, clock 12:18: the shutter proves the camera landed exactly (`cam 70.70
+  -852.20 13.40 at 0.886 -0.457 -0.076`), and the frame is a **dark interior** -
+  a blue-grey field, a thin light shaft, and a maroon slab at the bottom. At 17.5 m
+  the same x,y is above the roof and shows the sea; at 13.4 m it is inside.
+- not for: materials. `aim` is not the problem here - the coordinates are.
