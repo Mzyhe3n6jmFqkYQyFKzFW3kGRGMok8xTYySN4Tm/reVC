@@ -43,7 +43,17 @@ Rules this file exists to keep:
   the hotel's surfaces, not on the forecourt.
 - not for: anything; there is no recognisable surface to attribute a delta to.
 
-## P4 - courtyard (shadow work; description owed)
+## P4 - courtyard, camera at 14.5 m and at 3.2 m (both disqualified)
+
+- convention: `hold`; camera `36.000 -860.000 14.500` angle `0 -35` and
+  `36.000 -860.000 3.200` angle `0 -22`; player `36.000 -860.000 11.500`
+- 13 Dec, clock 12:18: **large flat slabs in close-up** - a black face with a green
+  slab and a dark brown slab at 14.5 m, and a dark brown slab beside an olive face
+  at 3.2 m. No cobbles, no kerb, no recognisable surface; the free camera is inside
+  or behind the buildings that stand there.
+- not for: materials, at either height.
+
+## P4b - courtyard (shadow work; description owed)
 
 - convention: `aim`; camera asked `36.000 -860.000 13.000` in the shadow runs
 - 13 Dec: used for the shadow contact measurements; the aim as asked was not the
@@ -57,3 +67,10 @@ Rules this file exists to keep:
   no water, no foliage, no moving ped. The candidates above all failed; the next
   attempts should be taken on the open street, described, and added here before any
   material measurement is made.
+
+## Tools owed
+
+- **texture naming**: `coral textures dump all` names the rasters a frame drew, and
+  this build does not have the command (the Direct3D 12 checkout does). Until it is
+  ported, a crop is qualified by its description and the coverage line
+  (`coral coverage: world N (match M, maps K) | packed P, albedo A`), not by name.
