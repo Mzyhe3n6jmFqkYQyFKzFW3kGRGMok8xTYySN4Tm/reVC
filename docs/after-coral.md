@@ -162,6 +162,26 @@ and the frame time at 8 and 32 lights, and the night frame described.
 
 ## Closed, and why - do not reopen these
 
+- **Vulkan HDR** - implemented; the frame is still owed. A
+  `R16G16B16A16_SFLOAT` scene image per in-flight frame, the world drawn into
+  it, and one resolve pass onto the swap chain: exposure, Coral's ACES or
+  Reinhard curve with the white point, then the display encode. The HUD, radar
+  and fonts keep drawing into the swap chain image after the resolve. Bloom and
+  eye adaptation are absent on this backend by design (the shader comment says
+  so), and the pixel probe is inert as on Direct3D 12. **Compile-verified only**
+  - `build.bat Release vulkan` and `Release d3d12` both pass and no frame was
+  taken, so the old acceptance (means within 20 % of the LDR frame at 12/15/18,
+  nothing clipped with the HUD masked out) is still owed by whoever first wants
+  a number.
+- **The `[Coral] Hdr = 0` switch did nothing.** The line that reads it had been
+  swallowed by a comment with a literal backslash-r backslash-n in it since the
+  file was added, so the frame could not be turned off by the file; restored
+  (`CoralHDR.cpp`).
+- **The Vulkan coral pixel shader was a stale blob.** `coral.hlsl`'s view-1
+  magenta marker (`1f9093a`) was never regenerated into `obj/coral_ps.inc` -
+  exactly the "a debug view in the source and not in the module" trap. The blob
+  is regenerated, and the other eleven `.inc` files reproduce byte-identically
+  from the same generator, so the diff is the marker and nothing else.
 - **VRAM formats declared per material.** Implemented, not pending:
   `src/renderer/CoralMaterials.cpp` parses `format` (line 382), accepts
   `normal`, `colour`, `colour-bc1` and `colour-bc3`, blocks in game (no d3dx9,
