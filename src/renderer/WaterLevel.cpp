@@ -374,7 +374,7 @@ static void MaskCachePath(const char *imagePath, char *out, int outSize) {
 
 static bool ReadMaskCache(const char *path, int8 **cells, int32 *width,
                           int32 *height) {
-  FILE *f = fopen(path, "rb");
+  FILE *f = fcaseopen(path, "rb");
   if (f == nil)
     return false;
 
@@ -492,7 +492,9 @@ static bool LoadWaterMaskConfig(std::vector<WaterMaskPlacement> &placements) {
       std::string(CFileMgr::GetRootDirName()) + "data\\watermask.toml";
 
   try {
-    config = toml::parse_file(path);
+    char corrected[FILEMGR_PATH_SIZE];
+    config =
+        toml::parse_file(CPReadPath(path.c_str(), corrected, sizeof(corrected)));
   } catch (const toml::parse_error &) {
     return false;
   }
@@ -1001,7 +1003,8 @@ void CWaterLevel::LoadWaterFixFile(const char *path) {
   int fixes = 0;
 
   try {
-    config = toml::parse_file(path);
+    char corrected[FILEMGR_PATH_SIZE];
+    config = toml::parse_file(CPReadPath(path, corrected, sizeof(corrected)));
   } catch (const toml::parse_error &) {
     debug("waterfix: cannot parse %s\n", path);
     return;

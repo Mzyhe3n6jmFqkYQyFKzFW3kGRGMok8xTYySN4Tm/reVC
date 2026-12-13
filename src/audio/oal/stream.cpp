@@ -244,7 +244,7 @@ class CWavFile : public IDecoder
 public:
 	CWavFile(const char* path) : m_bIsOpen(false), m_DataStartOffset(0), m_nSampleCount(0), m_nSamplesPerBlock(0), m_pAdpcmBuffer(nil), m_ppPcmBuffers(nil), m_pAdpcmDecoders(nil)
 	{
-		m_pFile = fopen(path, "rb");
+		m_pFile = fcaseopen(path, "rb");
 		if (!m_pFile) return;
 
 #define CLOSE_ON_ERROR(op)\
@@ -677,7 +677,7 @@ public:
 		int channels = 0;
 		int encoding = 0;
 
-		FILE *f = fopen(m_pPath, "rb");
+		FILE *f = fcaseopen(m_pPath, "rb");
 
 		m_bOpened = f && mpg123_replace_reader_handle(m_pMH, r_read, r_seek, r_close) == MPG123_OK
 			&& mpg123_open_handle(m_pMH, f) == MPG123_OK && mpg123_getformat(m_pMH, &rate, &channels, &encoding) == MPG123_OK;
@@ -796,7 +796,7 @@ public:
 	CVbFile(const char* path, uint32 nSampleRate = 32000, uint8 nChannels = 2) : m_nSampleRate(nSampleRate), m_nChannels(nChannels), m_pVagDecoders(nil), m_ppVagBuffers(nil), m_ppPcmBuffers(nil),
 		m_FileSize(0), m_nNumberOfBlocks(0), m_bBlockRead(false), m_LineInBlock(0), m_CurrentBlock(0)
 	{
-		m_pFile = fopen(path, "rb");
+		m_pFile = fcaseopen(path, "rb");
 		if (!m_pFile) return;
 
 		fseek(m_pFile, 0, SEEK_END);

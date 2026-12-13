@@ -336,7 +336,7 @@ FontFile *LoadFontFile(const std::string &path, const char *faceName) {
   char host[FILEMGR_PATH_SIZE];
   CPHostPath(path.c_str(), host, sizeof(host));
 
-  FILE *handle = fopen(host, "rb");
+  FILE *handle = fcaseopen(host, "rb");
   if (handle == nil) {
     LogOnce("open:" + path, Format("fonts: %s is not there", path.c_str()));
     return nil;

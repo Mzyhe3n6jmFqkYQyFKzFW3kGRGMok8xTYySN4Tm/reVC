@@ -1,4 +1,5 @@
 #include "common.h"
+#include "crossplatform.h"
 
 #include "FileMgr.h"
 #include "HandlingMgr.h"
@@ -48,7 +49,7 @@ void cHandlingDataMgr::Initialise(void) {
 // parsed as one, because the parser looks a vehicle up by name: a later line
 // simply overwrites the entry the earlier one filled in.
 static size_t AppendHandlingFile(const char *path, size_t used) {
-  FILE *f = fopen(path, "r");
+  FILE *f = fcaseopen(path, "r");
   if (f == nil) {
     debug("handling: cannot open %s\n", path);
     return used;
@@ -145,12 +146,12 @@ void cHandlingDataMgr::LoadHandlingData(void) {
   size_t used = 0;
   std::string base =
       std::string(CFileMgr::GetRootDirName()) + "DATA\\HANDLING.CFG";
-  const char *replaced = CModLoader::GetOverrideFile("data\\handling.cfg");
+  const char *replaced = CModLoader::GetOverrideFile("DATA\\HANDLING.CFG");
   used = AppendHandlingFile(replaced ? replaced : base.c_str(), used);
   if (replaced)
     debug("handling: the game's table is replaced by %s\n", replaced);
 
-  const char *relative = "data\\handling.cfg";
+  const char *relative = "DATA\\HANDLING.CFG";
   int modFiles = CModLoader::GetProvidedFileCount(relative);
   for (int i = 0; i < modFiles; i++) {
     const char *path = CModLoader::GetProvidedFile(relative, i);

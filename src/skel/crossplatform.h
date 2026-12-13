@@ -183,6 +183,21 @@ private:
 // Only the sign against 0 is used, and only "equal" matters to the callers.
 int cpstricmp(const char *str1, const char *str2);
 
+// True when `path` ends in `extension`, compared without case: a name decides
+// which file this is, and a Windows-installed game (or a mod) carries
+// "TEXTURE.DFF" where the engine asks for a ".dff".
+bool PathHasExtension(const char *path, const char *extension);
+
+// `path` with the case of every component corrected, written into `out`, for
+// the readers that take a path rather than a FILE*: std::ifstream, toml++,
+// stbi_load. Answers `path` itself when nothing has to change, which is every
+// call on Windows.
+//
+// Reads only. A write has to create exactly the (lowercase) name it was given;
+// handing it a corrected path would silently land on a file that differs only
+// by case.
+const char *CPReadPath(const char *path, char *out, size_t outSize);
+
 // The process' command line as one string, or nil where the platform keeps it
 // out of reach. Windows answers with GetCommandLineA, the POSIX platforms with
 // their arguments joined and quoted, so that the same parser can read it on all

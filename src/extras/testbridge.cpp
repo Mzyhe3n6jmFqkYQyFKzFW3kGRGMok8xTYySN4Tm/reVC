@@ -4122,7 +4122,7 @@ void TestBridgeProcess(void) {
   if (rename(path, pending) != 0)
     return; // nothing to do, or the writer still has it open
 
-  FILE *f = fopen(pending, "r");
+  FILE *f = fcaseopen(pending, "r");
   if (f != nil) {
     // a lua line the harness sends can be long; 256 split it in two and the
     // halves ran as separate commands
@@ -4258,7 +4258,7 @@ void TestBridgeEndOfFrame(void) {
     strcat(full, s_shotName);
     long fileSize = 0;
     {
-      FILE *f = fopen(full, "rb");
+      FILE *f = fcaseopen(full, "rb");
       if (f) {
         fseek(f, 0, SEEK_END);
         fileSize = ftell(f);

@@ -380,6 +380,36 @@ cpstricmp(const char *str1, const char *str2)
 #endif
 }
 
+bool
+PathHasExtension(const char *path, const char *extension)
+{
+	size_t pathLength = strlen(path);
+	size_t extensionLength = strlen(extension);
+	return pathLength >= extensionLength &&
+	       cpstricmp(path + pathLength - extensionLength, extension) == 0;
+}
+
+const char *
+CPReadPath(const char *path, char *out, size_t outSize)
+{
+#ifdef _WIN32
+	// the filesystem folds case itself, and both separators work
+	(void)out;
+	(void)outSize;
+	return path;
+#else
+	if(out == nil || outSize == 0)
+		return path;
+	char *corrected = casepath(path);
+	if(corrected == nil)
+		return path; // reachable as given
+	snprintf(out, outSize, "%s", corrected);
+	free(corrected);
+	return out;
+#endif
+}
+
+
 #if !defined(_WIN32) && (defined(__linux__) || defined(__APPLE__))
 
 #ifdef __APPLE__

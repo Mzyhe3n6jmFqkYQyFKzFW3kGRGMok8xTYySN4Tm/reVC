@@ -256,11 +256,10 @@ static bool8 set_new_provider(S32 index) {
 U32 RadioHandlers[9];
 
 U32 WINAPI vfs_open_callback(char const *Filename, U32 *FileHandle) {
-  *FileHandle = (U32)fopen(Filename, "rb");
+  *FileHandle = (U32)fcaseopen(Filename, "rb");
 
   // couldn't they just use stricmp once? and strlen? this is very inefficient
-  if ((strcmp(Filename + strlen(Filename) - 4, ".adf") == 0) ||
-      (strcmp(Filename + strlen(Filename) - 4, ".ADF") == 0)) {
+  if (PathHasExtension(Filename, ".adf")) {
     for (int i = 0; i < ARRAY_SIZE(RadioHandlers); i++) {
       if (RadioHandlers[i] == NULL) {
         RadioHandlers[i] = *FileHandle;
@@ -516,7 +515,7 @@ static void _FindMP3s(void) {
   }
 
   if (filepathlen > 4) {
-    if (!strcmp(&filepath[filepathlen - 4], ".lnk")) {
+    if (PathHasExtension(filepath, ".lnk")) {
       if (_ResolveLink(filepath, filepath)) {
         OutputDebugString("Resolving Link");
         OutputDebugString(filepath);
@@ -580,7 +579,7 @@ static void _FindMP3s(void) {
 
       if (filepathlen > 0) {
         if (filepathlen > 4) {
-          if (!strcmp(&filepath[filepathlen - 4], ".lnk")) {
+          if (PathHasExtension(filepath, ".lnk")) {
             if (_ResolveLink(filepath, filepath)) {
               OutputDebugString("Resolving Link");
               OutputDebugString(filepath);
@@ -640,7 +639,7 @@ static void _FindMP3s(void) {
 
       if (filepathlen > 0) {
         if (filepathlen > 4) {
-          if (!strcmp(&filepath[filepathlen - 4], ".lnk")) {
+          if (PathHasExtension(filepath, ".lnk")) {
             if (_ResolveLink(filepath, filepath)) {
               OutputDebugString("Resolving Link");
               OutputDebugString(filepath);
@@ -921,7 +920,7 @@ bool8 cSampleManager::Initialise(void) {
 #ifdef PS2_AUDIO_PATHS
           strcpy(filepath, m_szCDRomRootPath);
           strcat(filepath, PS2StreamedNameTable[0]);
-          f = fopen(filepath, "rb");
+          f = fcaseopen(filepath, "rb");
 
           if (!f)
 #endif
@@ -929,7 +928,7 @@ bool8 cSampleManager::Initialise(void) {
             strcpy(filepath, m_szCDRomRootPath);
             strcat(filepath, StreamedNameTable[0]);
 
-            f = fopen(filepath, "rb");
+            f = fcaseopen(filepath, "rb");
           }
           if (f) {
             fclose(f);
@@ -1306,7 +1305,7 @@ bool8 cSampleManager::CheckForAnAudioFileOnCD(void) {
   strcpy(filepath, m_MiscomPath);
   strcat(filepath, StreamedNameTable[STREAMED_SOUND_CD_CHECK_1]);
 
-  FILE *f = fopen(filepath, "rb");
+  FILE *f = fcaseopen(filepath, "rb");
 
   if (f) {
     fclose(f);
@@ -2262,11 +2261,11 @@ bool8 cSampleManager::IsStreamPlaying(uint8 nStream) {
 bool8 cSampleManager::InitialiseSampleBanks(void) {
   int32 nBank = SFX_BANK_0;
 
-  fpSampleDescHandle = fopen(SampleBankDescFilename, "rb");
+  fpSampleDescHandle = fcaseopen(SampleBankDescFilename, "rb");
   if (fpSampleDescHandle == NULL)
     return FALSE;
 
-  fpSampleDataHandle = fopen(SampleBankDataFilename, "rb");
+  fpSampleDataHandle = fcaseopen(SampleBankDataFilename, "rb");
   if (fpSampleDataHandle == NULL) {
     fclose(fpSampleDescHandle);
     fpSampleDescHandle = NULL;

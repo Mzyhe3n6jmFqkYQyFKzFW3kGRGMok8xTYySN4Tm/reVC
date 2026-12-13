@@ -160,7 +160,7 @@ enum SaveReadStatus {
 // answer: it is not this build's to rewrite or remove, and the next run reads it
 // exactly as this one did.
 static SaveReadStatus ReadHeader(const char *path, SaveFileHeader *header) {
-  FILE *f = fopen(path, "rb");
+  FILE *f = fcaseopen(path, "rb");
   if (f == nil)
     return SAVE_READ_MISSING;
   size_t got = fread(header, 1, sizeof(*header), f);
@@ -302,7 +302,7 @@ static int l_save_read(lua_State *L) {
     return 1;
   }
 
-  FILE *f = fopen(path, "rb");
+  FILE *f = fcaseopen(path, "rb");
   if (f == nil) {
     lua_pushnil(L);
     return 1;

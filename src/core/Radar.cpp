@@ -380,7 +380,8 @@ static bool MergeRadarFile(const char *path, sRadarConfig &config,
                            std::string *error) {
   toml::table root;
   try {
-    root = toml::parse_file(path);
+    char corrected[FILEMGR_PATH_SIZE];
+    root = toml::parse_file(CPReadPath(path, corrected, sizeof(corrected)));
   } catch (const toml::parse_error &e) {
     *error = std::string("cannot parse ") + path + ": " + e.description().data();
     return false;
@@ -521,7 +522,7 @@ static bool ReadRadarFiles(sRadarConfig &config, std::string *error,
   const char *replaced = CModLoader::GetOverrideFile(relative.c_str());
   const char *first = replaced != nil ? replaced : own.c_str();
 
-  FILE *probe = fopen(first, "rb");
+  FILE *probe = fcaseopen(first, "rb");
   if (probe != nil) {
     fclose(probe);
     *found = true;

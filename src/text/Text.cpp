@@ -225,7 +225,7 @@ void CText::LoadExtraText(void) {
     char host[FILEMGR_PATH_SIZE];
     CPHostPath(path, host, sizeof(host));
 
-    FILE *file = fopen(host, "rb");
+    FILE *file = fcaseopen(host, "rb");
     if (file == nil) {
       debug("text: cannot open %s\n", path);
       continue;

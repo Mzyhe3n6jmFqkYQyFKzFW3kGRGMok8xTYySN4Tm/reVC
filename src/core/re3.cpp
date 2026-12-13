@@ -223,8 +223,10 @@ static toml::table &Section(const char *cat) {
 
 // Reads the settings. Returns false when there is no settings file at all.
 static bool ReadSettings(void) {
+  char corrected[FILEMGR_PATH_SIZE];
+  const char *path = CPReadPath(SettingsFile(), corrected, sizeof(corrected));
   try {
-    cfg = toml::parse_file(SettingsFile());
+    cfg = toml::parse_file(path);
     return true;
   } catch (const toml::parse_error &error) {
     LOGW(LOGCAT_DEFAULT, "settings: %s: %s\n", SettingsFile(), error.description().data());
@@ -236,8 +238,10 @@ static bool ReadSettings(void) {
 // are loaded (streaming picks its memory budget much earlier than the menu).
 bool ReadSettingFromFile(const char *file, const char *cat, const char *key,
                          uint32 *out) {
+  char corrected[FILEMGR_PATH_SIZE];
   try {
-    toml::table settings = toml::parse_file(file);
+    toml::table settings = toml::parse_file(
+        CPReadPath(file, corrected, sizeof(corrected)));
     toml::node *section = settings.get(cat);
     if (section == nil || !section->is_table())
       return false;
@@ -262,8 +266,10 @@ bool ReadSettingFromFile(const char *file, const char *cat, const char *key,
 // menu has loaded the table: the logger's own level and file, for one.
 bool ReadSettingStringFromFile(const char *file, const char *cat,
                                const char *key, char *out, int size) {
+  char corrected[FILEMGR_PATH_SIZE];
   try {
-    toml::table settings = toml::parse_file(file);
+    toml::table settings = toml::parse_file(
+        CPReadPath(file, corrected, sizeof(corrected)));
     toml::node *section = settings.get(cat);
     if (section == nil || !section->is_table())
       return false;
@@ -282,8 +288,10 @@ bool ReadSettingStringFromFile(const char *file, const char *cat,
 
 #ifdef __APPLE__
 bool ReadGamePathFromINI(char *path, size_t pathSize) {
+  char corrected[FILEMGR_PATH_SIZE];
   try {
-    toml::table settings = toml::parse_file(SettingsFile());
+    toml::table settings = toml::parse_file(
+        CPReadPath(SettingsFile(), corrected, sizeof(corrected)));
     toml::node *gamePath = settings["General"]["GamePath"].node();
     if (gamePath == nil)
       return false;

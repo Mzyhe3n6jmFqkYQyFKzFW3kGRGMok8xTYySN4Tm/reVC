@@ -1,4 +1,5 @@
 #include "common.h"
+#include "crossplatform.h"
 
 #include "FileMgr.h"
 #include "ModLoader.h"
@@ -16,7 +17,7 @@ CObjectInfo CObjectData::ms_aObjectInfo[NUMOBJECTINFO];
 // its model already has, so the ids the game's file assigned stay as they are.
 static void LoadObjectDataFile(const char *path, bool base,
                                CObjectInfo *table) {
-  FILE *f = fopen(path, "r");
+  FILE *f = fcaseopen(path, "r");
   if (f == nil) {
     debug("object.dat: cannot open %s\n", path);
     return;

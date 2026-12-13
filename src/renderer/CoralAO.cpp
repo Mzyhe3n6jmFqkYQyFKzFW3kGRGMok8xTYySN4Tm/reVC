@@ -7,6 +7,8 @@
 
 #define WITHD3D
 #include "common.h"
+#include "crossplatform.h"
+#include "FileMgr.h"
 
 #include <chrono>
 
@@ -90,8 +92,10 @@ static void BuildKernel(void) {
 }
 
 static float ReadNumber(const char *key, float fallback) {
+  char corrected[FILEMGR_PATH_SIZE];
   try {
-    toml::table settings = toml::parse_file("revc.toml");
+    toml::table settings =
+        toml::parse_file(CPReadPath("revc.toml", corrected, sizeof(corrected)));
     toml::node *section = settings.get("Coral");
     if (section == nil || !section->is_table())
       return fallback;

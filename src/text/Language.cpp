@@ -102,10 +102,12 @@ static std::string FileStem(const char *path) {
 
 static bool ParseFile(const char *path, toml::table &file) {
   char host[FILEMGR_PATH_SIZE];
+  char corrected[FILEMGR_PATH_SIZE];
   CPHostPath(path, host, sizeof(host));
+  const char *readPath = CPReadPath(host, corrected, sizeof(corrected));
 
   try {
-    file = toml::parse_file(host);
+    file = toml::parse_file(readPath);
     return true;
   } catch (const toml::parse_error &error) {
     INFO("lang: %s skipped, it does not parse: %s\n", path,

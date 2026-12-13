@@ -1,4 +1,5 @@
 #include "common.h"
+#include "crossplatform.h"
 
 #include "FileMgr.h"
 #include "General.h"
@@ -42,7 +43,7 @@ void CPedType::Shutdown(void) {
 // has to ship the types it changes. Threat/Avoid lines belong to the type above
 // them, and one that opens a file is ignored rather than indexing nothing.
 void CPedType::LoadPedTypeFile(const char *path) {
-  FILE *f = fopen(path, "r");
+  FILE *f = fcaseopen(path, "r");
   if (f == nil) {
     debug("ped.dat: cannot open %s\n", path);
     return;
@@ -141,12 +142,12 @@ void CPedType::ReloadPedData(void) {
 void CPedType::LoadPedData(void) { // absolute, so the loader cannot answer with
                                    // a mod's copy for the game file
   std::string root = CFileMgr::GetRootDirName();
-  const char *replaced = CModLoader::GetOverrideFile("data\\ped.dat");
+  const char *replaced = CModLoader::GetOverrideFile("DATA\\PED.DAT");
   LoadPedTypeFile(replaced ? replaced : (root + "DATA\\PED.DAT").c_str());
   if (replaced)
     debug("ped data: the game's file is replaced by %s\n", replaced);
 
-  const char *relative = "data\\ped.dat";
+  const char *relative = "DATA\\PED.DAT";
   int modFiles = CModLoader::GetProvidedFileCount(relative);
   for (int i = 0; i < modFiles; i++) {
     const char *path = CModLoader::GetProvidedFile(relative, i);
@@ -293,7 +294,7 @@ void CPedStats::Shutdown(void) {
 // format says the name is ignored and the line number is the type; a mod's file
 // is merged by name instead, which is what the name is good for.
 static bool LoadPedStatsFile(const char *path, bool base) {
-  FILE *f = fopen(path, "r");
+  FILE *f = fcaseopen(path, "r");
   if (f == nil) {
     debug("pedstats: cannot open %s\n", path);
     return false;
@@ -357,13 +358,13 @@ void CPedStats::LoadPedStats(void) {
   // the game's file first, by absolute path so the modloader does not answer
   // with a mod's copy as if it were the original
   std::string root = CFileMgr::GetRootDirName();
-  const char *replaced = CModLoader::GetOverrideFile("data\\pedstats.dat");
+  const char *replaced = CModLoader::GetOverrideFile("DATA\\PEDSTATS.DAT");
   LoadPedStatsFile(replaced ? replaced : (root + "DATA\\PEDSTATS.DAT").c_str(),
                    true);
   if (replaced)
     debug("ped stats: the game's file is replaced by %s\n", replaced);
 
-  const char *relative = "data\\pedstats.dat";
+  const char *relative = "DATA\\PEDSTATS.DAT";
   int modFiles = CModLoader::GetProvidedFileCount(relative);
   for (int i = 0; i < modFiles; i++) {
     const char *path = CModLoader::GetProvidedFile(relative, i);

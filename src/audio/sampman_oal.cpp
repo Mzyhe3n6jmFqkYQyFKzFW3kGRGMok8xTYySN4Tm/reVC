@@ -406,8 +406,7 @@ static bool8
 _ResolveLink(char const *path, char *out)
 {
 #ifdef _WIN32
-	size_t len = strlen(path);
-	if (len < 4 || strcmp(&path[len - 4], ".lnk") != 0)
+	if (!PathHasExtension(path, ".lnk"))
 		return FALSE;
 		
 	IShellLink* psl;

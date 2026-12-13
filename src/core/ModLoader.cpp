@@ -142,6 +142,14 @@ static std::string HostPath(const std::string &path) {
   return host;
 }
 
+// The same path for a reader: translated, and with the case of every component
+// corrected where the filesystem is case-sensitive. Writers keep HostPath, so a
+// write creates exactly the name it was given.
+static std::string ReadPath(const std::string &path) {
+  char corrected[FILEMGR_PATH_SIZE];
+  return CPReadPath(HostPath(path).c_str(), corrected, sizeof(corrected));
+}
+
 // Index of the mod with this name, or -1.
 static int32 FindMod(const std::string &name) {
   for (int32 i = 0; i < s_numMods; i++)
@@ -368,11 +376,9 @@ static bool s_levelReloadPending;
 static bool s_dataReloadPending;
 
 static bool IsMapFile(const std::string &key) {
-  if (key.size() < 4)
-    return false;
-  const char *ext = key.c_str() + key.size() - 4;
-  return strcmp(ext, ".ide") == 0 || strcmp(ext, ".ipl") == 0 ||
-         strcmp(ext, ".col") == 0;
+  return PathHasExtension(key.c_str(), ".ide") ||
+         PathHasExtension(key.c_str(), ".ipl") ||
+         PathHasExtension(key.c_str(), ".col");
 }
 
 static uint32 MapDataHash(void) {
@@ -423,7 +429,7 @@ static void LoadOverrideFile(const ModInfo &mod) {
 
   toml::table config;
   try {
-    config = toml::parse_file(HostPath(path));
+    config = toml::parse_file(ReadPath(path));
   } catch (const toml::parse_error &) {
     LOGD(LOGCAT_MODS, "mods: %s: override.toml does not parse\n", mod.name.c_str());
     return;
@@ -572,12 +578,14 @@ static void BuildModData(void) {
            s_files.begin();
        it != s_files.end(); ++it) {
     const std::string &key = it->first;
-    if (key.size() < 4 || key.compare(0, 5, "data\\") == 0)
+    if (key.compare(0, 5, "data\\") == 0)
       continue;
-    const char *ext = key.c_str() + key.size() - 4;
-    if (strcmp(ext, ".dff") == 0 || strcmp(ext, ".txd") == 0 ||
-        strcmp(ext, ".col") == 0 || strcmp(ext, ".ifp") == 0)
-      s_loosePaths.push_back(it->second);
+    if (!PathHasExtension(key.c_str(), ".dff") &&
+        !PathHasExtension(key.c_str(), ".txd") &&
+        !PathHasExtension(key.c_str(), ".col") &&
+        !PathHasExtension(key.c_str(), ".ifp"))
+      continue;
+    s_loosePaths.push_back(it->second);
   }
 
   uint32 mapHash = MapDataHash();
@@ -635,7 +643,7 @@ void CModLoader::LoadConfig(void) {
   toml::table config;
   bool parsed = true;
   try {
-    config = toml::parse_file(HostPath(ConfigPath()));
+    config = toml::parse_file(ReadPath(ConfigPath()));
   } catch (const toml::parse_error &) {
     parsed = false; // no config yet, every mod keeps its default
   }
@@ -903,7 +911,7 @@ void CModLoader::SaveConfig(void) {
   // anything else a person put in there survive a save
   toml::table config;
   try {
-    config = toml::parse_file(HostPath(ConfigPath()));
+    config = toml::parse_file(ReadPath(ConfigPath()));
   } catch (const toml::parse_error &) {
   }
 
@@ -945,7 +953,7 @@ void CModLoader::SaveConfig(void) {
   // watcher is concerned, and a reload that rewrites the config would reload
   // itself forever. Only write when something actually differs.
   {
-    std::ifstream current(HostPath(ConfigPath()));
+    std::ifstream current(ReadPath(ConfigPath()));
     if (current) {
       std::string existing((std::istreambuf_iterator<char>(current)),
                            std::istreambuf_iterator<char>());
@@ -1447,7 +1455,7 @@ std::vector<std::string> CModLoader::GetReadmeLines(void) {
   std::vector<std::string> lines;
 
   for (size_t i = 0; i < s_readmes.size(); i++) {
-    FILE *f = fopen(HostPath(s_readmes[i]).c_str(), "r");
+    FILE *f = fcaseopen(ReadPath(s_readmes[i]).c_str(), "r");
     if (f == nil)
       continue;
 
@@ -1484,7 +1492,7 @@ const char *CModLoader::GetMusicFile(int index) {
 static void ReadDataLines(const char *path, const char *commentChars,
                           const char *stopLine,
                           std::vector<std::string> &lines) {
-  FILE *file = fopen(HostPath(path).c_str(), "r");
+  FILE *file = fcaseopen(ReadPath(path).c_str(), "r");
   if (file == nil) {
     LOGD(LOGCAT_MODS, "mods: cannot read %s\n", path);
     return;
@@ -1581,16 +1589,14 @@ void CModLoader::RegisterLooseFiles(void) {
        it != s_files.end(); ++it) {
     const std::string &key = it->first;
 
-    if (key.size() < 4)
-      continue;
-
     // map data is loaded through the level file, not as loose streaming
     if (key.compare(0, 5, "data\\") == 0)
       continue;
 
-    const char *ext = key.c_str() + key.size() - 4;
-    if (strcmp(ext, ".dff") != 0 && strcmp(ext, ".txd") != 0 &&
-        strcmp(ext, ".col") != 0 && strcmp(ext, ".ifp") != 0)
+    if (!PathHasExtension(key.c_str(), ".dff") &&
+        !PathHasExtension(key.c_str(), ".txd") &&
+        !PathHasExtension(key.c_str(), ".col") &&
+        !PathHasExtension(key.c_str(), ".ifp"))
       continue;
 
     CStreaming::RegisterLooseFile(it->second.c_str());

@@ -1,5 +1,6 @@
 #include "common.h"
 #include "crossplatform.h"
+#include "FileMgr.h"
 
 #ifdef EXTENDED_PIPELINES
 
@@ -148,7 +149,7 @@ static std::string TablePath(const char *file) {
 }
 
 static bool TableFileExists(const char *file) {
-  FILE *fp = fopen(HostPath(TablePath(file)).c_str(), "rb");
+  FILE *fp = fcaseopen(HostPath(TablePath(file)).c_str(), "rb");
   if (fp == nil)
     return false;
   fclose(fp);
@@ -440,7 +441,9 @@ static void ReadFile(const char *file) {
   std::string path = std::string(CORAL_MATERIALS_DIR) + "/" + file;
   toml::table config;
   try {
-    config = toml::parse_file(HostPath(path));
+    char corrected[FILEMGR_PATH_SIZE];
+    config = toml::parse_file(CPReadPath(HostPath(path).c_str(), corrected,
+                                        sizeof(corrected)));
   } catch (const toml::parse_error &error) {
     LOGD(LOGCAT_DEFAULT, "coral materials: %s does not parse: %s\n", path.c_str(),
          error.description().data());
@@ -551,7 +554,7 @@ static void DropTextures(void) {
  */
 static rw::Texture *LoadPng(const char *file, const char *name, bool keepAlpha) {
   std::string path = TablePath(file);
-  FILE *fp = fopen(HostPath(path).c_str(), "rb");
+  FILE *fp = fcaseopen(HostPath(path).c_str(), "rb");
   if (fp == nil) {
     LOGD(LOGCAT_DEFAULT, "coral materials: %s is not there, the material keeps "
                          "its plain shading\n",
@@ -681,7 +684,7 @@ int LoadAttempts(void) { return s_loadAttempts; }
  */
 static uint8 *ReadMapBytes(const char *file, long *length) {
   std::string path = TablePath(file);
-  FILE *fp = fopen(HostPath(path).c_str(), "rb");
+  FILE *fp = fcaseopen(HostPath(path).c_str(), "rb");
   if (fp == nil) {
     LOGD(LOGCAT_DEFAULT,
          "coral materials: %s is not there, the channel keeps its scalar\n",
@@ -862,7 +865,7 @@ static uint32 Get32(const uint8 *p) {
 
 static bool ReadDds(const std::string &path, int *width, int *height,
                     uint32 *fourCC, std::vector<uint8> *blocks) {
-  FILE *fp = fopen(HostPath(path).c_str(), "rb");
+  FILE *fp = fcaseopen(HostPath(path).c_str(), "rb");
   if (fp == nil)
     return false;
   uint8 h[128];
