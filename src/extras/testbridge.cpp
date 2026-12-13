@@ -3076,10 +3076,17 @@ static void RunCommand(char *line) {
     // pictures is the effect and the frame rate of running it.
     const char *arg = line[2] == '\0' ? "" : line + 3;
     if (strcmp(arg, "on") == 0) {
-      CoralAO::SetEnabled(true);
-      LOGD(LOGCAT_TESTBRIDGE, "testbridge: ao on\n");
+      // A number, not a code path. The occlusion is computed in the shaded
+      // program from the frame's depth snapshot, which is taken every frame
+      // whether this is on or off: the setting moves one float and nothing else
+      // is enabled, allocated, destroyed or rebound. SetEnabled used to destroy
+      // the pass's resources on the way out, and a frame taken across that was
+      // measured 0.46 levels apart from one that never walked the path at all.
+      CoralAO::AO = 1;
+      LOGD(LOGCAT_TESTBRIDGE, "testbridge: ao on, strength %.2f\n",
+           CoralAO::AOStrength);
     } else if (strcmp(arg, "off") == 0) {
-      CoralAO::SetEnabled(false);
+      CoralAO::AO = 0;
       LOGD(LOGCAT_TESTBRIDGE, "testbridge: ao off\n");
     } else if (strncmp(arg, "debug", 5) == 0) {
       CoralAO::AODebug = arg[5] == '\0' ? 1 : (int8_t)atoi(arg + 6);
