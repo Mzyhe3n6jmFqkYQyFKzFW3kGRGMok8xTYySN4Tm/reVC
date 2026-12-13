@@ -68,7 +68,9 @@ static int32 ReadToneMap(void) {
 }
 
 static void ReadSettings(void) {
-  // A key that cannot be read leaves the compiled default alone: the shipped`r`n  // frame is HDR, and the file only turns it off when it says so.`r`n  Hdr = ReadNumber("Hdr", Hdr ? 1.0f : 0.0f) != 0.0f ? 1 : 0;
+  // A key that cannot be read leaves the compiled default alone: the shipped
+  // frame is HDR, and the file only turns it off when it says so.
+  Hdr = ReadNumber("Hdr", Hdr ? 1.0f : 0.0f) != 0.0f ? 1 : 0;
   Adapt = ReadNumber("Adapt", 0.0f) != 0.0f ? 1 : 0;
   ToneMap = ReadToneMap();
   Exposure = Min(Max(ReadNumber("Exposure", 1.0f), 0.05f), 8.0f);
@@ -848,6 +850,106 @@ void RebindScene(void) {}
 
 // The pixel probe reads the resolve's source back on Direct3D 9; this backend's
 // resolve is a pass of its own, so the switch is kept inert rather than lying.
+void SetProbe(bool on) { (void)on; }
+bool ProbeOn(void) { return false; }
+void SetProbePixel(int32 x, int32 y) {
+  (void)x;
+  (void)y;
+}
+
+} // namespace CoralHDR
+
+#elif defined(RW_VULKAN)
+
+// The Vulkan half, modelled on the Direct3D 12 one: the float target, the scene
+// and resolve passes and their image layouts live in the backend
+// (librw src/vk/vkdevice.cpp), because they are resources and passes, not
+// tuning. This side owns the numbers and the frame markers.
+//
+// One thing does differ from Direct3D 12, and it is why BeginScene is not a
+// marker here. Vulkan opens a pass on the first command that touches an image,
+// not at the camera update, so the backend cannot bind a float target at frame
+// begin: it binds it when this call says the scene starts, and until then the
+// frame is on the swap chain image exactly as a non-HDR frame is. Everything
+// between BeginScene and EndScene is drawn into R16G16B16A16_SFLOAT and
+// resolved; everything after EndScene is display space.
+namespace CoralHDR {
+
+static bool s_inScene;
+static bool s_firstReport = true;
+
+bool Init(int w, int h) {
+  (void)w;
+  (void)h;
+  ReadSettings();
+  s_inScene = false;
+  bool on = Hdr != 0 && rw::vulkan::hdrAvailable() != 0;
+  if (s_firstReport) {
+    s_firstReport = false;
+    LOGD(LOGCAT_RENDERER,
+         "coral hdr: vulkan %s ([Coral] Hdr = %d, exposure %.2f, tonemap %d, "
+         "bloom %.2f; no bloom and no eye adaptation on this backend)\n",
+         on ? "float frame" : "frame left alone", (int32)Hdr, Exposure,
+         (int32)ToneMap, Bloom);
+  }
+  return on;
+}
+
+void Shutdown(void) { s_inScene = false; }
+
+// The target is rebuilt with the swap chain, so the backend only has to be told
+// that the size the frame wants has changed.
+void Resize(int w, int h) {
+  (void)w;
+  (void)h;
+  rw::vulkan::hdrResize();
+}
+
+void SetEnabled(bool on) { Hdr = on ? 1 : 0; }
+
+// The setting *and* a backend that has a target: with the switch on and no
+// float target the coral shaders would write linear values into the LDR swap
+// chain image, and the frame would come out washed out - a symptom that looks
+// like a material bug and is not one.
+bool Enabled(void) { return Hdr != 0 && rw::vulkan::hdrAvailable() != 0; }
+
+void BeginScene(RwCamera *cam) {
+  if (cam == 0)
+    return;
+  if (!Enabled())
+    return;
+  // A frame whose target could not be made stays on the swap chain image and
+  // EndScene then has nothing of ours to resolve.
+  if (!rw::vulkan::hdrBeginScene())
+    return;
+  s_inScene = true;
+}
+
+void EndScene(void) {
+  if (!s_inScene)
+    return;
+  s_inScene = false;
+  rw::vulkan::HdrParams params;
+  params.exposure = Exposure;
+  params.bloom = Bloom;
+  params.toneMap = (int32)ToneMap;
+  // The same white point the Direct3D 12 branch publishes: the curves are
+  // normalised where the output reaches one, and Coral's target is scene
+  // referred, so a white surface sits below it.
+  params.white = 2.0f;
+  rw::vulkan::hdrEndScene(&params);
+}
+
+// Nothing to re-assert. The hole the Direct3D 9 branch exists for is that its
+// camera update binds the backbuffer; this backend picks the target per camera
+// in beginUpdate and opens the pass on the next draw, so a pass that re-enters
+// the scene camera - CoralShadow does, after drawing the sun map - reopens the
+// float pass by itself. The one case that could go wrong is a re-entry that
+// leaves the scene pass open, and that is the same pass, not the backbuffer.
+void RebindScene(void) {}
+
+// The resolve is a pass of its own, so there is no CPU readable source to
+// probe: the switch is kept inert rather than lying about it.
 void SetProbe(bool on) { (void)on; }
 bool ProbeOn(void) { return false; }
 void SetProbePixel(int32 x, int32 y) {
