@@ -68,7 +68,18 @@ int _caserename(const char *old_filename, const char *new_filename);
 #define caserename _caserename
 #endif
 
-#if defined(RW_GL3)
+// The glfw host: every file that asks the window or the pads a question needs
+// GLFW's declarations, which the gl3 target gets from librw's own GL3 header.
+// The Vulkan target's librw header carries no window system at all - the
+// window is the host's - so on POSIX the declarations come from here.
+#if defined GLFW_HOST && !defined _WIN32
+#include <GLFW/glfw3.h>
+#endif
+
+// The gl3 target and the Vulkan one on POSIX share this host: GLFW owns the
+// window in both, and the input this struct carries - cursor mode, the pad
+// ids, the wheel - is the host's, not the renderer's.
+#if defined GLFW_HOST
 typedef struct {
 #if defined(LIBRW_SDL2)
   SDL_Window *window;

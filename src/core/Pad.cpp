@@ -803,7 +803,7 @@ void CMouseControllerState::Clear() {
 CMouseControllerState CMousePointerStateHelper::GetMouseSetUp() {
   CMouseControllerState state;
 
-#if defined RW_D3D9 || defined RW_D3D12 || defined RW_VULKAN || defined RWLIBS
+#if (defined RW_D3D9 || defined RW_D3D12 || defined RW_VULKAN || defined RWLIBS) && !defined GLFW_HOST
   if (PSGLOBAL(mouse) == nil)
     _InputInitialiseMouse(!FrontEndMenuManager.m_bMenuActive &&
                           _InputMouseNeedsExclusive());
@@ -874,7 +874,7 @@ static inline bool MouseButtonDown(int vk) {
 #endif
 
 void CPad::UpdateMouse() {
-#if defined RW_D3D9 || defined RW_D3D12 || defined RW_VULKAN || defined RWLIBS
+#if (defined RW_D3D9 || defined RW_D3D12 || defined RW_VULKAN || defined RWLIBS) && !defined GLFW_HOST
   if (IsForegroundApp()) {
     if (PSGLOBAL(mouse) == nil)
       _InputInitialiseMouse(!FrontEndMenuManager.m_bMenuActive &&

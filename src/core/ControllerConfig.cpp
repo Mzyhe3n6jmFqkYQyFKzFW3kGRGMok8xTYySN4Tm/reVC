@@ -47,7 +47,7 @@ void CControllerConfigManager::MakeControllerActionsBlank() {
   }
 }
 
-#ifdef RW_GL3
+#ifdef GLFW_HOST
 int MapIdToButtonId(int mapId) {
 #ifndef LIBRW_SDL2
   switch (mapId) {
@@ -140,7 +140,7 @@ int32 CControllerConfigManager::GetJoyButtonJustDown() {
     if (m_NewState.rgbButtons[i] & 0x80 && !(m_OldState.rgbButtons[i] & 0x80))
       return i + 1;
   }
-#elif defined RW_GL3
+#elif defined GLFW_HOST
   if (m_NewState.isGamepad) {
     for (int32 i = 0; i < MAX_BUTTONS; i++) {
       if (m_NewState.mappedButtons[i] && !(m_OldState.mappedButtons[i]))
@@ -357,7 +357,7 @@ void CControllerConfigManager::InitDefaultControlConfigJoyPad(uint32 buttons) {
       return;
 
   // Now we use SDL Game Controller DB
-#if defined RW_D3D9 || defined RW_D3D12 || defined RW_VULKAN || defined RWLIBS
+#if (defined RW_D3D9 || defined RW_D3D12 || defined RW_VULKAN || defined RWLIBS) && !defined GLFW_HOST
   if (AllValidWinJoys.m_aJoys[JOYSTICK1].m_nVendorID == 0x3427 &&
       AllValidWinJoys.m_aJoys[JOYSTICK1].m_nProductID == 0x1190)
 #else
@@ -575,7 +575,7 @@ void CControllerConfigManager::UpdateJoyInConfigMenus_ButtonDown(
       }
 
       // Now we use SDL Game Controller DB
-#if defined RW_D3D9 || defined RW_D3D12 || defined RW_VULKAN || defined RWLIBS
+#if (defined RW_D3D9 || defined RW_D3D12 || defined RW_VULKAN || defined RWLIBS) && !defined GLFW_HOST
       if (AllValidWinJoys.m_aJoys[JOYSTICK1].m_nVendorID == 0x3427 &&
           AllValidWinJoys.m_aJoys[JOYSTICK1].m_nProductID == 0x1190)
 #else
@@ -999,7 +999,7 @@ void CControllerConfigManager::UpdateJoyInConfigMenus_ButtonUp(
       }
 
       // Now we use SDL Game Controller DB
-#if defined RW_D3D9 || defined RW_D3D12 || defined RW_VULKAN || defined RWLIBS
+#if (defined RW_D3D9 || defined RW_D3D12 || defined RW_VULKAN || defined RWLIBS) && !defined GLFW_HOST
       if (AllValidWinJoys.m_aJoys[JOYSTICK1].m_nVendorID == 0x3427 &&
           AllValidWinJoys.m_aJoys[JOYSTICK1].m_nProductID == 0x1190)
 #else
@@ -2680,7 +2680,7 @@ void CControllerConfigManager::UpdateJoyButtonState(int32 padnumber) {
     else
       m_aButtonStates[i] = false;
   }
-#elif defined RW_GL3
+#elif defined GLFW_HOST
   if (m_NewState.isGamepad) {
     for (int32 i = 0; i < MAX_BUTTONS; i++) {
 #ifndef LIBRW_SDL2

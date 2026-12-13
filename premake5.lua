@@ -173,6 +173,24 @@ local function existingXcodeSearchPaths(directories)
 	return existing
 end
 
+-- The keyboard is polled through X11 on the platforms whose host is glfw:
+-- glfw's own key callback cannot see the keys pressed while the game has the
+-- pointer grabbed, and XQueryKeymap can. Both hosts - gl3 and Vulkan - ask for
+-- it, so the probe is written once.
+local function x11KeyboardProbe()
+	premake.modules.autoconf.parameters = "-lglfw -lX11"
+	autoconfigure {
+		-- iterates all configs and runs on them
+		["dontWrite"] = function (cfg)
+			check_symbol_exists(cfg, "haveX11", "glfwGetX11Display", { "X11/Xlib.h", "X11/XKBlib.h", "GLFW/glfw3.h", "GLFW/glfw3native.h" }, "GLFW_EXPOSE_NATIVE_X11")
+			if cfg.autoconf["haveX11"] ~= nil and cfg.autoconf["haveX11"] == 1 then
+				table.insert(cfg.links, "X11")
+				table.insert(cfg.defines, "GET_KEYBOARD_INPUT_FROM_X11")
+			end
+		end
+	}
+end
+
 local macosxXcodeArchitectures = _OPTIONS["arch"]
 if not macosxXcodeArchitectures or macosxXcodeArchitectures == "universal" then
 	macosxXcodeArchitectures = "$(ARCHS_STANDARD)"
@@ -254,6 +272,7 @@ workspace "reVC"
 
 	filter { "system:linux" }
 		platforms {
+			"linux-amd64-librw_vulkan-oal",
 			"linux-amd64-librw_gl3_glfw-oal",
 			"linux-arm-librw_gl3_glfw-oal",
 			"linux-arm64-librw_gl3_glfw-oal",
@@ -340,7 +359,7 @@ workspace "reVC"
 	filter { "platforms:*librw_vulkan*" }
 		defines { "RW_VULKAN" }
 		if(not _OPTIONS["with-librw"]) then
-			libdirs { path.join(Librw, "lib/win-%{getarch(cfg.architecture)}-vulkan/%{cfg.buildcfg}") }
+			libdirs { path.join(Librw, "lib/%{getsys(cfg.system)}-%{getarch(cfg.architecture)}-vulkan/%{cfg.buildcfg}") }
 		end
 
 	filter "platforms:*amd64-librw_gl3_glfw*"
@@ -401,10 +420,13 @@ project "librw"
 		includedirs { "/usr/local/include" }
 		libdirs { "/usr/local/lib" }
 
-	-- The Vulkan backend's headers and import library. The SDK is wherever
-	-- VULKAN_SDK or the scoop layout says it is; a machine with neither gets a
-	-- compile-time sentence from vk/vkimpl.h rather than a missing header path.
-	filter "platforms:*vulkan*"
+	-- The Vulkan backend's headers and import library. On Windows the SDK is
+	-- wherever VULKAN_SDK or the scoop layout says it is; a machine with neither
+	-- gets a compile-time sentence from vk/vkimpl.h rather than a missing header
+	-- path. On Linux the headers and libvulkan come from the distribution -
+	-- vulkan/vulkan.h is in the compiler's own search path - so there is nothing
+	-- to locate and no SDK to insist on.
+	filter "platforms:win*vulkan*"
 		local vkdir = vulkansdkdir()
 		if vkdir then
 			includedirs { path.join(vkdir, "Include") }
@@ -681,18 +703,16 @@ project "reVC"
 	filter "platforms:win*glfw*"
 		staticruntime "off"
 		
+	-- The Vulkan Linux host is the glfw one: the same window, the same keyboard
+	-- and mouse, the same X11 poll. It is not spelled with "glfw" in the
+	-- platform name, so it asks for the same things by name.
 	filter "platforms:*glfw*"
-		premake.modules.autoconf.parameters = "-lglfw -lX11"
-		autoconfigure {
-			-- iterates all configs and runs on them
-			["dontWrite"] = function (cfg)
-				check_symbol_exists(cfg, "haveX11", "glfwGetX11Display", { "X11/Xlib.h", "X11/XKBlib.h", "GLFW/glfw3.h", "GLFW/glfw3native.h" }, "GLFW_EXPOSE_NATIVE_X11")
-				if cfg.autoconf["haveX11"] ~= nil and cfg.autoconf["haveX11"] == 1 then
-					table.insert(cfg.links, "X11")
-					table.insert(cfg.defines, "GET_KEYBOARD_INPUT_FROM_X11")
-				end
-			end
-		}
+		defines { "GLFW_HOST" }
+		x11KeyboardProbe()
+	filter "platforms:linux*vulkan*"
+		defines { "GLFW_HOST" }
+		links { "glfw" }
+		x11KeyboardProbe()
 
 	filter "platforms:win*oal"
 		includedirs { "vendor/openal-soft/include" }
@@ -749,12 +769,19 @@ project "reVC"
 		defines { "USE_D3D12" }
 		links { "d3d12", "dxgi", "d3dcompiler" }
 
-	filter "platforms:*vulkan*"
+	filter "platforms:win*vulkan*"
 		-- The same Windows host, presenting through VK_KHR_win32_surface into
 		-- the window that host created. Only the import library is needed here:
 		-- vulkan.h is librw's business, not the game's.
 		libdirs { path.join(vulkansdkdir() or "", "Lib") }
 		links { "vulkan-1" }
+
+	filter "platforms:linux*vulkan*"
+		-- X11 first: the glfw host hands librw the Display and the Window it
+		-- made, and the surface those become is a VK_KHR_xlib_surface. libvulkan
+		-- is the loader the distribution ships; the backend compiles against the
+		-- system's headers, so no SDK is involved.
+		links { "vulkan", "X11" }
 
 	-- The crash handler calls into dbghelp, and it is part of every Windows
 	-- platform: the Direct3D9 filter used to be the only one that linked it,

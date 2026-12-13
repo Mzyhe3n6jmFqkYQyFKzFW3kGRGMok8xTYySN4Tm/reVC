@@ -5535,7 +5535,7 @@ void CMenuManager::ProcessUserInput(uint8 goDown, uint8 goUp,
         ControlsManager.InitDefaultControlConfiguration();
         ControlsManager.InitDefaultControlConfigMouse(
             MousePointerStateHelper.GetMouseSetUp());
-#if !defined RW_GL3
+#if !defined GLFW_HOST
         if (AllValidWinJoys.m_aJoys[JOYSTICK1].m_bInitialised) {
           DIDEVCAPS devCaps;
           devCaps.dwSize = sizeof(DIDEVCAPS);

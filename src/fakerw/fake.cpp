@@ -940,8 +940,19 @@ RwBool RwEngineOpen(RwEngineOpenParams *initParams) {
   static EngineOpenParams openParams;
 #if defined(RW_D3D9)
   openParams.window = (HWND)initParams->displayID;
-#elif defined(RW_D3D12) || defined(RW_VULKAN)
+#elif defined(RW_D3D12)
   openParams.window = initParams->displayID;
+#elif defined(RW_VULKAN) && defined(_WIN32)
+  // The Windows host names the window itself - the HWND win.cpp created - and
+  // the backend measures it with GetClientRect, so there is no display handle
+  // to carry.
+  openParams.window = initParams->displayID;
+#elif defined(RW_VULKAN)
+  // Every other Vulkan host passes an EngineOpenParams: a window system with
+  // its own display connection (X11 today, Wayland next) has two handles to
+  // hand over, and neither of them is a window id the backend can find a
+  // display from on its own.
+  openParams = *(EngineOpenParams *)initParams->displayID;
 #else
   openParams = *(EngineOpenParams *)initParams->displayID;
 #endif

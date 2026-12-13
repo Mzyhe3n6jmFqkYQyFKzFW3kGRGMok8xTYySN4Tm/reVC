@@ -3,7 +3,11 @@
 
 #ifdef GTA_PC_CONTROLS
 
-#if defined RW_D3D9 || defined RW_D3D12 || defined RW_VULKAN || defined RWLIBS
+#if (defined RW_D3D9 || defined RW_D3D12 || defined RW_VULKAN || defined RWLIBS) && \
+    !defined GLFW_HOST
+// DirectInput is the Windows host's input. The glfw host - gl3 everywhere, and
+// Vulkan on POSIX - reads its pads through GLFW and has no DIJOYSTATE2 to
+// declare, so the header stays out of those builds.
 #define DIRECTINPUT_VERSION 0x0800
 #include <dinput.h>
 #endif
@@ -105,7 +109,7 @@ class CControllerState;
 
 #define ACTIONNAME_LENGTH 40
 
-#ifdef RW_GL3
+#ifdef GLFW_HOST
 struct JoyState {
   int8 id;
   bool isGamepad;
@@ -128,7 +132,7 @@ public:
   };
 
   bool m_bFirstCapture;
-#if defined RW_GL3
+#if defined GLFW_HOST
   JoyState m_OldState;
   JoyState m_NewState;
 #else
@@ -236,7 +240,7 @@ public:
   void ResetSettingOrder(e_ControllerAction action);
 };
 
-#ifndef RW_GL3
+#ifndef GLFW_HOST
 VALIDATE_SIZE(CControllerConfigManager, 0x143C);
 #endif
 

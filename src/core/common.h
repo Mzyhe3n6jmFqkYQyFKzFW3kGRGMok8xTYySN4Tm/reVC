@@ -30,7 +30,12 @@
                // even this is enough, but still catches most ifdefs
 #endif
 
-#if !defined RW_D3D9 && !defined RW_D3D12 && !defined RW_VULKAN && defined LIBRW
+// The glfw host - gl3 everywhere, and Vulkan on POSIX - is not the Windows
+// DirectInput host: its windows and its pads come from GLFW, so a source file
+// that asks for both halves gets the Direct3D and DirectInput ones dropped
+// even under RW_VULKAN.
+#if defined LIBRW && !defined RW_D3D9 && !defined RW_D3D12 && \
+    (!defined RW_VULKAN || defined GLFW_HOST)
 #undef WITHD3D
 #undef WITHDINPUT
 #endif

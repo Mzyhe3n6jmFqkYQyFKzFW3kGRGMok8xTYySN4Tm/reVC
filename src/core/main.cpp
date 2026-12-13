@@ -1478,7 +1478,7 @@ Idle(void *arg)
 	if(!FrontEndMenuManager.m_bMenuActive && TheCamera.GetScreenFadeStatus() != FADE_2)
 	{
 		// This is from SA, but it's nice for windowed mode
-#if defined(GTA_PC) && !defined(RW_GL3)
+#if defined(GTA_PC) && !defined(GLFW_HOST)
 		// Keep the cursor where the debug menu can read it, instead of
 		// pulling it back to the middle of the screen every frame.
 		if(!DebugMenuActive()){

@@ -45,6 +45,14 @@ msbuild build\reVC.sln /p:Configuration=Release ^
 Output: `bin\win-amd64-librw_d3d12-oal\Release\reVC.exe`, or the
 `win-amd64-librw_vulkan-oal` directory.
 
+Backends by platform: Direct3D 12 and Direct3D 9 are Windows APIs and exist
+only there. Vulkan and OpenGL build on both - `linux-amd64-librw_vulkan-oal`
+and `linux-amd64-librw_gl3_glfw-oal` from `premake5Linux gmake --with-librw`,
+then `make -C build config=release_linux-amd64-librw_vulkan-oal` - and the two
+POSIX targets share the `src/skel/glfw` host. Vulkan on Linux presents through
+X11 for now: the window, its input and its size are GLFW's, librw gets the
+`Display` and the `Window` from it.
+
 ```bat
 cmake -S . -B build-cmake -G "Visual Studio 18 2026" -A x64 -DLIBRW_PLATFORM=D3D12
 cmake --build build-cmake --config Release

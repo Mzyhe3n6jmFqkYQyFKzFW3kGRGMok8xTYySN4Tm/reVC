@@ -561,8 +561,10 @@ static void UpdateCursor(void) {
   // camera deltas. While the UI is up the recentring is skipped, so the real
   // cursor can still be read from the window the skeleton owns and used for the
   // UI. Which window that is depends on the backend, so each one asks its own
-  // library; PSGLOBAL(window) is only an HWND on Win32.
-#if defined(RW_D3D9) || defined(RW_D3D12) || defined(RW_VULKAN) || defined(RWLIBS)
+  // library; PSGLOBAL(window) is only an HWND on Win32, and the glfw host - gl3
+  // and Vulkan on POSIX - answers with the cursor GLFW tracks.
+#if (defined(RW_D3D9) || defined(RW_D3D12) || defined(RW_VULKAN) || defined(RWLIBS)) && \
+    !defined GLFW_HOST
   POINT pt;
   if (GetCursorPos(&pt)) {
     HWND wnd = (HWND)PSGLOBAL(window);
@@ -571,12 +573,12 @@ static void UpdateCursor(void) {
       s_mouseY = (float)pt.y;
     }
   }
-#elif defined(RW_GL3) && defined(LIBRW_SDL2)
+#elif defined(GLFW_HOST) && defined(LIBRW_SDL2)
   int x, y;
   SDL_GetMouseState(&x, &y);
   s_mouseX = (float)x;
   s_mouseY = (float)y;
-#elif defined(RW_GL3)
+#elif defined(GLFW_HOST)
   double x, y;
   glfwGetCursorPos(PSGLOBAL(window), &x, &y);
   s_mouseX = (float)x;

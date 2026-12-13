@@ -346,11 +346,11 @@ enum Config {
 // #define DISABLE_CUTSCENE_SHADOWS
 
 // Pad
-#if !defined(RW_GL3) && defined(_WIN32)
+#if !defined(GLFW_HOST) && defined(_WIN32)
 #define XINPUT
 #endif
 #if defined XINPUT ||                                                          \
-    (defined RW_GL3 && !defined LIBRW_SDL2 && !defined GTA_HANDHELD)
+    (defined GLFW_HOST && !defined LIBRW_SDL2 && !defined GTA_HANDHELD)
 #define DETECT_JOYSTICK_MENU // Then we'll expect user to enter
                              // Controller->Detect joysticks if his joystick
                              // isn't detected at the start.

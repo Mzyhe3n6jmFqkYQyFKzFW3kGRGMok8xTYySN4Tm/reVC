@@ -149,7 +149,7 @@ static void UploadFrameLighting(void) {
  * of the Direct3D 9 pipeline. Every value comes from the same getters that
  * backend uses, so a table entry means the same thing on both.
  */
-static void SetMaterialConstants(rw::Material *material, int flags) {
+void SetMaterialConstants(rw::Material *material, int flags) {
   rw::vulkan::ObjMaterial m;
   memset(&m, 0, sizeof(m));
 
@@ -293,7 +293,7 @@ static void SetMaterialConstants(rw::Material *material, int flags) {
  * blend and depth states the engine set, the frame record, the shadow map),
  * then each mesh brings its own material and textures.
  */
-static bool BeginAtomic(rw::Atomic *atomic, int flags, bool skinned) {
+bool BeginAtomic(rw::Atomic *atomic, int flags, bool skinned) {
   (void)skinned; // no palette pipe on this backend yet
   if (!WantsWorld() && flags == CORAL_DRAW_WORLD)
     return false;

@@ -1,4 +1,5 @@
-#if defined RW_GL3 && !defined LIBRW_SDL2
+#if (defined RW_GL3 || (defined RW_VULKAN && !defined _WIN32)) &&             \
+    !defined LIBRW_SDL2
 
 #ifdef _WIN32
 // windows.h comes first: mmsystem.h, regstr.h, shellapi.h, shlobj.h and
@@ -54,6 +55,19 @@ long _dwOperatingSystemVersion;
 #include "Text.h"
 #include "Timer.h"
 #include "main.h"
+
+// This is defined on project-level, via premake5 or cmake
+#ifdef RW_VULKAN
+// Librw's Vulkan backend presents to a window somebody else made, and on this
+// platform that somebody is this file: gl3's window is created inside librw,
+// while Vulkan needs one before the device opens. GLFW stays the window system
+// - the same one the gl3 target uses - and only the two native handles cross
+// into librw: the X11 display the window was made on and its window id.
+#include <GLFW/glfw3.h>
+#define GLFW_EXPOSE_NATIVE_X11
+#include <GLFW/glfw3native.h>
+#include <stdint.h>
+#endif
 
 // This is defined on project-level, via premake5 or cmake
 #ifdef GET_KEYBOARD_INPUT_FROM_X11
@@ -1049,6 +1063,51 @@ RwBool _psSetVideoMode(RwInt32 subSystem, RwInt32 videoMode) {
 /*
  *****************************************************************************
  */
+#ifdef RW_VULKAN
+// The window the Vulkan backend presents to. It is made once and kept: the
+// device is closed and reopened when the video mode changes, and the surface
+// that goes with it is ours to recreate, the window is not.
+static RwBool psCreateVulkanWindow(void) {
+  static RwBool glfwStarted = FALSE;
+
+  if (!glfwStarted) {
+    if (!glfwInit()) {
+      printf("ERROR: glfwInit() failed: is an X11 display available?\n");
+      return FALSE;
+    }
+    glfwStarted = TRUE;
+  }
+
+  if (PSGLOBAL(window) == nil) {
+    // No client API: the window is a surface for Vulkan, not an OpenGL
+    // context, and asking GLFW for one would make it current on nothing.
+    glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+
+    PSGLOBAL(window) =
+        glfwCreateWindow(RsGlobal.maximumWidth, RsGlobal.maximumHeight,
+                         RsGlobal.appName, nil, nil);
+    if (PSGLOBAL(window) == nil) {
+      printf("ERROR: glfwCreateWindow() failed: is an X11 display "
+             "available?\n");
+      return FALSE;
+    }
+  }
+
+  // What librw needs: the display the window was made on, the window id on it,
+  // and the size to present at. glfwCreateWindowSurface is deliberately not
+  // used - librw owns the instance, so a surface made against somebody else's
+  // instance is a surface it cannot present with.
+  openParams.display = glfwGetX11Display();
+  openParams.window = (void *)(uintptr_t)glfwGetX11Window(PSGLOBAL(window));
+  openParams.width = RsGlobal.maximumWidth;
+  openParams.height = RsGlobal.maximumHeight;
+  return openParams.display != nil && openParams.window != nil;
+}
+#endif
+
+/*
+ *****************************************************************************
+ */
 static RwChar **CommandLineToArgv(RwChar *cmdLine, RwInt32 *argCount) {
   RwInt32 numArgs = 0;
   RwBool inArg, inString;
@@ -1843,8 +1902,15 @@ int main(int argc, char *argv[]) {
 
   openParams.width = RsGlobal.maximumWidth;
   openParams.height = RsGlobal.maximumHeight;
+#ifdef RW_VULKAN
+  // The window has to exist before the device opens, and the backend needs the
+  // display it was made on as well as the window id.
+  if (!psCreateVulkanWindow())
+    return 0;
+#else
   openParams.windowtitle = RsGlobal.appName;
   openParams.window = &PSGLOBAL(window);
+#endif
 
   ControlsManager.MakeControllerActionsBlank();
   ControlsManager.InitDefaultControlConfiguration();
