@@ -339,6 +339,9 @@ DoFade(void)
 // and the encoder then writes nearly nothing.
 float gGrabMean, gGrabStd;
 int32 gGrabWidth, gGrabHeight, gGrabDepth, gGrabStride;
+uint32 gGrabChecksum; // a cheap hash over ~1024 samples of the encoded buffer
+float gGrabEdgeDark; // fraction of the last 8 columns that is black
+void *gGrabPixels;    // the buffer itself, so "same pointer" is seen, not inferred
 
 bool
 RwGrabScreen(RwCamera *camera, RwChar *filename)
@@ -357,14 +360,40 @@ RwGrabScreen(RwCamera *camera, RwChar *filename)
 		gGrabHeight = pImage->height;
 		gGrabDepth = pImage->depth;
 		gGrabStride = pImage->stride;
+		gGrabPixels = pImage->pixels;
+		// A checksum over ~1024 samples of the whole buffer: a rotating camera
+		// must change it every shot, so a repeat means the buffer is not the one
+		// the last frame filled.
+		{
+			uint32 n = (uint32)(pImage->stride * pImage->height);
+			uint32 step = n / 1024;
+			if (step < 1)
+				step = 1;
+			uint32 h = 2166136261u;
+			for (uint32 i = 0; i < n; i += step)
+				h = (h ^ pImage->pixels[i]) * 16777619u;
+			gGrabChecksum = h;
+		}
 		double sum = 0.0, sumSq = 0.0;
 		long n = 0;
 		int stride = pImage->stride;
 		int bytes = pImage->depth <= 8 ? 1 : (pImage->depth <= 16 ? 2 : 4);
+		// The statistic is the pixel's own luminance, not the byte histogram: a
+		// frame that presented only the clear colour is uniform in RGB but its
+		// alpha byte is a constant 255, which inflates a byte-wise spread to 85
+		// and hid four such frames in one stress run (identical checksum across
+		// different views was the tell).
 		for (int y = 0; y < pImage->height; y++) {
 			const uint8 *row = pImage->pixels + (size_t)y * stride;
-			for (int x = 0; x < pImage->width * bytes; x++) {
-				double v = (double)row[x];
+			for (int x = 0; x < pImage->width; x++) {
+				double v;
+				if (bytes == 4)
+					v = 0.299 * row[x * 4 + 0] + 0.587 * row[x * 4 + 1] +
+					    0.114 * row[x * 4 + 2];
+				else if (bytes == 2)
+					v = (double)row[x * 2];
+				else
+					v = (double)row[x];
 				sum += v;
 				sumSq += v * v;
 				n++;
@@ -377,6 +406,27 @@ RwGrabScreen(RwCamera *camera, RwChar *filename)
 			gGrabStd = (float)(var > 0.0 ? sqrt(var) : 0.0);
 		} else {
 			gGrabMean = gGrabStd = 0.0f;
+		}
+		// An extent mismatch: the frame drawn into a raster narrower than the
+		// swap chain leaves a black strip on the right. That is what the "blank"
+		// files of the first stress runs were - a 1132-wide client in a 1280-wide
+		// swap chain, 148 columns never drawn - and it is neither a grab defect
+		// nor an empty frame.
+		gGrabEdgeDark = 0.0f;
+		if (bytes == 4 && pImage->width > 16) {
+			long dark = 0, total = 0;
+			for (int y = 0; y < pImage->height; y++) {
+				const uint8 *row = pImage->pixels + (size_t)y * stride;
+				for (int x = pImage->width - 8; x < pImage->width; x++) {
+					double v = 0.299 * row[x * 4 + 0] + 0.587 * row[x * 4 + 1] +
+					           0.114 * row[x * 4 + 2];
+					if (v < 4.0)
+						dark++;
+					total++;
+				}
+			}
+			if (total > 0)
+				gGrabEdgeDark = (float)((double)dark / (double)total);
 		}
 	}
 
