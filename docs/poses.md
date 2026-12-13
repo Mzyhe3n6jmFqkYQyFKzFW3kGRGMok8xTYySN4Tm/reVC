@@ -226,3 +226,17 @@ backend**, and that is now a named defect with a number rather than an impressio
 
 The %>16 share differs from the other lines because the crop and pose differ; the
 level deltas are the comparable quantity, and they agree where the mechanism does.
+
+## R1 crop identity: the overridden material is at the frame's right edge, not in the rect
+
+- the albedo override for `kbpavement_testconc` is **bound with its own view and a
+  valid image** (`bound view ...B950 image ...90D0 | owned view ...1ED0 image ...2AFD`
+  - different view), so the binding is real.
+- and it changes exactly the pixels where that material is drawn: whole-frame
+  `albedo vs plain` = 0.60 levels, 0.15 % >16, **bounding box x 1476..1919,
+  y 545..1016** - the right edge of the frame.
+- the row's rect was `x 480..1440, y 270..810`, which **contains none of it**: the
+  albedo stage's 0.46 levels is that material being outside the crop, and
+  `road2_256` going flat confirmed the road is not what moves the rect either.
+- so the row's next rect is **x 1476..1919, y 545..1016** - chosen by the albedo
+  delta itself, the instrument naming the pixels.
