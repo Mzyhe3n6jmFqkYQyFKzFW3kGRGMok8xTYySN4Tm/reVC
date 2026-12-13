@@ -731,6 +731,18 @@ RwChar **_psGetVideoModeList() {
 
     RwEngineGetVideoModeInfo(&vm, i);
 
+#if defined RW_D3D12 || defined RW_VULKAN
+    // There is no exclusive mode on these backends, so the flag the list has
+    // always filtered on says nothing here: every entry is a size the game may
+    // size its window to, and this list is the only place that offers them.
+    // Every entry gets a string, including the windowed one at index 0, because
+    // an index that is nil is an index the menu can land on and draw from.
+    if (vm.width >= 640 && vm.height >= 480) {
+      _VMList[i] = (RwChar *)RwCalloc(100, sizeof(RwChar));
+      rwsprintf(_VMList[i], "%lu X %lu X %lu", vm.width, vm.height, vm.depth);
+    } else
+      _VMList[i] = nil;
+#else
     if (vm.flags & rwVIDEOMODEEXCLUSIVE) {
       if (vm.width >= 640 && vm.height >= 480 &&
               (vm.width == 640 && vm.height == 480) ||
@@ -743,18 +755,142 @@ RwChar **_psGetVideoModeList() {
         _VMList[i] = nil;
     } else
       _VMList[i] = nil;
+#endif
   }
 
   return _VMList;
 }
 
+#if defined RW_D3D12 || defined RW_VULKAN
+/*
+ * These two backends have no exclusive mode: every mode is a window size, and
+ * the swap chain follows the window (librw re-reads the client rect when the
+ * camera begins a frame). A mode change is therefore a resize, not a device
+ * restart - and the restart is what froze the game when Fullscreen was picked
+ * from the menu, because Coral's passes do not survive the device they were
+ * built on being destroyed underneath them.
+ *
+ * The menu's "Fullscreen" means the borderless popup here: no frame, on top,
+ * at the chosen size, which is what a fullscreen game looks like on a backend
+ * whose only fullscreen is a window without a border.
+ */
+static RwBool psApplyWindowMode(RwInt32 videoMode) {
+  RwVideoMode vm;
+
+  if (videoMode < 0 || videoMode >= RwEngineGetNumVideoModes())
+    return FALSE;
+
+  RwEngineGetVideoModeInfo(&vm, videoMode);
+
+  if (vm.width <= 0 || vm.height <= 0)
+    return FALSE;
+
+  const RwInt32 width = vm.width;
+  const RwInt32 height = vm.height;
+  const RwInt32 depth = vm.depth > 0 ? vm.depth : 32;
+
+  FrontEndMenuManager.m_nPrefsVideoMode = videoMode;
+  FrontEndMenuManager.m_nDisplayVideoMode = videoMode;
+  FrontEndMenuManager.m_nPrefsWidth = width;
+  FrontEndMenuManager.m_nPrefsHeight = height;
+  FrontEndMenuManager.m_nPrefsDepth = depth;
+
+  if (!FrontEndMenuManager.m_nPrefsWindowed) {
+    SetWindowLong(PSGLOBAL(window), GWL_STYLE, WS_VISIBLE | WS_POPUP);
+    SetWindowPos(PSGLOBAL(window), HWND_TOPMOST, 0, 0, width, height,
+                 SWP_SHOWWINDOW);
+    PSGLOBAL(fullScreen) = TRUE;
+  } else {
+    uint32 borderless = 0;
+    ReadSettingFromFile("revc.toml", "VideoMode", "Borderless", &borderless);
+
+    RECT rect;
+    rect.left = rect.top = 0;
+    rect.right = width;
+    rect.bottom = height;
+
+    if (borderless) {
+      SetWindowLong(PSGLOBAL(window), GWL_STYLE, WS_VISIBLE | WS_POPUP);
+      SetWindowPos(PSGLOBAL(window), HWND_NOTOPMOST, 0, 0, width, height,
+                   SWP_SHOWWINDOW);
+    } else {
+      AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
+
+      // centered, as the windowed path of psSelectDevice does
+      const int spaceX = GetSystemMetrics(SM_CXSCREEN) - (rect.right - rect.left);
+      const int spaceY = GetSystemMetrics(SM_CYSCREEN) - (rect.bottom - rect.top);
+
+      SetWindowLong(PSGLOBAL(window), GWL_STYLE,
+                    WS_VISIBLE | WS_OVERLAPPEDWINDOW);
+      SetWindowPos(PSGLOBAL(window), HWND_NOTOPMOST, spaceX / 2, spaceY / 2,
+                   rect.right - rect.left, rect.bottom - rect.top,
+                   SWP_SHOWWINDOW);
+    }
+    PSGLOBAL(fullScreen) = FALSE;
+  }
+
+  // What the window actually got, not what was asked for: a framed window at
+  // the desktop's height is taller than the monitor and Windows clamps it.
+  RECT client;
+  GetClientRect(PSGLOBAL(window), &client);
+  RsGlobal.maximumWidth = client.right - client.left;
+  RsGlobal.maximumHeight = client.bottom - client.top;
+  RsGlobal.width = RsGlobal.maximumWidth;
+  RsGlobal.height = RsGlobal.maximumHeight;
+
+  RwRect r;
+  r.x = 0;
+  r.y = 0;
+  r.w = RsGlobal.width;
+  r.h = RsGlobal.height;
+  RsEventHandler(rsCAMERASIZE, &r);
+
+  return TRUE;
+}
+
+// The entry whose size is the settings' size, or 0 (the window's own entry) when
+// the display does not offer it: a monitor without 2560x1440 must not leave the
+// game asking for an index that does not exist.
+static RwInt32 psVideoModeForSize(RwInt32 width, RwInt32 height) {
+  RwVideoMode vm;
+
+  if (width > 0 && height > 0) {
+    for (RwInt32 i = 0; i < RwEngineGetNumVideoModes(); i++) {
+      if (RwEngineGetVideoModeInfo(&vm, i) && vm.width == width &&
+          vm.height == height)
+        return i;
+    }
+  }
+
+  return 0;
+}
+#endif
+
 /*
  *****************************************************************************
  */
 void _psSelectScreenVM(RwInt32 videoMode) {
+  // What was asked for and what the device can offer: a request outside the
+  // list is the one failure that looks like a mode that "did nothing", and the
+  // two numbers say which side is wrong.
+  debug("screen mode request %d of %d", videoMode,
+        RwEngineGetNumVideoModes());
+
   RwTexDictionarySetCurrent(nil);
 
   FrontEndMenuManager.UnloadTextures();
+
+#if defined RW_D3D12 || defined RW_VULKAN
+  if (psApplyWindowMode(videoMode)) {
+    // One line per change: a resize that reports the size the window got is the
+    // only way to tell a mode change that worked from one that was ignored.
+    debug("screen mode %d applied as a window resize, client %dx%d windowed %d",
+          videoMode, RsGlobal.width, RsGlobal.height,
+          (int)FrontEndMenuManager.m_nPrefsWindowed);
+    FrontEndMenuManager.LoadAllTextures();
+    return;
+  }
+#endif
 
   if (!_psSetVideoMode(RwEngineGetCurrentSubSystem(), videoMode)) {
     RsGlobal.quit = TRUE;
@@ -1420,11 +1556,23 @@ RwBool psSelectDevice() {
   }
 #endif
 
+#if defined RW_D3D12 || defined RW_VULKAN
+  // These backends have no exclusive mode, so the search above (which is not
+  // even compiled with IMPROVED_VIDEOMODE) finds no windowed entry and leaves
+  // GcurSelVM at -1: the mode read below would then be uninitialised and the
+  // index handed to RwEngineSetVideoMode would not exist. The settings are what
+  // the game runs at, so the entry that matches them is the one to ask for.
+  GcurSelVM = psVideoModeForSize(FrontEndMenuManager.m_nPrefsWidth,
+                                 FrontEndMenuManager.m_nPrefsHeight);
+#endif
+
   RwEngineGetVideoModeInfo(&vm, GcurSelVM);
 
 #ifdef IMPROVED_VIDEOMODE
+#if !defined RW_D3D12 && !defined RW_VULKAN
   if (FrontEndMenuManager.m_nPrefsWindowed)
     GcurSelVM = bestWndMode;
+#endif
 
 #if defined RW_D3D12 || defined RW_VULKAN
   // These two backends are windowed only, and the mode they report is a

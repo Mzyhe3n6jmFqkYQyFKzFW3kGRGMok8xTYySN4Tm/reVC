@@ -58,6 +58,7 @@
 #include "Clouds.h"
 #include "rpmatfx.h"
 
+#include "../skel/platform.h"
 #include "testbridge.h"
 #include "debugmenu.h"
 #include "../skel/win/crashdump.h"
@@ -882,6 +883,50 @@ static void AimFreeCamera(void) {
     s_freeCamTook = true;
   }
   TheCamera.AimFreeCam(s_camPos, s_camYaw, s_camPitch, s_camFovOn, s_camFov);
+}
+
+// `video <width> <height> [windowed|fullscreen]`: the same call the Graphics
+// Setup screen makes when a resolution or the screen format is chosen. The mode
+// is found by its size, so the command says 1920 1080 rather than an index that
+// only means something on the machine the list came from.
+static void VideoCommand(const char *arg) {
+  int width = 0, height = 0;
+  char format[16] = "";
+
+  if (sscanf(arg, "%d %d %15s", &width, &height, format) < 2) {
+    LOGD(LOGCAT_TESTBRIDGE,
+         "testbridge: video needs <width> <height> [windowed|fullscreen]\n");
+    return;
+  }
+
+  if (format[0] != '\0')
+    FrontEndMenuManager.m_nPrefsWindowed =
+        strcmp(format, "fullscreen") == 0 ? 0 : 1;
+
+  int mode = -1;
+  for (int i = 0; i < RwEngineGetNumVideoModes(); i++) {
+    RwVideoMode vm;
+
+    if (RwEngineGetVideoModeInfo(&vm, i) && (int)vm.width == width &&
+        (int)vm.height == height) {
+      mode = i;
+      break;
+    }
+  }
+
+  if (mode < 0) {
+    LOGD(LOGCAT_TESTBRIDGE,
+         "testbridge: video %dx%d is not in the mode list (%d modes)\n", width,
+         height, RwEngineGetNumVideoModes());
+    return;
+  }
+
+  _psSelectScreenVM(mode);
+
+  LOGD(LOGCAT_TESTBRIDGE,
+       "testbridge: video %dx%d %s -> mode %d, client %dx%d windowed %d\n",
+       width, height, format[0] ? format : "as set", mode, RsGlobal.width,
+       RsGlobal.height, (int)FrontEndMenuManager.m_nPrefsWindowed);
 }
 
 static void CameraCommand(const char *arg) {
@@ -3850,6 +3895,8 @@ static void RunCommand(char *line) {
          "frame)\n",
          gbBatchedCoronas ? "on" : "off", CCoronas::SpritesLastFrame,
          CCoronas::DrawsLastFrame);
+  } else if (strncmp(line, "video ", 6) == 0) {
+    VideoCommand(line + 6);
   } else if (strncmp(line, "lod levels", 10) == 0) {
     LodGen::DumpBake();
   } else if (strncmp(line, "lod chunks", 10) == 0) {
