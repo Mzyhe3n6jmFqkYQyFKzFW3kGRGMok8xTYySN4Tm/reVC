@@ -439,15 +439,21 @@ static void WriteState(void) {
             "  \"render\": {\"x\": %.3f, \"y\": %.3f, \"z\": %.3f, "
             "\"atx\": %.4f, \"aty\": %.4f, \"atz\": %.4f},\n", rx, ry, rz, ax, ay, az);
   }
-  // The sky, because two runs a minute apart at the same clock can come out
-  // with a different cloud layer and a different weather row, and a gate that
-  // compares frames has to say which sky it measured.
+  // The sky is part of the picture, and it is not a function of the clock
+  // alone: the timecycle row decides the colours and the cloud layer drifts
+  // with how long the game has been running. Both are logged, because a pair
+  // of frames taken minutes apart otherwise differs in the sky and the
+  // difference is read as a renderer bug.
   fprintf(f,
-          "  \"weather\": {\"old\": %d, \"new\": %d, \"forced\": %d, "
-          "\"interp\": %.2f, \"clouds\": %.2f, \"extraSunny\": %.2f},\n",
-          (int)CWeather::OldWeatherType, (int)CWeather::NewWeatherType,
-          (int)CWeather::ForcedWeatherType, CWeather::InterpolationValue,
-          CWeather::CloudCoverage, CWeather::ExtraSunnyness);
+          "  \"weather\": {\"row\": %d, \"old\": %d, \"new\": %d, "
+          "\"forced\": %d, \"interp\": %.3f, \"clouds\": %.3f, "
+          "\"glare\": %.3f, \"extraSun\": %.3f, "
+          "\"cloudRotation\": %.6f, \"individualRotation\": %u},\n",
+          (int)CWeather::WeatherTypeInList, (int)CWeather::OldWeatherType,
+          (int)CWeather::NewWeatherType, (int)CWeather::ForcedWeatherType,
+          CWeather::InterpolationValue, CWeather::CloudCoverage,
+          CWeather::SunGlare, CWeather::ExtraSunnyness,
+          CClouds::CloudRotation, (unsigned)CClouds::IndividualRotation);
   fprintf(f, "  \"paused\": %s,\n", CTimer::GetIsPaused() ? "true" : "false");
   fprintf(f, "  \"menu\": %s,\n",
           FrontEndMenuManager.m_bMenuActive ? "true" : "false");
@@ -3136,6 +3142,8 @@ static void RunCommand(char *line) {
     } else if (strcmp(arg, "off") == 0) {
       CoralShadow::SetEnabled(false);
       LOGD(LOGCAT_TESTBRIDGE, "testbridge: shadow off\n");
+    } else if (strncmp(arg, "skip ", 5) == 0) {
+      CoralShadow::SetSkipName(arg + 5);
     } else if (strncmp(arg, "probe", 5) == 0) {
       // "shadow probe" on its own is a question. The test here used to be
       // `strcmp(arg + 5, " 0") != 0`, so anything but the exact text " 0" -
@@ -3322,10 +3330,17 @@ static void RunCommand(char *line) {
     // pictures is the effect and the frame rate of running it.
     const char *arg = line[2] == '\0' ? "" : line + 3;
     if (strcmp(arg, "on") == 0) {
-      CoralAO::SetEnabled(true);
-      LOGD(LOGCAT_TESTBRIDGE, "testbridge: ao on\n");
+      // A number, not a code path. The occlusion is computed in the shaded
+      // program from the frame's depth snapshot, which is taken every frame
+      // whether this is on or off: the setting moves one float and nothing else
+      // is enabled, allocated, destroyed or rebound. SetEnabled used to destroy
+      // the pass's resources on the way out, and a frame taken across that was
+      // measured 0.46 levels apart from one that never walked the path at all.
+      CoralAO::AO = 1;
+      LOGD(LOGCAT_TESTBRIDGE, "testbridge: ao on, strength %.2f\n",
+           CoralAO::AOStrength);
     } else if (strcmp(arg, "off") == 0) {
-      CoralAO::SetEnabled(false);
+      CoralAO::AO = 0;
       LOGD(LOGCAT_TESTBRIDGE, "testbridge: ao off\n");
     } else if (strncmp(arg, "debug", 5) == 0) {
       CoralAO::AODebug = arg[5] == '\0' ? 1 : (int8_t)atoi(arg + 6);
@@ -3641,8 +3656,45 @@ static void RunCommand(char *line) {
     const bool on = strcmp(line + 13, "on") == 0;
     CClock::Freeze(on);
     LOGD(LOGCAT_TESTBRIDGE, "testbridge: clock %s\n", on ? "frozen" : "running");
+  } else if (strcmp(line, "coral textures") == 0) {
+    // Which textures the frame actually draws and which table entry answers
+    // each. A wall the table does not name has no way to look like the table's
+    // work, and this says so with the texture's own name instead of leaving it
+    // to be inferred from a delta that does not move.
+#ifdef EXTENDED_PIPELINES
+    CoralMaterials::TrackDraws(!CoralMaterials::TrackingDraws());
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral textures %s\n",
+         CoralMaterials::TrackingDraws() ? "on" : "off");
+#endif
+  } else if (strcmp(line, "coral textures dump") == 0) {
+#ifdef EXTENDED_PIPELINES
+    int printed = CoralMaterials::ReportDraws(16);
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral textures dumped, %d of 16\n",
+         printed);
+#endif
+  } else if (strcmp(line, "coral textures dump all") == 0) {
+    // Every name the interval drew, because the surface being asked about is
+    // usually not the one drawn most often: a wall is one atomic and a lawn is
+    // two thousand, and the top of a list is the lawn.
+#ifdef EXTENDED_PIPELINES
+    int printed = CoralMaterials::ReportDraws(0);
+    LOGD(LOGCAT_TESTBRIDGE, "testbridge: coral textures dumped, all %d\n",
+         printed);
+#endif
   } else if (strncmp(line, "weather ", 8) == 0) {
     CWeather::ForceWeatherNow((int16)atoi(line + 8));
+  } else if (strncmp(line, "clouds ", 7) == 0) {
+    // The cloud layer drifts with game time, so two runs of different length
+    // photograph a different sky at the same clock. Pinning the two rotations
+    // makes the cloud pattern a constant of the run instead of a stopwatch.
+    float rotation = 0.0f;
+    unsigned individual = 0;
+    if (sscanf(line + 7, "%f %u", &rotation, &individual) == 2) {
+      CClouds::CloudRotation = rotation;
+      CClouds::IndividualRotation = individual;
+      LOGD(LOGCAT_TESTBRIDGE,
+           "testbridge: clouds pinned at %.3f / %u\n", rotation, individual);
+    }
   } else if (strcmp(line, "void") == 0 || strncmp(line, "void ", 5) == 0) {
     // The fill below the horizon where nothing was drawn: magenta makes an
     // empty region unmistakable in a screenshot. No argument toggles it.
@@ -3930,7 +3982,8 @@ static void RunCommand(char *line) {
          "[dist] | cam "
          "freecam on|off | cam fov <deg> | cam off | player invuln on|off | "
          "player hover on|off | ped walk <heading> | ped stop | time <h> <m> | "
-         "weather <n> | wanted <n> | hold forward|left|right on|off | wheel "
+         "weather <n> | clouds <rotation> <individual> | wanted <n> | hold "
+         "forward|left|right on|off | wheel "
          "up|down [n] | pools | interp [cull m] [bones on|off] [steps [n]] | "
          "interp cam steps [n] | lod [reset] / lod mode generated or original "
          "/ lod levels / lod chunks / lod show l1..l4 on|off | models | lua "
@@ -4126,6 +4179,26 @@ void TestBridgeEndOfFrame(void) {
     extern int32 gGrabColours;
     extern float gGrabSky;
     int32 worldDrawn = Coral::NumDrawn[Coral::CORAL_CLASS_WORLD];
+    // The light and the settings are read *before* the grab, because the grab is
+    // slow on some backends and the clock runs a minute a second: a clock read
+    // after a ten second readback states a time ten minutes later than the frame
+    // it describes. The caster signature is the one thing a still camera cannot
+    // excuse - the streamer handing the gather more of the world between two
+    // shots of one pose - and the settings are in the line rather than in a
+    // memory of the config, because a stale key reads as a renderer difference.
+    {
+      int32 casterCount = 0;
+      uint32 casterSum = 0;
+      CoralShadow::CasterSignature(&casterCount, &casterSum);
+      LOGD(LOGCAT_TESTBRIDGE,
+           "testbridge: provenance clock %d:%02d | sun %.4f %.4f %.4f | settings "
+           "normal %d maps %d ao %.2f | casters %d %08x\n",
+           (int)CClock::ms_nGameClockHours, (int)CClock::ms_nGameClockMinutes,
+           Coral::Lighting.sunDir[0], Coral::Lighting.sunDir[1],
+           Coral::Lighting.sunDir[2], Coral::NormalMaps ? 1 : 0,
+           Coral::MaterialMaps ? 1 : 0, Coral::MaterialAO, casterCount,
+           (unsigned)casterSum);
+    }
     RwGrabScreen(Scene.camera, s_shotName);
 #if defined RW_VULKAN
     rw::vulkan::textureStats(&s_grabTextured, &s_grabUntextured, &s_grabAlbedoNil);

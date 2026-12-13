@@ -682,6 +682,24 @@ void UpdateLighting(void) {
      * everything not facing up falls away from it toward the bounce. Per channel,
      * because that is what makes the fall-off a hue as well as a level.
      */
+    // Hue from the sky, level from the hour. The timecycle's ambient is warm at
+    // noon (0.15 0.14 0.10), so taking the shade's colour from it left a shadow
+    // the same warmth as the sun - brightness fell, the hue did not move, and the
+    // frame read like a flashlight. A shade is lit by the sky, so its colour is
+    // the sky's: the cosine-weighted mean of the gradient, scaled to the hour's
+    // own ambient *luminance*, so the exposure does not change, only the tint.
+    float upLum = 0.0f, ambLum = 0.0f;
+    {
+      static const float lum[3] = { 0.2126f, 0.7152f, 0.0722f };
+      for (int i = 0; i < 3; i++) {
+        float up = 0.708f * Lighting.skyTop[i] + 0.292f * Lighting.skyHorizon[i];
+        upLum += lum[i] * up;
+        ambLum += lum[i] * Lighting.ambient[i];
+      }
+    }
+    float skyGain = upLum > 1e-4f ? ambLum / upLum : 0.0f;
+    skyGain = Clamp(skyGain, 0.0f, 8.0f);
+
     for (int i = 0; i < 3; i++) {
       float up = 0.708f * Lighting.skyTop[i] + 0.292f * Lighting.skyHorizon[i];
       float level = Lighting.ambient[i];
@@ -691,8 +709,9 @@ void UpdateLighting(void) {
       float gain = up > 1e-3f ? level / up : 0.0f;
       gain = Clamp(gain, 0.0f, 8.0f);
       float bounce = gain * Lighting.ground[i];
-      Lighting.ambientC0[i] = 0.5f * (level + bounce);
-      Lighting.ambientC1[i] = 0.5f * (level - bounce);
+      float sky = up * skyGain;
+      Lighting.ambientC0[i] = 0.5f * (sky + bounce);
+      Lighting.ambientC1[i] = 0.5f * (sky - bounce);
     }
     Lighting.ambientC0[3] = 1.0f;
     Lighting.ambientC1[3] = 0.0f;
@@ -768,7 +787,7 @@ void UpdateLighting(void) {
            ambMean, sunMean, sunShare * 100.0f, groundShare * 100.0f,
            Lighting.params[0], AmbientShare);
       LOGD(LOGCAT_DEFAULT,
-           "coral light: sun %.2f %.2f %.2f dir %.1f %.1f %.1f pd %.2f %.2f %.2f "
+           "coral light: sun %.4f %.4f %.4f dir %.1f %.1f %.1f pd %.2f %.2f %.2f "
            "colour %.2f %.2f %.2f sky %.2f %.2f %.2f amb %.2f %.2f %.2f "
            "lights %d\n",
            Lighting.sunDir[0], Lighting.sunDir[1], Lighting.sunDir[2],
@@ -876,6 +895,11 @@ void PrepareFrame(void) {
     if (pDirect)
       pDirect->color.red = pDirect->color.green = pDirect->color.blue = 0.0f;
   }
+  // Read the hour's sun before the pass. BeginFrame had no caller, so the sun
+  // was read once - on the first frame, when its cached direction was still
+  // zero - and the map kept that light for the whole session: at 15:00 and
+  // 18:00 it still cast noon's shadow while the shading followed the clock.
+  CoralShadow::BeginFrame();
   CoralShadow::RenderDepth();
   CoralShadow::BindForShading();
   UpdateLighting();
@@ -978,10 +1002,13 @@ void AttachRimPipe(rw::Atomic *atomic) {
   if (atomic->geometry != nil &&
       RpSkinGeometryGetSkin(atomic->geometry) != nil) {
     // A skinned ped only takes Coral's palette pipe where the backend has one;
-    // otherwise it keeps the stock skin pipeline rather than a pipe whose
-    // instancing would not match its geometry.
-    if (pedSkinPipe != nil)
-      atomic->pipeline = pedSkinPipe;
+    // otherwise it takes Coral's ordinary ped pipe. Leaving it on the stock
+    // skin pipeline is what made "peds N (0 shaded)" true on this backend: the
+    // ped is then drawn by a renderer that is not Coral at all, or by nothing.
+    // The pose is bind pose until the palette pipe exists, but a ped that is in
+    // the frame and shaded beats a ped that is invisible - and the coverage
+    // line is only honest if it counts what can be seen.
+    atomic->pipeline = pedSkinPipe != nil ? pedSkinPipe : pedPipe;
   } else
     atomic->pipeline = pedPipe;
 }

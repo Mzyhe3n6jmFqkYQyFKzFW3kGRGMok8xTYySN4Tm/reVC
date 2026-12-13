@@ -139,6 +139,10 @@ void SetSkipList(const char *list);
 // because it is not delivering a car's shadow yet (see the state declaration for
 // the measured reason). Turning it on is the frame's own A/B.
 void SetNearEnabled(bool on);
+// One model left out of the shadow map by name, for naming a culprit without a
+// rebuild. Empty string clears it. False clears the cached map with it.
+void SetSkipName(const char *name);
+int32 SkippedCount(void);
 bool NearEnabled(void);
 
 // True when [Debug] ShadowProbe is on: cheap diagnostics elsewhere ask before
@@ -194,6 +198,17 @@ void QuadModelCounts(int32 *hidden, int32 *pending, int32 *rejected);
 // signature differs were drawn from different scenes, and a delta between them is
 // a delta of two worlds - the same reason the shadow map needed a settle.
 void CasterStats(int32 *batches, int32 *vertices);
+
+/*
+ * The identity of the caster set the cached far map was built from: how many
+ * atomics cast into it and a checksum of their model names.
+ *
+ * The count alone cannot tell a rebuild that added a caster from one that did
+ * not, and a shadow that grows on a static scene is exactly that: the streamer
+ * handing the gather more of the world while the camera stands still. Two shots
+ * of one pose may compare this pair, and they must match.
+ */
+void CasterSignature(int32 *count, uint32 *sum);
 
 // Projects a world point through the light matrix and back, and checks the
 // shadow factor over a flat surface with the sun overhead and under a blocker

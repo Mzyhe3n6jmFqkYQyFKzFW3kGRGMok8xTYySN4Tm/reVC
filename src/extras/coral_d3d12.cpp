@@ -17,7 +17,10 @@
 
 #include "CoralMaterials.h"
 #include "CoralShadow.h"
+#include "CoralAO.h"
 #include "Renderer.h"
+#include "RwHelper.h"
+#include "Timer.h"
 #include "Timecycle.h"
 #include "coral.h"
 #include "pipes.h"
@@ -29,6 +32,29 @@
 #endif
 
 namespace Coral {
+
+// The frame-size check the other halves run against their device: here the
+// question is whether the camera, the window and the swap chain are the same
+// size, because on this backend the scene target follows the swap chain and the
+// swap chain follows the camera. One line a second, and only when they differ.
+void ProbeFrameSize(const char *where) {
+  static uint32 last;
+  uint32 now = CTimer::GetTimeInMilliseconds();
+  if (now - last < 1000)
+    return;
+  last = now;
+
+  int32 cw = 0, ch = 0;
+  if (rw::engine->currentCamera != nil &&
+      rw::engine->currentCamera->frameBuffer != nil) {
+    cw = rw::engine->currentCamera->frameBuffer->width;
+    ch = rw::engine->currentCamera->frameBuffer->height;
+  }
+  if (cw != RsGlobal.width || ch != RsGlobal.height)
+    LOGW(LOGCAT_RENDERER,
+         "coral frame: camera %dx%d is not the window %dx%d at %s\n", cw, ch,
+         RsGlobal.width, RsGlobal.height, where);
+}
 
 rw::ObjPipeline *vehiclePipe;
 rw::ObjPipeline *worldPipe;
@@ -68,10 +94,28 @@ static void UploadFrameLighting(void) {
   frame.misc[2] = Lighting.params[0];
   frame.misc[3] = (float)DebugView;
 
-  // CoralAO's sky visibility is not built on this backend yet; zero strength is
-  // what makes the ambient the bands themselves, which is the D3D9 frame with
-  // AO off as well.
-  frame.occlusion[0] = 0.0f;
+  // The occlusion is a *number*, and that is the whole setting: the shaded
+  // program multiplies the ambient by it and computes the occlusion itself from
+  // the frame's depth snapshot, which is taken every frame whether this is zero
+  // or not. Nothing here allocates, enables or rebinds anything, so a toggle
+  // moves one float and no other state - which is what a setting should be, and
+  // what the old path was not.
+  frame.occlusion[0] = CoralAO::AO ? CoralAO::AOStrength : 0.0f;
+  // y: the taps' radius in pixels. zw: one texel, so the program can turn the
+  // pixel position into a uv - the field a test can see is written, not assumed.
+  frame.occlusion[1] = 18.0f;
+  {
+    int32 w = 1280, h = 720;
+    if (rw::engine->currentCamera != nil &&
+        rw::engine->currentCamera->frameBuffer != nil) {
+      if (rw::engine->currentCamera->frameBuffer->width > 0)
+        w = rw::engine->currentCamera->frameBuffer->width;
+      if (rw::engine->currentCamera->frameBuffer->height > 0)
+        h = rw::engine->currentCamera->frameBuffer->height;
+    }
+    frame.occlusion[2] = 1.0f / (float)w;
+    frame.occlusion[3] = 1.0f / (float)h;
+  }
 
   CoralShadow::Constants *shadow =
       (CoralShadow::Constants *)CoralShadow::ShaderConstants();
@@ -105,11 +149,27 @@ static void UploadFrameLighting(void) {
 }
 
 /*
+ * What one material's draw found in the table, accumulated per atomic by
+ * ShadedRender. The bits are the fields CoralMaterials::NoteAtomic takes; they
+ * are tested together once the atomic has drawn, so an atomic counts once.
+ */
+enum {
+  COV_MATCHED = 1,
+  COV_MAPS = 2,
+  COV_PACKED = 4,
+  COV_ALBEDO = 8,
+};
+
+/*
  * One material, in the layout the backend's shader declares as its b2: c40..c59
  * of the Direct3D 9 pipeline. Every value comes from the same getters that
  * backend uses, so a table entry means the same thing on both.
+ *
+ * Returns which table answers this material took (COV_*), because a value the
+ * shader cannot show is a value nobody can count: the coverage line is what says
+ * the world reaches this function at all.
  */
-static void SetMaterialConstants(rw::Material *material, int flags) {
+static int BindMaterialConstants(rw::Material *material, int flags) {
   rw::d3d12::ObjMaterial m;
   memset(&m, 0, sizeof(m));
 
@@ -198,6 +258,34 @@ static void SetMaterialConstants(rw::Material *material, int flags) {
   rw::d3d12::objSetMaterial(&m);
 
   rw::Texture *albedo = CoralMaterials::Albedo(material);
+  const CoralMaterials::Entry *entry = CoralMaterials::Find(material);
+  int coverage = entry != nil ? COV_MATCHED : 0;
+  int bound = 0;
+  if (albedo != nil) {
+    coverage |= COV_ALBEDO;
+    bound |= CoralMaterials::TEXMAP_ALBEDO;
+  }
+  if (normal != nil) {
+    coverage |= COV_MAPS;
+    bound |= CoralMaterials::TEXMAP_NORMAL;
+  }
+  if (maps.packed != nil) {
+    coverage |= COV_MAPS | COV_PACKED;
+    bound |= CoralMaterials::TEXMAP_PACKED;
+  }
+  if (maps.emissive != nil) {
+    coverage |= COV_MAPS;
+    bound |= CoralMaterials::TEXMAP_EMISSIVE;
+  }
+  if (gloss != nil && entry != nil && entry->hasGloss) {
+    coverage |= COV_MAPS;
+    bound |= CoralMaterials::TEXMAP_GLOSS;
+  }
+  // Only when the probe is on: one name compare per draw otherwise, and the
+  // frame's cost is not worth paying for a question nobody is asking.
+  if (CoralMaterials::TrackingDraws())
+    CoralMaterials::NoteDraw(material->texture ? material->texture->name : nil,
+                             entry ? entry->name : nil, bound);
   if (albedo == nil)
     albedo = material->texture;
   rw::d3d12::objSetTexture(rw::d3d12::OBJTEX_ALBEDO,
@@ -218,6 +306,87 @@ static void SetMaterialConstants(rw::Material *material, int flags) {
                            maps.packed ? maps.packed->raster : nil);
   rw::d3d12::objSetTexture(rw::d3d12::OBJTEX_EMISSIVE,
                            maps.emissive ? maps.emissive->raster : nil);
+  return coverage;
+}
+
+/*
+ * The material coverage line: one line a second, and the only number that says
+ * whether the atomics a frame drew ever asked the material table anything.
+ *
+ * The populations are Coral's own draw classes, because on this backend an
+ * atomic's class is the pipeline it was attached to and that is what decides
+ * which materials it presents: a building is a simple model and takes the prop
+ * pipe, only a generated LOD takes the world pipe, and a class that is drawn
+ * through a path that never calls the material set-up would otherwise be
+ * invisible.
+ *
+ * `matched` counts the atomics whose material found a table entry by name,
+ * `maps` those that bound at least one of the entry's maps. `packed` and
+ * `albedo` come from CoralMaterials' own counters and cover every class: they
+ * say whether the packed sampler and the albedo override - the two paths that
+ * can change a surface's look - are exercised at all.
+ *
+ * A class at zero is printed: a zero is the answer this line exists to make
+ * visible, and a line that hid it would read as a healthy one.
+ */
+struct MaterialCoverage {
+  int atomics[4];
+  int matched[4];
+  int maps[4];
+};
+static MaterialCoverage s_materialCoverage;
+static uint32 s_materialCoverageLast;
+
+// CORAL_DRAW_* is a bit, one per draw, in the order the line prints them.
+static int CoverageSlot(int flags) {
+  switch (flags) {
+  case CORAL_DRAW_WORLD:
+    return 0;
+  case CORAL_DRAW_VEHICLE:
+    return 1;
+  case CORAL_DRAW_PED:
+    return 2;
+  case CORAL_DRAW_PROP:
+    return 3;
+  }
+  return -1;
+}
+
+static void ReportMaterialCoverage(bool force) {
+  uint32 now = CTimer::GetTimeInMilliseconds();
+  if (!force && now - s_materialCoverageLast < 1000)
+    return;
+  s_materialCoverageLast = now;
+  CoralMaterials::Coverage mats = CoralMaterials::TakeCoverage();
+  LOGD(LOGCAT_DEFAULT,
+       "coral coverage: world %d (match %d, maps %d) vehicle %d (match %d, "
+       "maps %d) ped %d (match %d, maps %d) prop %d (match %d, maps %d) | "
+       "packed %d, albedo %d\n",
+       s_materialCoverage.atomics[0], s_materialCoverage.matched[0],
+       s_materialCoverage.maps[0], s_materialCoverage.atomics[1],
+       s_materialCoverage.matched[1], s_materialCoverage.maps[1],
+       s_materialCoverage.atomics[2], s_materialCoverage.matched[2],
+       s_materialCoverage.maps[2], s_materialCoverage.atomics[3],
+       s_materialCoverage.matched[3], s_materialCoverage.maps[3], mats.packed,
+       mats.albedo);
+  memset(&s_materialCoverage, 0, sizeof(s_materialCoverage));
+}
+
+// One atomic, after its meshes have been resolved: the class it was drawn as and
+// the table answers its materials gave (see the COV_* bits).
+static void CountMaterialCoverage(int flags, int coverage) {
+  int slot = CoverageSlot(flags);
+  if (slot >= 0) {
+    s_materialCoverage.atomics[slot]++;
+    if (coverage & COV_MATCHED)
+      s_materialCoverage.matched[slot]++;
+    if (coverage & COV_MAPS)
+      s_materialCoverage.maps[slot]++;
+  }
+  CoralMaterials::NoteAtomic((coverage & COV_MATCHED) != 0,
+                             (coverage & COV_MAPS) != 0,
+                             (coverage & COV_PACKED) != 0,
+                             (coverage & COV_ALBEDO) != 0);
 }
 
 /*
@@ -226,7 +395,7 @@ static void SetMaterialConstants(rw::Material *material, int flags) {
  * then each mesh brings its own material and textures.
  */
 static bool BeginAtomic(rw::Atomic *atomic, int flags, bool skinned) {
-  (void)skinned; // no palette pipe on this backend yet
+  (void)skinned; // the palette is applied in the vertex ring, not in a shader
   if (!WantsWorld() && flags == CORAL_DRAW_WORLD)
     return false;
   if (!Enabled || atomic == nil || atomic->geometry == nil)
@@ -253,14 +422,53 @@ static void ShadedRender(rw::Atomic *atomic,
     return;
 
   rw::d3d12::InstanceMesh *mesh = header->meshes;
+  int coverage = 0;
   for (uint32 i = 0; i < header->numMeshes; i++, mesh++) {
     rw::Material *material = mesh->material;
     if (material == nil)
       continue;
-    SetMaterialConstants(material, flags);
+    coverage |= BindMaterialConstants(material, flags);
     rw::d3d12::objDrawMesh(header, mesh);
   }
   rw::d3d12::objEndAtomic();
+  CountMaterialCoverage(flags, coverage);
+  ReportMaterialCoverage(false);
+}
+
+/*
+ * The skinned version of the same draw. A skinned ped keeps the stock skin
+ * pipeline on the Direct3D 9 backend - a second vertex layout and a palette of
+ * vertex constants - but this backend has no palette program: the backend
+ * deforms the mesh on the CPU into the frame's vertex ring and this draws those
+ * vertices through Coral's own state, so the ped gets the same shading as the
+ * street. Without a skin or a hierarchy the mesh is drawn as it stands, which
+ * is the bind pose the backend can always reach.
+ */
+static void ShadedRenderSkinned(rw::Atomic *atomic,
+                                rw::d3d12::InstanceDataHeader *header,
+                                int flags) {
+  if (!WantsWorld() || !rw::d3d12::skinBeginAtomic(atomic, header)) {
+    rw::d3d12::skinRenderCB(atomic, header);
+    return;
+  }
+  if (!BeginAtomic(atomic, flags, true))
+    return;
+
+  rw::d3d12::InstanceMesh *mesh = header->meshes;
+  int coverage = 0;
+  for (uint32 i = 0; i < header->numMeshes; i++, mesh++) {
+    rw::Material *material = mesh->material;
+    if (material == nil)
+      continue;
+    uint32 offset;
+    if (!rw::d3d12::skinUploadMesh(mesh, &offset))
+      continue;
+    coverage |= BindMaterialConstants(material, flags);
+    rw::d3d12::objDrawMeshAt(header, mesh, offset);
+  }
+  rw::d3d12::objEndAtomic();
+  CountMaterialCoverage(flags, coverage);
+  ReportMaterialCoverage(false);
 }
 
 static void vehicleRenderCB(rw::Atomic *atomic,
@@ -287,6 +495,11 @@ static void pedRenderCB(rw::Atomic *atomic,
   ShadedRender(atomic, header, CORAL_DRAW_PED);
 }
 
+static void pedSkinRenderCB(rw::Atomic *atomic,
+                            rw::d3d12::InstanceDataHeader *header) {
+  ShadedRenderSkinned(atomic, header, CORAL_DRAW_PED);
+}
+
 static rw::d3d12::ObjPipeline *CreatePipe(
     void (*renderCB)(rw::Atomic *, rw::d3d12::InstanceDataHeader *)) {
   rw::d3d12::ObjPipeline *pipe = rw::d3d12::ObjPipeline::create();
@@ -301,9 +514,14 @@ void CreatePipes(void) {
   worldPipe = CreatePipe(worldRenderCB);
   propPipe = CreatePipe(propRenderCB);
   pedPipe = CreatePipe(pedRenderCB);
-  // A skinned ped keeps the stock skin pipeline: this backend has no palette
-  // variant of the shaded pipe yet.
-  pedSkinPipe = nil;
+  // A skinned ped rides Coral's shading too, on vertices the backend deforms on
+  // the CPU: there is no palette program here, so the pose is applied where the
+  // ring is filled rather than in a vertex shader. The instancing is the stock
+  // one, so the vertex buffer, index buffer and mesh ranges are the same as the
+  // rest of the world.
+  pedSkinPipe = CreatePipe(pedSkinRenderCB);
+  pedSkinPipe->pluginID = rw::ID_SKIN;
+  pedSkinPipe->pluginData = 1;
 }
 
 void DestroyPipes(void) {
@@ -323,6 +541,9 @@ void DestroyPipes(void) {
  * off, so whatever the world draws later wins.
  */
 bool RenderSky(void) {
+  // Keeps the coverage line ticking on a frame that drew no atomic at all: a
+  // zero has to be printed to be seen, and a silent line reads as a healthy one.
+  ReportMaterialCoverage(false);
   if (!Enabled)
     return false;
 

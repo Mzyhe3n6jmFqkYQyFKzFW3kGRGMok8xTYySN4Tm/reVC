@@ -1279,8 +1279,44 @@ void AddDebugMenu(void) {
 
 #else // not RW_D3D9
 
-// The GL3 build has no counter pass and no way to sample the depth it draws, so
-// the module is the switches and nothing else. One line says so, once.
+#ifdef RW_D3D12
+
+// The Direct3D 12 half: the hemispheres and the blurs run in the backend, on
+// the frame's own depth, at half resolution and with CoralAO's own kernel; this
+// module owns the settings and answers the lighting. The passes are issued at
+// the end of the frame (after the scene, before the HDR resolve), which is where
+// the depth is complete.
+namespace CoralAO {
+
+void Init(void) {
+  LoadSettings();
+}
+void Shutdown(void) {}
+void Resize(int, int) {}
+void SetEnabled(bool on) { AO = on ? 1 : 0; }
+bool Enabled(void) { return AO != 0; }
+void BeginDepthPass(void) {}
+void EndDepthPass(void) {}
+void Resolve(void) {}
+const Constants *ShaderConstants(void) { return &ms_constants; }
+// The sky term the shaded pass reads is the previous frame's buffer: this frame
+// draws with it and this frame's pass replaces it, exactly the one-frame shape
+// CoralAO has on Direct3D 9.
+bool Ready(void) { return AO != 0 && rw::d3d12::aoHasSky() != 0; }
+RwRaster *SkyOcclusion(void) { return nil; }
+float OcclusionStrength(void) {
+  return AO != 0 && rw::d3d12::aoHasSky() != 0 ? AOSkyStrength : 0.0f;
+}
+void ProbeBuffers(void) {}
+void DiagnosePass(bool) {}
+void AddDebugMenu(void) {}
+
+} // namespace CoralAO
+
+#else // neither backend
+
+// The other builds have no counter pass and no way to sample the depth they
+// draw, so the module is the switches and nothing else. One line says so, once.
 namespace CoralAO {
 
 static bool ms_logged;
@@ -1309,6 +1345,8 @@ void DiagnosePass(bool) {}
 void AddDebugMenu(void) {}
 
 } // namespace CoralAO
+
+#endif // RW_D3D12
 
 #endif // RW_D3D9
 

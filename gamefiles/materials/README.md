@@ -483,3 +483,94 @@ coral materials: [kbpavement_testconc] packed 4 maps into one 512x512 RGBA (R ao
 1.4-1.8 ms for the table, and about 90 ms once on the next draw for the six
 PNGs it names (four of them packed into the one texture) - decoding, packing
 and upload, once, not per frame.
+
+### Taking a comparable measurement
+
+A table's effect is a number only if the frame is pinned, because each of these
+was measured to move the same surface by more than most table changes do:
+
+* **the clock and the sun.** The game clock runs a game-minute a second, so the
+  hour must be re-sent **in the same command file as the shot** - a pin written
+  in one file and the shutter in the next was shot four game-minutes late. The
+  sun is a filtered function of the clock: wait until its printed elevation has
+  settled (both backends settle at 50.19 deg for a 12:00 clock) and **check that
+  the pair shares the elevation**, not just that each shot moved little.
+* **the light in frame.** The same table moves the same pavement **19.89 levels
+  when the courtyard is sunlit and 7.28 when it is shadowed** (12:18 against
+  12:00). A shaded surface has little range for a map to move; a lit one has
+  plenty. Two rows taken at different hours are different measurements.
+* **the cloud layer.** Pinning it (`clouds 0 0`, or the bridge's `clouds x y`)
+  took a control pair from **32.25 levels to 5.41** - larger than the material's
+  own share.
+* **the player.** Put him *behind* the camera, not far from it: at the camera his
+  idle animation was the whole residual (4.09 levels, all in the two central
+  cells), and 48 m away he changed the *drawn* view.
+* **the settings.** `NormalMaps`, `MaterialMaps` and `MaterialAO` decide what the
+  table is allowed to do, and a run with `NormalMaps = 0` read as "this backend
+  does not apply normal maps" for a whole afternoon. Print them with the frame.
+* **what the surface is called.** A building can be drawn from its LOD shells
+  (`lod_*`, `*LOD`): 139 of the 218 textures in one facade frame were LOD-named,
+  so a table of full-detail names does not touch it.
+
+With all of those, the five-map set's contribution measures **7.24 levels /
+33.65 % of pixels** on one backend and **7.37 / 34.62 %** on another - within
+2 %, which is what a comparable pair looks like.
+
+* **the UI.** A rect that overlaps the HUD measures the HUD. The debug window
+  sits at x 22-395, y 266-942 and prints the frame rate, which changes every
+  frame - so two shots of an identical state differ there by saturated amounts.
+  It was the "brightest pixel" once and the "full-height strip" of a control
+  difference image another time. Turn it off for measurement shots
+  (`Debug.DebugWindow = 0`, and `ShowHud`/`ShowLegends` with it) or mask it out;
+  with it off, two shots of one state read **0.00 levels**.
+
+### The settle chain
+
+Before a pair is a measurement, three conditions, in this order, each with a
+number that says it holds:
+
+1. **the scene is still** - the player out of the frame (his idle animation was
+   4.09 levels, all in two cells) and the UI off (the debug window prints the
+   frame rate; two shots of one state differed there by saturated amounts until
+   it was turned off, after which they read 0.00).
+2. **the shadows are still** - `casters N sum HHHHHHHH`, printed per second and
+   per shot. Two shots must carry the same pair: a caster set that is merely not
+   changing right now is not the same as the set the other shot was built from,
+   and one pose moved 173 -> 178 -> 177 over forty seconds.
+3. **the light is still** - the sun's elevation, settled to 0.05 degrees and
+   checked against the hour (12:00 50.3, 15:00 36.1, 18:00 7.5). The hour is
+   re-sent in the shot's own command file, and the shutter line is the record of
+   what the frame was actually drawn under.
+
+* **a shader that cannot hold its own instrumentation.** `coralPbr_PS.hlsl`
+  (the Direct3D 9 pixel shader) is at `ps_3_0`'s 32 temp registers with the debug
+  chain in it: adding the three albedo views gives
+  `error X4505: maximum temp register index exceeded`, twice, for a full block
+  and for a compact one. The probe that worked dropped the terms chain and spent
+  its registers on one view per build. Any future work on that path - a new map,
+  a better BRDF - has to buy registers first.
+* **the Direct3D 9 shader is a compiled `.inc`, not the `.hlsl`.** The source is
+  `src/extras/shaders/coralPbr_PS.hlsl`; what runs is
+  `src/extras/shaders/obj/coralPbr_PS.inc`, a checked-in byte-code blob that only
+  `python utils/hlslc/hlslc.py <source> ps_3_0 <out.inc>` regenerates. Editing the
+  `.hlsl` alone changes nothing in the module - the same false negative as the
+  embedded-versus-mirror case on the other backend, from the other direction.
+* **a debug view is trusted only after a marker.** A view in the source and not in
+  the module reads as "the scene is dark", and so does a view whose *command* name
+  is wrong: on this install `shadow view N` sets the debug channel (the bridge's
+  `coral debug view N` does not exist, and the frame comes back looking ordinary).
+  `view 30` paints magenta for exactly this reason, and it is the first thing to
+  take in any new debug-view measurement.
+
+### What a frame-level delta is not
+
+A material table's effect over a frame is `|light x (texture_override -
+texture_plain)|`. The material factor was measured **identical** on two backends
+(override/plain 0.42 / 0.38 / 0.32 for the texture sample and 0.60 / 0.56 / 0.45
+for the product, to two decimals on both), while the same frame pair's level
+delta read **11.90 against 8.99**. The 30 % was **in the light**, not in the
+table: the two backends' ambient bands matched to 0.01 levels and their **sun
+terms differed by a factor of sixty** (0.04 / 0.02 / 0.00 against 2.34 / 1.77 /
+1.50) - one frame's pavement was in shadow and the other's was not. So a
+material row is only a material row once the terms have been compared; the level
+delta alone will happily name the table for something the shadows did.

@@ -1144,18 +1144,6 @@ LRESULT CALLBACK MainWndProc(HWND window, UINT message, WPARAM wParam,
   case WM_SETFOCUS:
 #endif
   {
-    // A second window taking the focus must not pause this one when the frame is
-    // being driven from a script. The pause opens the frontend, and a paused game
-    // stops consuming the test bridge's command file - so a focus steal does not
-    // merely put a menu in the picture, it looks like the game stopped
-    // answering. Several installs running at once made that the common case.
-    extern bool ReadSettingFromFile(const char *file, const char *cat,
-                                    const char *key, uint32 *out);
-    uint32 pauseOnLoss = 1;
-    if (ReadSettingFromFile("revc.toml", "Display", "PauseOnFocusLoss",
-                            &pauseOnLoss) &&
-        pauseOnLoss == 0)
-      break;
     CGame::InitAfterFocusLoss();
 #ifdef FIX_BUGS
     // give the cursor and the mouse back to whatever window is in use
@@ -1275,6 +1263,14 @@ RwBool psSelectDevice() {
   RwInt32 AutoRenderer = 0;
 
   RwBool modeFound = FALSE;
+
+  // What the settings asked for, captured before the mode search rewrites the
+  // prefs to the mode it picked. The log at the end of this function is the
+  // only place where "asked for" and "got" can be compared, and they are not
+  // the same number.
+  const RwInt32 askedWidth = FrontEndMenuManager.m_nPrefsWidth;
+  const RwInt32 askedHeight = FrontEndMenuManager.m_nPrefsHeight;
+  const RwUInt32 askedWindowed = FrontEndMenuManager.m_nPrefsWindowed;
 
   if (!useDefault) {
     GnumSubSystems = RwEngineGetNumSubSystems();
@@ -1399,7 +1395,6 @@ RwBool psSelectDevice() {
       MessageBox(nil, "Cannot find desired video mode", "GTA: Vice City",
                  MB_OK);
       return FALSE;
-      }
     }
     GcurSelVM = bestFsMode;
 
@@ -1466,14 +1461,17 @@ RwBool psSelectDevice() {
 #ifdef IMPROVED_VIDEOMODE
     /*
      * The window has to be the size of the mode. librw resets its backbuffer to
-     * the window's client rect on every camera begin-update
-     * (vendor/librw/src/d3d/d3ddevice.cpp, beginUpdate), and the window is made
-     * before the settings are read, so it keeps the default size while the game
-     * adopts the ini's mode: at 640x480 that is a 1920x1080 target with a 640x480
-     * viewport and a 640x480 camera raster, so the world is submitted - 85 draws,
-     * 23 visible - and lands nowhere, while the sky and the HUD, which set their
-     * own target, still draw. The style is set to visible here as well, so the
-     * resize cannot leave the frame's window hidden.
+     * the window's client rect on every camera begin-update, and the window is
+     * made before the settings are read, so it keeps the default size while the
+     * game adopts the ini's mode: at 640x480 that is a 1920x1080 target with a
+     * 640x480 viewport and a 640x480 camera raster, so the world is submitted -
+     * 85 draws, 23 visible - and lands nowhere, while the sky and the HUD,
+     * which set their own target, still draw. The style is set to visible here
+     * as well, so the resize cannot leave the frame's window hidden.
+     *
+     * Direct3D 12 has no exclusive mode at all: for it this borderless popup is
+     * the only fullscreen there is, and the swap chain follows the camera, which
+     * follows these numbers.
      */
     SetWindowLong(PSGLOBAL(window), GWL_STYLE, WS_VISIBLE | WS_POPUP);
     SetWindowPos(PSGLOBAL(window), HWND_TOP, 0, 0, vm.width, vm.height,
@@ -1524,6 +1522,35 @@ RwBool psSelectDevice() {
   RwD3D8EngineSetMultiSamplingLevels(1
                                      << FrontEndMenuManager.m_nPrefsMSAALevel);
 #endif
+
+  // One line per launch that says what was asked for and what the window got:
+  // when two backends produce frames of different sizes, this is the line that
+  // says which half moved, without a debugger on either.
+  {
+    RECT client;
+    GetClientRect(PSGLOBAL(window), &client);
+    FILE *f = fopen("videomode.txt", "a");
+    if (f) {
+      const char *api =
+#ifdef RW_D3D12
+          "d3d12";
+#elif defined RW_D3D9
+          "d3d9";
+#else
+          "other";
+#endif
+      fprintf(f,
+              "%s: asked %dx%d depth %d windowed %d -> mode %dx%d flags %u -> "
+              "client %ldx%ld RsGlobal %dx%d\n",
+              api, (int)askedWidth, (int)askedHeight,
+              FrontEndMenuManager.m_nPrefsDepth, (int)askedWindowed, vm.width,
+              vm.height, (unsigned)vm.flags,
+              (long)(client.right - client.left),
+              (long)(client.bottom - client.top), RsGlobal.width,
+              RsGlobal.height);
+      fclose(f);
+    }
+  }
   return TRUE;
 }
 

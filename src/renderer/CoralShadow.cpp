@@ -1,6 +1,7 @@
 #include "common.h"
 
 #include <chrono>
+#include <algorithm>
 #include <vector>
 
 #include "debugmenu.h"
@@ -64,10 +65,14 @@ namespace CoralShadow {
 
 // 1024 over 150 m is one texel per 15 cm, an edge the eye does not see the
 // stairs in; the depth range leaves room for a tower on top of the square.
-static const uint32 DEFAULT_RESOLUTION = 1024;
+// The map's default is 4096 because the edge's stair-step is texel size, measured
+// rather than assumed: at the hotel wall the same crop at 2048 and at 4096 shows
+// the step roughly halving (ref/wall-pair.png), and the projection's extent is
+// not implicated. It costs memory - 64 MB instead of 16 - and no code.
+static const uint32 DEFAULT_RESOLUTION = 4096;
 static const uint32 DEFAULT_DISTANCE = 150;
 static const uint32 MIN_RESOLUTION = 256;
-static const uint32 MAX_RESOLUTION = 2048;
+static const uint32 MAX_RESOLUTION = 4096;
 static const uint32 MIN_DISTANCE = 50;
 static const uint32 MAX_DISTANCE = 600;
 
@@ -86,10 +91,21 @@ static const float DEPTH_STEPS = 65535.0f;
 static const int32 MAX_BATCH = 9000;
 
 // How many vertices one frame of the depth pass may hand to the device. The
-// pass costs roughly a microsecond per thousand vertices on top of the
-// per-atomic work, so this is the frame's ceiling: 120k keeps it near a
-// millisecond and drops the farthest casters when a mod's map asks for more.
-static const int32 MAX_PASS_VERTICES = 120000;
+// pass costs roughly a microsecond per thousand vertices in the software path,
+// so this is the frame's ceiling: 400k is 400 us there and free on Direct3D 12,
+// where each caster is its own GPU draw.
+//
+// It used to be 120000, and that ceiling - not the shading - was what made the
+// hotel courtyard look unshadowed on BOTH backends:
+//   D3D9, 120k:  143 casters, 120000 vertices, yard 86.1 -> 70.8 (lit)
+//   D3D9, 400k:  310 casters, 183255 vertices, yard 84.1 -> 16.6/27.6/33.1
+//   D3D12, 400k:                                yard 83.1 -> 16.6/27.4/32.7
+// The big buildings are the casters that matter and they were being cut, so the
+// yard in the reference frame was an artefact of the budget. With the ceiling at
+// 400k the two backends agree on that paving to 0.2 of a level. The importance
+// ordering in the gather means that when this ceiling is reached it is far props
+// that go, not the building next to the camera.
+static const int32 MAX_PASS_VERTICES = 400000;
 
 // The near map: 512 over 40 m, so 7.8 cm of ground per texel, twice the far
 // map's detail, and it is cleared and drawn every frame because what it holds
@@ -321,8 +337,14 @@ static float ms_sunStrength; // 0..1, the alpha the engine gives its own shadows
 static Light ms_light;
 static CVector ms_cachedCell; // the cell the cached map was built for
 static bool ms_haveCell;
-static int32 ms_framesInCell;   // frames since the cell changed
+static int32 ms_framesInCell;   // ms since the cell changed (the settle window)
+static uint32 ms_settleStart;   // when that window opened
 static int32 ms_cachedAtomics;  // casters the cached map was built from
+// A checksum of the casters' identities, beside their count: two builds with the
+// same count and a different sum are a different set, and that is what a shadow
+// that grows on a static scene looks like from the inside.
+static uint32 ms_passCasterSum;
+static uint32 ms_cachedCasterSum;
 static int32 ms_cachedVertices; // vertices the cached map was built from
 
 // The batch the pass draws through and the scratch the transform needs. Static
@@ -350,6 +372,16 @@ static int32 ms_passVertices;
 static int32 ms_passAtomics;
 static int32 ms_passMicros;
 static int32 ms_droppedVertices;
+// What the budget refused, by class of caster. A budget that spends its vertices
+// on props and drops the building next to the camera produces a picture that
+// looks like a renderer which cannot cast, and for hours that is exactly what was
+// being chased, so the drops are counted where they happen.
+enum CasterClass { CASTER_MOVING = 0, CASTER_BUILDING, CASTER_PROP, NUM_CASTER_CLASSES };
+static int32 ms_currentClass = CASTER_PROP;
+static int32 ms_droppedByClass[NUM_CASTER_CLASSES];
+static int32 ms_oversizeCulled;
+static char ms_skipName[40];   // one model left out of the map, by name
+static int32 ms_skipped;       // entities that skip removed this pass
 static int32 ms_vehiclesSeen, ms_vehiclesEmitted, ms_vehiclesDropped;
 // What the pass being drawn takes: the gather's filter (the near map takes only
 // what moves), its vertex budget, and whether its biggest casters are recorded
@@ -980,6 +1012,15 @@ static bool CasterVisible(const Light &light, RwMatrix *ltm, RwSphere *sphere) {
   float alongUp = DotProduct(c, light.up) - DotProduct(light.eye, light.up);
   float alongAt = DotProduct(c, light.at) - light.eyeAlong;
 
+  // A caster wider than the map is a stand-in, not a building: its silhouette
+  // would be one block thrown across the whole box. Allowing them in darkened
+  // the hotel courtyard to 16.6 where Direct3D 9 has 70.8, so they are refused
+  // by their own bounds rather than by a longer list.
+  if (radius > light.halfSize) {
+    ms_oversizeCulled++;
+    return false;
+  }
+
   float limit = light.halfSize + radius;
   if (Abs(alongRight) > limit || Abs(alongUp) > limit)
     return false;
@@ -1092,6 +1133,13 @@ bool HidesModel(int32 modelIndex) { return HidesAtomic(nil, modelIndex); }
 
 // How many models the geometry test hid, still waits for its geometry, and
 // rejected: the audit line's numbers.
+void CasterSignature(int32 *count, uint32 *sum) {
+  if (count)
+    *count = ms_cachedAtomics;
+  if (sum)
+    *sum = ms_cachedCasterSum;
+}
+
 void QuadModelCounts(int32 *hidden, int32 *pending, int32 *rejected) {
   *hidden = *pending = *rejected = 0;
   for (size_t i = 0; i < ms_modelState.size(); i++) {
@@ -1173,8 +1221,10 @@ static void UseCasterMaterial(RpMaterial *material) {
 static void EmitAtomic(RpAtomic *atomic) {
   if (atomic == nil)
     return;
-  if (ms_passVertices >= ms_passBudget)
+  if (ms_passVertices >= ms_passBudget) {
+    ms_droppedByClass[ms_currentClass]++;
     return; // the pass's budget is spent
+  }
   RpGeometry *geo = RpAtomicGetGeometry(atomic);
   if (geo == nil)
     return;
@@ -1208,6 +1258,16 @@ static void EmitAtomic(RpAtomic *atomic) {
     return;
 
   ms_passAtomics++;
+  // The identity, not only the count: a name hashed and summed is a signature a
+  // shutter line can compare between two shots, and it is what says whether the
+  // streamer added a caster while nothing in the picture moved.
+  {
+    uint32 h = 2166136261u;
+    const char *name = ms_currentName ? ms_currentName : "?";
+    for (const char *c = name; *c; c++)
+      h = (h ^ (uint8)*c) * 16777619u;
+    ms_passCasterSum = (ms_passCasterSum ^ h) * 16777619u;
+  }
 
   RpSkin *skin = RpSkinGeometryGetSkin(geo);
   const RwMatrix *bones = nil;
@@ -1336,6 +1396,17 @@ static void DrawEntity(CEntity *ent, const CVector &centre, float reach) {
     return;
   if (HidesModel(ent->GetModelIndex()))
     return; // a fake shadow quad is not a caster
+  // A one-name skip for naming a culprit: `shadow skip <model>` takes that model
+  // out of the map and nothing else. Without it the only way to ask "is this
+  // building the caster over that paving" is to edit and rebuild.
+  if (ms_skipName[0] != '\0') {
+    CBaseModelInfo *skipInfo = CModelInfo::GetModelInfo(ent->GetModelIndex());
+    if (skipInfo != nil && skipInfo->GetModelName() != nil &&
+        strcmp(skipInfo->GetModelName(), ms_skipName) == 0) {
+      ms_skipped++;
+      return;
+    }
+  }
   if (SkippedModel(CModelInfo::GetModelInfo(ent->GetModelIndex()) != nil
                        ? CModelInfo::GetModelInfo(ent->GetModelIndex())
                              ->GetModelName()
@@ -1437,8 +1508,50 @@ static void GatherMoving(const CVector &centre, float reach) {
 // the big buildings, which live in their own lists. The generated far field is
 // not here: those chunks are not entities and the map does not need them.
 static void GatherEntities(const CVector &centre, float reach) {
-  float span = reach;
+  // Importance, in the order a person would name it: the buildings around the
+  // camera first, then the props. The budget used to stop in the middle of the
+  // sector walk, so at the hotel courtyard it kept the lamp posts and the palm
+  // trees and dropped the hotel - the one caster the picture was about - and the
+  // yard came out unshadowed while the frame around it darkened. A budget that
+  // drops near geometry to keep far geometry is worse than no budget.
+  //
+  // Nearest first inside each class, so when something has to go it is the
+  // farthest of its kind, not whatever the list happened to reach last.
+  struct Candidate {
+    CEntity *entity;
+    float dist2;
+  };
+  static std::vector<Candidate> candidates;
 
+  candidates.clear();
+  for (int32 level = 0; level < NUM_LEVELS; level++) {
+    for (CPtrNode *node = CWorld::GetBigBuildingList((eLevelName)level).first;
+         node != nil; node = node->next) {
+      CEntity *entity = (CEntity *)node->item;
+      if (entity == nil)
+        continue;
+      const CVector &p = entity->GetPosition();
+      float dx = p.x - centre.x, dy = p.y - centre.y, dz = p.z - centre.z;
+      candidates.push_back({entity, dx * dx + dy * dy + dz * dz});
+    }
+  }
+  std::sort(candidates.begin(), candidates.end(),
+            [](const Candidate &a, const Candidate &b) {
+              return a.dist2 < b.dist2;
+            });
+
+  ms_currentClass = CASTER_BUILDING;
+  for (size_t k = 0; k < candidates.size(); k++) {
+    int32 before = ms_passVertices;
+    DrawEntity(candidates[k].entity, centre, reach);
+    ms_bigBuildings++;
+    if (ms_passVertices > before)
+      ms_bigDrawn++;
+  }
+
+  // Then the world's ordinary bodies, from the sector lists the renderer scans.
+  ms_currentClass = CASTER_PROP;
+  float span = reach;
   int32 x0 = CWorld::GetSectorIndexX(centre.x - span);
   int32 x1 = CWorld::GetSectorIndexX(centre.x + span);
   int32 y0 = CWorld::GetSectorIndexY(centre.y - span);
@@ -1449,27 +1562,11 @@ static void GatherEntities(const CVector &centre, float reach) {
       CSector *sector = CWorld::FindSector(x, y);
       if (sector == nil)
         continue;
-      // Every second list is the overlap list of the one before it, and an
-      // entity that spans two sectors is in both. The reach above is larger
-      // than the map, so an entity whose centre has not been reached yet
-      // cannot put a shadow inside it: walking the plain lists visits every
-      // entity once.
       for (int32 list = 0; list < NUMSECTORENTITYLISTS; list += 2) {
         for (CPtrNode *node = sector->m_lists[list].first; node != nil;
              node = node->next)
           DrawEntity((CEntity *)node->item, centre, reach);
       }
-    }
-  }
-
-  for (int32 level = 0; level < NUM_LEVELS; level++) {
-    for (CPtrNode *node = CWorld::GetBigBuildingList((eLevelName)level).first;
-         node != nil; node = node->next) {
-      int32 before = ms_passVertices;
-      DrawEntity((CEntity *)node->item, centre, reach);
-      ms_bigBuildings++;
-      if (ms_passVertices > before)
-        ms_bigDrawn++;
     }
   }
 }
@@ -2084,6 +2181,7 @@ static bool DrawMap(RwCamera *camera, const Light &light, const CVector &centre,
   ms_batchCount = 0;
   ms_passVertices = 0;
   ms_passAtomics = 0;
+  ms_passCasterSum = 2166136261u;
   ms_droppedVertices = 0;
   ms_gatherTransformUs = 0;
   ms_gatherPushUs = 0;
@@ -2225,6 +2323,10 @@ void BeginFrame(void) {
 }
 
 void RenderDepth(RwCamera *cam) {
+  // The flag the shading reads (is this map this frame's) is cleared here, not
+  // only in BeginFrame: a caller that forgets BeginFrame must lose the shadow
+  // for a frame, not silently sample the last one as if it were fresh.
+  ms_rendered = false;
   if (!Enabled())
     return;
   if (cam == nil)
@@ -2291,13 +2393,22 @@ void RenderDepth(RwCamera *cam) {
   // shadows in a cell whose build came after the world had arrived). So the
   // cache is only trusted when the build it holds looked populated and the cell
   // has had a second to settle.
-  static const int32 CACHE_SETTLE_FRAMES = 60;
+  static const int32 CACHE_SETTLE_MS = 500;
   static const int32 CACHE_MIN_ATOMICS = 20;
 
   uint32 now = CTimer::GetTimeInMilliseconds();
   // The settle window is the only thing that still looks at a coarse cell: it
   // exists so a map built immediately after a teleport (world still streaming)
   // is not trusted. It does not move the anchor.
+  //
+  // It is a window in milliseconds, not in frames. In frames it coupled the
+  // cache to the frame rate in the wrong direction: a rebuild costs tens of
+  // milliseconds on a busy scene, so 60 frames of settle took a second at 60 fps
+  // and fifteen at four - and the map kept repainting every frame, which is
+  // what kept the frame slow. The log showed the exact shape of it: the light
+  // identical to the cached one (`lightdiff -1`), the centre exactly on the pose,
+  // and still `miss 17` a second. Half a second is longer than the streaming a
+  // teleport needs and shorter than any camera move a person can see.
   float cell = halfSize;
   float cellX = Floor(centre.x / cell + 0.5f) * cell;
   float cellY = Floor(centre.y / cell + 0.5f) * cell;
@@ -2307,12 +2418,11 @@ void RenderDepth(RwCamera *cam) {
     ms_haveCell = true;
     ms_cachedCell.x = cellX;
     ms_cachedCell.y = cellY;
-    ms_framesInCell = 0;
-  } else if (ms_framesInCell < CACHE_SETTLE_FRAMES) {
-    ms_framesInCell++;
+    ms_settleStart = now;
   }
+  ms_framesInCell = (int32)(now - ms_settleStart);
 
-  bool settled = ms_framesInCell >= CACHE_SETTLE_FRAMES &&
+  bool settled = ms_framesInCell >= CACHE_SETTLE_MS &&
                  ms_cachedAtomics >= CACHE_MIN_ATOMICS;
   bool cached = settled && ms_cached &&
                 memcmp(&ms_light, &ms_cachedLight, sizeof(Light)) == 0;
@@ -2320,12 +2430,33 @@ void RenderDepth(RwCamera *cam) {
     cached = true;
 
   if (now - ms_lastRate >= 1000) {
+    // Which field of the light moved, so a cache that never hits names its
+    // cause instead of being guessed at. The centre is reported too: a camera
+    // that is not where the pose said shows up here first.
+    int32 lightDiff = -1;
+    if (ms_cacheMisses > 0) {
+      const unsigned char *a = (const unsigned char *)&ms_light;
+      const unsigned char *b = (const unsigned char *)&ms_cachedLight;
+      for (size_t i = 0; i < sizeof(Light); i++)
+        if (a[i] != b[i]) {
+          lightDiff = (int32)i;
+          break;
+        }
+    }
     LOGD(LOGCAT_RENDERER,
-         "coral shadow: cache hit %d / miss %d (cell frames %d, casters %d, "
-         "vertices %d) | near %d us, %d vertices, %d vehicles of %d\n",
+         "coral shadow: cache hit %d / miss %d (cell frames %d, casters %d sum "
+         "%08x, vertices %d, centre %.2f %.2f %.2f cell %.1f %.1f, lightdiff %d of "
+         "%d, top %s %d | %s %d | %s %d, dropped prop %d building %d, "
+         "oversize %d) | near %d us, %d vertices, %d vehicles of %d\n",
          ms_cacheHits, ms_cacheMisses, ms_framesInCell, ms_cachedAtomics,
-         ms_cachedVertices, ms_nearMicros, ms_nearVertices, ms_nearEmittedNow,
-         ms_nearVehicles);
+         ms_cachedCasterSum, ms_cachedVertices, centre.x, centre.y, centre.z, cellX, cellY,
+         lightDiff, (int32)sizeof(Light),
+         ms_biggest[0].name ? ms_biggest[0].name : "-", ms_biggest[0].vertices,
+         ms_biggest[1].name ? ms_biggest[1].name : "-", ms_biggest[1].vertices,
+         ms_biggest[2].name ? ms_biggest[2].name : "-", ms_biggest[2].vertices,
+         ms_droppedByClass[CASTER_PROP], ms_droppedByClass[CASTER_BUILDING],
+         ms_oversizeCulled,
+         ms_nearMicros, ms_nearVertices, ms_nearEmittedNow, ms_nearVehicles);
     ms_cacheHits = 0;
     ms_cacheMisses = 0;
     ms_nearEmittedNow = 0;
@@ -2346,6 +2477,8 @@ void RenderDepth(RwCamera *cam) {
   } else {
     ms_cacheMisses++;
     ms_bigBuildings = ms_bigDrawn = 0;
+    memset(ms_droppedByClass, 0, sizeof(ms_droppedByClass));
+    ms_oversizeCulled = 0;
     drawnFar = DrawMap(ms_camera, ms_light, centre, halfSize * 1.5f + 25.0f,
                        false, MAX_PASS_VERTICES, true, &ms_passVertices,
                        &ms_passAtomics, &ms_droppedVertices, &ms_passMicros);
@@ -2354,6 +2487,7 @@ void RenderDepth(RwCamera *cam) {
       ms_cached = true;
       ms_lastBuild = now;
       ms_cachedAtomics = ms_passAtomics;
+      ms_cachedCasterSum = ms_passCasterSum;
       ms_cachedVertices = ms_passVertices;
     }
   }
@@ -2538,6 +2672,17 @@ void NoteVehicleShadowStore(int32 modelIndex, float dist, int32 strength,
   probe.stored = 0;
   probe.nearestCount = 0;
 }
+
+void SetSkipName(const char *name) {
+  memset(ms_skipName, 0, sizeof(ms_skipName));
+  if (name != nil && name[0] != '\0')
+    strncpy(ms_skipName, name, sizeof(ms_skipName) - 1);
+  ms_cached = false; // the map the cache holds has the skipped model in it
+  LOGD(LOGCAT_RENDERER, "coral shadow: skip \"%s\"\n",
+       ms_skipName[0] != '\0' ? ms_skipName : "(none)");
+}
+
+int32 SkippedCount(void) { return ms_skipped; }
 
 void SetNearEnabled(bool on) {
   ReadSettings();
