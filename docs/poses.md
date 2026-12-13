@@ -115,3 +115,17 @@ Rules this file exists to keep:
   dark (whole-frame means 15.9-21.1). The instrument is complete; the region is
   wrong. Next: choose the rect from the **coverage line** (which atomics matched the
   table) or after porting `coral textures dump all`, and prefer a sunlit patch.
+
+## Why P1-rect measured nothing: the view is in shade
+
+- 13 Dec, P1's pose, clock 12:18: the frame is **still** (whole-frame 0.05 levels
+  between two frames) and **completely shaded** - Coral's sun term (debug view 10)
+  is above 200 in **1 %** of the frame, and 0.00 in every cell but one (0.04-0.16 in
+  the corners).
+- so every material delta over that rect had no range to move on, which is the
+  same effect the reference line measured as **19.89 lit against 7.28 shaded**.
+  The flat row was the surface, not the instrument.
+- criterion for the next pose, from the instrument: **the rect's sun term must be
+  above 200 in >= 90 % of its pixels**, checked with `coral debug view 10` before
+  any delta. A pose is sunlit or it is not, and the debug view says which without
+  a picture.
