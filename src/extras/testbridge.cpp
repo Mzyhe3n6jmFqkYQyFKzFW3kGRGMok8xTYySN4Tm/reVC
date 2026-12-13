@@ -3802,13 +3802,33 @@ void TestBridgeEndOfFrame(void) {
   RunPendingGrid();
   if (s_shotName[0] == '\0')
     return;
-  RwGrabScreen(Scene.camera, s_shotName);
 #ifdef RW_D3D12
+  // A client area that is not the swap chain is a frame with a strip that was
+  // never drawn: the window moved after the swap chain was created, and what
+  // the compositor shows is the drawn part plus a band of nothing. That reads
+  // as an empty frame or a black edge and it is not the renderer's, so the
+  // shutter refuses instead of writing a picture that would be measured.
+  int32 clientW, clientH, swapW, swapH;
+  rw::d3d12::FrameClientSize(&clientW, &clientH);
+  rw::d3d12::FrameSwapchainSize(&swapW, &swapH);
+  if (clientW != swapW || clientH != swapH) {
+    LOGD(LOGCAT_TESTBRIDGE,
+         "testbridge: %s refused, client %dx%d | swapchain %dx%d\n", s_shotName,
+         clientW, clientH, swapW, swapH);
+    s_shotName[0] = '\0';
+    return;
+  }
+  RwGrabScreen(Scene.camera, s_shotName);
   // The number that says whether there was a world to photograph: a mean cannot
   // tell a lit street from a sky, and zero shaded atomics is a missing world.
-  LOGD(LOGCAT_TESTBRIDGE, "testbridge: %s written, shaded atomics %u\n",
-       s_shotName, rw::d3d12::WorldDrawsThisFrame());
+  // The two sizes are printed with it so the frame's geometry is in the line.
+  LOGD(LOGCAT_TESTBRIDGE,
+       "testbridge: %s written, shaded atomics %u | client %dx%d | swapchain "
+       "%dx%d\n",
+       s_shotName, rw::d3d12::WorldDrawsThisFrame(), clientW, clientH, swapW,
+       swapH);
 #else
+  RwGrabScreen(Scene.camera, s_shotName);
   LOGD(LOGCAT_TESTBRIDGE, "testbridge: %s written\n", s_shotName);
 #endif
   s_shotName[0] = '\0';
