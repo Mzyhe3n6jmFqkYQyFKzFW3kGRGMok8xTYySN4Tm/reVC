@@ -171,3 +171,23 @@ Rules this file exists to keep:
 - until that is found, **no debug view can decide a pose** on this build, and the
   sunlit criterion waits for the porting notes on `match/maps` and
   `coral textures dump all` from the Direct3D 12 line.
+
+## R1 - open road, sunlit (the material pose)
+
+- convention: `aim`; camera `70.000 -860.000 17.000`, target `82.120 -867.000 11.000`
+  (yaw ~120), clock 15:00, weather 0. Player parked at `70.7 -900 11`.
+- 13 Dec: **sunlit by the instrument** - `coral debug view 10` gives **p50 87.3,
+  p90 91.0** inside the centre crop, against 12-18 on the shaded forecourt. Frame
+  mean 99.8/82.8/75.0.
+- this is the pose a material row should use: an open road, the surface the table
+  covers (`road2_256`), and the sun reaches it.
+
+## The defect this pose exposes: the lighting alternates frame to frame
+
+- at R1, with the shutter proving **`time 15:00`**, **`cam 70.00 -860.00 17.00`** and
+  **`casters 655 verts 15804`** on every line, consecutive frames come out at
+  **29.6/34.4/21.9** and **92.3/79.3/72.3** - **55.87 levels apart, 100 %>16**.
+- so a fixed pose, a pinned clock and an identical caster set still produce two
+  different pictures on alternate frames: **the sun/shadow term flips between
+  shaded and sunlit per frame**. That is a new and sharp entry, and it is why no
+  pair on a sunlit surface has held still yet.
